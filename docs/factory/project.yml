@@ -1,0 +1,17 @@
+version: 1
+project: {id: aut0-crm, name: aut0 CRM}
+trusted_ref: main
+repos:
+  - repo: aut0-code/aut0-crm
+    base: main
+product_source: {kind: doc, location: docs/product.md}
+tracker: {kind: github}
+intake: {label: "factory:ready"}
+review: {owners: [maxharris1]}
+verification: {profile: full-stack}
+capabilities:
+  - app services
+  - fixture readiness
+  - isolated datastore
+  - browser diagnostics
+  - artifacts
