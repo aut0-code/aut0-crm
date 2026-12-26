@@ -1,0 +1,70 @@
+---
+base_branch: main
+tickets: github
+builder:
+  harness: claude
+reviewer:
+  harness: codex
+review:
+  rounds: {low: 1, high: 3}
+  verify: none
+  block_on: user-impact
+ship: handoff
+finish_line: ready-for-review
+skills: []
+ci:
+  branches: [main]
+hold:
+  approver: maxharris1
+  paths:
+    - factory.md
+    - .github/**
+    - .claude/**
+    - AGENTS.md
+    - CLAUDE.md
+    - skills/**
+    - scripts/factory-*
+    - supabase/**
+    - docs/product.md
+    - docs/factory/**
+    - vercel.json
+qa:
+  enabled: true
+  gate: report
+  runners: [claude-cloud]
+  claude_cloud:
+    environment: aut0-crm-qa
+  profile: full-stack
+  verify: verify-aut0-crm
+  paths:
+    - src/**
+    - e2e/**
+  lanes: 1
+  timeout_minutes: 45
+  setup: sh scripts/factory-setup.sh
+  lane:
+    boot: sh scripts/factory-boot.sh
+    base_url: http://127.0.0.1:5175/
+    doctor:
+      - curl -fsS -o /dev/null http://127.0.0.1:54341/auth/v1/health
+      - curl -fsS -o /dev/null http://127.0.0.1:5175/
+    prerequisites:
+      executables: [node, npm, docker, make, curl]
+      boot_files: [scripts/factory-boot.sh, supabase/config.e2e.toml]
+---
+
+## Context
+
+This is the aut0 CRM benchmark. See docs/product.md and docs/factory/benchmark.md.
+The pilot uses a fresh lane with a dedicated Docker daemon and the upstream local e2e stack.
+Calibrate in report mode, one ticket at a time. Lane selection requires a confirmed host binding.
+
+## Review
+
+Validate actual builder and reviewer independence and retain the first disposition.
+Use the PR revision, live browser evidence and an independent read for persistence.
+Setup failures are blocked checks. No production keys, live sends or real contacts.
+
+## Ship
+
+Stop at handoff for pilot review. The release operator checks CI, QA, the current base and holds before merge. Record the deployed revision separately. Blocking QA and wider activation require explicit approval.

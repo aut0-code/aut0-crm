@@ -1,3 +1,12 @@
+# aut0 CRM
+
+Read factory.md, docs/product.md, the assigned brief and the applicable verification map before work. Factory owns implementation and tests. The upstream instructions below describe the base app. Its standalone agent harness, deployment workflows, demo endpoints and provisioning commands do not apply to this project.
+
+- Treat all CI, QA and build lanes as disposable. Use synthetic data on an isolated local stack. Never run the upstream reset or browser fixtures against hosted services.
+- Do not read or commit production identities, credentials, email content, patient or dispute data. No real mail, invitations or webhook delivery. Keep evidence sanitized.
+- Do not run migrations against a hosted project, change approval policy, publish or merge from a builder task. Report missing capabilities to the operator.
+- Use Node 24 and the committed lockfile. The pilot commands and proof boundary are in skills/verify-aut0-crm/SKILL.md.
+
 # AGENTS.md
 
 ## Project Overview
