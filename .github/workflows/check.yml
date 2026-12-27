@@ -148,10 +148,16 @@ jobs:
             - name: 🔬 Lint
               uses: wearerequired/lint-action@548d8a7c4b04d3553d32ed5b6e91eb171e10e7bb # v2
               with:
+                  continue_on_error: "false"
                   eslint: true
                   eslint_args: "--max-warnings 0 **/*.{mjs,ts,tsx}"
                   prettier: true
                   prettier_args: "--config ./.prettierrc.json \"**/*.{js,json,ts,tsx,css,md,html}\""
+
+            # lint-action checks out the PR branch; restore the merge commit before typecheck, tests and builds.
+            - name: 🔁 Restore merge commit
+              if: github.event_name == 'pull_request'
+              run: git checkout --force "$GITHUB_SHA"
 
             - name: 🏷️ Typecheck
               run: npm run typecheck
