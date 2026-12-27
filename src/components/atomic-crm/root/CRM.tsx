@@ -38,6 +38,7 @@ import {
   CONFIGURATION_STORE_KEY,
   type ConfigurationContextValue,
 } from "./ConfigurationContext";
+import { resolveConfiguration } from "./useConfigurationLoader";
 import type { CrmDataProvider } from "../providers/types";
 import {
   defaultCompanySectors,
@@ -170,19 +171,29 @@ export const CRM = ({
 
   // on login, pre-fetch the configuration to avoid a flickering
   // when accessing the app for the first time
-  const wrappedAuthProvider = useMemo<AuthProvider>(
-    () => ({
+  const wrappedAuthProvider = useMemo<AuthProvider>(() => {
+    const syncConfiguration = async () => {
+      try {
+        const config = await dataProvider.getConfiguration();
+        const nextConfig = resolveConfiguration(
+          store.getItem<Partial<ConfigurationContextValue>>(
+            CONFIGURATION_STORE_KEY,
+          ),
+          config,
+        );
+        if (nextConfig) {
+          store.setItem(CONFIGURATION_STORE_KEY, nextConfig);
+        }
+      } catch {
+        // Non-critical: config will load via useConfigurationLoader
+      }
+    };
+
+    return {
       ...authProvider,
       login: async (params: any) => {
         const result = await authProvider.login(params);
-        try {
-          const config = await dataProvider.getConfiguration();
-          if (Object.keys(config).length > 0) {
-            store.setItem(CONFIGURATION_STORE_KEY, config);
-          }
-        } catch {
-          // Non-critical: config will load via useConfigurationLoader
-        }
+        await syncConfiguration();
         return result;
       },
       handleCallback: async (params: any) => {
@@ -192,14 +203,7 @@ export const CRM = ({
           );
         }
         const result = await authProvider.handleCallback(params);
-        try {
-          const config = await dataProvider.getConfiguration();
-          if (Object.keys(config).length > 0) {
-            store.setItem(CONFIGURATION_STORE_KEY, config);
-          }
-        } catch {
-          // Non-critical: config will load via useConfigurationLoader
-        }
+        await syncConfiguration();
         return result;
       },
       logout: async (params: any) => {
@@ -210,9 +214,8 @@ export const CRM = ({
         }
         return authProvider.logout(params);
       },
-    }),
-    [authProvider, dataProvider, store],
-  );
+    };
+  }, [authProvider, dataProvider, store]);
 
   const ResponsiveAdmin = isMobile ? MobileAdmin : DesktopAdmin;
 
