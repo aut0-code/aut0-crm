@@ -9,8 +9,8 @@ review:
   rounds: {low: 1, high: 3}
   verify: none
   block_on: user-impact
-ship: handoff
-finish_line: ready-for-review
+ship: merge
+finish_line: merge
 skills: []
 ci:
   branches: [main]
@@ -67,4 +67,4 @@ Setup failures are blocked checks. No production keys, live sends or real contac
 
 ## Ship
 
-Stop at handoff for pilot review. The release operator checks CI, QA, the current base and holds before merge. Record the deployed revision separately. Blocking QA and wider activation require explicit approval.
+Auto-merge to main once review approves, CI is green, and any hold-path ok is posted (Max Dec 27, 2026). Record the deployed revision separately. Blocking QA requires explicit approval.
