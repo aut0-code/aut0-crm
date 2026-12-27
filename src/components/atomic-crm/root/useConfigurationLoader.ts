@@ -62,20 +62,32 @@ export const resolveConfiguration = (
   return null;
 };
 
+const verifiedServerConfigs = new WeakSet<Partial<ConfigurationContextValue>>();
+
 export const useConfigurationLoader = () => {
   const dataProvider = useDataProvider<CrmDataProvider>();
   const store = useStoreContext();
   const updateConfiguration = useConfigurationUpdater();
 
-  const { data } = useQuery<Partial<ConfigurationContextValue>>({
+  const { data, error } = useQuery<Partial<ConfigurationContextValue>>({
     queryKey: ["configuration"],
-    queryFn: () => dataProvider.getConfiguration(),
+    queryFn: async () => {
+      const serverConfig = await dataProvider.getConfiguration();
+      if (!serverConfig || typeof serverConfig !== "object") {
+        return serverConfig;
+      }
+      const liveConfig = { ...serverConfig };
+      verifiedServerConfigs.add(liveConfig);
+      return liveConfig;
+    },
     staleTime: 1000 * 60 * 5, // 5 minutes
     retry: false,
+    structuralSharing: false,
+    meta: { persist: false },
   });
 
   useEffect(() => {
-    if (!data) {
+    if (!data || error || !verifiedServerConfigs.has(data)) {
       return;
     }
     const cached = store.getItem<Partial<ConfigurationContextValue>>(
@@ -85,5 +97,5 @@ export const useConfigurationLoader = () => {
     if (nextConfig) {
       updateConfiguration(nextConfig as ConfigurationContextValue);
     }
-  }, [data, store, updateConfiguration]);
+  }, [data, error, store, updateConfiguration]);
 };

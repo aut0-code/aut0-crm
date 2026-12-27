@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { page } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -41,6 +42,43 @@ const LEGACY_DEFAULT_TASK_TYPES_6F93470B = [
 const ConfigurationLoader = () => {
   useConfigurationLoader();
   return null;
+};
+
+const deferConfigurationGetOne = (baseDataProvider: DataProvider) => {
+  let resolveGetOne!: (value: { data: any }) => void;
+  const deferredGetOne = new Promise<{ data: any }>((resolve) => {
+    resolveGetOne = resolve;
+  });
+  const getOne = ((resource, params) =>
+    resource === "configuration"
+      ? deferredGetOne
+      : baseDataProvider.getOne(resource, params)) as DataProvider["getOne"];
+
+  return {
+    getOne,
+    resolve: async () => {
+      resolveGetOne(await baseDataProvider.getOne("configuration", { id: 1 }));
+    },
+  };
+};
+
+const DeferredConfigurationLoader = ({
+  seedQueryData,
+}: {
+  seedQueryData: (client: QueryClient) => void;
+}) => {
+  const queryClient = useQueryClient();
+  const [ready, setReady] = useState(false);
+  const seededRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (seededRef.current) return;
+    seededRef.current = true;
+    seedQueryData(queryClient);
+    setReady(true);
+  }, [queryClient, seedQueryData]);
+
+  return ready ? <ConfigurationLoader /> : null;
 };
 
 const SeedConfigurationStore = ({
@@ -428,7 +466,6 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
       silent: true,
     });
     const updateSpy = vi.spyOn(baseDataProvider, "update");
-    const getOneSpy = vi.spyOn(baseDataProvider, "getOne");
     const getListSpy = vi.spyOn(baseDataProvider, "getList");
     let resolveServerConfig!: (config: ConfigurationContextValue) => void;
     const serverConfigPromise = new Promise<ConfigurationContextValue>(
@@ -436,11 +473,14 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
         resolveServerConfig = resolve;
       },
     );
+    const { getOne: deferredGetOne, resolve: resolveGetOne } =
+      deferConfigurationGetOne(baseDataProvider);
 
     const screen = await render(
       <StoryWrapper
         dataProvider={{
           ...baseDataProvider,
+          getOne: deferredGetOne,
           getConfiguration: () => serverConfigPromise,
         }}
       >
@@ -457,11 +497,6 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     await expect
       .poll(() =>
-        getOneSpy.mock.calls.some(([resource]) => resource === "configuration"),
-      )
-      .toBe(true);
-    await expect
-      .poll(() =>
         getListSpy.mock.calls.some(([resource]) => resource === "deals"),
       )
       .toBe(true);
@@ -475,6 +510,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     expect(readTaskTypeInputs()).not.toContain("Verify practice contact");
 
     resolveServerConfig({} as ConfigurationContextValue);
+    await resolveGetOne();
 
     await expect
       .poll(() => readTaskTypeInputs())
@@ -482,7 +518,9 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     const titleInput = screen.getByLabelText(/app title/i);
     await titleInput.fill("aut0 CRM");
-    await screen.getByRole("button", { name: /^save$/i }).click();
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    await expect.element(saveButton).toBeEnabled();
+    await saveButton.click();
 
     await expect
       .poll(async () => {
@@ -570,6 +608,434 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     expect(storeRef.current?.getItem(CONFIGURATION_STORE_KEY)).toEqual(
       seededConfig,
     );
+  });
+
+  it.each(["pending", "reject"] as const)(
+    "publishes refreshed task types on an unrelated settings save while the loader %s",
+    async (mode) => {
+      await page.viewport(1280, 800);
+      const baseDataProvider = createDataProvider({
+        db: createCrmDb(),
+        latency: 0,
+        silent: true,
+      });
+      const updateSpy = vi.spyOn(baseDataProvider, "update");
+      const getOneSpy = vi.spyOn(baseDataProvider, "getOne");
+      const getListSpy = vi.spyOn(baseDataProvider, "getList");
+      const pendingConfigPromise = new Promise<ConfigurationContextValue>(
+        () => {},
+      );
+      let getConfigCalls = 0;
+
+      const screen = await render(
+        <StoryWrapper
+          dataProvider={{
+            ...baseDataProvider,
+            getConfiguration: () => {
+              getConfigCalls += 1;
+              return mode === "pending"
+                ? pendingConfigPromise
+                : Promise.reject(new Error("Network unavailable"));
+            },
+          }}
+        >
+          <SeedConfigurationStore
+            config={{
+              ...defaultConfiguration,
+              taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+            }}
+          />
+          <ConfigurationLoader />
+          <SettingsPage />
+        </StoryWrapper>,
+      );
+
+      await expect
+        .poll(() =>
+          getOneSpy.mock.calls.some(
+            ([resource]) => resource === "configuration",
+          ),
+        )
+        .toBe(true);
+      await expect
+        .poll(() =>
+          getListSpy.mock.calls.some(([resource]) => resource === "deals"),
+        )
+        .toBe(true);
+      if (mode === "reject") {
+        await expect.poll(() => getConfigCalls).toBe(1);
+      }
+
+      const readTaskTypeInputs = () =>
+        Array.from(
+          document.querySelectorAll<HTMLInputElement>("#tasks input"),
+        ).map((input) => input.value);
+      await expect
+        .poll(() => readTaskTypeInputs())
+        .toContain("Verify practice contact");
+
+      const titleInput = screen.getByLabelText(/app title/i);
+      await titleInput.fill("aut0 CRM");
+      await screen.getByRole("button", { name: /^save$/i }).click();
+
+      await expect
+        .poll(async () => {
+          const { data } = await baseDataProvider.getOne("configuration", {
+            id: 1,
+          });
+          return data.config?.title;
+        })
+        .toBe("aut0 CRM");
+
+      const configUpdateCalls = updateSpy.mock.calls.filter(
+        ([resource]) => resource === "configuration",
+      );
+      expect(configUpdateCalls).toHaveLength(1);
+      expect(configUpdateCalls[0][1].data.config.taskTypes).toEqual(
+        defaultTaskTypes,
+      );
+
+      const { data: persisted } = await baseDataProvider.getOne(
+        "configuration",
+        { id: 1 },
+      );
+      expect(persisted.config.title).toBe("aut0 CRM");
+      expect(persisted.config.taskTypes).toEqual(defaultTaskTypes);
+    },
+  );
+
+  it("prevents stale settings submission while Settings own read is pending and preserves explicit server legacy task types", async () => {
+    await page.viewport(1280, 800);
+    const baseDataProvider = createDataProvider({
+      db: createCrmDb({
+        configuration: [
+          {
+            id: 1,
+            config: {
+              ...defaultConfiguration,
+              taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+            },
+          },
+        ],
+      }),
+      latency: 0,
+      silent: true,
+    });
+    const updateSpy = vi.spyOn(baseDataProvider, "update");
+    const getListSpy = vi.spyOn(baseDataProvider, "getList");
+    const { getOne: deferredGetOne, resolve: resolveGetOne } =
+      deferConfigurationGetOne(baseDataProvider);
+
+    const screen = await render(
+      <StoryWrapper
+        dataProvider={{
+          ...baseDataProvider,
+          getOne: deferredGetOne,
+          getConfiguration: () => new Promise(() => {}),
+        }}
+      >
+        <SeedConfigurationStore
+          config={{
+            ...defaultConfiguration,
+            taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+          }}
+        />
+        <ConfigurationLoader />
+        <SettingsPage />
+      </StoryWrapper>,
+    );
+
+    await expect
+      .poll(() =>
+        getListSpy.mock.calls.some(([resource]) => resource === "deals"),
+      )
+      .toBe(true);
+
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    await expect.element(saveButton).toBeDisabled();
+
+    await resolveGetOne();
+    await expect.element(saveButton).toBeEnabled();
+
+    await screen.getByLabelText(/app title/i).fill("aut0 CRM");
+    await saveButton.click();
+
+    await expect
+      .poll(async () => {
+        const { data } = await baseDataProvider.getOne("configuration", {
+          id: 1,
+        });
+        return data.config?.title;
+      })
+      .toBe("aut0 CRM");
+
+    const configUpdateCalls = updateSpy.mock.calls.filter(
+      ([resource]) => resource === "configuration",
+    );
+    expect(configUpdateCalls).toHaveLength(1);
+    expect(configUpdateCalls[0][1].data.config.taskTypes).toEqual(
+      LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+    );
+  });
+
+  it("preserves an in-progress title edit when task types refresh before saving", async () => {
+    await page.viewport(1280, 800);
+    const baseDataProvider = createDataProvider({
+      db: createCrmDb(),
+      latency: 0,
+      silent: true,
+    });
+    const updateSpy = vi.spyOn(baseDataProvider, "update");
+    const getListSpy = vi.spyOn(baseDataProvider, "getList");
+    let resolveServerConfig!: (config: ConfigurationContextValue) => void;
+    const serverConfigPromise = new Promise<ConfigurationContextValue>(
+      (resolve) => {
+        resolveServerConfig = resolve;
+      },
+    );
+    const { getOne: deferredGetOne, resolve: resolveGetOne } =
+      deferConfigurationGetOne(baseDataProvider);
+
+    const screen = await render(
+      <StoryWrapper
+        dataProvider={{
+          ...baseDataProvider,
+          getOne: deferredGetOne,
+          getConfiguration: () => serverConfigPromise,
+        }}
+      >
+        <SeedConfigurationStore
+          config={{
+            ...defaultConfiguration,
+            taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+          }}
+        />
+        <ConfigurationLoader />
+        <SettingsPage />
+      </StoryWrapper>,
+    );
+
+    await expect
+      .poll(() =>
+        getListSpy.mock.calls.some(([resource]) => resource === "deals"),
+      )
+      .toBe(true);
+
+    const readTaskTypeInputs = () =>
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>("#tasks input"),
+      ).map((input) => input.value);
+
+    await expect.poll(() => readTaskTypeInputs()).toHaveLength(9);
+
+    const titleInput = screen.getByLabelText(/app title/i);
+    await titleInput.fill("aut0 CRM");
+
+    resolveServerConfig({} as ConfigurationContextValue);
+
+    await expect
+      .poll(() => readTaskTypeInputs())
+      .toContain("Verify practice contact");
+    await expect.element(titleInput).toHaveValue("aut0 CRM");
+
+    await resolveGetOne();
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    await expect.element(saveButton).toBeEnabled();
+    await expect.element(titleInput).toHaveValue("aut0 CRM");
+
+    await saveButton.click();
+
+    await expect
+      .poll(
+        () =>
+          updateSpy.mock.calls.filter(
+            ([resource]) => resource === "configuration",
+          ).length,
+      )
+      .toBe(1);
+
+    const configUpdateCalls = updateSpy.mock.calls.filter(
+      ([resource]) => resource === "configuration",
+    );
+    expect(configUpdateCalls[0][1].data.config.title).toBe("aut0 CRM");
+    expect(configUpdateCalls[0][1].data.config.taskTypes).toEqual(
+      defaultTaskTypes,
+    );
+
+    const { data: persisted } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    expect(persisted.config.title).toBe("aut0 CRM");
+    expect(persisted.config.taskTypes).toEqual(defaultTaskTypes);
+
+    await screen.getByRole("button", { name: /reset to defaults/i }).click();
+    await expect.element(titleInput).toHaveValue(defaultConfiguration.title);
+  });
+
+  it("does not migrate cached legacy task types on mobile from restored query data without a successful current read", async () => {
+    await page.viewport(390, 844);
+    const avery = buildContact({
+      id: 48,
+      first_name: "Avery",
+      last_name: "Test",
+    });
+    const seededConfig: ConfigurationContextValue = {
+      ...defaultConfiguration,
+      title: "Cached Mobile Workspace",
+      taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+    };
+
+    // Case 1: stale restored empty query + failing refetch
+    {
+      let getConfigCalls = 0;
+      const storeRef: { current: Store | null } = { current: null };
+      const clientRef: { current: QueryClient | null } = { current: null };
+      const StoreAndClientListener = () => {
+        storeRef.current = useStoreContext();
+        clientRef.current = useQueryClient();
+        return null;
+      };
+
+      const screen = await render(
+        <StoryWrapper
+          data={{ contacts: [avery], tasks: [] }}
+          dataProvider={{
+            getConfiguration: async () => {
+              getConfigCalls += 1;
+              throw new Error("Network unavailable");
+            },
+          }}
+        >
+          <SeedConfigurationStore config={seededConfig} />
+          <StoreAndClientListener />
+          <DeferredConfigurationLoader
+            seedQueryData={(client) => {
+              client.setQueryData(
+                ["configuration"],
+                {},
+                { updatedAt: Date.now() - 360000 },
+              );
+            }}
+          />
+          <TaskCreateSheet open onOpenChange={() => {}} contact_id={avery.id} />
+        </StoryWrapper>,
+      );
+
+      await expect.poll(() => getConfigCalls).toBe(1);
+      await expect
+        .poll(() => clientRef.current?.getQueryState(["configuration"])?.status)
+        .toBe("error");
+
+      await screen.getByRole("combobox", { name: /type/i }).click();
+      const options = screen.getByRole("listbox");
+      await expect
+        .element(options.getByRole("option", { name: "Call" }))
+        .toBeVisible();
+      expect(
+        options.getByRole("option", { name: "Verify practice contact" }).all(),
+      ).toHaveLength(0);
+      expect(storeRef.current?.getItem(CONFIGURATION_STORE_KEY)).toEqual(
+        seededConfig,
+      );
+      expect(
+        clientRef.current?.getQueryCache().find({ queryKey: ["configuration"] })
+          ?.meta,
+      ).toEqual({ persist: false });
+
+      await screen.unmount();
+    }
+
+    // Case 2: fresh cached empty query -> zero requests, no migration
+    {
+      let getConfigCalls = 0;
+      const storeRef: { current: Store | null } = { current: null };
+      const StoreListener = () => {
+        storeRef.current = useStoreContext();
+        return null;
+      };
+
+      const screen = await render(
+        <StoryWrapper
+          data={{ contacts: [avery], tasks: [] }}
+          dataProvider={{
+            getConfiguration: async () => {
+              getConfigCalls += 1;
+              return {} as ConfigurationContextValue;
+            },
+          }}
+        >
+          <SeedConfigurationStore config={seededConfig} />
+          <StoreListener />
+          <DeferredConfigurationLoader
+            seedQueryData={(client) => {
+              client.setQueryData(
+                ["configuration"],
+                {},
+                { updatedAt: Date.now() },
+              );
+            }}
+          />
+          <TaskCreateSheet open onOpenChange={() => {}} contact_id={avery.id} />
+        </StoryWrapper>,
+      );
+
+      await screen.getByRole("combobox", { name: /type/i }).click();
+      const options = screen.getByRole("listbox");
+      await expect
+        .element(options.getByRole("option", { name: "Call" }))
+        .toBeVisible();
+      expect(getConfigCalls).toBe(0);
+      expect(
+        options.getByRole("option", { name: "Verify practice contact" }).all(),
+      ).toHaveLength(0);
+      expect(storeRef.current?.getItem(CONFIGURATION_STORE_KEY)).toEqual(
+        seededConfig,
+      );
+
+      await screen.unmount();
+    }
+
+    // Case 3 (nearby case that must still work): stale restored empty query + succeeding refetch -> migrates 9 -> 10
+    {
+      let getConfigCalls = 0;
+      const screen = await render(
+        <StoryWrapper
+          data={{ contacts: [avery], tasks: [] }}
+          dataProvider={{
+            getConfiguration: async () => {
+              getConfigCalls += 1;
+              return {} as ConfigurationContextValue;
+            },
+          }}
+        >
+          <SeedConfigurationStore config={seededConfig} />
+          <DeferredConfigurationLoader
+            seedQueryData={(client) => {
+              client.setQueryData(
+                ["configuration"],
+                {},
+                { updatedAt: Date.now() - 360000 },
+              );
+            }}
+          />
+          <TaskCreateSheet open onOpenChange={() => {}} contact_id={avery.id} />
+        </StoryWrapper>,
+      );
+
+      await expect.poll(() => getConfigCalls).toBe(1);
+      await screen.getByRole("combobox", { name: /type/i }).click();
+      const options = screen.getByRole("listbox");
+      await expect
+        .poll(
+          () =>
+            options
+              .getByRole("option", { name: "Verify practice contact" })
+              .all().length,
+        )
+        .toBe(1);
+
+      await screen.unmount();
+    }
   });
 });
 
@@ -710,8 +1176,5 @@ describe("resolveConfiguration", () => {
       ...cachedWithLegacyDefaults,
       taskTypes: defaultTaskTypes,
     });
-    expect(resolved?.title).toBe("Practice Workspace");
-    expect(resolved?.currency).toBe("EUR");
-    expect(resolved?.dealStages).toEqual(cachedWithLegacyDefaults.dealStages);
   });
 });

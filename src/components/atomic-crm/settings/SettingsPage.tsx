@@ -1,12 +1,15 @@
 /* eslint-disable react-refresh/only-export-components */
+import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Save } from "lucide-react";
 import type { RaRecord } from "ra-core";
 import {
   EditBase,
   Form,
+  useEditContext,
   useGetList,
   useInput,
   useNotify,
+  useStoreContext,
   useTranslate,
 } from "ra-core";
 import { useCallback, useMemo } from "react";
@@ -22,11 +25,13 @@ import { TextInput } from "@/components/admin/text-input";
 
 import ImageEditorField from "../misc/ImageEditorField";
 import {
+  CONFIGURATION_STORE_KEY,
   useConfigurationContext,
   useConfigurationUpdater,
   type ConfigurationContextValue,
 } from "../root/ConfigurationContext";
 import { defaultConfiguration } from "../root/defaultConfiguration";
+import { resolveConfiguration } from "../root/useConfigurationLoader";
 import { SettingsTags } from "./SettingsTags";
 
 const SECTIONS = [
@@ -131,9 +136,13 @@ const transformFormValues = (data: Record<string, any>) => ({
   } as ConfigurationContextValue,
 });
 
+const SETTINGS_FORM_RECORD = { id: 1 };
+const SETTINGS_FORM_RESET_OPTIONS = { keepDirtyValues: true };
+
 export const SettingsPage = () => {
   const updateConfiguration = useConfigurationUpdater();
   const notify = useNotify();
+  const queryClient = useQueryClient();
 
   return (
     <EditBase
@@ -145,6 +154,7 @@ export const SettingsPage = () => {
       mutationOptions={{
         onSuccess: (data: any) => {
           updateConfiguration(data.config);
+          queryClient.setQueryData(["configuration"], data.config);
           notify("crm.settings.saved");
         },
         onError: () => {
@@ -163,25 +173,58 @@ SettingsPage.path = "/settings";
 
 const SettingsForm = () => {
   const config = useConfigurationContext();
+  const store = useStoreContext();
+  const { record, isPending, error, save } = useEditContext<{
+    id: number;
+    config?: Partial<ConfigurationContextValue>;
+  }>();
+
+  const effectiveConfig = useMemo(() => {
+    if (isPending || error || !record) {
+      return config;
+    }
+    const serverConfig =
+      record.config && typeof record.config === "object" ? record.config : {};
+    const cached = store.getItem<Partial<ConfigurationContextValue>>(
+      CONFIGURATION_STORE_KEY,
+    );
+    const resolved = resolveConfiguration(cached, serverConfig);
+    return resolved ? { ...defaultConfiguration, ...resolved } : config;
+  }, [config, error, isPending, record, store]);
 
   const defaultValues = useMemo(
     () => ({
-      title: config.title,
-      lightModeLogo: { src: config.lightModeLogo },
-      darkModeLogo: { src: config.darkModeLogo },
-      currency: config.currency,
-      companySectors: config.companySectors,
-      dealCategories: config.dealCategories,
-      taskTypes: config.taskTypes,
-      dealStages: config.dealStages,
-      dealPipelineStatuses: config.dealPipelineStatuses,
-      noteStatuses: config.noteStatuses,
+      title: effectiveConfig.title,
+      lightModeLogo: { src: effectiveConfig.lightModeLogo },
+      darkModeLogo: { src: effectiveConfig.darkModeLogo },
+      currency: effectiveConfig.currency,
+      companySectors: effectiveConfig.companySectors,
+      dealCategories: effectiveConfig.dealCategories,
+      taskTypes: effectiveConfig.taskTypes,
+      dealStages: effectiveConfig.dealStages,
+      dealPipelineStatuses: effectiveConfig.dealPipelineStatuses,
+      noteStatuses: effectiveConfig.noteStatuses,
     }),
-    [config],
+    [effectiveConfig],
+  );
+
+  const handleSubmit = useCallback(
+    (values: Record<string, any>) => {
+      if (isPending || error || !record || !save) {
+        return;
+      }
+      return save(values);
+    },
+    [error, isPending, record, save],
   );
 
   return (
-    <Form defaultValues={defaultValues}>
+    <Form
+      record={SETTINGS_FORM_RECORD}
+      defaultValues={defaultValues}
+      resetOptions={SETTINGS_FORM_RESET_OPTIONS}
+      onSubmit={handleSubmit}
+    >
       <SettingsFormFields />
     </Form>
   );
@@ -189,6 +232,7 @@ const SettingsForm = () => {
 
 const SettingsFormFields = () => {
   const translate = useTranslate();
+  const { record, isPending, error } = useEditContext();
   const currencyChoices = useMemo(() => getCurrencyChoices(), []);
   const {
     watch,
@@ -476,13 +520,16 @@ const SettingsFormFields = () => {
               type="button"
               variant="ghost"
               onClick={() =>
-                reset({
-                  ...defaultConfiguration,
-                  lightModeLogo: {
-                    src: defaultConfiguration.lightModeLogo,
+                reset(
+                  {
+                    ...defaultConfiguration,
+                    lightModeLogo: {
+                      src: defaultConfiguration.lightModeLogo,
+                    },
+                    darkModeLogo: { src: defaultConfiguration.darkModeLogo },
                   },
-                  darkModeLogo: { src: defaultConfiguration.darkModeLogo },
-                })
+                  { keepDirtyValues: false },
+                )
               }
             >
               <RotateCcw className="h-4 w-4 mr-1" />
@@ -496,7 +543,12 @@ const SettingsFormFields = () => {
               >
                 {translate("ra.action.cancel")}
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button
+                type="submit"
+                disabled={
+                  isSubmitting || isPending || Boolean(error) || !record
+                }
+              >
                 <Save className="h-4 w-4 mr-1" />
                 {isSubmitting
                   ? translate("crm.settings.saving")
