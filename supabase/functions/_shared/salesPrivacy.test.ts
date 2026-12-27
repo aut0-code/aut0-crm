@@ -1,8 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_FUTURE_SKEW_MS,
   MAX_PARTICIPANTS,
+  MAX_SCAN_DEPTH,
+  MAX_SCAN_NODES,
   MAX_SUMMARY_LENGTH,
   toLogEvent,
   validateSalesSummary,
@@ -103,6 +105,87 @@ const rejections: [
   ["summary", "too long", "too_long", "S".repeat(MAX_SUMMARY_LENGTH + 1)],
 ];
 
+const MARKER = "SYNTH-LEAK-0001";
+
+const forbidden: [
+  reason: string,
+  description: string,
+  overrides: Record<string, unknown>,
+][] = [
+  ["patient_detail", "key", { patient_name: MARKER }],
+  ["patient_detail", "camelCase key", { patientMRN: MARKER }],
+  ["patient_detail", "nested key", { metadata: { member: { dob: MARKER } } }],
+  [
+    "patient_detail",
+    "participant key",
+    { participant_ids: [{ kind: "contact", id: 1, ssn: MARKER }] },
+  ],
+  ["patient_detail", "MRN text", { summary: `Call re MRN ${MARKER}` }],
+  ["patient_detail", "DOB text", { summary: `DOB 1900-01-01 ${MARKER}` }],
+  ["patient_detail", "ICD-10 text", { summary: `ICD-10: ${MARKER}` }],
+  ["patient_detail", "text in an unknown key", { notes: `MRN: ${MARKER}` }],
+  [
+    "patient_detail",
+    "encoded text in the source URL",
+    {
+      source_url: `https://mail.google.com/mail/#search/%ZZ+patient+id%3A${MARKER}`,
+    },
+  ],
+  ["dispute_detail", "key", { dispute_id: MARKER }],
+  ["dispute_detail", "nested key", { metadata: [{ claimNumber: MARKER }] }],
+  [
+    "dispute_detail",
+    "participant key",
+    { participant_ids: [{ kind: "contact", id: 1, claim_id: MARKER }] },
+  ],
+  ["dispute_detail", "claim text", { summary: `Claim #${MARKER}` }],
+  ["dispute_detail", "bare claim number", { summary: `Claim 1234 ${MARKER}` }],
+  ["dispute_detail", "dispute text", { summary: `Dispute ID ${MARKER}` }],
+  ["dispute_detail", "IDR text", { summary: `IDR case: ${MARKER}` }],
+  ["raw_mail", "key", { body: MARKER }],
+  ["raw_mail", "camelCase key", { HtmlBody: MARKER }],
+  ["raw_mail", "nested key", { metadata: { headers: [MARKER] } }],
+  ["raw_mail", "mail headers", { summary: `Hello\nSubject: ${MARKER}` }],
+  ["raw_mail", "base64 run", { summary: `${MARKER}${"aB3d".repeat(16)}` }],
+  ["raw_mail", "data URI", { summary: `data:text/html;base64,${MARKER}` }],
+  ["attachment", "key", { attachments: [{ label: MARKER }] }],
+  ["attachment", "nested key", { metadata: { fileName: MARKER } }],
+  ["attachment", "file name", { summary: `Sent ${MARKER}.pdf` }],
+  ["attachment", "cue", { summary: `See attached ${MARKER}` }],
+  ["unrelated_content", "key", { newsletter: MARKER }],
+  ["unrelated_content", "nested key", { metadata: { quoted_text: MARKER } }],
+  ["unrelated_content", "quoted line", { summary: `Yes\n> ${MARKER}` }],
+  [
+    "unrelated_content",
+    "reply chain",
+    { summary: `On Mon, 1 Jan 2026, ${MARKER} wrote:` },
+  ],
+  ["unrelated_content", "bulk mail", { summary: `${MARKER} Unsubscribe` }],
+  ["unrelated_content", "auto-reply", { summary: `Out of office ${MARKER}` }],
+];
+
+const nest = (depth: number): unknown =>
+  depth === 0 ? MARKER : { child: nest(depth - 1) };
+
+const withThrowingGetter = (key: string) =>
+  Object.defineProperty(buildInput(), key, {
+    enumerable: true,
+    get: () => {
+      throw new Error(MARKER);
+    },
+  });
+
+const buildCyclicInput = () => {
+  const input: Record<string, unknown> = buildInput({ notes: MARKER });
+  input.self = input;
+  return input;
+};
+
+const REJECTED_INPUT = {
+  status: "rejected",
+  errors: [{ field: "input", code: "invalid" }],
+};
+
 describe("validateSalesSummary", () => {
   it("accepts a minimal summary and returns exactly the approved fields", () => {
     const result = validateAccepted(
@@ -132,7 +215,7 @@ describe("validateSalesSummary", () => {
   it("drops unknown fields from the record and the log event", () => {
     const input = buildInput({
       notes: "SYNTH-EXTRA-0001",
-      body: "SYNTH-EXTRA-0002",
+      extra_tag: "SYNTH-EXTRA-0002",
       cc: ["SYNTH-EXTRA-0003@example.test"],
       participant_ids: [
         { kind: "contact", id: 101, email: "SYNTH-EXTRA-0004@example.test" },
@@ -210,6 +293,182 @@ describe("validateSalesSummary", () => {
   );
 });
 
+describe("forbidden content", () => {
+  const consoleSpies = () =>
+    (["log", "warn", "error", "info", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+  let spies: ReturnType<typeof consoleSpies>;
+
+  beforeEach(() => {
+    spies = consoleSpies();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const expectNoLeak = (result: ReturnType<typeof validate>) => {
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+    expect(JSON.stringify(toLogEvent(result))).not.toContain(MARKER);
+    spies.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+  };
+
+  it.each(forbidden)(
+    "routes %s (%s) to review without leaking into result, log event, or console",
+    (reason, _description, overrides) => {
+      const input = buildInput(overrides);
+      expect(JSON.stringify(input)).toContain(MARKER);
+
+      const result = validate(input);
+
+      expect(result).toEqual({ status: "review", reasons: [reason] });
+      expectNoLeak(result);
+    },
+  );
+
+  it("prefers review over rejected when forbidden markers accompany invalid fields", () => {
+    const result = validate(
+      buildInput({ direction: MARKER, summary: "", claim_id: MARKER }),
+    );
+
+    expect(result).toEqual({ status: "review", reasons: ["dispute_detail"] });
+    expectNoLeak(result);
+  });
+
+  it("returns deduplicated canonical reasons when multiple forbidden categories appear", () => {
+    const result = validate(
+      buildInput({
+        newsletter: MARKER,
+        attachments: [MARKER],
+        body: MARKER,
+        claim_id: MARKER,
+        dispute_id: MARKER,
+        patient_id: MARKER,
+      }),
+    );
+
+    expect(result).toEqual({
+      status: "review",
+      reasons: [
+        "patient_detail",
+        "dispute_detail",
+        "raw_mail",
+        "attachment",
+        "unrelated_content",
+      ],
+    });
+  });
+
+  it("drops empty or nullish forbidden keys without false-positive review", () => {
+    const result = validateAccepted(
+      buildInput({
+        attachments: [],
+        body: undefined,
+        claim: {},
+        has_attachments: false,
+        patient_id: null,
+        snippet: " ",
+      }),
+    );
+
+    expect(Object.keys(result.record).sort()).toEqual(RECORD_FIELDS);
+  });
+
+  it.each([
+    ["sales prose", { summary: "Claims team raised a dispute: wants a demo." }],
+    [
+      "a calendar link with a long opaque event id",
+      {
+        source_url: `https://calendar.google.com/calendar/event?eid=${"aB3d".repeat(24)}`,
+      },
+    ],
+    [
+      "a full participant list with contact fields",
+      {
+        participant_ids: buildParticipants(MAX_PARTICIPANTS).map((ref) => ({
+          ...ref,
+          ...Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [`extra_${index}`, "x"]),
+          ),
+        })),
+      },
+    ],
+  ])("accepts %s", (_description, overrides) => {
+    expect(validate(buildInput(overrides)).status).toBe("accepted");
+  });
+
+  it.each([
+    ["summary", REJECTED_INPUT],
+    ["patient_mrn", { status: "review", reasons: ["patient_detail"] }],
+  ])(
+    "never throws and leaks no markers when reading %s throws",
+    (key, expected) => {
+      const input = withThrowingGetter(key);
+      expect(() => Reflect.get(input, key)).toThrow(MARKER);
+
+      const result = validate(input);
+
+      expect(result).toEqual(expected);
+      expectNoLeak(result);
+    },
+  );
+
+  it.each([
+    [
+      "a proxy with throwing keys",
+      new Proxy(buildInput({ notes: MARKER }), {
+        ownKeys: () => {
+          throw new Error(MARKER);
+        },
+      }),
+      "rejected",
+    ],
+    ["a cyclic object", buildCyclicInput(), "accepted"],
+    [
+      "an over-deep object",
+      buildInput({ extra: nest(MAX_SCAN_DEPTH + 1) }),
+      "rejected",
+    ],
+    [
+      "an over-large object",
+      buildInput({ extra: Array(MAX_SCAN_NODES + 1).fill(MARKER) }),
+      "rejected",
+    ],
+    [
+      "an over-deep object with a forbidden key",
+      buildInput({ extra: nest(MAX_SCAN_DEPTH + 1), body: MARKER }),
+      "review",
+    ],
+  ])(
+    "never throws and leaks no markers on %s",
+    (_description, input, status) => {
+      const result = validate(input);
+
+      expect(result.status).toBe(status);
+      expectNoLeak(result);
+    },
+  );
+
+  it("screens the summary it returns when the field is inherited or changes between reads", () => {
+    const text = `MRN: ${MARKER}`;
+    const { summary, ...own } = buildInput();
+    const inherited = Object.assign(Object.create({ summary: text }), own);
+    let reads = 0;
+    const changing = Object.defineProperty(buildInput(), "summary", {
+      enumerable: true,
+      get: () => (reads++ === 0 ? summary : text),
+    });
+
+    const results = [validate(inherited), validate(changing)];
+
+    results.forEach((result) => {
+      expect(result).toEqual({ status: "review", reasons: ["patient_detail"] });
+      expectNoLeak(result);
+    });
+  });
+});
+
 describe("toLogEvent", () => {
   it("carries only status and allowlisted metadata for an accepted summary", () => {
     const event = toLogEvent(validate(buildInput()));
@@ -220,6 +479,12 @@ describe("toLogEvent", () => {
       occurred_at: "2026-01-01T08:00:00.000Z",
       participant_count: 2,
     });
+  });
+
+  it("carries only status and reason codes for a review log event", () => {
+    const event = toLogEvent(validate(buildInput({ body: MARKER })));
+
+    expect(event).toEqual({ status: "review", reasons: ["raw_mail"] });
   });
 
   it("carries only status and error codes for a rejected summary", () => {
