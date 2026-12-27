@@ -1,0 +1,183 @@
+const CLIENT_CHANNELS = ["web", "mcp"] as const;
+const AGENT_SCOPES = ["crm:read", "crm:edit"] as const;
+
+export type ClientChannel = (typeof CLIENT_CHANNELS)[number];
+export type AgentScope = (typeof AGENT_SCOPES)[number];
+export type PrincipalAction = "read" | "edit" | "approve";
+
+export type VerifiedIdentity = { userId: string; client: ClientChannel };
+
+type MembershipStatus = "active" | "revoked";
+
+export type TrustedMembershipRecord =
+  | {
+      kind: "human";
+      userId: string;
+      saleId: number;
+      status: MembershipStatus;
+      isApprover: boolean;
+      administrator: boolean;
+    }
+  | {
+      kind: "agent";
+      userId: string;
+      agentId: string;
+      status: MembershipStatus;
+      scopes: readonly string[];
+    };
+
+export type MembershipLookup = (
+  userId: string,
+) => Promise<TrustedMembershipRecord | null>;
+
+export type HumanPrincipal = {
+  kind: "human";
+  userId: string;
+  client: ClientChannel;
+  saleId: number;
+  administrator: boolean;
+  role: "teammate" | "approver";
+  permissions: { read: true; edit: true; approve: boolean };
+};
+
+export type AgentPrincipal = {
+  kind: "agent";
+  userId: string;
+  client: ClientChannel;
+  agentId: string;
+  role: "agent";
+  scopes: readonly AgentScope[];
+  permissions: { read: boolean; edit: boolean; approve: false };
+};
+
+export type Principal = HumanPrincipal | AgentPrincipal;
+
+const DENIALS = {
+  unauthenticated: { status: 401, message: "Authentication required" },
+  membership_missing: { status: 403, message: "No active membership" },
+  membership_revoked: { status: 403, message: "Membership revoked" },
+  membership_lookup_failed: {
+    status: 503,
+    message: "Membership could not be verified",
+  },
+  scope_denied: { status: 403, message: "Action not permitted" },
+  approval_forbidden: {
+    status: 403,
+    message: "Approval requires a designated human approver",
+  },
+} as const;
+
+export type DenialCode = keyof typeof DENIALS;
+
+export type PrincipalDenial = {
+  code: DenialCode;
+  status: 401 | 403 | 503;
+  message: string;
+};
+
+type Denied = { ok: false; denial: PrincipalDenial };
+
+export type PrincipalResult = { ok: true; principal: Principal } | Denied;
+
+export type AuthorizedActionResult<T> = { ok: true; value: T } | Denied;
+
+const deny = (code: DenialCode): Denied => ({
+  ok: false,
+  denial: { code, ...DENIALS[code] },
+});
+
+const isVerifiedIdentity = (
+  identity: VerifiedIdentity | null | undefined,
+): identity is VerifiedIdentity =>
+  typeof identity?.userId === "string" &&
+  identity.userId.trim() !== "" &&
+  CLIENT_CHANNELS.includes(identity.client);
+
+const normalizeAgentScopes = (raw: unknown): AgentScope[] =>
+  Array.isArray(raw) ? AGENT_SCOPES.filter((scope) => raw.includes(scope)) : [];
+
+export const derivePrincipal = (
+  identity: VerifiedIdentity | null | undefined,
+  membership: TrustedMembershipRecord | null,
+): PrincipalResult => {
+  if (!isVerifiedIdentity(identity)) return deny("unauthenticated");
+  const { userId, client } = identity;
+  if (membership?.userId !== userId) return deny("membership_missing");
+  if (membership.status !== "active") return deny("membership_revoked");
+
+  switch (membership.kind) {
+    case "agent": {
+      const scopes = normalizeAgentScopes(membership.scopes);
+      return {
+        ok: true,
+        principal: {
+          kind: "agent",
+          userId,
+          client,
+          agentId: membership.agentId,
+          role: "agent",
+          scopes,
+          permissions: {
+            read: scopes.includes("crm:read"),
+            edit: scopes.includes("crm:edit"),
+            approve: false,
+          },
+        },
+      };
+    }
+    case "human": {
+      const isApprover = membership.isApprover === true;
+      return {
+        ok: true,
+        principal: {
+          kind: "human",
+          userId,
+          client,
+          saleId: membership.saleId,
+          administrator: membership.administrator === true,
+          role: isApprover ? "approver" : "teammate",
+          permissions: { read: true, edit: true, approve: isApprover },
+        },
+      };
+    }
+    default:
+      return deny("membership_missing");
+  }
+};
+
+export const authorizePrincipal = (
+  result: PrincipalResult,
+  action: PrincipalAction,
+): PrincipalResult => {
+  if (!result.ok || result.principal.permissions[action] === true) {
+    return result;
+  }
+  return deny(action === "approve" ? "approval_forbidden" : "scope_denied");
+};
+
+export const resolvePrincipal = async (
+  identity: VerifiedIdentity | null | undefined,
+  lookup: MembershipLookup,
+): Promise<PrincipalResult> => {
+  if (!isVerifiedIdentity(identity)) return deny("unauthenticated");
+  try {
+    return derivePrincipal(identity, await lookup(identity.userId));
+  } catch {
+    return deny("membership_lookup_failed");
+  }
+};
+
+export const withAuthorizedAction = async <T>(
+  identity: VerifiedIdentity | null | undefined,
+  lookup: MembershipLookup,
+  action: PrincipalAction,
+  execute: (principal: Principal) => Promise<T>,
+): Promise<AuthorizedActionResult<T>> => {
+  const result = authorizePrincipal(
+    await resolvePrincipal(identity, lookup),
+    action,
+  );
+  return result.ok
+    ? { ok: true, value: await execute(result.principal) }
+    : result;
+};
