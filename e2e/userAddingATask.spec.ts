@@ -51,7 +51,7 @@ test.describe("user adding a task", () => {
     await page.getByLabel("Password").fill("password");
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    await expect(page).toHaveTitle(/Atomic CRM/);
+    await expect(page).toHaveTitle(/aut0 CRM/);
     await expect(page.getByText("Latest Activity")).toBeVisible();
 
     await menu.goToContacts();
@@ -125,7 +125,7 @@ test.describe("user adding a task", () => {
     await page.getByLabel("Password").fill("password");
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    await expect(page).toHaveTitle(/Atomic CRM/);
+    await expect(page).toHaveTitle(/aut0 CRM/);
     await expect(page.getByText("Latest Activity")).toBeVisible();
 
     await menu.goToContacts();
