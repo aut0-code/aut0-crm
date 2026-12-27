@@ -42,7 +42,7 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: node_modules
-                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json') }}
+                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json', 'package.json') }}
 
             - name: 📥 Download deps
               if: steps.deps.outputs.cache-hit != 'true'
@@ -85,7 +85,7 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: node_modules
-                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json') }}
+                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json', 'package.json') }}
 
             - name: Install dependencies
               if: steps.deps.outputs.cache-hit != 'true'
@@ -139,7 +139,7 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: node_modules
-                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json') }}
+                  key: ${{ runner.os }}-node24-node-modules-${{ hashFiles('package-lock.json', 'package.json') }}
 
             - name: 📥 Download deps
               if: steps.deps.outputs.cache-hit != 'true'
