@@ -5,10 +5,12 @@ import type { RaRecord } from "ra-core";
 import {
   EditBase,
   Form,
+  useAuthenticated,
   useEditContext,
   useGetList,
   useInput,
   useNotify,
+  useRequireAccess,
   useStoreContext,
   useTranslate,
 } from "ra-core";
@@ -138,11 +140,22 @@ const transformFormValues = (data: Record<string, any>) => ({
 
 const SETTINGS_FORM_RECORD = { id: 1 };
 const SETTINGS_FORM_RESET_OPTIONS = { keepDirtyValues: true };
+const SETTINGS_QUERY_OPTIONS = {
+  staleTime: 0,
+  refetchOnMount: "always" as const,
+};
 
 export const SettingsPage = () => {
   const updateConfiguration = useConfigurationUpdater();
   const notify = useNotify();
   const queryClient = useQueryClient();
+  const { isPending: isPendingAuthenticated } = useAuthenticated();
+  const { isPending: isPendingCanAccess } = useRequireAccess({
+    action: "edit",
+    resource: "configuration",
+    enabled: !isPendingAuthenticated,
+  });
+  const isAuthPending = isPendingAuthenticated || isPendingCanAccess;
 
   return (
     <EditBase
@@ -151,6 +164,7 @@ export const SettingsPage = () => {
       mutationMode="pessimistic"
       redirect={false}
       transform={transformFormValues}
+      queryOptions={SETTINGS_QUERY_OPTIONS}
       mutationOptions={{
         onSuccess: (data: any) => {
           updateConfiguration(data.config);
@@ -164,23 +178,32 @@ export const SettingsPage = () => {
         },
       }}
     >
-      <SettingsForm />
+      <SettingsForm isAuthPending={isAuthPending} />
     </EditBase>
   );
 };
 
 SettingsPage.path = "/settings";
 
-const SettingsForm = () => {
+const SettingsForm = ({ isAuthPending }: { isAuthPending: boolean }) => {
   const config = useConfigurationContext();
   const store = useStoreContext();
-  const { record, isPending, error, save } = useEditContext<{
-    id: number;
-    config?: Partial<ConfigurationContextValue>;
-  }>();
+  const { record, isPending, isFetching, isPaused, error, save } =
+    useEditContext<{
+      id: number;
+      config?: Partial<ConfigurationContextValue>;
+    }>();
+
+  const isConfigReady =
+    !isAuthPending &&
+    !isPending &&
+    !isFetching &&
+    !isPaused &&
+    !error &&
+    Boolean(record);
 
   const effectiveConfig = useMemo(() => {
-    if (isPending || error || !record) {
+    if (!isConfigReady || !record) {
       return config;
     }
     const serverConfig =
@@ -190,7 +213,7 @@ const SettingsForm = () => {
     );
     const resolved = resolveConfiguration(cached, serverConfig);
     return resolved ? { ...defaultConfiguration, ...resolved } : config;
-  }, [config, error, isPending, record, store]);
+  }, [config, isConfigReady, record, store]);
 
   const defaultValues = useMemo(
     () => ({
@@ -210,12 +233,12 @@ const SettingsForm = () => {
 
   const handleSubmit = useCallback(
     (values: Record<string, any>) => {
-      if (isPending || error || !record || !save) {
+      if (!isConfigReady || !save) {
         return;
       }
       return save(values);
     },
-    [error, isPending, record, save],
+    [isConfigReady, save],
   );
 
   return (
@@ -225,14 +248,13 @@ const SettingsForm = () => {
       resetOptions={SETTINGS_FORM_RESET_OPTIONS}
       onSubmit={handleSubmit}
     >
-      <SettingsFormFields />
+      <SettingsFormFields isConfigReady={isConfigReady} />
     </Form>
   );
 };
 
-const SettingsFormFields = () => {
+const SettingsFormFields = ({ isConfigReady }: { isConfigReady: boolean }) => {
   const translate = useTranslate();
-  const { record, isPending, error } = useEditContext();
   const currencyChoices = useMemo(() => getCurrencyChoices(), []);
   const {
     watch,
@@ -543,12 +565,7 @@ const SettingsFormFields = () => {
               >
                 {translate("ra.action.cancel")}
               </Button>
-              <Button
-                type="submit"
-                disabled={
-                  isSubmitting || isPending || Boolean(error) || !record
-                }
-              >
+              <Button type="submit" disabled={isSubmitting || !isConfigReady}>
                 <Save className="h-4 w-4 mr-1" />
                 {isSubmitting
                   ? translate("crm.settings.saving")

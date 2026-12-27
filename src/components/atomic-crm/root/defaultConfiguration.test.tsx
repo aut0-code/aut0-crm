@@ -96,6 +96,109 @@ const SeedConfigurationStore = ({
   return null;
 };
 
+const renderReopenableSettings = async (
+  initialTaskTypes: ConfigurationContextValue["taskTypes"],
+) => {
+  await page.viewport(1280, 800);
+  const baseDataProvider = createDataProvider({
+    db: createCrmDb({
+      configuration: [
+        {
+          id: 1,
+          config: {
+            ...defaultConfiguration,
+            taskTypes: initialTaskTypes,
+          },
+        },
+      ],
+    }),
+    latency: 0,
+    silent: true,
+  });
+  const updateSpy = vi.spyOn(baseDataProvider, "update");
+  const storeRef: { current: Store | null } = { current: null };
+  const clientRef: { current: QueryClient | null } = { current: null };
+  let getOneCalls = 0;
+  let resolveSecondGetOne!: (value: { data: any }) => void;
+  const secondGetOnePromise = new Promise<{ data: any }>((resolve) => {
+    resolveSecondGetOne = resolve;
+  });
+
+  const Harness = () => {
+    const [showSettings, setShowSettings] = useState(true);
+    storeRef.current = useStoreContext();
+    clientRef.current = useQueryClient();
+    return (
+      <>
+        <button type="button" onClick={() => setShowSettings((open) => !open)}>
+          Toggle Settings
+        </button>
+        <ConfigurationLoader />
+        {showSettings ? <SettingsPage /> : null}
+      </>
+    );
+  };
+
+  const screen = await render(
+    <StoryWrapper
+      dataProvider={{
+        ...baseDataProvider,
+        getOne: ((resource, params) => {
+          if (resource === "configuration") {
+            getOneCalls += 1;
+            if (getOneCalls === 2) {
+              return secondGetOnePromise;
+            }
+          }
+          return baseDataProvider.getOne(resource, params);
+        }) as DataProvider["getOne"],
+      }}
+    >
+      <Harness />
+    </StoryWrapper>,
+  );
+
+  const readTaskTypeInputs = () =>
+    Array.from(document.querySelectorAll<HTMLInputElement>("#tasks input")).map(
+      (input) => input.value,
+    );
+
+  const updateServerTaskTypes = async (
+    taskTypes: ConfigurationContextValue["taskTypes"],
+  ) => {
+    const { data: prevRow } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    await baseDataProvider.update("configuration", {
+      id: 1,
+      data: {
+        config: {
+          ...defaultConfiguration,
+          taskTypes,
+        },
+      },
+      previousData: prevRow,
+    });
+    updateSpy.mockClear();
+  };
+
+  return {
+    baseDataProvider,
+    clientRef,
+    getGetOneCalls: () => getOneCalls,
+    readTaskTypeInputs,
+    resolveSecondGetOne: async () => {
+      resolveSecondGetOne(
+        await baseDataProvider.getOne("configuration", { id: 1 }),
+      );
+    },
+    screen,
+    storeRef,
+    updateServerTaskTypes,
+    updateSpy,
+  };
+};
+
 describe("defaultTaskTypes and practice-contact follow-up", () => {
   it("retains every existing task type and adds Verify practice contact once", () => {
     expect(defaultTaskTypes).toEqual([
@@ -870,6 +973,153 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     await screen.getByRole("button", { name: /reset to defaults/i }).click();
     await expect.element(titleInput).toHaveValue(defaultConfiguration.title);
+  });
+
+  it("guards reopened Settings submission while configuration refetch is in flight and saves the refreshed ten choices", async () => {
+    const {
+      baseDataProvider,
+      clientRef,
+      getGetOneCalls,
+      readTaskTypeInputs,
+      resolveSecondGetOne,
+      screen,
+      storeRef,
+      updateServerTaskTypes,
+      updateSpy,
+    } = await renderReopenableSettings(LEGACY_DEFAULT_TASK_TYPES_6F93470B);
+
+    await expect.poll(getGetOneCalls).toBe(1);
+    await expect
+      .element(screen.getByRole("button", { name: /^save$/i }))
+      .toBeEnabled();
+    await expect.poll(readTaskTypeInputs).toHaveLength(9);
+
+    await screen.getByRole("button", { name: "Toggle Settings" }).click();
+    await expect.poll(() => document.querySelector("#tasks")).toBeNull();
+
+    await updateServerTaskTypes(defaultTaskTypes);
+    await clientRef.current!.refetchQueries({
+      queryKey: ["configuration"],
+      exact: true,
+    });
+    await expect
+      .poll(
+        () =>
+          storeRef.current?.getItem<ConfigurationContextValue>(
+            CONFIGURATION_STORE_KEY,
+          )?.taskTypes,
+      )
+      .toEqual(defaultTaskTypes);
+
+    await screen.getByRole("button", { name: "Toggle Settings" }).click();
+    await expect.poll(getGetOneCalls).toBe(2);
+
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    await expect.element(saveButton).toBeDisabled();
+    await expect.poll(readTaskTypeInputs).toHaveLength(10);
+
+    const titleInput = screen.getByLabelText(/app title/i);
+    await titleInput.fill("Reopened");
+
+    const formElement = document.querySelector("form");
+    expect(formElement).not.toBeNull();
+    formElement!.requestSubmit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      updateSpy.mock.calls.filter(([resource]) => resource === "configuration"),
+    ).toHaveLength(0);
+
+    await resolveSecondGetOne();
+    await expect.element(saveButton).toBeEnabled();
+    await expect.element(titleInput).toHaveValue("Reopened");
+
+    await saveButton.click();
+
+    await expect
+      .poll(
+        () =>
+          updateSpy.mock.calls.filter(
+            ([resource]) => resource === "configuration",
+          ).length,
+      )
+      .toBe(1);
+
+    const { data: persisted } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    expect(persisted.config.title).toBe("Reopened");
+    expect(persisted.config.taskTypes).toEqual(defaultTaskTypes);
+
+    await titleInput.fill("Reopened Again");
+    await expect.element(saveButton).toBeEnabled();
+    await saveButton.click();
+
+    await expect
+      .poll(async () => {
+        const { data } = await baseDataProvider.getOne("configuration", {
+          id: 1,
+        });
+        return data.config?.title;
+      })
+      .toBe("Reopened Again");
+  });
+
+  it("applies a fresh explicit server taskTypes change after reopening Settings with a deferred refetch", async () => {
+    const customTaskTypes = [
+      { value: "call", label: "Call" },
+      { value: "custom-check", label: "Custom check" },
+    ];
+    const {
+      baseDataProvider,
+      getGetOneCalls,
+      readTaskTypeInputs,
+      resolveSecondGetOne,
+      screen,
+      updateServerTaskTypes,
+      updateSpy,
+    } = await renderReopenableSettings(defaultTaskTypes);
+
+    await expect.poll(getGetOneCalls).toBe(1);
+    await expect
+      .element(screen.getByRole("button", { name: /^save$/i }))
+      .toBeEnabled();
+    await expect.poll(readTaskTypeInputs).toHaveLength(10);
+
+    await screen.getByRole("button", { name: "Toggle Settings" }).click();
+    await expect.poll(() => document.querySelector("#tasks")).toBeNull();
+
+    await updateServerTaskTypes(customTaskTypes);
+
+    await screen.getByRole("button", { name: "Toggle Settings" }).click();
+    await expect.poll(getGetOneCalls).toBe(2);
+
+    const saveButton = screen.getByRole("button", { name: /^save$/i });
+    await expect.element(saveButton).toBeDisabled();
+
+    const titleInput = screen.getByLabelText(/app title/i);
+    await titleInput.fill("Custom Save");
+
+    await resolveSecondGetOne();
+    await expect.element(saveButton).toBeEnabled();
+    await expect.poll(readTaskTypeInputs).toEqual(["Call", "Custom check"]);
+    await expect.element(titleInput).toHaveValue("Custom Save");
+
+    await saveButton.click();
+
+    await expect
+      .poll(
+        () =>
+          updateSpy.mock.calls.filter(
+            ([resource]) => resource === "configuration",
+          ).length,
+      )
+      .toBe(1);
+
+    const { data: persisted } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    expect(persisted.config.title).toBe("Custom Save");
+    expect(persisted.config.taskTypes).toEqual(customTaskTypes);
   });
 
   it("does not migrate cached legacy task types on mobile from restored query data without a successful current read", async () => {
