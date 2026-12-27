@@ -9,6 +9,14 @@ const OPERATOR = {
   password: "password",
 };
 
+const LONG_LAST_NAME =
+  "Montgomery-Featherstonehaugh-Wolfeschlegelsteinhausenbergerdorff";
+const PAPER = "rgb(247, 244, 238)";
+const NAVY = "rgb(20, 33, 61)";
+const COBALT = "rgb(29, 78, 216)";
+const HEADING_FONT = '"Newsreader Variable", Georgia, "Times New Roman", serif';
+const CONTROL_FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
+
 const signIn = async (page: Page) => {
   await page.getByLabel("Email").fill(OPERATOR.email);
   await page.getByLabel("Password").fill(OPERATOR.password);
@@ -50,6 +58,33 @@ const expectNoInheritedIdentity = async (page: Page) => {
   await expect(
     page.getByText(/Atomic CRM/i).filter({ visible: true }),
   ).toHaveCount(0);
+};
+
+const loadedFonts = (page: Page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts]
+      .filter(({ status }) => status === "loaded")
+      .map(({ family }) => family.replaceAll('"', ""));
+  });
+
+const expectBrandFonts = async (page: Page, headingName: string) => {
+  await expect(
+    page.getByRole("heading", { name: headingName, exact: true }),
+  ).toHaveCSS("font-family", HEADING_FONT);
+  await expect(
+    page.getByRole("button", { name: "Search", exact: true }),
+  ).toHaveCSS("font-family", CONTROL_FONT);
+};
+
+const expectNoSidewaysScroll = async (page: Page) => {
+  const overflow = await page
+    .getByRole("main")
+    .evaluate((main) => [
+      main.scrollWidth - main.clientWidth,
+      document.documentElement.scrollWidth - window.innerWidth,
+    ]);
+  expect(Math.max(...overflow)).toBeLessThanOrEqual(0);
 };
 
 const test = base.extend<{ seedWorkspace: () => Promise<{ id: number }> }>({
@@ -149,4 +184,105 @@ test("shows the aut0 setup step on an empty workspace", async ({ page }) => {
   await expect(
     page.getByRole("heading", { level: 1, name: BRAND }),
   ).toBeVisible();
+});
+
+test("renders aut0 tokens, Newsreader headings and Inter controls", async ({
+  page,
+  seedWorkspace,
+}) => {
+  const contact = await seedWorkspace();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await signIn(page);
+
+  await expect(page.locator("body")).toHaveCSS("background-color", PAPER);
+  await expect(page.locator("body")).toHaveCSS("color", NAVY);
+  await expectBrandFonts(page, BRAND);
+
+  await page.goto(`/#/contacts/${contact.id}/show`);
+  await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
+  await expectBrandFonts(page, "Avery Test");
+  expect(await loadedFonts(page)).toEqual(
+    expect.arrayContaining(["Newsreader Variable", "Inter Variable"]),
+  );
+});
+
+test("falls back to local fonts when the bundled font files fail to load", async ({
+  page,
+  seedWorkspace,
+}) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await page.route("**/*.woff2", (route) => route.abort());
+  const contact = await seedWorkspace();
+
+  await page.goto("/");
+  await signIn(page);
+  await page.goto(`/#/contacts/${contact.id}/show`);
+
+  await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
+  await expectBrandFonts(page, "Avery Test");
+  expect(await loadedFonts(page)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("keeps navigation usable by keyboard and at narrow widths with long names", async ({
+  page,
+  isMobile,
+  createSales,
+  createCompany,
+  createContact,
+}) => {
+  const sales = await createSales({ ...OPERATOR, administrator: true });
+  const company = await createCompany({
+    name: `${LONG_LAST_NAME} Family Practice`,
+    salesId: sales.id,
+  });
+  const contact = await createContact({
+    first_name: "Alexandria",
+    last_name: LONG_LAST_NAME,
+    sales_id: sales.id,
+    company_id: company.id,
+    notes: [{ text: "Synthetic brand shell note" }],
+  });
+  await page.setViewportSize(
+    isMobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+  );
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await signIn(page);
+  await expectNoSidewaysScroll(page);
+
+  const contactsLink = page.getByRole("link", {
+    name: "Contacts",
+    exact: true,
+  });
+  await contactsLink.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(contactsLink).toBeFocused();
+  await expect(contactsLink).toHaveCSS(
+    isMobile ? "border-top-color" : "outline-color",
+    COBALT,
+  );
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Latest Activity")).toBeHidden();
+  await expect(
+    page.getByText(`Alexandria ${LONG_LAST_NAME}`).first(),
+  ).toBeVisible();
+  await expectNoSidewaysScroll(page);
+
+  for (const path of [
+    `/contacts/${contact.id}/show`,
+    `/companies/${company.id}/show`,
+  ]) {
+    await page.goto(`/#${path}`);
+    await expect(
+      page.getByRole("heading", { name: LONG_LAST_NAME }).last(),
+    ).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await expect(
+      page.getByRole("button", { name: "Search", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+  }
 });
