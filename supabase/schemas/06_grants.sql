@@ -192,6 +192,20 @@ grant all on table public.configuration to service_role;
 grant all on table public.favicons_excluded_domains to authenticated;
 grant all on table public.favicons_excluded_domains to service_role;
 
+-- TRUNCATE bypasses RLS and the row-level crm_audit_* triggers, so no API role
+-- may use it on an audited table.
+revoke truncate on table
+    public.companies,
+    public.contacts,
+    public.contact_notes,
+    public.deals,
+    public.deal_notes,
+    public.tasks,
+    public.tags,
+    public.sales,
+    public.configuration
+from authenticated, service_role;
+
 revoke all on table public.user_invitations from anon, authenticated;
 grant all on table public.user_invitations to service_role;
 
