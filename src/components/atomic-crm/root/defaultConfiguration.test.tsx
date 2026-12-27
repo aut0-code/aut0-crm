@@ -1,21 +1,60 @@
+import { useLayoutEffect, useRef } from "react";
 import { page } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import {
   RecordContextProvider,
   useDataProvider,
+  useStoreContext,
   type DataProvider,
+  type Store,
 } from "ra-core";
-import { StoryWrapper, buildContact } from "@/test/StoryWrapper";
+import { StoryWrapper, buildContact, createCrmDb } from "@/test/StoryWrapper";
 
+import { createDataProvider } from "../providers/fakerest";
+import { SettingsPage } from "../settings/SettingsPage";
 import { AddTask } from "../tasks/AddTask";
 import { Task } from "../tasks/Task";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
+import {
+  CONFIGURATION_STORE_KEY,
+  type ConfigurationContextValue,
+} from "./ConfigurationContext";
 import { defaultConfiguration, defaultTaskTypes } from "./defaultConfiguration";
-import { useConfigurationLoader } from "./useConfigurationLoader";
+import {
+  resolveConfiguration,
+  useConfigurationLoader,
+} from "./useConfigurationLoader";
+
+const LEGACY_DEFAULT_TASK_TYPES_6F93470B = [
+  { value: "none", label: "None" },
+  { value: "email", label: "Email" },
+  { value: "demo", label: "Demo" },
+  { value: "lunch", label: "Lunch" },
+  { value: "meeting", label: "Meeting" },
+  { value: "follow-up", label: "Follow-up" },
+  { value: "thank-you", label: "Thank you" },
+  { value: "ship", label: "Ship" },
+  { value: "call", label: "Call" },
+];
 
 const ConfigurationLoader = () => {
   useConfigurationLoader();
+  return null;
+};
+
+const SeedConfigurationStore = ({
+  config,
+}: {
+  config: Partial<ConfigurationContextValue>;
+}) => {
+  const store = useStoreContext();
+  const seededRef = useRef(false);
+  useLayoutEffect(() => {
+    if (seededRef.current) return;
+    seededRef.current = true;
+    store.setItem(CONFIGURATION_STORE_KEY, config);
+  }, [store, config]);
   return null;
 };
 
@@ -264,5 +303,415 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     expect(
       options.getByRole("option", { name: "Verify practice contact" }).all(),
     ).toHaveLength(0);
+  });
+
+  it("refreshes the cached nine legacy defaults when the server configuration is empty", async () => {
+    await page.viewport(1280, 800);
+    const avery = buildContact({
+      id: 45,
+      first_name: "Avery",
+      last_name: "Test",
+    });
+    const savedTask = {
+      id: 901,
+      contact_id: avery.id,
+      type: "verify-practice-contact",
+      text: "Confirm office line",
+      due_date: "2027-04-12T15:30:00.000Z",
+    };
+
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          contacts: [avery],
+          tasks: [savedTask],
+        }}
+      >
+        <SeedConfigurationStore
+          config={{
+            ...defaultConfiguration,
+            taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+          }}
+        />
+        <ConfigurationLoader />
+        <RecordContextProvider value={avery}>
+          <AddTask />
+        </RecordContextProvider>
+        <Task task={savedTask} />
+      </StoryWrapper>,
+    );
+
+    await expect
+      .element(screen.getByText("Verify practice contact", { exact: true }))
+      .toBeVisible();
+    expect(
+      screen.getByText("verify-practice-contact", { exact: true }).all(),
+    ).toHaveLength(0);
+
+    await screen.getByRole("button", { name: /add task/i }).click();
+    await screen.getByRole("combobox", { name: /type/i }).click();
+
+    const options = screen.getByRole("listbox");
+    await expect
+      .poll(
+        () =>
+          options.getByRole("option", { name: "Verify practice contact" }).all()
+            .length,
+      )
+      .toBe(1);
+    expect(options.getByRole("option", { name: "Call" }).all()).toHaveLength(1);
+  });
+
+  it("does not write configuration to the server when refreshing legacy defaults on load", async () => {
+    await page.viewport(1280, 800);
+    const avery = buildContact({
+      id: 46,
+      first_name: "Avery",
+      last_name: "Test",
+    });
+    const baseDataProvider = createDataProvider({
+      db: createCrmDb({
+        contacts: [avery],
+        tasks: [],
+      }),
+      silent: true,
+    });
+    const updateSpy = vi.spyOn(baseDataProvider, "update");
+    const updateConfigurationSpy = vi.spyOn(
+      baseDataProvider,
+      "updateConfiguration",
+    );
+
+    const screen = await render(
+      <StoryWrapper dataProvider={baseDataProvider}>
+        <SeedConfigurationStore
+          config={{
+            ...defaultConfiguration,
+            taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+          }}
+        />
+        <ConfigurationLoader />
+        <RecordContextProvider value={avery}>
+          <AddTask />
+        </RecordContextProvider>
+      </StoryWrapper>,
+    );
+
+    await screen.getByRole("button", { name: /add task/i }).click();
+    await screen.getByRole("combobox", { name: /type/i }).click();
+
+    const options = screen.getByRole("listbox");
+    await expect
+      .poll(
+        () =>
+          options.getByRole("option", { name: "Verify practice contact" }).all()
+            .length,
+      )
+      .toBe(1);
+
+    expect(updateConfigurationSpy).not.toHaveBeenCalled();
+    expect(
+      updateSpy.mock.calls.filter(([resource]) => resource === "configuration"),
+    ).toHaveLength(0);
+
+    const { data: persisted } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    expect(persisted.config).toEqual({});
+  });
+
+  it("publishes refreshed task types instead of stale defaults on an unrelated settings save", async () => {
+    await page.viewport(1280, 800);
+    const baseDataProvider = createDataProvider({
+      db: createCrmDb(),
+      latency: 0,
+      silent: true,
+    });
+    const updateSpy = vi.spyOn(baseDataProvider, "update");
+    const getOneSpy = vi.spyOn(baseDataProvider, "getOne");
+    const getListSpy = vi.spyOn(baseDataProvider, "getList");
+    let resolveServerConfig!: (config: ConfigurationContextValue) => void;
+    const serverConfigPromise = new Promise<ConfigurationContextValue>(
+      (resolve) => {
+        resolveServerConfig = resolve;
+      },
+    );
+
+    const screen = await render(
+      <StoryWrapper
+        dataProvider={{
+          ...baseDataProvider,
+          getConfiguration: () => serverConfigPromise,
+        }}
+      >
+        <SeedConfigurationStore
+          config={{
+            ...defaultConfiguration,
+            taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+          }}
+        />
+        <ConfigurationLoader />
+        <SettingsPage />
+      </StoryWrapper>,
+    );
+
+    await expect
+      .poll(() =>
+        getOneSpy.mock.calls.some(([resource]) => resource === "configuration"),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        getListSpy.mock.calls.some(([resource]) => resource === "deals"),
+      )
+      .toBe(true);
+
+    const readTaskTypeInputs = () =>
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>("#tasks input"),
+      ).map((input) => input.value);
+
+    await expect.poll(() => readTaskTypeInputs()).toHaveLength(9);
+    expect(readTaskTypeInputs()).not.toContain("Verify practice contact");
+
+    resolveServerConfig({} as ConfigurationContextValue);
+
+    await expect
+      .poll(() => readTaskTypeInputs())
+      .toContain("Verify practice contact");
+
+    const titleInput = screen.getByLabelText(/app title/i);
+    await titleInput.fill("aut0 CRM");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(async () => {
+        const { data } = await baseDataProvider.getOne("configuration", {
+          id: 1,
+        });
+        return data.config?.title;
+      })
+      .toBe("aut0 CRM");
+
+    const configUpdateCalls = updateSpy.mock.calls.filter(
+      ([resource]) => resource === "configuration",
+    );
+    expect(configUpdateCalls).toHaveLength(1);
+    expect(configUpdateCalls[0][1].data.config.taskTypes).toEqual(
+      defaultTaskTypes,
+    );
+
+    const { data: persisted } = await baseDataProvider.getOne("configuration", {
+      id: 1,
+    });
+    expect(persisted.config.title).toBe("aut0 CRM");
+    expect(persisted.config.taskTypes).toEqual(defaultTaskTypes);
+    expect(
+      persisted.config.taskTypes.filter(
+        (taskType: { value: string }) =>
+          taskType.value === "verify-practice-contact",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("preserves cached task types without rewriting when server configuration fails to load", async () => {
+    await page.viewport(1280, 800);
+    const avery = buildContact({
+      id: 47,
+      first_name: "Avery",
+      last_name: "Test",
+    });
+    const seededConfig: ConfigurationContextValue = {
+      ...defaultConfiguration,
+      title: "Cached Workspace",
+      taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+    };
+    let getConfigCalls = 0;
+    const storeRef: { current: Store | null } = { current: null };
+    const StoreListener = () => {
+      storeRef.current = useStoreContext();
+      return null;
+    };
+
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          contacts: [avery],
+          tasks: [],
+        }}
+        dataProvider={{
+          getConfiguration: async () => {
+            getConfigCalls += 1;
+            throw new Error("Network unavailable");
+          },
+        }}
+      >
+        <SeedConfigurationStore config={seededConfig} />
+        <StoreListener />
+        <ConfigurationLoader />
+        <RecordContextProvider value={avery}>
+          <AddTask />
+        </RecordContextProvider>
+      </StoryWrapper>,
+    );
+
+    await expect.poll(() => getConfigCalls).toBe(1);
+
+    await screen.getByRole("button", { name: /add task/i }).click();
+    await screen.getByRole("combobox", { name: /type/i }).click();
+
+    const options = screen.getByRole("listbox");
+    await expect
+      .element(options.getByRole("option", { name: "Call" }))
+      .toBeVisible();
+    expect(
+      options.getByRole("option", { name: "Verify practice contact" }).all(),
+    ).toHaveLength(0);
+    expect(storeRef.current?.getItem(CONFIGURATION_STORE_KEY)).toEqual(
+      seededConfig,
+    );
+  });
+});
+
+describe("resolveConfiguration", () => {
+  const cachedWithLegacyDefaults: ConfigurationContextValue = {
+    ...defaultConfiguration,
+    title: "Practice Workspace",
+    currency: "EUR",
+    dealStages: [
+      { value: "initial", label: "Initial" },
+      { value: "won", label: "Won" },
+    ],
+    taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+  };
+
+  it("lets an explicit custom server taskTypes list win over a legacy cache", () => {
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server CRM",
+      taskTypes: [
+        { value: "call", label: "Call" },
+        { value: "custom-check", label: "Custom check" },
+      ],
+    };
+
+    expect(
+      resolveConfiguration(cachedWithLegacyDefaults, serverConfig),
+    ).toEqual(serverConfig);
+  });
+
+  it("keeps the prior nine task types when explicitly supplied by the server", () => {
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server CRM",
+      taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B,
+    };
+
+    expect(
+      resolveConfiguration(cachedWithLegacyDefaults, serverConfig),
+    ).toEqual(serverConfig);
+  });
+
+  it("keeps an intentional empty server taskTypes list", () => {
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server CRM",
+      taskTypes: [],
+    };
+
+    expect(
+      resolveConfiguration(cachedWithLegacyDefaults, serverConfig),
+    ).toEqual(serverConfig);
+  });
+
+  it.each([
+    {
+      name: "renamed label in cached list",
+      taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B.map((item) =>
+        item.value === "call" ? { value: "call", label: "Phone call" } : item,
+      ),
+    },
+    {
+      name: "reordered cached list",
+      taskTypes: [
+        LEGACY_DEFAULT_TASK_TYPES_6F93470B[0],
+        LEGACY_DEFAULT_TASK_TYPES_6F93470B[2],
+        LEGACY_DEFAULT_TASK_TYPES_6F93470B[1],
+        ...LEGACY_DEFAULT_TASK_TYPES_6F93470B.slice(3),
+      ],
+    },
+    {
+      name: "partial 8-item cached list",
+      taskTypes: LEGACY_DEFAULT_TASK_TYPES_6F93470B.slice(0, 8),
+    },
+    {
+      name: "intentional empty cached list",
+      taskTypes: [],
+    },
+    {
+      name: "already-refreshed current defaults",
+      taskTypes: defaultTaskTypes,
+    },
+  ])(
+    "preserves $name without writing when server configuration is empty",
+    ({ taskTypes }) => {
+      const cached: Partial<ConfigurationContextValue> = {
+        ...cachedWithLegacyDefaults,
+        taskTypes,
+      };
+
+      expect(resolveConfiguration(cached, {})).toBeNull();
+    },
+  );
+
+  it("preserves custom cached taskTypes when a non-empty server config omits taskTypes", () => {
+    const customTaskTypes = [
+      { value: "call", label: "Phone call" },
+      { value: "follow-up", label: "Follow-up" },
+    ];
+    const cached: Partial<ConfigurationContextValue> = {
+      ...cachedWithLegacyDefaults,
+      taskTypes: customTaskTypes,
+    };
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server Title",
+      currency: "GBP",
+    };
+
+    expect(resolveConfiguration(cached, serverConfig)).toEqual({
+      title: "Server Title",
+      currency: "GBP",
+      taskTypes: customTaskTypes,
+    });
+  });
+
+  it("refreshes legacy cached taskTypes when a non-empty server config omits taskTypes", () => {
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server Title",
+    };
+
+    expect(
+      resolveConfiguration(cachedWithLegacyDefaults, serverConfig),
+    ).toEqual({
+      title: "Server Title",
+      taskTypes: defaultTaskTypes,
+    });
+  });
+
+  it("leaves taskTypes absent when neither server nor cache provides taskTypes", () => {
+    const serverConfig: Partial<ConfigurationContextValue> = {
+      title: "Server Title",
+    };
+
+    expect(resolveConfiguration(undefined, serverConfig)).toEqual(serverConfig);
+  });
+
+  it("leaves unrelated cached settings unchanged when refreshing legacy defaults", () => {
+    const resolved = resolveConfiguration(cachedWithLegacyDefaults, {});
+
+    expect(resolved).toEqual({
+      ...cachedWithLegacyDefaults,
+      taskTypes: defaultTaskTypes,
+    });
+    expect(resolved?.title).toBe("Practice Workspace");
+    expect(resolved?.currency).toBe("EUR");
+    expect(resolved?.dealStages).toEqual(cachedWithLegacyDefaults.dealStages);
   });
 });
