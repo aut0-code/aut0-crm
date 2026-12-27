@@ -115,9 +115,10 @@ const MAIL_HEADER_NAMES = `
   .join("|");
 const MAIL_HEADER_FAMILIES =
   "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
-const MAIL_HEADER_NAME = new RegExp(`^(?:${MAIL_HEADER_NAMES})$`, "i");
+const MAIL_HEADER_FIELD = String.raw`(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)`;
+const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
 const MAIL_HEADER_LINE = new RegExp(
-  String.raw`^(?:[^\S\r\n]|\*)*(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)(?:[^\S\r\n]|\*)*:`,
+  String.raw`^(?:[^\S\r\n]|\*)*${MAIL_HEADER_FIELD}(?:[^\S\r\n]|\*)*:`,
   "im",
 );
 
@@ -217,20 +218,38 @@ const omitCalendarEventId = (value: string): string => {
   return url.href;
 };
 
-const findUrlKeyReasons = (key: string): ReasonCode[] => {
-  const name = toSnakeCase(key);
+const isMailHeaderKey = (key: string): boolean => {
+  const camelCaseSplit = toSnakeCase(key);
+  const camelCaseIntact = toSnakeCase(key.toLowerCase());
+  return [camelCaseSplit, camelCaseIntact].some((name) =>
+    MAIL_HEADER_NAME.test(name.replace(/_/g, "-")),
+  );
+};
+
+const isSignedQueryKey = (key: string): boolean =>
+  key.toLowerCase().startsWith(SIGNED_QUERY_PREFIX);
+
+const findUrlKeyReasons = (
+  key: string,
+  isRejectedLink: boolean,
+): ReasonCode[] => {
   const isMailField =
-    MAIL_LINK_KEY.test(name) || MAIL_HEADER_NAME.test(name.replace(/_/g, "-"));
+    MAIL_LINK_KEY.test(toSnakeCase(key)) ||
+    (isMailHeaderKey(key) && !(isRejectedLink && isSignedQueryKey(key)));
   return isMailField ? ["raw_mail"] : findKeyReasons(key);
 };
 
 const findUrlReasons = (value: string): ReasonCode[] => {
   const decodings = listUrlDecodings(value);
+  // AWS "X-Amz-*" keys also fit the "X-*" mail family. Exempting them on a link
+  // that checkSourceUrl does not reject would accept a nested header.
+  const isRejectedLink =
+    URL.canParse(value) && isPublicOrSignedLink(new URL(value));
   const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
   return [
     ...decodings.flatMap((text) => [
       ...[...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
-        findUrlKeyReasons(key),
+        findUrlKeyReasons(key, isRejectedLink),
       ),
       // Line-anchored rules must also match at the start of a URL component.
       ...[text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
@@ -356,7 +375,7 @@ const isPublicOrSignedLink = (url: URL): boolean =>
     const key = rawKey.toLowerCase();
     return (
       BEARER_QUERY_KEYS.has(key) ||
-      key.startsWith(SIGNED_QUERY_PREFIX) ||
+      isSignedQueryKey(key) ||
       (key === "usp" && value.toLowerCase() === "sharing")
     );
   });

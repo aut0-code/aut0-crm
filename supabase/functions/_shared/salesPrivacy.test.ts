@@ -294,6 +294,32 @@ const forbidden: [
       "nested mailto threading key",
       `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FIn-Reply-To%3D${MARKER}`,
     ],
+    [
+      "nested mailto references key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FReferences%3D%3C${MARKER}%40example.invalid%3E`,
+    ],
+    [
+      "nested mailto resent header key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FResent-Message-ID%3D%3C${MARKER}%40example.invalid%3E`,
+    ],
+    ["extension header key", `?view=cm&x-mailer=${MARKER}`],
+    ["encoded extension header key", `?view=cm&X-M%61iler=${MARKER}`],
+    [
+      "nested mailto extension header key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FX-Mailer%3D${MARKER}`,
+    ],
+    [
+      "twice-encoded nested mailto extension header key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%253FX-Mailer%253D${MARKER}`,
+    ],
+    [
+      "nested mailto header key with the signed query prefix",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FX-Amz-Synth%3D${MARKER}`,
+    ],
+    ...MAIL_HEADERS.map((header) => [
+      `nested mailto ${header} key`,
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3F${header}%3D${MARKER}`,
+    ]),
     ["base64 run", `?q=${MARKER}${OPAQUE_RUN}`],
     ["base64 run in the fragment", `#inbox/${MARKER}${OPAQUE_RUN}`],
     ["base64 run posing as an event id", `?eid=${MARKER}${OPAQUE_RUN}`],
@@ -575,6 +601,12 @@ describe("forbidden content", () => {
       "a mail link with view parameters and an empty body",
       {
         source_url: `${MAIL_URL}u/0/?ui=2&view=om&body=&permmsgid=msg-f%3A1234#label/Sales/${"aB3d".repeat(8)}`,
+      },
+    ],
+    [
+      "a nested mailto link with no header",
+      {
+        source_url: `${MAIL_URL}?extsrc=mailto&url=mailto%3Aa%40example.invalid`,
       },
     ],
     [
