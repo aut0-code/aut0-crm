@@ -140,7 +140,17 @@ async function mergeContacts(
           .execute();
       }
 
-      // 5. Merge and update winner contact
+      // 5. Copy company memberships from loser to winner
+      // (authenticated has no UPDATE grant on contact_id, so they cannot be reassigned in place)
+      await sql`
+        insert into contact_company_memberships (contact_id, company_id, role)
+        select ${winnerId}::bigint, company_id, role
+        from contact_company_memberships
+        where contact_id = ${loserId}
+        on conflict (contact_id, company_id) do nothing
+      `.execute(trx);
+
+      // 6. Merge and update winner contact
       const mergedData = mergeContactData(winner as Contact, loser as Contact);
       await trx
         .updateTable("contacts")
@@ -148,7 +158,7 @@ async function mergeContacts(
         .where("id", "=", winnerId)
         .execute();
 
-      // 6. Delete loser contact
+      // 7. Delete loser contact
       await trx.deleteFrom("contacts").where("id", "=", loserId).execute();
 
       return { success: true, winnerId };
