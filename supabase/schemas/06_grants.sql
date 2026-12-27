@@ -1,6 +1,6 @@
 --
 -- Grants
--- This file declares all grants and default privileges for the public schema.
+-- This file declares all grants and default privileges for the public and crm_private schemas.
 --
 
 -- Schema usage
@@ -9,7 +9,13 @@ grant usage on schema public to anon;
 grant usage on schema public to authenticated;
 grant usage on schema public to service_role;
 
+revoke all on schema crm_private from public, anon;
+grant usage on schema crm_private to authenticated, service_role;
+
 -- Function grants
+revoke all on function crm_private.is_crm_member() from public, anon;
+grant execute on function crm_private.is_crm_member() to authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
