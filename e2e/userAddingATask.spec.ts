@@ -1,5 +1,38 @@
 import { createClient } from "@supabase/supabase-js";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+
+const LEGACY_TASK_TYPES = [
+  { value: "none", label: "None" },
+  { value: "email", label: "Email" },
+  { value: "demo", label: "Demo" },
+  { value: "lunch", label: "Lunch" },
+  { value: "meeting", label: "Meeting" },
+  { value: "follow-up", label: "Follow-up" },
+  { value: "thank-you", label: "Thank you" },
+  { value: "ship", label: "Ship" },
+  { value: "call", label: "Call" },
+];
+
+const openTaskForm = async (page: Page, isMobile: boolean) => {
+  if (isMobile) {
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("menuitem", { name: "Task" }).click();
+  } else {
+    await page.getByRole("button", { name: "Add Task" }).click();
+  }
+};
+
+const replaceCachedTaskTypes = (page: Page, taskTypes: unknown[]) =>
+  page.evaluate((staleTaskTypes) => {
+    const key = "RaStoreCRM.app.configuration";
+    const cached = localStorage.getItem(key);
+    if (!cached) throw new Error(`Missing ${key} in localStorage`);
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...JSON.parse(cached), taskTypes: staleTaskTypes }),
+    );
+  }, taskTypes);
 
 test.describe("user adding a task", () => {
   let salesId: number;
@@ -197,5 +230,93 @@ test.describe("user adding a task", () => {
       type: "verify-practice-contact",
     });
     expect(new Date(savedTask.due_date).toISOString()).toBe(expectedDueDate);
+  });
+
+  test("returning user with stale cached task types gets verify practice contact", async ({
+    page,
+    isMobile,
+    dismissToast,
+    createSales,
+    createContact,
+  }) => {
+    const supabase = createClient(
+      process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341",
+      process.env.SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false } },
+    );
+    const emptyServerConfiguration = { id: 1, config: {} };
+    const { error: seedError } = await supabase
+      .from("configuration")
+      .insert(emptyServerConfiguration);
+    expect(seedError).toBeNull();
+
+    const admin = await createSales({
+      first_name: "Ada",
+      last_name: "Admin",
+      email: "ada@example.invalid",
+      password: "password",
+      administrator: true,
+    });
+    const avery = await createContact({
+      first_name: "Avery",
+      last_name: "Test",
+      sales_id: admin.id,
+      company_id: companyId,
+    });
+
+    await page.goto("/");
+    await page.getByLabel("Email").fill("ada@example.invalid");
+    await page.getByLabel("Password").fill("password");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Latest Activity")).toBeVisible();
+
+    await page.goto(`/#/contacts/${avery.id}/show`);
+    await openTaskForm(page, isMobile);
+    await page.getByLabel("Description *").fill("Confirm office line");
+    await page.getByLabel("Due date").fill("2027-04-12T15:30");
+    await page.getByLabel("Type").click();
+    await page.getByRole("option", { name: "Verify practice contact" }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    if (isMobile) {
+      await expect(page.getByText("1 task")).toBeVisible();
+    } else {
+      await dismissToast("Task added");
+    }
+
+    await test.step("seed the configuration cache, then make its task types stale", async () => {
+      await page.reload();
+      await expect(page.getByText("Avery Test").first()).toBeVisible();
+      await replaceCachedTaskTypes(page, LEGACY_TASK_TYPES);
+    });
+
+    for (const reload of ["first", "second"]) {
+      await test.step(`${reload} reload`, async () => {
+        await page.reload();
+        if (isMobile) {
+          await page.getByText("1 task").click();
+        }
+        await openTaskForm(page, isMobile);
+        await page.getByLabel("Type").click();
+
+        await expect(
+          page.getByRole("option", { name: "Call", exact: true }),
+        ).toHaveCount(1);
+        await expect(
+          page.getByRole("option", {
+            name: "Verify practice contact",
+            exact: true,
+          }),
+        ).toHaveCount(1);
+        await expect(page.getByText("Confirm office line")).toHaveText(
+          "Verify practice contact Confirm office line",
+        );
+      });
+    }
+
+    const { data: configurations, error } = await supabase
+      .from("configuration")
+      .select("id, config");
+    expect(error).toBeNull();
+    expect(configurations).toEqual([emptyServerConfiguration]);
   });
 });

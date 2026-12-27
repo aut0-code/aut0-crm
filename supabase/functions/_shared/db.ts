@@ -37,6 +37,12 @@ export interface ContactsTable {
   linkedin_url: string | null;
 }
 
+interface ContactSourcesTable {
+  source: string;
+  source_id: string;
+  contact_id: number;
+}
+
 interface TasksTable {
   id: Generated<number>;
   contact_id: number;
@@ -76,6 +82,7 @@ interface DealsTable {
 
 interface Database {
   contacts: ContactsTable;
+  contact_sources: ContactSourcesTable;
   tasks: TasksTable;
   contact_notes: ContactNotesTable;
   deals: DealsTable;
