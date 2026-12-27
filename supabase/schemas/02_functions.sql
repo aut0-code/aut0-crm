@@ -18,6 +18,68 @@ CREATE OR REPLACE FUNCTION "crm_private"."is_crm_member"() RETURNS boolean
   );
 $$;
 
+CREATE OR REPLACE FUNCTION "crm_private"."assert_fixture_scope"("parent_table" "regclass", "parent_ids" bigint[], "run_id" "text") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  mismatched boolean;
+begin
+  if parent_ids is null or cardinality(parent_ids) = 0 then
+    return;
+  end if;
+
+  execute format(
+    'select exists (select 1 from %s where id = any($1) and fixture_run_id is distinct from $2)',
+    parent_table
+  ) into mismatched using parent_ids, run_id;
+
+  if mismatched then
+    raise exception 'Cross-scope reference to %', parent_table using errcode = '42501';
+  end if;
+end;
+$$;
+
+CREATE OR REPLACE FUNCTION "crm_private"."current_fixture_run_id"() RETURNS "text"
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+  select fixture_run_id
+  from public.sales
+  where user_id = (select auth.uid()) and not disabled;
+$$;
+
+CREATE OR REPLACE FUNCTION "crm_private"."enforce_fixture_scope"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+begin
+  if tg_op = 'UPDATE' and old.fixture_run_id is distinct from new.fixture_run_id then
+    raise exception 'Cannot change fixture_run_id' using errcode = '42501';
+  end if;
+
+  if tg_table_name <> 'tags' then
+    perform crm_private.assert_fixture_scope('public.sales', array[new.sales_id], new.fixture_run_id);
+  end if;
+
+  if tg_table_name in ('contacts', 'deals') then
+    perform crm_private.assert_fixture_scope('public.companies', array[new.company_id], new.fixture_run_id);
+  end if;
+
+  if tg_table_name = 'contacts' then
+    perform crm_private.assert_fixture_scope('public.tags', new.tags, new.fixture_run_id);
+  elsif tg_table_name = 'deals' then
+    perform crm_private.assert_fixture_scope('public.contacts', new.contact_ids, new.fixture_run_id);
+  elsif tg_table_name in ('contact_notes', 'tasks') then
+    perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], new.fixture_run_id);
+  elsif tg_table_name = 'deal_notes' then
+    perform crm_private.assert_fixture_scope('public.deals', array[new.deal_id], new.fixture_run_id);
+  end if;
+
+  return new;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "public"."cleanup_note_attachments"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -294,13 +356,10 @@ CREATE OR REPLACE FUNCTION "public"."handle_new_user"() RETURNS "trigger"
     SET "search_path" TO ''
     AS $$
 declare
-  sales_count int;
+  initialized boolean := public.is_initialized();
 begin
-  select count(id) into sales_count
-  from public.sales;
-
   delete from public.user_invitations where user_id = new.id;
-  if sales_count > 0 and not found and not new.is_sso_user then
+  if initialized and not found and not new.is_sso_user then
     raise exception 'Sign up is not allowed';
   end if;
 
@@ -310,7 +369,7 @@ begin
     coalesce(new.raw_user_meta_data ->> 'last_name', new.raw_user_meta_data -> 'custom_claims' ->> 'last_name', 'Pending'),
     new.email,
     new.id,
-    case when sales_count > 0 then FALSE else TRUE end
+    not initialized
   );
   return new;
 end;
@@ -346,7 +405,7 @@ CREATE OR REPLACE FUNCTION "public"."is_active_sale"() RETURNS boolean
     LANGUAGE "sql" STABLE
     SET "search_path" TO ''
     AS $$
-  select crm_private.is_crm_member();
+  select crm_private.is_crm_member() and crm_private.current_fixture_run_id() is null;
 $$;
 
 CREATE OR REPLACE FUNCTION "public"."is_admin"() RETURNS boolean
@@ -355,7 +414,9 @@ CREATE OR REPLACE FUNCTION "public"."is_admin"() RETURNS boolean
     AS $$
 begin
   return exists (
-    select 1 from public.sales where user_id = auth.uid() and administrator = true and disabled = false
+    select 1 from public.sales
+    where user_id = auth.uid() and administrator and not disabled
+      and fixture_run_id is null
   );
 end;
 $$;
@@ -364,7 +425,7 @@ CREATE OR REPLACE FUNCTION "public"."is_initialized"() RETURNS boolean
     LANGUAGE "sql" STABLE SECURITY DEFINER
     SET "search_path" TO ''
     AS $$
-  select exists (select 1 from public.sales);
+  select exists (select 1 from public.sales where fixture_run_id is null);
 $$;
 
 CREATE OR REPLACE FUNCTION "public"."merge_contacts"("loser_id" bigint, "winner_id" bigint) RETURNS bigint
