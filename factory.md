@@ -39,7 +39,7 @@ qa:
   paths:
     - src/**
     - e2e/**
-  lanes: 1
+  lanes: 3
   timeout_minutes: 45
   setup: sh scripts/factory-setup.sh
   lane:
