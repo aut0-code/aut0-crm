@@ -17,55 +17,56 @@ alter table public.tasks enable row level security;
 alter table public.configuration enable row level security;
 alter table public.favicons_excluded_domains enable row level security;
 alter table public.user_invitations enable row level security;
+alter table public.fixture_runs enable row level security;
 
 -- Companies
-create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.companies for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Enable update for authenticated users only" on public.companies for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Company Delete Policy" on public.companies for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.companies for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable update for authenticated users only" on public.companies for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Company Delete Policy" on public.companies for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Contacts
-create policy "Enable read access for authenticated users" on public.contacts for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.contacts for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Enable update for authenticated users only" on public.contacts for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Contact Delete Policy" on public.contacts for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.contacts for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.contacts for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable update for authenticated users only" on public.contacts for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Contact Delete Policy" on public.contacts for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Contact sources and identifiers
 create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 
 -- Contact Notes
-create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.contact_notes for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Contact Notes Update policy" on public.contact_notes for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Contact Notes Delete Policy" on public.contact_notes for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.contact_notes for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Contact Notes Update policy" on public.contact_notes for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Contact Notes Delete Policy" on public.contact_notes for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Deals
-create policy "Enable read access for authenticated users" on public.deals for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.deals for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Enable update for authenticated users only" on public.deals for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Deals Delete Policy" on public.deals for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.deals for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.deals for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable update for authenticated users only" on public.deals for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Deals Delete Policy" on public.deals for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Deal Notes
-create policy "Enable read access for authenticated users" on public.deal_notes for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.deal_notes for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Deal Notes Update Policy" on public.deal_notes for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Deal Notes Delete Policy" on public.deal_notes for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.deal_notes for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.deal_notes for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Deal Notes Update Policy" on public.deal_notes for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Deal Notes Delete Policy" on public.deal_notes for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Sales
-create policy "Enable read access for authenticated users" on public.sales for select to authenticated using ((select crm_private.is_crm_member()) or user_id = (select auth.uid()));
+create policy "Enable read access for authenticated users" on public.sales for select to authenticated using (user_id = (select auth.uid()) or ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())));
 
 -- Tags
-create policy "Enable read access for authenticated users" on public.tags for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.tags for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Enable update for authenticated users only" on public.tags for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Enable delete for authenticated users only" on public.tags for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.tags for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.tags for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable update for authenticated users only" on public.tags for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable delete for authenticated users only" on public.tags for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Tasks
-create policy "Enable read access for authenticated users" on public.tasks for select to authenticated using ((select crm_private.is_crm_member()));
-create policy "Enable insert for authenticated users only" on public.tasks for insert to authenticated with check ((select public.is_active_sale()));
-create policy "Task Update Policy" on public.tasks for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
-create policy "Task Delete Policy" on public.tasks for delete to authenticated using ((select public.is_active_sale()));
+create policy "Enable read access for authenticated users" on public.tasks for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Enable insert for authenticated users only" on public.tasks for insert to authenticated with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Task Update Policy" on public.tasks for update to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "Task Delete Policy" on public.tasks for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Configuration (admin-only for writes)
 create policy "Enable read for authenticated" on public.configuration for select to authenticated using (true);
