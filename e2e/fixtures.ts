@@ -37,9 +37,11 @@ async function resetDb() {
 async function createUser({
   email,
   password,
+  user_metadata,
 }: {
   email: string;
   password: string;
+  user_metadata?: { first_name: string; last_name: string };
 }) {
   const id = crypto.randomUUID();
   const { error: invitationError } = await adminSupabase
@@ -55,6 +57,7 @@ async function createUser({
     email,
     password,
     email_confirm: true,
+    user_metadata,
   });
 
   if (error) {
@@ -77,7 +80,12 @@ async function createSales({
   password: string;
   administrator?: boolean;
 }) {
-  const user = await createUser({ email, password });
+  // Signing in updates auth.users, and a trigger then resets the sales name from this metadata
+  const user = await createUser({
+    email,
+    password,
+    user_metadata: { first_name, last_name },
+  });
 
   const { data, error } = await adminSupabase
     .from("sales")

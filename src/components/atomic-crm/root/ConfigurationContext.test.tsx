@@ -1,0 +1,174 @@
+import type { ReactNode } from "react";
+import { memoryStore } from "ra-core";
+import { describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { render, type RenderResult } from "vitest-browser-react";
+import { StoryWrapper } from "@/test/StoryWrapper";
+
+import { MobileDashboard } from "../dashboard/MobileDashboard";
+import Header from "../layout/Header";
+import { LoginPage } from "../login/LoginPage";
+import {
+  CONFIGURATION_STORE_KEY,
+  useConfigurationContext,
+  type ConfigurationContextValue,
+} from "./ConfigurationContext";
+import { defaultConfiguration } from "./defaultConfiguration";
+import { useConfigurationLoader } from "./useConfigurationLoader";
+
+// The opening of the stock logos, as a production build inlined them before the
+// rebrand.
+const inheritedLogo = (fill: string) =>
+  `data:image/svg+xml,%3csvg%20width='800'%20height='800'%20viewBox='0%200%20800%20800'%20fill='none'%20xmlns='http://www.w3.org/2000/svg'%3e%3cg%20clip-path='url(%23clip0_112_17)'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M67.9739%2068.5032C74.278%20288.546%2097.2991%20438.258%20108.22%20486.25Z'%20fill='${fill}'/%3e%3c/g%3e%3c/svg%3e`;
+
+const customLogo = (fill: string) =>
+  `data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%208%208'%3e%3cpath%20fill='${fill}'%20d='M0%200h8v8H0z'/%3e%3c/svg%3e`;
+
+const inheritedConfiguration: ConfigurationContextValue = {
+  ...defaultConfiguration,
+  title: "Atomic CRM",
+  darkModeLogo: inheritedLogo("white"),
+  lightModeLogo: inheritedLogo("black"),
+};
+
+type Viewport = [width: number, height: number];
+
+const DESKTOP: Viewport = [1280, 800];
+const MOBILE: Viewport = [390, 844];
+
+const renderWithCachedConfiguration = (
+  children: ReactNode,
+  cached: ConfigurationContextValue,
+) =>
+  render(
+    <StoryWrapper store={memoryStore({ [CONFIGURATION_STORE_KEY]: cached })}>
+      {children}
+    </StoryWrapper>,
+  );
+
+const getLogoSources = () =>
+  [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+
+const getVisibleBrands = (screen: RenderResult) =>
+  screen
+    .getByText(/^(Atomic|aut0) CRM$/)
+    .elements()
+    .filter((element) => element.checkVisibility())
+    .map((element) => element.textContent);
+
+const Currency = () => <p>Currency {useConfigurationContext().currency}</p>;
+
+const WorkspaceHeader = () => {
+  useConfigurationLoader();
+  return (
+    <>
+      <Header />
+      <Currency />
+    </>
+  );
+};
+
+describe("inherited stock branding", () => {
+  it.each([
+    { screenName: "desktop header", viewport: DESKTOP, children: <Header /> },
+    {
+      screenName: "mobile dashboard",
+      viewport: MOBILE,
+      children: <MobileDashboard />,
+    },
+    { screenName: "mobile login", viewport: MOBILE, children: <LoginPage /> },
+  ])(
+    "shows the aut0 brand on the $screenName when the browser cached the old defaults",
+    async ({ viewport, children }) => {
+      await page.viewport(...viewport);
+
+      const screen = await renderWithCachedConfiguration(
+        children,
+        inheritedConfiguration,
+      );
+
+      await expect.poll(() => getVisibleBrands(screen)).toEqual(["aut0 CRM"]);
+      const logos = getLogoSources();
+      expect(logos).toContain(defaultConfiguration.darkModeLogo);
+      expect(logos).toContain(defaultConfiguration.lightModeLogo);
+      expect(logos).not.toContain(inheritedConfiguration.darkModeLogo);
+      expect(logos).not.toContain(inheritedConfiguration.lightModeLogo);
+    },
+  );
+
+  it("shows the aut0 brand and keeps other settings when the workspace saved the old defaults", async () => {
+    await page.viewport(...DESKTOP);
+
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          configuration: [
+            { id: 1, config: { ...inheritedConfiguration, currency: "EUR" } },
+          ],
+        }}
+      >
+        <WorkspaceHeader />
+      </StoryWrapper>,
+    );
+
+    await expect.element(screen.getByText("Currency EUR")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("aut0 CRM");
+    expect(getLogoSources()).not.toContain(inheritedConfiguration.darkModeLogo);
+  });
+
+  it.each([
+    {
+      customized: "title and logos",
+      cached: {
+        title: "Atomic CRM for Avery Practice",
+        darkModeLogo: customLogo("white"),
+        lightModeLogo: customLogo("black"),
+      },
+      shown: {
+        title: "Atomic CRM for Avery Practice",
+        darkModeLogo: customLogo("white"),
+        lightModeLogo: customLogo("black"),
+      },
+    },
+    {
+      customized: "title only",
+      cached: { title: "Avery Practice" },
+      shown: {
+        title: "Avery Practice",
+        darkModeLogo: defaultConfiguration.darkModeLogo,
+        lightModeLogo: defaultConfiguration.lightModeLogo,
+      },
+    },
+    {
+      customized: "logos only",
+      cached: {
+        darkModeLogo: customLogo("white"),
+        lightModeLogo: customLogo("black"),
+      },
+      shown: {
+        title: "aut0 CRM",
+        darkModeLogo: customLogo("white"),
+        lightModeLogo: customLogo("black"),
+      },
+    },
+  ])(
+    "keeps a deliberate workspace customization: $customized",
+    async ({ cached, shown }) => {
+      await page.viewport(...DESKTOP);
+
+      const screen = await renderWithCachedConfiguration(<Header />, {
+        ...inheritedConfiguration,
+        ...cached,
+      });
+
+      await expect
+        .element(screen.getByRole("heading", { level: 1 }))
+        .toHaveTextContent(shown.title);
+      const logos = getLogoSources();
+      expect(logos).toContain(shown.darkModeLogo);
+      expect(logos).toContain(shown.lightModeLogo);
+    },
+  );
+});
