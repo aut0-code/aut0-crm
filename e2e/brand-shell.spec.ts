@@ -22,6 +22,9 @@ const logOut = async (page: Page, isMobile: boolean) => {
     await page.getByRole("button", { name: "Logout" }).click();
   } else {
     await page.getByRole("button", { name: "R", exact: true }).click();
+    await expect(
+      page.getByRole("menu").getByText("Riley Operator"),
+    ).toBeVisible();
     await page.getByRole("menuitem", { name: "Logout" }).click();
   }
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
