@@ -120,7 +120,7 @@ async function mergeContacts(
         .where("contact_id", "=", loserId)
         .execute();
 
-      // 4. Move source IDs, identifiers and channels so the winner keeps the loser's identity
+      // 4. Move source IDs, identifiers, practice links and channels so the winner keeps the loser's identity
       await trx
         .updateTable("contact_sources")
         .set({ contact_id: winnerId })
@@ -134,11 +134,7 @@ async function mergeContacts(
         on conflict do nothing
       `.execute(trx);
       await sql`
-        insert into contact_channels (contact_id, kind, value, created_at, retired_at)
-        select ${winnerId}::bigint, kind, value, created_at, retired_at
-        from contact_channels
-        where contact_id = ${loserId}
-        on conflict do nothing
+        select crm_private.copy_contact_reach(${loserId}::bigint, ${winnerId}::bigint)
       `.execute(trx);
 
       // 5. Update deals - replace loserId with winnerId in contact_ids array
@@ -160,16 +156,6 @@ async function mergeContacts(
           .where("id", "=", deal.id)
           .execute();
       }
-
-      // 5. Copy company memberships from loser to winner
-      // (authenticated has no UPDATE grant on contact_id, so they cannot be reassigned in place)
-      await sql`
-        insert into contact_company_memberships (contact_id, company_id, role)
-        select ${winnerId}::bigint, company_id, role
-        from contact_company_memberships
-        where contact_id = ${loserId}
-        on conflict (contact_id, company_id) do nothing
-      `.execute(trx);
 
       // 6. Merge and update winner contact
       const mergedData = mergeContactData(winner as Contact, loser as Contact);

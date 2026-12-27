@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(44);
+select plan(67);
 
 insert into public.user_invitations (user_id)
 values ('00000000-0000-4000-8000-000000000009');
@@ -249,6 +249,142 @@ select bag_eq(
     (-7, 'both@example.invalid', true),
     (-7, '555-010-0006', false)$$,
   'a merge keeps current and retired channels of both contacts once each'
+);
+
+create function pg_temp.history_of(p_owner text, p_id bigint)
+returns setof text
+language sql
+as $$
+  select pg_temp.read_as_member(format(
+    'select value, retired_at is not null from public.contact_channel_entries where %I = %s', p_owner, p_id
+  ));
+$$;
+
+insert into public.companies (id, name, logo, phone_number) values (-10, 'Front Desk Practice', '{}', '555-010-0010');
+insert into public.contacts (id, first_name, last_name, company_id, email_jsonb, phone_jsonb) values
+  (-10, 'Test', 'Shared One', null, '[{"email": "desk@example.invalid"}]', null),
+  (-11, 'Test', 'Shared Two', null, '[{"email": "desk@example.invalid"}]', '[{"number": "555-010-0011"}]'),
+  (-12, 'Test', 'Front Desk', -10, null, null);
+insert into public.contact_channels (contact_id, kind, value) values (-11, 'phone', '+1 555 010 0011');
+
+select is(
+  pg_temp.run_as_member($$update public.contacts set email_jsonb = '[]', phone_jsonb = null where id = -11$$),
+  1::bigint, 'a member clears the details on a contact record'
+);
+
+select bag_eq(
+  $$select pg_temp.history_of('contact_id', -11)$$,
+  array['(desk@example.invalid,t)', '("+1 555 010 0011",t)'],
+  'details cleared from a contact record stay on record as retired, once each'
+);
+
+select results_eq(
+  $$select pg_temp.reply_from('desk@example.invalid')$$, array['()'],
+  'clearing a shared address from one contact does not hand its replies to the other'
+);
+
+select is(
+  pg_temp.run_as_member('update public.companies set phone_number = null where id = -10'),
+  1::bigint, 'a member clears the number on a company record'
+);
+
+select bag_eq(
+  $$select pg_temp.history_of('company_id', -10)$$, array['(555-010-0010,t)'],
+  'a number cleared from a company record stays on record as retired'
+);
+
+select is_empty(
+  $$select id from pg_temp.contactable() as id where id in ('(-11)', '(-12)')$$,
+  'clearing the final channel on a record makes its providers unreachable'
+);
+
+select is(
+  pg_temp.run_as_member($$update public.companies set phone_number = '(555) 010-0010' where id = -10$$),
+  1::bigint, 'a member restores the number on a company record'
+);
+
+select set_eq(
+  'select pg_temp.reachable_by(-12)', array['(shared,-10,phone,"(555) 010-0010")'],
+  'a number restored to a company record counts again'
+);
+
+select is(
+  pg_temp.run_as_member($$update public.companies set phone_number = '555.010.0010' where id = -10$$),
+  1::bigint, 'a member reformats the number on a company record'
+);
+
+select bag_eq(
+  $$select pg_temp.history_of('company_id', -10)$$, array['(555-010-0010,t)', '(555.010.0010,f)'],
+  'reformatting a number does not retire it'
+);
+
+insert into public.companies (id, name, logo, phone_number) values
+  (-20, 'Membership Practice', '{}', '555-010-0020'),
+  (-21, 'Record Practice', '{}', '555-010-0021'),
+  (-22, 'Quiet Practice', '{}', null);
+insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
+  (-20, 'Test', 'Listed Winner', null, '[{"email": "listed@example.invalid"}]'),
+  (-21, 'Test', 'Retired Loser', null, null),
+  (-22, 'Test', 'Retired Winner', null, null),
+  (-23, 'Test', 'Listed Loser', null, '[{"email": "revived@example.invalid"}]'),
+  (-24, 'Test', 'Both Retired Winner', null, null),
+  (-25, 'Test', 'Both Retired Loser', null, '[{"email": "gone@example.invalid"}]'),
+  (-26, 'Test', 'Empty Winner', null, null),
+  (-27, 'Test', 'Member Loser', null, null),
+  (-28, 'Test', 'Company Winner', -22, null),
+  (-29, 'Test', 'Company Loser', -21, null);
+insert into public.contact_channels (contact_id, kind, value, retired_at) values
+  (-21, 'email', 'listed@example.invalid', now()),
+  (-22, 'email', 'revived@example.invalid', now()),
+  (-24, 'email', 'gone@example.invalid', now()),
+  (-25, 'email', 'gone@example.invalid', now());
+insert into public.contact_company_memberships (contact_id, company_id, role) values (-27, -20, 'provider');
+
+select is(
+  pg_temp.run_as_member(format('select public.merge_contacts(%s, %s)', loser, winner)),
+  1::bigint, 'a member merges ' || loser || ' into ' || winner
+)
+from (values (-21, -20), (-23, -22), (-25, -24), (-27, -26), (-29, -28)) as merges(loser, winner);
+
+select set_eq(
+  'select pg_temp.reachable_by(-20)', array['(direct,,email,listed@example.invalid)'],
+  'a retired channel of the loser does not hide the same address on the winner'
+);
+
+select bag_eq(
+  $$select pg_temp.history_of('contact_id', -20)$$,
+  array['(listed@example.invalid,f)', '(listed@example.invalid,t)'],
+  'a merge keeps the current and the retired entry apart'
+);
+
+select set_eq(
+  'select pg_temp.reachable_by(-22)', array['(direct,,email,revived@example.invalid)'],
+  'a retired channel of the winner does not hide the same address from the loser'
+);
+
+select is_empty(
+  'select pg_temp.reachable_by(-24)',
+  'a merge does not bring back an address both contacts retired'
+);
+
+select set_eq(
+  'select pg_temp.reachable_by(-26)', array['(shared,-20,phone,555-010-0020)'],
+  'a merge keeps the practice that supplied the only channel of the loser'
+);
+
+select set_eq(
+  'select pg_temp.reachable_by(-28)', array['(shared,-21,phone,555-010-0021)'],
+  'a merge keeps the practice on the loser record when the winner has another company'
+);
+
+select is(
+  pg_temp.run_as_member($$update public.contacts set email_jsonb = '[]' where id = -20$$),
+  1::bigint, 'a member clears the address after a merge'
+);
+
+select is_empty(
+  'select pg_temp.reachable_by(-20)',
+  'clearing the address after a merge makes the winner unreachable'
 );
 
 select throws_ok(

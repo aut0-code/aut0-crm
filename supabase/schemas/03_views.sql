@@ -148,7 +148,7 @@ group by type, contact_id
 having count(*) > 1;
 
 -- Emails and numbers on contact and company records count as channels, unless
--- contact_channels already has an entry for that owner and value.
+-- contact_channels has an entry for that owner and value that overrides the record.
 create or replace view public.contact_channel_entries with (security_invoker = on) as
 select
   contact_id,
@@ -164,26 +164,23 @@ select
   field.company_id,
   field.kind,
   field.value,
-  crm_private.channel_key(field.kind, field.value) as channel_key,
+  field.channel_key,
   null::timestamptz as retired_at
 from (
-  select co.id as contact_id, null::bigint as company_id, 'email' as kind, email #>> '{}' as value
-  from public.contacts co, jsonb_path_query(co.email_jsonb, '$[*]."email"') as email
+  select co.id as contact_id, null::bigint as company_id, listed.*
+  from public.contacts co, crm_private.record_channels(to_jsonb(co)) as listed
   union all
-  select co.id, null, 'phone', number #>> '{}'
-  from public.contacts co, jsonb_path_query(co.phone_jsonb, '$[*]."number"') as number
-  union all
-  select null, c.id, 'phone', c.phone_number
-  from public.companies c
+  select null, c.id, listed.*
+  from public.companies c, crm_private.record_channels(to_jsonb(c)) as listed
 ) as field
-where crm_private.channel_key(field.kind, field.value) is not null
-  and not exists (
-    select 1
-    from public.contact_channels saved
-    where (saved.contact_id = field.contact_id or saved.company_id = field.company_id)
-      and saved.kind = field.kind
-      and crm_private.channel_key(saved.kind, saved.value) = crm_private.channel_key(field.kind, field.value)
-  );
+where not exists (
+  select 1
+  from public.contact_channels saved
+  where (saved.contact_id = field.contact_id or saved.company_id = field.company_id)
+    and saved.kind = field.kind
+    and crm_private.channel_key(saved.kind, saved.value) = field.channel_key
+    and not saved.removed_from_record
+);
 
 create or replace view public.contact_reachable_channels with (security_invoker = on) as
 select contact_id, 'direct' as scope, null::bigint as company_id, kind, value

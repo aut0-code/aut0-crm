@@ -19,12 +19,22 @@ grant execute on function crm_private.is_crm_member() to authenticated, service_
 revoke all on function crm_private.channel_key(text, text) from public, anon;
 grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
 
+revoke all on function crm_private.record_channels(jsonb) from public, anon;
+grant execute on function crm_private.record_channels(jsonb) to authenticated, service_role;
+
+revoke all on function crm_private.retire_removed_channels() from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.copy_contact_reach(bigint, bigint) from public, anon;
+grant execute on function crm_private.copy_contact_reach(bigint, bigint) to authenticated, service_role;
+
 revoke all on function crm_private.current_fixture_run_id() from public, anon;
 grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
 
 revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text) from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;

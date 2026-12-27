@@ -121,7 +121,10 @@ create table public.contact_channels (
     value text not null,
     created_at timestamp with time zone not null default now(),
     retired_at timestamp with time zone,
+    -- The value left the contact or company record. It counts again if the record lists it again.
+    removed_from_record boolean not null default false,
     constraint contact_channels_one_owner_check check (num_nonnulls(contact_id, company_id) = 1),
+    constraint contact_channels_removed_check check (retired_at is not null or not removed_from_record),
     constraint contact_channels_value_check check (crm_private.channel_key(kind, value) is not null)
 );
 

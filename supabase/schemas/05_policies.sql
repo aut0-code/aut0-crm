@@ -38,7 +38,34 @@ create policy "CRM members manage contact sources" on public.contact_sources for
 create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 
 -- Contact company memberships
-create policy "CRM members manage memberships" on public.contact_company_memberships for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+create policy "CRM members manage memberships" on public.contact_company_memberships
+  for all to authenticated
+  using (
+    (select crm_private.is_crm_member())
+    and exists (
+      select 1 from public.contacts c
+      where c.id = contact_company_memberships.contact_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+    and exists (
+      select 1 from public.companies c
+      where c.id = contact_company_memberships.company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+  )
+  with check (
+    (select crm_private.is_crm_member())
+    and exists (
+      select 1 from public.contacts c
+      where c.id = contact_company_memberships.contact_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+    and exists (
+      select 1 from public.companies c
+      where c.id = contact_company_memberships.company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+  );
 
 -- Contact channels
 create policy "CRM members read contact channels" on public.contact_channels
