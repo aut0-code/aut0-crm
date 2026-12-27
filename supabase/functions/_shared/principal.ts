@@ -39,15 +39,35 @@ type SaleMembership = {
   disabled: boolean;
 };
 
-type AppMetadata = Record<string, unknown>;
+type AuthUser = {
+  app_metadata: Record<string, unknown>;
+  banned_until?: unknown;
+  deleted_at?: unknown;
+};
+
+const RFC3339_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+const isPastTimestamp = (value: unknown): boolean =>
+  typeof value === "string" &&
+  RFC3339_TIMESTAMP.test(value) &&
+  Date.parse(value) <= Date.now();
+
+const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
+  deleted_at != null ||
+  (banned_until != null && !isPastTimestamp(banned_until));
 
 const membershipFromTrustedSources = (
   userId: string,
   sale: SaleMembership | null,
-  metadata: AppMetadata | null,
+  authUser: AuthUser | null,
 ): TrustedMembershipRecord | null => {
-  if (sale?.user_id !== userId || !metadata) return null;
-  const status = sale.disabled === false ? "active" : "revoked";
+  if (sale?.user_id !== userId || !authUser?.app_metadata) return null;
+  const metadata = authUser.app_metadata;
+  const status =
+    sale.disabled === false && !isAuthAccessRevoked(authUser)
+      ? "active"
+      : "revoked";
   if (metadata.crm_role === "agent") {
     const agentId = metadata.crm_agent_id;
     if (typeof agentId !== "string" || !agentId.trim()) return null;
@@ -72,14 +92,14 @@ const membershipFromTrustedSources = (
 export const createMembershipLookup =
   (sources: {
     findSale: (userId: string) => Promise<SaleMembership | null>;
-    findAppMetadata: (userId: string) => Promise<AppMetadata | null>;
+    findAuthUser: (userId: string) => Promise<AuthUser | null>;
   }): MembershipLookup =>
   async (userId) => {
-    const [sale, metadata] = await Promise.all([
+    const [sale, authUser] = await Promise.all([
       sources.findSale(userId),
-      sources.findAppMetadata(userId),
+      sources.findAuthUser(userId),
     ]);
-    return membershipFromTrustedSources(userId, sale, metadata);
+    return membershipFromTrustedSources(userId, sale, authUser);
   };
 
 export type HumanPrincipal = {
