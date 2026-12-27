@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(20);
+select plan(28);
 
 insert into public.user_invitations (user_id) values
   ('00000000-0000-4000-8000-000000000012'),
@@ -191,6 +191,68 @@ select throws_ok(
   pg_temp.as_member($$update public.deals set contact_ids = '{-700}' where id = -702$$),
   '42501', 'Cross-scope reference to public.contacts',
   'the reused id cannot be added to another ordinary deal'
+);
+
+select lives_ok(
+  pg_temp.as_fixture($$
+    update public.deals set contact_ids = '{-1,-2}' where id = -1;
+    delete from public.contacts where id = -2;
+    update public.deals set stage = 'won' where id = -1
+  $$),
+  'a fixture deal that lists a deleted contact can still change stage'
+);
+
+select throws_ok(
+  pg_temp.as_fixture($$update public.deals set contact_ids = '{-2}' where id = -1$$),
+  '23503', 'Missing parent reference to public.contacts',
+  'reject a fixture deal list replaced with only its deleted contact'
+);
+
+select lives_ok(
+  pg_temp.as_fixture($$update public.deals set contact_ids = '{-1}' where id = -1$$),
+  'a fixture deal can drop its deleted contact'
+);
+
+-- Rows written before the scope trigger rejected missing ids can still hold them.
+alter table public.contacts disable trigger zz_enforce_fixture_scope;
+update public.contacts set tags = '{-1,-99}' where id = -1;
+alter table public.contacts enable trigger zz_enforce_fixture_scope;
+
+select throws_ok(
+  pg_temp.as_fixture($$update public.contacts set tags = '{-99}' where id = -1$$),
+  '23503', 'Missing parent reference to public.tags',
+  'reject a fixture tag list replaced with only a missing tag'
+);
+
+select lives_ok(
+  pg_temp.as_fixture($$
+    insert into public.tags (id, name, color, fixture_run_id) values
+      (-2, 'Second', '#1d4ed8', 'run-alpha'),
+      (-3, 'Third', '#1d4ed8', 'run-alpha');
+    update public.contacts set tags = '{-1,-2,-3}' where id = -1;
+    delete from public.tags where id in (-2, -3)
+  $$),
+  'a fixture user can delete two tags of one contact in one statement'
+);
+
+select results_eq(
+  'select tags from public.contacts where id = -1',
+  $$values ('{-1}'::bigint[])$$,
+  'both deleted tags are removed from the contact'
+);
+
+select lives_ok(
+  pg_temp.as_member($$
+    insert into public.contacts (id, first_name, avatar) values (-703, 'Second contact', '{}');
+    update public.deals set contact_ids = '{-700,-703}' where id = -701
+  $$),
+  'a member can add a contact to an ordinary deal that lists a deleted contact'
+);
+
+select throws_ok(
+  pg_temp.as_member($$update public.deals set contact_ids = '{-99}' where id = -702$$),
+  '23503', 'Missing parent reference to public.contacts',
+  'reject an ordinary deal update that adds a missing contact'
 );
 
 select * from finish();

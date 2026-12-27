@@ -39,6 +39,10 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  -- A fixture write that changes an id list must name only existing parents, kept ids included.
+  -- Deleting tags is exempt: handle_tag_deleted removes them from contacts one at a time.
+  checks_whole_list boolean := new.fixture_run_id is not null and pg_trigger_depth() = 1;
 begin
   if tg_op = 'UPDATE' and old.fixture_run_id is distinct from new.fixture_run_id then
     raise exception 'Cannot change fixture_run_id' using errcode = '42501';
@@ -57,10 +61,16 @@ begin
 
   if tg_table_name = 'contacts' then
     perform crm_private.assert_fixture_scope(
-      'public.tags', array(select unnest(new.tags) except select unnest(old.tags)), new.fixture_run_id);
+      'public.tags',
+      case when checks_whole_list and new.tags is distinct from old.tags then new.tags
+        else array(select unnest(new.tags) except select unnest(old.tags)) end,
+      new.fixture_run_id);
   elsif tg_table_name = 'deals' then
     perform crm_private.assert_fixture_scope(
-      'public.contacts', array(select unnest(new.contact_ids) except select unnest(old.contact_ids)), new.fixture_run_id);
+      'public.contacts',
+      case when checks_whole_list and new.contact_ids is distinct from old.contact_ids then new.contact_ids
+        else array(select unnest(new.contact_ids) except select unnest(old.contact_ids)) end,
+      new.fixture_run_id);
   elsif tg_table_name in ('contact_notes', 'tasks') then
     perform crm_private.assert_fixture_scope(
       'public.contacts', array(select new.contact_id except select old.contact_id), new.fixture_run_id);
