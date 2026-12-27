@@ -1,3 +1,5 @@
+import { createErrorResponse } from "./utils.ts";
+
 const CLIENT_CHANNELS = ["web", "mcp"] as const;
 const AGENT_SCOPES = ["crm:read", "crm:edit"] as const;
 
@@ -29,6 +31,56 @@ export type TrustedMembershipRecord =
 export type MembershipLookup = (
   userId: string,
 ) => Promise<TrustedMembershipRecord | null>;
+
+type SaleMembership = {
+  id: number;
+  user_id: string;
+  administrator: boolean;
+  disabled: boolean;
+};
+
+type AppMetadata = Record<string, unknown>;
+
+const membershipFromTrustedSources = (
+  userId: string,
+  sale: SaleMembership | null,
+  metadata: AppMetadata | null,
+): TrustedMembershipRecord | null => {
+  if (sale?.user_id !== userId || !metadata) return null;
+  const status = sale.disabled === false ? "active" : "revoked";
+  if (metadata.crm_role === "agent") {
+    const agentId = metadata.crm_agent_id;
+    if (typeof agentId !== "string" || !agentId.trim()) return null;
+    return {
+      kind: "agent",
+      userId,
+      status,
+      agentId,
+      scopes: Array.isArray(metadata.crm_scopes) ? metadata.crm_scopes : [],
+    };
+  }
+  return {
+    kind: "human",
+    userId,
+    status,
+    saleId: sale.id,
+    administrator: sale.administrator,
+    isApprover: metadata.crm_role === "approver",
+  };
+};
+
+export const createMembershipLookup =
+  (sources: {
+    findSale: (userId: string) => Promise<SaleMembership | null>;
+    findAppMetadata: (userId: string) => Promise<AppMetadata | null>;
+  }): MembershipLookup =>
+  async (userId) => {
+    const [sale, metadata] = await Promise.all([
+      sources.findSale(userId),
+      sources.findAppMetadata(userId),
+    ]);
+    return membershipFromTrustedSources(userId, sale, metadata);
+  };
 
 export type HumanPrincipal = {
   kind: "human";
@@ -180,4 +232,16 @@ export const withAuthorizedAction = async <T>(
   return result.ok
     ? { ok: true, value: await execute(result.principal) }
     : result;
+};
+
+export const respondWithPrincipal = async (
+  identity: VerifiedIdentity | null,
+  lookup: MembershipLookup,
+  action: PrincipalAction,
+  handle: (principal: Principal) => Promise<Response>,
+): Promise<Response> => {
+  const result = await withAuthorizedAction(identity, lookup, action, handle);
+  if (result.ok) return result.value;
+  const { status, message, code } = result.denial;
+  return createErrorResponse(status, message, { code });
 };
