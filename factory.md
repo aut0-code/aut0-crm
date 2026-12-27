@@ -28,6 +28,11 @@ hold:
     - docs/product.md
     - docs/factory/**
     - vercel.json
+routing:
+  slots:
+    build:
+      - {harness: claude, model: claude-opus-5-6, effort: high}
+      - {harness: codex, model: gpt-6.3-astra, effort: high}
 qa:
   enabled: true
   gate: report
@@ -39,7 +44,7 @@ qa:
   paths:
     - src/**
     - e2e/**
-  lanes: 1
+  lanes: 3
   timeout_minutes: 45
   setup: sh scripts/factory-setup.sh
   lane:
