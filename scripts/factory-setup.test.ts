@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -25,6 +26,12 @@ const LANE_SLOT = "9";
 const API_PORT = 54521;
 const APP_PORT = 5184;
 
+// Stands in for Vite: loads the config the build was given, then reports it.
+const LOAD_BUILD_CONFIG = `
+const { default: config } = await import(process.argv[2]);
+console.log(JSON.stringify({ ...config, nodeEnv: process.env.NODE_ENV }));
+`;
+
 let lane: string;
 let listener: Server | undefined;
 
@@ -35,8 +42,8 @@ const hold = (port: number, host: string) =>
     listener.listen({ port, host, ipv6Only: host.includes(":") }, resolve);
   });
 
-// Docker answers as a healthy empty daemon. npm and npx only record that setup
-// got past its guards.
+// Docker answers as a healthy empty daemon. npm and npx record that setup got
+// past its guards, and an npm build also records the Vite config it would use.
 const runSetup = (env: Record<string, string> = {}) => {
   const { status, stderr } = spawnSync("sh", ["scripts/factory-setup.sh"], {
     cwd: lane,
@@ -58,9 +65,20 @@ beforeEach(() => {
   lane = mkdtempSync(path.join(tmpdir(), "factory-setup-"));
   for (const file of LANE_FILES) cpSync(file, path.join(lane, file));
   mkdirSync(path.join(lane, "bin"));
+  writeFileSync(
+    path.join(lane, "vite.config.ts"),
+    'export default { opensBrowser: process.env.NODE_ENV !== "CI" };\n',
+  );
+  writeFileSync(path.join(lane, "load-config.mjs"), LOAD_BUILD_CONFIG);
   for (const [name, body] of [
     ["docker", ""],
-    ["npm", 'echo "$@" >> writes'],
+    [
+      "npm",
+      `echo "$@" >> writes
+mkdir -p node_modules
+[ "$1 $2" != "run build" ] ||
+  node load-config.mjs "$PWD/\${5:-vite.config.ts}" > build.json`,
+    ],
     ["npx", 'echo "$@" >> writes'],
   ]) {
     const stub = path.join(lane, "bin", name);
@@ -82,6 +100,19 @@ describe.runIf(process.platform === "linux")("factory-setup.sh", () => {
   it("installs on a free lane with the committed settings", () => {
     expect(runSetup()).toEqual({ status: 0, stderr: "", installed: true });
   });
+
+  it.each<Record<string, string>>([{}, { NODE_ENV: "CI" }])(
+    "builds for production without opening a browser when the caller sets %o",
+    (env) => {
+      expect(runSetup(env)).toMatchObject({ status: 0 });
+
+      const build = readFileSync(path.join(lane, "build.json"), "utf8");
+      expect(JSON.parse(build)).toEqual({
+        opensBrowser: false,
+        nodeEnv: "production",
+      });
+    },
+  );
 
   it.each(["127.0.0.1", "127.0.0.2", "0.0.0.0", "::1"])(
     "stops before install when a Docker port is held on %s",

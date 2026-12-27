@@ -104,4 +104,13 @@ LANE
 
 HUSKY=0 npm ci --no-audit --no-fund
 npx --no-install playwright install chromium-headless-shell
-npm run build
+# vite.config.ts opens the bundle report in a browser unless NODE_ENV=CI, and the
+# build dies where there is none. Vite would also build React in development mode
+# under that value, so only the config load sees it.
+cat > node_modules/.factory-vite.config.mjs <<'CONFIG'
+process.env.NODE_ENV = "CI";
+const { default: config } = await import("../vite.config.ts");
+process.env.NODE_ENV = "production";
+export default config;
+CONFIG
+npm run build -- --config node_modules/.factory-vite.config.mjs
