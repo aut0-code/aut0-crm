@@ -1,0 +1,76 @@
+begin;
+
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+
+select plan(6);
+
+insert into public.user_invitations (user_id) values
+  ('00000000-0000-4000-8000-000000000022'),
+  ('00000000-0000-4000-8000-000000000023');
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000021', 'admin@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000022', 'member@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000023', 'fixture@example.invalid', false);
+
+insert into public.fixture_runs (run_id) values ('run-alpha');
+update public.sales set fixture_run_id = 'run-alpha'
+where user_id = '00000000-0000-4000-8000-000000000023';
+
+insert into public.deals (name, stage, amount, fixture_run_id) values
+  ('Ordinary win', 'won', 125, null),
+  ('Ordinary open A', 'opportunity', 300, null),
+  ('Ordinary open B', 'opportunity', 700, null),
+  ('Ordinary loss', 'lost', 40, null),
+  ('Fixture win', 'won', 217, 'run-alpha'),
+  ('Fixture open', 'opportunity', 900, 'run-alpha');
+
+insert into public.configuration (id, config)
+values (1, '{"dealPipelineStatuses":["won"]}')
+on conflict (id) do update set config = excluded.config;
+
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000022';
+set local role authenticated;
+
+select results_eq(
+  'select deal_count, won_deal_count, won_deal_amount from public.sales_report',
+  'values (4::bigint, 1::bigint, 125::bigint)',
+  'default report counts won deals when the pipeline setting is won'
+);
+
+reset role;
+update public.configuration set config = '{"dealPipelineStatuses":["opportunity"]}' where id = 1;
+set local role authenticated;
+
+select results_eq(
+  'select deal_count, won_deal_count, won_deal_amount from public.sales_report',
+  'values (4::bigint, 1::bigint, 125::bigint)',
+  'sales_report won totals ignore the pipeline setting'
+);
+select results_eq(
+  'select deal_count, won_deal_count, won_deal_amount from public.get_sales_report()',
+  'values (4::bigint, 1::bigint, 125::bigint)',
+  'get_sales_report won totals ignore the pipeline setting'
+);
+select throws_ok(
+  $$select * from public.get_sales_report(true, 'run-alpha')$$,
+  '42501',
+  null,
+  'ordinary member cannot read a fixture run'
+);
+
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000023';
+
+select results_eq(
+  $$select deal_count, won_deal_count, won_deal_amount from public.get_sales_report(true, 'run-alpha')$$,
+  'values (2::bigint, 1::bigint, 217::bigint)',
+  'test-mode won totals ignore the pipeline setting'
+);
+select is_empty(
+  'select * from public.sales_report',
+  'fixture user gets no default report'
+);
+
+select * from finish();
+rollback;

@@ -44,7 +44,11 @@ export const getOrCreateCompanyFromDomain = async ({
         ["name", domain],
       ] as const
     ).map(([column, value]) =>
-      supabaseAdmin.from("companies").select("*").eq(column, value),
+      supabaseAdmin
+        .from("companies")
+        .select("*")
+        .eq(column, value)
+        .is("fixture_run_id", null),
     ),
   );
   const fetchCompanyError = lookups.find(({ error }) => error)?.error;
