@@ -91,6 +91,10 @@ const POPULATED_URL_KEY = new RegExp(
   "g",
 );
 const MAIL_LINK_KEY = /^(?:su|details)$/;
+const GMAIL_SEARCH_OPERATOR =
+  /^(https:\/\/mail\.google\.com\/[^#]*#search\/)(?:bcc|cc|from|subject|to):(?=\S)/;
+const CALENDAR_TEMPLATE_TITLE_KEY =
+  /^(https:\/\/calendar\.google\.com\/[^?#]*\?(?=(?:[^#]*&)?action=TEMPLATE(?:[&#]|$))(?:[^#]*&)?)text(?==)/;
 
 // IANA-registered mail fields plus common unregistered ones. Date is matched
 // separately because "Date:" is also ordinary prose.
@@ -236,6 +240,12 @@ const omitCalendarEventId = (value: string): string => {
   return url.href;
 };
 
+const omitGmailSearchOperator = (text: string): string =>
+  text.replace(GMAIL_SEARCH_OPERATOR, "$1");
+
+const omitCalendarTitleKey = (url: string): string =>
+  url.replace(CALENDAR_TEMPLATE_TITLE_KEY, "$1");
+
 const isMailHeaderKey = (key: string): boolean => {
   const camelCaseSplit = toSnakeCase(key);
   const camelCaseIntact = toSnakeCase(key.toLowerCase());
@@ -264,17 +274,22 @@ const findUrlReasons = (value: string): ReasonCode[] => {
     URL.canParse(value) && isPublicOrSignedLink(new URL(value));
   const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
   return [
-    ...listUrlDecodings(value, decodeUrlParameters).flatMap((text) =>
+    ...listUrlDecodings(
+      omitCalendarTitleKey(value),
+      decodeUrlParameters,
+    ).flatMap((text) =>
       [...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
         findUrlKeyReasons(key, isRejectedLink),
       ),
     ),
-    ...listUrlDecodings(value).flatMap((text) =>
-      // Line-anchored rules must also match at the start of a URL component.
-      [text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
-        findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+    ...listUrlDecodings(value)
+      .map(omitGmailSearchOperator)
+      .flatMap((text) =>
+        // Line-anchored rules must also match at the start of a URL component.
+        [text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
+          findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+        ),
       ),
-    ),
     ...listUrlDecodings(omitCalendarEventId(value)).flatMap((text) =>
       findTextReasons(text, isOpaqueRule),
     ),

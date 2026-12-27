@@ -107,6 +107,8 @@ const rejections: [
 
 const MARKER = "SYNTH-LEAK-0001";
 const MAIL_URL = "https://mail.google.com/mail/";
+const CALENDAR_TEMPLATE_URL =
+  "https://calendar.google.com/calendar/render?action=TEMPLATE&text=Pricing";
 const OPAQUE_RUN = "aB3d".repeat(16);
 
 // Every "mail" and "MIME" field in the IANA message header registries, then
@@ -381,6 +383,47 @@ const forbidden: [
       source_url: `https://calendar.google.com/calendar/event?eid=x&q=${MARKER}${OPAQUE_RUN}`,
     },
   ],
+  ...[
+    ["header in a Gmail search", `${MAIL_URL}#search/Subject%3A+${MARKER}`],
+    [
+      "header after a Gmail search operator",
+      `${MAIL_URL}#search/subject%3AX-Mailer%3A${MARKER}`,
+    ],
+    [
+      "header on a later line of a Gmail search",
+      `${MAIL_URL}#search/subject%3Apricing%0Asubject%3A${MARKER}`,
+    ],
+    [
+      "header key beside a Gmail search operator",
+      `${MAIL_URL}?X-Mailer=${MARKER}#search/subject%3Apricing`,
+    ],
+    ["search operator outside a Gmail search", `${MAIL_URL}#to%3A${MARKER}`],
+    ["text key outside a Calendar template", `${MAIL_URL}?text=${MARKER}`],
+    [
+      "header key in a Calendar template",
+      `${CALENDAR_TEMPLATE_URL}&X-Mailer=${MARKER}`,
+    ],
+    [
+      "nested mailto header key in a Calendar template",
+      `${CALENDAR_TEMPLATE_URL}&location=mailto%3Aa%40example.invalid%3FX-Mailer%3D${MARKER}`,
+    ],
+    [
+      "nested text key in a Calendar template",
+      `${CALENDAR_TEMPLATE_URL}&location=mailto%3Aa%40example.invalid%3Ftext%3D${MARKER}`,
+    ],
+    [
+      "header in a Calendar template title",
+      `${CALENDAR_TEMPLATE_URL}%0ASubject%3A+${MARKER}`,
+    ],
+    [
+      "description in a Calendar template",
+      `${CALENDAR_TEMPLATE_URL}&details=${MARKER}`,
+    ],
+  ].map(([description, url]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    description,
+    { source_url: url },
+  ]),
   ["raw_mail", "base64 run", { summary: `${MARKER}${"aB3d".repeat(16)}` }],
   ["raw_mail", "data URI", { summary: `data:text/html;base64,${MARKER}` }],
   ["attachment", "key", { attachments: [{ label: MARKER }] }],
@@ -671,6 +714,29 @@ describe("forbidden content", () => {
       "a nested link with an empty body before its own fragment",
       {
         source_url: `${MAIL_URL}?continue=${encodeURIComponent(`${MAIL_URL}?body=#inbox`)}`,
+      },
+    ],
+    [
+      "a Gmail search link with a subject operator",
+      {
+        source_url: `${MAIL_URL}u/0/#search/subject%3Apricing/0123456789abcdef`,
+      },
+    ],
+    [
+      "a Gmail search link with a sender operator and view parameters",
+      {
+        source_url: `${MAIL_URL}u/0/?tab=rm&ogbl#search/from%3A(a%40example.invalid)+pricing`,
+      },
+    ],
+    [
+      "a Calendar template link with a title",
+      { source_url: CALENDAR_TEMPLATE_URL },
+    ],
+    [
+      "a Calendar template link with its title before the action",
+      {
+        source_url:
+          "https://calendar.google.com/calendar/render?text=Pricing&action=TEMPLATE&dates=20260105T150000Z/20260105T153000Z",
       },
     ],
     [

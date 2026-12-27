@@ -127,6 +127,26 @@ from public.contacts co
     left join public.companies c on co.company_id = c.id
 group by co.id, c.name;
 
+create or replace view public.contact_identifier_conflicts with (security_invoker = on) as
+select
+  'shared_value' as reason,
+  type,
+  array[value] as identifier_values,
+  array_agg(contact_id order by contact_id) as contact_ids
+from public.contact_identifiers
+group by type, value
+having count(*) > 1
+union all
+select
+  'multiple_npis' as reason,
+  type,
+  array_agg(value order by value) as identifier_values,
+  array[contact_id] as contact_ids
+from public.contact_identifiers
+where type = 'npi'
+group by type, contact_id
+having count(*) > 1;
+
 -- anon reads this before login, but RLS hides sales from anon: the definer
 -- function exposes only whether a user exists.
 create or replace view public.init_state with (security_invoker = on) as
