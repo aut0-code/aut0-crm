@@ -6,6 +6,8 @@
 -- Enable RLS on all tables
 alter table public.companies enable row level security;
 alter table public.contacts enable row level security;
+alter table public.contact_sources enable row level security;
+alter table public.contact_identifiers enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;
 alter table public.deal_notes enable row level security;
@@ -27,6 +29,10 @@ create policy "Enable read access for authenticated users" on public.contacts fo
 create policy "Enable insert for authenticated users only" on public.contacts for insert to authenticated with check ((select public.is_active_sale()));
 create policy "Enable update for authenticated users only" on public.contacts for update to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
 create policy "Contact Delete Policy" on public.contacts for delete to authenticated using ((select public.is_active_sale()));
+
+-- Contact sources and identifiers
+create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 
 -- Contact Notes
 create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()));

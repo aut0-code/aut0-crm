@@ -120,7 +120,21 @@ async function mergeContacts(
         .where("contact_id", "=", loserId)
         .execute();
 
-      // 4. Update deals - replace loserId with winnerId in contact_ids array
+      // 4. Move source IDs and identifiers so the winner keeps the loser's identity
+      await trx
+        .updateTable("contact_sources")
+        .set({ contact_id: winnerId })
+        .where("contact_id", "=", loserId)
+        .execute();
+      await sql`
+        insert into contact_identifiers (contact_id, type, value)
+        select ${winnerId}::bigint, type, value
+        from contact_identifiers
+        where contact_id = ${loserId}
+        on conflict do nothing
+      `.execute(trx);
+
+      // 5. Update deals - replace loserId with winnerId in contact_ids array
       const deals = await trx
         .selectFrom("deals")
         .selectAll()
@@ -140,7 +154,7 @@ async function mergeContacts(
           .execute();
       }
 
-      // 5. Merge and update winner contact
+      // 6. Merge and update winner contact
       const mergedData = mergeContactData(winner as Contact, loser as Contact);
       await trx
         .updateTable("contacts")
@@ -148,7 +162,7 @@ async function mergeContacts(
         .where("id", "=", winnerId)
         .execute();
 
-      // 6. Delete loser contact
+      // 7. Delete loser contact
       await trx.deleteFrom("contacts").where("id", "=", loserId).execute();
 
       return { success: true, winnerId };

@@ -94,6 +94,32 @@ CREATE OR REPLACE FUNCTION "public"."cleanup_note_attachments"() RETURNS "trigge
     END;
     $$;
 
+CREATE OR REPLACE FUNCTION "public"."find_or_create_lead"("lead_source" "text", "lead_source_id" "text", "lead_first_name" "text", "lead_last_name" "text") RETURNS bigint
+    LANGUAGE "plpgsql"
+    SET "search_path" TO ''
+    AS $$
+declare
+  lead_id bigint;
+begin
+  perform pg_advisory_xact_lock(hashtextextended(jsonb_build_array(lead_source, lead_source_id)::text, 0));
+
+  select contact_id into lead_id
+  from public.contact_sources
+  where source = lead_source and source_id = lead_source_id;
+
+  if lead_id is null then
+    insert into public.contacts (first_name, last_name)
+    values (lead_first_name, lead_last_name)
+    returning id into lead_id;
+
+    insert into public.contact_sources (source, source_id, contact_id)
+    values (lead_source, lead_source_id, lead_id);
+  end if;
+
+  return lead_id;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "public"."get_avatar_for_email"("email" "text") RETURNS "text"
     LANGUAGE "plpgsql"
     SET "search_path" TO 'public'
