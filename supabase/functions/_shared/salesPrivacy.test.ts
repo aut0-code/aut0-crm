@@ -109,6 +109,60 @@ const MARKER = "SYNTH-LEAK-0001";
 const MAIL_URL = "https://mail.google.com/mail/";
 const OPAQUE_RUN = "aB3d".repeat(16);
 
+// Every "mail" and "MIME" field in the IANA message header registries, then
+// common unregistered fields. Date and List-Unsubscribe have their own tests.
+// https://www.iana.org/assignments/message-headers
+const MAIL_HEADERS = `
+  Accept-Language Alternate-Recipient ARC-Authentication-Results
+  ARC-Message-Signature ARC-Seal Archived-At Authentication-Results
+  Auto-Submitted Autoforwarded Autosubmitted Base Bcc Cc Comments
+  Content-Alternative Content-Base Content-Description Content-Disposition
+  Content-Duration Content-features Content-ID Content-Identifier
+  Content-Language Content-Location Content-MD5 Content-Return
+  Content-Transfer-Encoding Content-Translation-Type Content-Type Conversion
+  Conversion-With-Loss DL-Expansion-History Deferred-Delivery Delivery-Date
+  Discarded-X400-IPMS-Extensions Discarded-X400-MTS-Extensions
+  Disclose-Recipients Disposition-Notification-Options
+  Disposition-Notification-To DKIM-Signature Downgraded-Bcc Downgraded-Cc
+  Downgraded-Disposition-Notification-To Downgraded-Final-Recipient
+  Downgraded-From Downgraded-In-Reply-To Downgraded-Mail-From
+  Downgraded-Message-Id Downgraded-Original-Recipient Downgraded-Rcpt-To
+  Downgraded-References Downgraded-Reply-To Downgraded-Resent-Bcc
+  Downgraded-Resent-Cc Downgraded-Resent-From Downgraded-Resent-Reply-To
+  Downgraded-Resent-Sender Downgraded-Resent-To Downgraded-Return-Path
+  Downgraded-Sender Downgraded-To Encoding Encrypted Expires Expiry-Date From
+  Generate-Delivery-Report HP-Outer Importance In-Reply-To Incomplete-Copy
+  Keywords Language Latest-Delivery-Time List-Archive List-Help List-ID
+  List-Owner List-Post List-Subscribe
+  Message-Context Message-ID Message-Type MIME-Version MMHS-Exempted-Address
+  MMHS-Extended-Authorisation-Info MMHS-Subject-Indicator-Codes
+  MMHS-Handling-Instructions MMHS-Message-Instructions
+  MMHS-Codress-Message-Indicator MMHS-Originator-Reference
+  MMHS-Primary-Precedence MMHS-Copy-Precedence MMHS-Message-Type
+  MMHS-Other-Recipients-Indicator-To MMHS-Other-Recipients-Indicator-CC
+  MMHS-Acp127-Message-Identifier MMHS-Originator-PLAD MT-Priority Obsoletes
+  Organization Original-Encoded-Information-Types Original-From
+  Original-Message-ID Original-Recipient Originator-Return-Address
+  Original-Subject PICS-Label Prevent-NonDelivery-Report Priority Received
+  Received-SPF References Reply-By Reply-To Require-Recipient-Valid-Since
+  Resent-Bcc Resent-Cc Resent-Date Resent-From Resent-Message-ID
+  Resent-Reply-To Resent-Sender Resent-To Return-Path Sender Sensitivity
+  Solicitation Subject Supersedes TLS-Report-Domain TLS-Report-Submitter
+  TLS-Required To VBR-Info X400-Content-Identifier X400-Content-Return
+  X400-Content-Type X400-MTS-Identifier X400-Originator X400-Received
+  X400-Recipients X400-Trace
+  Apparently-To Author CFBL-Address CFBL-Feedback-ID Delivered-To
+  EDIINT-Features Eesst-Version Errors-To Face Form-Sub Jabber-ID
+  MMHS-Authorizing-Users Privicon SIO-Label SIO-Label-History Wrong-Recipient
+  X-Archived-At X-Face X-Mittente X-Ricevuta X-Riferimento-Message-ID
+  X-TipoRicevuta X-Trasporto X-VerificaSicurezza
+  Autocrypt BIMI-Location BIMI-Selector DomainKey-Signature Envelope-From
+  Envelope-To Feedback-ID Mail-Followup-To Mail-Reply-To Precedence
+  Return-Receipt-To Thread-Index Thread-Topic User-Agent X-Mailer
+`
+  .trim()
+  .split(/\s+/);
+
 const forbidden: [
   reason: string,
   description: string,
@@ -191,19 +245,33 @@ const forbidden: [
     "recipient headers",
     { summary: `To: ${MARKER}@example.invalid\r\nCc: team@example.invalid` },
   ],
-  ...["Cc", "Bcc", "Sender", "Delivered-To", "In-Reply-To", "X-Mailer"].map(
-    (header): [string, string, Record<string, unknown>] => [
-      "raw_mail",
-      `${header} header`,
-      { summary: `Hello\r\n${header}: ${MARKER}` },
-    ],
-  ),
+  ...MAIL_HEADERS.map((header): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `${header} header`,
+    { summary: `Hello\r\n${header}: ${MARKER}` },
+  ]),
+  [
+    "raw_mail",
+    "threading header",
+    { summary: `References: <${MARKER}@example.invalid>` },
+  ],
+  [
+    "raw_mail",
+    "folded header",
+    { summary: `Hello\r\nREFERENCES :\r\n <${MARKER}@example.invalid>` },
+  ],
   [
     "raw_mail",
     "Date header",
     { summary: `Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}` },
   ],
   ["raw_mail", "bold header", { summary: `*To:* ${MARKER}` }],
+  ["raw_mail", "bold header name", { summary: `**References**: ${MARKER}` }],
+  [
+    "raw_mail",
+    "header indented with a non-breaking space",
+    { summary: `Hello\n\u00a0References: ${MARKER}` },
+  ],
   [
     "raw_mail",
     "header after whitespace that trimming removes",
@@ -220,6 +288,12 @@ const forbidden: [
       `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3Fbody%3D${MARKER}`,
     ],
     ["header text", `?q=Subject%3A+${MARKER}`],
+    ["threading header text", `?q=References%3A+${MARKER}`],
+    ["threading key", `?view=cm&references=${MARKER}`],
+    [
+      "nested mailto threading key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FIn-Reply-To%3D${MARKER}`,
+    ],
     ["base64 run", `?q=${MARKER}${OPAQUE_RUN}`],
     ["base64 run in the fragment", `#inbox/${MARKER}${OPAQUE_RUN}`],
     ["base64 run posing as an event id", `?eid=${MARKER}${OPAQUE_RUN}`],
@@ -416,6 +490,21 @@ describe("forbidden content", () => {
     },
   );
 
+  it.each(["List-Unsubscribe", "List-Unsubscribe-Post"])(
+    "routes a %s header to review as raw mail and unrelated content",
+    (header) => {
+      const result = validate(
+        buildInput({ summary: `Hello\r\n${header}: ${MARKER}` }),
+      );
+
+      expect(result).toEqual({
+        status: "review",
+        reasons: ["raw_mail", "unrelated_content"],
+      });
+      expectNoLeak(result);
+    },
+  );
+
   it("prefers review over rejected when forbidden markers accompany invalid fields", () => {
     const result = validate(
       buildInput({ direction: MARKER, summary: "", claim_id: MARKER }),
@@ -475,6 +564,13 @@ describe("forbidden content", () => {
       { summary: "Asked how we track each claim number and denial code." },
     ],
     ["a to-do line", { summary: "To do: send pricing\nDate: next Tuesday" }],
+    [
+      "header words used as prose",
+      {
+        summary:
+          "Checked references: two clinics.\nReferences requested.\nPriority accounts: north region.\nFollow-up: send comments",
+      },
+    ],
     [
       "a mail link with view parameters and an empty body",
       {

@@ -86,7 +86,40 @@ const CALENDAR_EVENT_ID_KEY = "eid";
 const URL_DECODE_PASSES = 3;
 const URL_DELIMITERS = /[/?&#;=]/g;
 const POPULATED_URL_KEY = /(?:^|[?&#;])([^/?&#;=]+)=(?=\s*[^\s&#])/g;
-const MAIL_LINK_KEY = /^(?:to|cc|bcc|from|su|subject|details)$/;
+const MAIL_LINK_KEY = /^(?:su|details)$/;
+
+// IANA-registered mail fields plus common unregistered ones. Date is matched
+// separately because "Date:" is also ordinary prose.
+// https://www.iana.org/assignments/message-headers
+const MAIL_HEADER_NAMES = `
+  Accept-Language Alternate-Recipient Apparently-To Archived-At
+  Authentication-Results Author Auto-Submitted Autocrypt Autoforwarded
+  Autosubmitted Base Bcc Cc Comments Conversion Conversion-With-Loss
+  DL-Expansion-History Deferred-Delivery Delivered-To Delivery-Date
+  Disclose-Recipients DKIM-Signature DomainKey-Signature EDIINT-Features
+  Eesst-Version Encoding Encrypted Envelope-From Envelope-To Errors-To Expires
+  Expiry-Date Face Feedback-ID Form-Sub From Generate-Delivery-Report HP-Outer
+  Importance In-Reply-To Incomplete-Copy Jabber-ID Keywords Language
+  Latest-Delivery-Time Mail-Followup-To Mail-Reply-To Message-Context Message-ID
+  Message-Type MIME-Version MT-Priority Obsoletes Organization
+  Original-Encoded-Information-Types Original-From Original-Message-ID
+  Original-Recipient Original-Subject Originator-Return-Address PICS-Label
+  Precedence Prevent-NonDelivery-Report Priority Privicon Received Received-SPF
+  References Reply-By Reply-To Require-Recipient-Valid-Since Return-Path
+  Return-Receipt-To Sender Sensitivity SIO-Label SIO-Label-History Solicitation
+  Subject Supersedes Thread-Index Thread-Topic TLS-Required To User-Agent
+  VBR-Info Wrong-Recipient
+`
+  .trim()
+  .split(/\s+/)
+  .join("|");
+const MAIL_HEADER_FAMILIES =
+  "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
+const MAIL_HEADER_NAME = new RegExp(`^(?:${MAIL_HEADER_NAMES})$`, "i");
+const MAIL_HEADER_LINE = new RegExp(
+  String.raw`^(?:[^\S\r\n]|\*)*(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)(?:[^\S\r\n]|\*)*:`,
+  "im",
+);
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
@@ -114,8 +147,8 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     reason: "raw_mail",
     key: /^(?:body|html|text|(?:text|html|email|message)_body|body_(?:text|html)|raw(?:_(?:e?mail|message))?|mime|(?:mail_|email_)?headers|snippet|eml|rfc_?822)$/,
     content: [
-      /^[ \t*]*(?:From|To|Cc|Bcc|Sender|Subject|Reply-To|In-Reply-To|Delivered-To|Received|Message-ID|MIME-Version|Return-Path|Content-[a-z-]+|(?:Resent|List|ARC|X)-[a-z\d-]+|DKIM-Signature|Authentication-Results)[ \t]*:/im,
-      /^[ \t*]*Date[ \t]*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
+      MAIL_HEADER_LINE,
+      /^(?:[^\S\r\n]|\*)*Date(?:[^\S\r\n]|\*)*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
       /data:[^,\s]{0,100};base64,/i,
       OPAQUE_BASE64_RUN,
     ],
@@ -184,8 +217,12 @@ const omitCalendarEventId = (value: string): string => {
   return url.href;
 };
 
-const findUrlKeyReasons = (key: string): ReasonCode[] =>
-  MAIL_LINK_KEY.test(toSnakeCase(key)) ? ["raw_mail"] : findKeyReasons(key);
+const findUrlKeyReasons = (key: string): ReasonCode[] => {
+  const name = toSnakeCase(key);
+  const isMailField =
+    MAIL_LINK_KEY.test(name) || MAIL_HEADER_NAME.test(name.replace(/_/g, "-"));
+  return isMailField ? ["raw_mail"] : findKeyReasons(key);
+};
 
 const findUrlReasons = (value: string): ReasonCode[] => {
   const decodings = listUrlDecodings(value);
