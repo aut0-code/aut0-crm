@@ -1,0 +1,295 @@
+begin;
+
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+
+select plan(51);
+
+create function pg_temp.set_auth_jwt(p_uid uuid)
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', p_uid, 'role', 'authenticated')::text,
+    true
+  );
+end;
+$$;
+
+create function pg_temp.clear_jwt()
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+create function pg_temp.exec_as_auth(p_uid uuid, p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  perform pg_temp.set_auth_jwt(p_uid);
+  set local role authenticated;
+  execute p_sql;
+  reset role;
+  perform pg_temp.clear_jwt();
+end;
+$$;
+
+create function pg_temp.query_bigint_as(p_uid uuid, p_sql text)
+returns bigint
+language plpgsql
+as $$
+declare
+  v_val bigint;
+begin
+  perform pg_temp.set_auth_jwt(p_uid);
+  set local role authenticated;
+  execute p_sql into v_val;
+  reset role;
+  perform pg_temp.clear_jwt();
+  return v_val;
+end;
+$$;
+
+-- Includes detail, hint and context: any of them could leak the value.
+create function pg_temp.error_text_as(p_uid uuid, p_sql text)
+returns text
+language plpgsql
+as $$
+declare
+  v_detail text;
+  v_hint text;
+  v_context text;
+begin
+  perform pg_temp.exec_as_auth(p_uid, p_sql);
+  return null;
+exception when others then
+  get stacked diagnostics
+    v_detail = pg_exception_detail,
+    v_hint = pg_exception_hint,
+    v_context = pg_exception_context;
+  return concat_ws(E'\n', sqlerrm, v_detail, v_hint, v_context);
+end;
+$$;
+
+select set_eq(
+  $$
+    select tgrelid::regclass::text
+    from pg_trigger
+    where tgfoid = 'crm_private.record_crm_audit_event()'::regprocedure
+      and tgtype = 29 -- row-level, after, insert + update + delete
+      and tgenabled = 'O'
+      and not tgisinternal
+  $$,
+  array[
+    'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+    'tasks', 'tags', 'sales', 'configuration'
+  ],
+  'the audit trigger covers exactly the nine CRM tables'
+);
+
+select ok(
+  (
+    select prosecdef and 'search_path=""' = any(proconfig) and pg_get_userbyid(proowner) = 'postgres'
+    from pg_proc
+    where oid = 'crm_private.record_crm_audit_event()'::regprocedure
+  ),
+  'the audit trigger function is a postgres-owned definer with an empty search_path'
+);
+
+select is(
+  has_function_privilege(role, fn, 'execute'),
+  false,
+  format('%s cannot execute %s', role, fn)
+)
+from (values
+  ('public', 'crm_private.record_crm_audit_event()'),
+  ('anon', 'crm_private.record_crm_audit_event()'),
+  ('authenticated', 'crm_private.record_crm_audit_event()'),
+  ('public', 'crm_private.is_valid_audit_reason(text)'),
+  ('anon', 'crm_private.is_valid_audit_reason(text)')
+) as fns(role, fn);
+
+select ok(
+  (select relrowsecurity from pg_class where oid = 'public.crm_audit_events'::regclass),
+  'crm_audit_events has RLS enabled'
+);
+
+select is(
+  has_table_privilege(role, 'public.crm_audit_events', privilege),
+  privilege = 'SELECT' and role <> 'anon',
+  format('%s %s on crm_audit_events', role, privilege)
+)
+from unnest(array['anon', 'authenticated', 'service_role']) as role
+cross join unnest(array[
+  'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
+]) as privilege;
+
+select is(
+  has_sequence_privilege(role, 'public.crm_audit_events_id_seq', 'USAGE, SELECT, UPDATE'),
+  false,
+  format('%s has no privilege on the audit identity sequence', role)
+)
+from unnest(array['anon', 'authenticated', 'service_role']) as role;
+
+select results_eq(
+  $$
+    select cmd = 'SELECT', roles = '{authenticated}', position('is_crm_member' in qual) > 0
+    from pg_policies
+    where schemaname = 'public' and tablename = 'crm_audit_events'
+  $$,
+  $$ values (true, true, true) $$,
+  'the only audit policy is an active-member read'
+);
+
+-- The first signup bootstraps the administrator; A joins by invitation.
+insert into auth.users (
+  id, instance_id, aud, role, email, raw_user_meta_data,
+  created_at, updated_at, is_sso_user
+) values (
+  '00000000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000000',
+  'authenticated', 'authenticated', 'admin@example.test',
+  '{"first_name":"Admin","last_name":"Bootstrap"}'::jsonb,
+  now(), now(), false
+);
+
+set local role service_role;
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000002');
+reset role;
+
+insert into auth.users (
+  id, instance_id, aud, role, email, raw_user_meta_data,
+  created_at, updated_at, is_sso_user
+) values (
+  '00000000-0000-4000-8000-000000000002', '00000000-0000-0000-0000-000000000000',
+  'authenticated', 'authenticated', 'teammate-a@example.test',
+  '{"first_name":"Teammate","last_name":"Alpha"}'::jsonb,
+  now(), now(), false
+);
+
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$insert into public.contacts (first_name, last_name, avatar) values ('Alex', 'Rivera', '{}'::jsonb)$$
+);
+
+create temporary view contact_event as
+select e.*, e.xmin::text as event_xmin, c.xmin::text as contact_xmin
+from public.contacts c
+join public.crm_audit_events e on e.entity_type = 'contacts' and e.entity_id = c.id
+where c.first_name = 'Alex' and c.last_name = 'Rivera';
+
+select is(
+  pg_temp.query_bigint_as(
+    '00000000-0000-4000-8000-000000000002',
+    $$
+      select count(*)
+      from public.crm_audit_events e
+      join public.contacts c on c.id = e.entity_id
+      where e.entity_type = 'contacts' and c.first_name = 'Alex'
+    $$
+  ),
+  1::bigint,
+  'member A reads exactly one event for the contact they inserted'
+);
+
+select is((select count(*) from contact_event), 1::bigint, 'the insert appended exactly one event');
+select is((select operation from contact_event), 'insert', 'event operation');
+select is((select entity_type from contact_event), 'contacts', 'event entity');
+select is((select actor_type from contact_event), 'human', 'event actor_type');
+select is(
+  (select actor_user_id from contact_event),
+  '00000000-0000-4000-8000-000000000002'::uuid,
+  'event actor_user_id is member A'
+);
+select is(
+  (select actor_id from contact_event),
+  '00000000-0000-4000-8000-000000000002',
+  'event actor_id is member A'
+);
+select is(
+  (select actor_sales_id from contact_event),
+  (select id from public.sales where user_id = '00000000-0000-4000-8000-000000000002'),
+  'event actor_sales_id is member A''s sales row'
+);
+select is((select reason from contact_event), 'record_created', 'event default reason');
+select is((select changed_fields from contact_event), '{}'::text[], 'an insert lists no changed fields');
+select is((select occurred_at from contact_event), now(), 'event carries the transaction time');
+select isnt((select correlation_id from contact_event), null, 'event has a correlation_id');
+select is(
+  (select event_xmin from contact_event),
+  (select contact_xmin from contact_event),
+  'event and contact were written by the same transaction'
+);
+
+select is(
+  pg_temp.query_bigint_as(
+    '00000000-0000-4000-8000-000000000005',
+    'select count(*) from public.crm_audit_events'
+  ),
+  0::bigint,
+  'an uninvited user reads no events'
+);
+
+select throws_ok(
+  $test$
+    select pg_temp.exec_as_auth(
+      '00000000-0000-4000-8000-000000000002',
+      $$
+        insert into public.crm_audit_events
+          (actor_type, actor_id, operation, entity_type, entity_id, reason, correlation_id)
+        values
+          ('human', 'forged', 'insert', 'contacts', 1, 'record_created', gen_random_uuid())
+      $$
+    )
+  $test$,
+  '42501',
+  null,
+  'member A cannot insert an audit event directly'
+);
+
+create temporary table counts_before as
+select
+  (select count(*) from public.contacts) as contacts,
+  (select count(*) from public.crm_audit_events) as events;
+
+select set_config('crm.audit_reason', 'Synthetic Free Text 7f3a', true);
+
+select throws_ok(
+  $test$
+    select pg_temp.exec_as_auth(
+      '00000000-0000-4000-8000-000000000002',
+      $$insert into public.contacts (first_name, avatar) values ('Rejected', '{}'::jsonb)$$
+    )
+  $test$,
+  '22023',
+  'invalid crm.audit_reason',
+  'an invalid audit reason rejects the write'
+);
+
+select is(
+  position('Synthetic Free Text 7f3a' in pg_temp.error_text_as(
+    '00000000-0000-4000-8000-000000000002',
+    $$insert into public.contacts (first_name, avatar) values ('Rejected', '{}'::jsonb)$$
+  )),
+  0,
+  'no part of the error echoes the invalid reason'
+);
+
+select set_config('crm.audit_reason', '', true);
+
+select results_eq(
+  $$ select (select count(*) from public.contacts), (select count(*) from public.crm_audit_events) $$,
+  $$ select contacts, events from counts_before $$,
+  'a rejected write leaves neither a contact nor an event'
+);
+
+select * from finish();
+
+rollback;
