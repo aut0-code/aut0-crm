@@ -19,6 +19,9 @@ grant execute on function crm_private.is_crm_member() to authenticated, service_
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
+revoke all on function public.find_or_create_lead(text, text, text, text) from public, anon;
+grant execute on function public.find_or_create_lead(text, text, text, text) to authenticated, service_role;
+
 revoke all on function public.get_avatar_for_email(text) from public, anon;
 grant all on function public.get_avatar_for_email(text) to authenticated;
 grant all on function public.get_avatar_for_email(text) to service_role;
@@ -117,6 +120,13 @@ grant all on table public.companies to service_role;
 
 grant all on table public.contacts to authenticated;
 grant all on table public.contacts to service_role;
+
+revoke all on public.contact_sources, public.contact_identifiers, public.contact_identifier_conflicts
+  from public, anon, authenticated, service_role;
+grant select, insert, delete on public.contact_sources, public.contact_identifiers
+  to authenticated, service_role;
+grant update (contact_id) on public.contact_sources to authenticated, service_role;
+grant select on public.contact_identifier_conflicts to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
