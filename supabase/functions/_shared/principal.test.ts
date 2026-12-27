@@ -558,6 +558,12 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
       "none",
       "banned 1",
       "2000-13-45T00:00:00Z",
+      "2021-02-29T01:02:03Z",
+      "2025-02-29T12:00:00Z",
+      "2000-02-30T00:00:00Z",
+      "2024-04-31T00:00:00.5+02:00",
+      "2024-01-01T24:00:00Z",
+      "2024-01-01T00:00:00+24:00",
       12345,
       {},
     ].map(
@@ -591,6 +597,10 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
       "the expired ban has microseconds",
       { banned_until: "2000-01-01T00:00:00.123456Z" },
     ],
+    [
+      "the expired ban fell on a leap day in another offset",
+      { banned_until: "2024-02-29T23:59:59-05:00" },
+    ],
   ])("keeps granted permissions when %s", async (_, authState) => {
     setAuthUser({ crm_role: "approver" }, authState);
     const execute = vi.fn(handle);
@@ -603,6 +613,37 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     });
     expect(execute).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["2030-01-01T00:00:00Z", 0, 403],
+    ["2030-01-01T00:00:00Z", 1, 200],
+    ["2030-01-01T00:00:00.000500Z", 0, 403],
+    ["2030-01-01T00:00:00.000500Z", 1, 200],
+    ["2030-01-01T02:00:00.000500+02:00", 0, 403],
+    ["2030-01-01T02:00:00.000500+02:00", 1, 200],
+    ["2030-01-01T00:00:00.001000Z", 0, 403],
+  ])(
+    "ends a ban until %s only once it is strictly past: %i ms after 2030 gives %i",
+    async (banned_until, elapsedMs, status) => {
+      setAuthUser({ crm_role: "approver" }, { banned_until });
+      const now = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2030, 0, 1) + elapsedMs);
+      const execute = vi.fn(handle);
+
+      const response = await respond("approve", execute).finally(() =>
+        now.mockRestore(),
+      );
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject(
+        status === 200
+          ? { permissions: { approve: true } }
+          : { code: "membership_revoked" },
+      );
+      expect(execute).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
 
   it("limits agent scopes and refuses claimed approval even after a role change", async () => {
     setAuthUser({ crm_role: "approver" });

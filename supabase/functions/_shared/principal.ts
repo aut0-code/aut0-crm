@@ -46,12 +46,26 @@ type AuthUser = {
 };
 
 const RFC3339_TIMESTAMP =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
-const isPastTimestamp = (value: unknown): boolean =>
-  typeof value === "string" &&
-  RFC3339_TIMESTAMP.test(value) &&
-  Date.parse(value) <= Date.now();
+// Date.parse rolls dates such as Feb 30 or hour 24 forward instead of rejecting them.
+const isRealDateTime = (dateTime: string): boolean => {
+  const time = Date.parse(`${dateTime}Z`);
+  return (
+    !Number.isNaN(time) && new Date(time).toISOString().startsWith(dateTime)
+  );
+};
+
+// Date.parse drops submillisecond digits, so a tie may still be in the future.
+const isPastTimestamp = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  const dateTime = RFC3339_TIMESTAMP.exec(value)?.[1];
+  return (
+    dateTime !== undefined &&
+    isRealDateTime(dateTime) &&
+    Date.parse(value) < Date.now()
+  );
+};
 
 const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
   deleted_at != null ||
