@@ -39,6 +39,30 @@ for name in VITE_SUPABASE_URL VITE_SB_PUBLISHABLE_KEY SERVICE_ROLE_KEY SUPABASE_
     eval "value=\${$name:-}"
     [ -z "$value" ] || fail "$name is set. Use a clean, isolated lane without injected database settings."
 done
+# Reports names only, because a refused value may hold credentials.
+node -e '
+const isLoopback = (host) => /^(localhost|127(\.\d+){3}|\[?::1\]?)$/i.test(host);
+const isLocalUrl = (value) =>
+  URL.canParse(value) && isLoopback(new URL(value).hostname) && !/[?&]host(addr)?=/i.test(value);
+const isHostedVariable = ([name, value]) => {
+  if (/^postgres[^:]*:\/\//i.test(value)) return !isLocalUrl(value);
+  if (!value || !/SUPABASE|DATABASE|POSTGRES|^PG|^(DB|SB|S3|VITE)_/.test(name)) return false;
+  if (/HOST(ADDR)?$/.test(name)) return !value.startsWith("/") && !isLoopback(value);
+  return (/UR[LI]$/.test(name) || value.includes("://")) && !isLocalUrl(value);
+};
+const hasHostedUrl = (file) =>
+  require("node:fs").readFileSync(file, "utf8")
+    .replace(/^\s*#.*$/gm, "")
+    .match(/[a-z][a-z\d+.-]*:\/\/[^\s"\x27]*/gi)
+    ?.some((url) => !isLocalUrl(url));
+const hosted = [
+  ...Object.entries(process.env).filter(isHostedVariable).map(([name]) => name),
+  ...process.argv.slice(1).filter(hasHostedUrl),
+];
+if (hosted.length) {
+  console.error(`Hosted endpoint in ${hosted.join(", ")}. A lane only uses loopback endpoints.`);
+  process.exit(1);
+}' .env.e2e supabase/config.e2e.toml supabase/functions/.env
 for file in .env .env.local .env.production .env.production.local; do
     test ! -e "$file" || fail "$file exists and the build would read it. Use a fresh checkout."
 done
@@ -51,15 +75,21 @@ stacks=$(docker ps -a --format '{{.Names}}' && docker volume ls --format '{{.Nam
 if echo "$stacks" | grep -q "_$project_id\$"; then
     fail "Existing $project_id stack or data volume found. Provide a fresh lane or another FACTORY_LANE_SLOT."
 fi
+# Docker publishes the stack ports on every host address, so a listener on any of
+# them blocks the lane. The preview binds 127.0.0.1 only.
 node -e '
 const [base, app] = process.argv.slice(1).map(Number);
-for (const port of [app, ...Array.from({ length: 10 }, (_, i) => base + i)]) {
+const dockerPorts = Array.from({ length: 10 }, (_, i) => base + i);
+const probes = [[app, "127.0.0.1"], ...dockerPorts.flatMap((port) => [[port, "0.0.0.0"], [port, "::"]])];
+for (const [port, host] of probes) {
   const server = require("node:net").createServer();
   server.once("error", ({ code }) => {
+    // A host without IPv6 fails the "::" probe with another code.
+    if (host === "::" && code !== "EADDRINUSE") return;
     console.error(`Port ${port} is unavailable (${code}). Provide a fresh lane or another FACTORY_LANE_SLOT.`);
     process.exit(1);
   });
-  server.listen(port, "127.0.0.1", () => server.close());
+  server.listen({ port, host, ipv6Only: host === "::" }, () => server.close());
 }' "$port_base" "$app_port"
 
 revision=$(git --no-optional-locks describe --always --dirty --exclude='*' 2>/dev/null) || revision=unknown
