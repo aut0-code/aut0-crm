@@ -425,10 +425,13 @@ BEGIN
   -- 2. Reassign contact notes from loser to winner
   UPDATE contact_notes SET contact_id = winner_id WHERE contact_id = loser_id;
 
-  -- 3. Move source IDs and identifiers so the winner keeps the loser's identity
+  -- 3. Move source IDs, identifiers and channels so the winner keeps the loser's identity
   UPDATE contact_sources SET contact_id = winner_id WHERE contact_id = loser_id;
   INSERT INTO contact_identifiers (contact_id, type, value)
   SELECT winner_id, type, value FROM contact_identifiers WHERE contact_id = loser_id
+  ON CONFLICT DO NOTHING;
+  INSERT INTO contact_channels (contact_id, kind, value, created_at, retired_at)
+  SELECT winner_id, kind, value, created_at, retired_at FROM contact_channels WHERE contact_id = loser_id
   ON CONFLICT DO NOTHING;
 
   -- 4. Update deals - replace loser with winner in contact_ids array

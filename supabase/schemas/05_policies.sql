@@ -8,6 +8,8 @@ alter table public.companies enable row level security;
 alter table public.contacts enable row level security;
 alter table public.contact_sources enable row level security;
 alter table public.contact_identifiers enable row level security;
+alter table public.contact_company_memberships enable row level security;
+alter table public.contact_channels enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;
 alter table public.deal_notes enable row level security;
@@ -33,6 +35,33 @@ create policy "Contact Delete Policy" on public.contacts for delete to authentic
 -- Contact sources and identifiers
 create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+
+-- Contact company memberships
+create policy "CRM members manage memberships" on public.contact_company_memberships for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+
+-- Contact channels
+create policy "CRM members read contact channels" on public.contact_channels
+  for select to authenticated
+  using (
+    exists (select 1 from public.contacts c where c.id = contact_channels.contact_id)
+    or exists (select 1 from public.companies c where c.id = contact_channels.company_id)
+  );
+create policy "CRM members add contact channels" on public.contact_channels
+  for insert to authenticated
+  with check (
+    exists (select 1 from public.contacts c where c.id = contact_channels.contact_id)
+    or exists (select 1 from public.companies c where c.id = contact_channels.company_id)
+  );
+create policy "CRM members retire contact channels" on public.contact_channels
+  for update to authenticated
+  using (
+    retired_at is null
+    and (
+      exists (select 1 from public.contacts c where c.id = contact_channels.contact_id)
+      or exists (select 1 from public.companies c where c.id = contact_channels.company_id)
+    )
+  )
+  with check (true);
 
 -- Contact Notes
 create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()));

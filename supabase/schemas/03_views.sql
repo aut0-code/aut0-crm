@@ -147,6 +147,82 @@ where type = 'npi'
 group by type, contact_id
 having count(*) > 1;
 
+-- Emails and numbers on contact and company records count as channels, unless
+-- contact_channels already has an entry for that owner and value.
+create or replace view public.contact_channel_entries with (security_invoker = on) as
+select
+  contact_id,
+  company_id,
+  kind,
+  value,
+  crm_private.channel_key(kind, value) as channel_key,
+  retired_at
+from public.contact_channels
+union all
+select
+  field.contact_id,
+  field.company_id,
+  field.kind,
+  field.value,
+  crm_private.channel_key(field.kind, field.value) as channel_key,
+  null::timestamptz as retired_at
+from (
+  select co.id as contact_id, null::bigint as company_id, 'email' as kind, email #>> '{}' as value
+  from public.contacts co, jsonb_path_query(co.email_jsonb, '$[*]."email"') as email
+  union all
+  select co.id, null, 'phone', number #>> '{}'
+  from public.contacts co, jsonb_path_query(co.phone_jsonb, '$[*]."number"') as number
+  union all
+  select null, c.id, 'phone', c.phone_number
+  from public.companies c
+) as field
+where crm_private.channel_key(field.kind, field.value) is not null
+  and not exists (
+    select 1
+    from public.contact_channels saved
+    where (saved.contact_id = field.contact_id or saved.company_id = field.company_id)
+      and saved.kind = field.kind
+      and crm_private.channel_key(saved.kind, saved.value) = crm_private.channel_key(field.kind, field.value)
+  );
+
+create or replace view public.contact_reachable_channels with (security_invoker = on) as
+select contact_id, 'direct' as scope, null::bigint as company_id, kind, value
+from public.contact_channel_entries
+where contact_id is not null and retired_at is null
+union
+select link.contact_id, 'shared' as scope, entry.company_id, entry.kind, entry.value
+from public.contact_channel_entries entry
+join (
+  select id as contact_id, company_id from public.contacts
+  union
+  select contact_id, company_id from public.contact_company_memberships
+) as link on link.company_id = entry.company_id
+where entry.retired_at is null;
+
+-- Reachability only. It does not grant permission to contact someone.
+create or replace view public.contact_reachability with (security_invoker = on) as
+select
+  co.id as contact_id,
+  exists (
+    select 1 from public.contact_reachable_channels channel where channel.contact_id = co.id
+  ) as is_contactable
+from public.contacts co;
+
+-- contact_id is null when the address cannot identify one person. Retired entries still
+-- count as owners, so retiring a shared address never hands its replies to one contact.
+create or replace view public.email_reply_matches with (security_invoker = on) as
+select
+  channel_key as email,
+  case
+    when count(company_id) = 0
+      and count(distinct contact_id) = 1
+      and bool_or(retired_at is null)
+    then min(contact_id)
+  end as contact_id
+from public.contact_channel_entries
+where kind = 'email'
+group by channel_key;
+
 -- anon reads this before login, but RLS hides sales from anon: the definer
 -- function exposes only whether a user exists.
 create or replace view public.init_state with (security_invoker = on) as

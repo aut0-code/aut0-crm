@@ -16,6 +16,9 @@ grant usage on schema crm_private to authenticated, service_role;
 revoke all on function crm_private.is_crm_member() from public, anon;
 grant execute on function crm_private.is_crm_member() to authenticated, service_role;
 
+revoke all on function crm_private.channel_key(text, text) from public, anon;
+grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
@@ -127,6 +130,26 @@ grant select, insert, delete on public.contact_sources, public.contact_identifie
   to authenticated, service_role;
 grant update (contact_id) on public.contact_sources to authenticated, service_role;
 grant select on public.contact_identifier_conflicts to authenticated, service_role;
+
+revoke all on public.contact_company_memberships from public, anon, authenticated, service_role;
+grant select, insert, delete on public.contact_company_memberships to authenticated, service_role;
+grant update (role) on public.contact_company_memberships to authenticated, service_role;
+
+revoke all on
+  public.contact_channels,
+  public.contact_channel_entries,
+  public.contact_reachable_channels,
+  public.contact_reachability,
+  public.email_reply_matches
+from public, anon, authenticated, service_role;
+revoke all on sequence public.contact_channels_id_seq from public, anon, authenticated, service_role;
+grant select, insert, update (retired_at) on public.contact_channels to authenticated, service_role;
+grant select on
+  public.contact_channel_entries,
+  public.contact_reachable_channels,
+  public.contact_reachability,
+  public.email_reply_matches
+to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;

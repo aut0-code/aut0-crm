@@ -120,7 +120,7 @@ async function mergeContacts(
         .where("contact_id", "=", loserId)
         .execute();
 
-      // 4. Move source IDs and identifiers so the winner keeps the loser's identity
+      // 4. Move source IDs, identifiers and channels so the winner keeps the loser's identity
       await trx
         .updateTable("contact_sources")
         .set({ contact_id: winnerId })
@@ -130,6 +130,13 @@ async function mergeContacts(
         insert into contact_identifiers (contact_id, type, value)
         select ${winnerId}::bigint, type, value
         from contact_identifiers
+        where contact_id = ${loserId}
+        on conflict do nothing
+      `.execute(trx);
+      await sql`
+        insert into contact_channels (contact_id, kind, value, created_at, retired_at)
+        select ${winnerId}::bigint, kind, value, created_at, retired_at
+        from contact_channels
         where contact_id = ${loserId}
         on conflict do nothing
       `.execute(trx);
