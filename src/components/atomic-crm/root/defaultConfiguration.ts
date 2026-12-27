@@ -62,6 +62,7 @@ export const defaultTaskTypes = [
   { value: "thank-you", label: "Thank you" },
   { value: "ship", label: "Ship" },
   { value: "call", label: "Call" },
+  { value: "verify-practice-contact", label: "Verify practice contact" },
 ];
 
 export const defaultConfiguration: ConfigurationContextValue = {
