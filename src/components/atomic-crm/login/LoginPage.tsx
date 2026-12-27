@@ -22,7 +22,7 @@ import {
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/security Security documentation}
  */
 export const LoginPage = (props: { redirectTo?: string }) => {
-  const { darkModeLogo, title } = useConfigurationContext();
+  const { darkModeLogo, lightModeLogo, title } = useConfigurationContext();
   const { redirectTo } = props;
   const [loading, setLoading] = useState(false);
   const hasDisplayedRecoveryNotification = useRef(false);
@@ -100,6 +100,19 @@ export const LoginPage = (props: { redirectTo?: string }) => {
         </div>
         <div className="flex flex-col justify-center w-full p-4 lg:p-8">
           <div className="w-full space-y-6 lg:mx-auto lg:w-[350px]">
+            <div className="flex items-center justify-center gap-2 text-xl font-semibold lg:hidden">
+              <img
+                className="[.light_&]:hidden h-6"
+                src={darkModeLogo}
+                alt={title}
+              />
+              <img
+                className="[.dark_&]:hidden h-6"
+                src={lightModeLogo}
+                alt={title}
+              />
+              <span>{title}</span>
+            </div>
             <div className="text-center">
               <h1 className="text-2xl font-semibold tracking-tight">
                 {translate("ra.auth.sign_in")}

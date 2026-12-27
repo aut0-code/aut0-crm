@@ -253,12 +253,12 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     await screen.getByRole("combobox", { name: /type/i }).click();
     const options = screen.getByRole("listbox");
-    expect(
-      options.getByRole("option", { name: "Verify practice contact" }).all(),
-    ).toHaveLength(1);
     await expect
       .element(options.getByRole("option", { name: "Call" }))
       .toBeVisible();
+    expect(
+      options.getByRole("option", { name: "Verify practice contact" }).all(),
+    ).toHaveLength(1);
     await options
       .getByRole("option", { name: "Verify practice contact" })
       .click();
@@ -344,12 +344,12 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     await screen.getByRole("combobox", { name: /type/i }).click();
     const options = screen.getByRole("listbox");
-    expect(
-      options.getByRole("option", { name: "Verify practice contact" }).all(),
-    ).toHaveLength(1);
     await expect
       .element(options.getByRole("option", { name: "Call" }))
       .toBeVisible();
+    expect(
+      options.getByRole("option", { name: "Verify practice contact" }).all(),
+    ).toHaveLength(1);
     await options
       .getByRole("option", { name: "Verify practice contact" })
       .click();
