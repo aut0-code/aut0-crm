@@ -74,10 +74,11 @@ create table public.contacts (
 );
 
 create table public.contact_sources (
-    source text check (source ~ '^\S(.*\S)?$'),
-    source_id text check (source_id ~ '^\S(.*\S)?$'),
+    source text not null check (source ~ '^\S(.*\S)?$'),
+    source_id text not null check (source_id ~ '^\S(.*\S)?$'),
     contact_id bigint not null,
-    primary key (source, source_id)
+    fixture_run_id text,
+    constraint contact_sources_source_key unique nulls not distinct (source, source_id, fixture_run_id)
 );
 
 create table public.contact_identifiers (

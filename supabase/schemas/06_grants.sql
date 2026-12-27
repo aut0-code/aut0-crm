@@ -23,6 +23,8 @@ revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text
 
 revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.set_contact_source_scope() from public, anon, authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
