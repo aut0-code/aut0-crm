@@ -58,9 +58,29 @@ const orderedRows = (matches: { id: number }[]) => ({
   },
 });
 
-const companyLookup = (matches: { id: number }[]) => ({
-  select: () => ({ eq: () => Promise.resolve({ data: matches, error: null }) }),
-});
+type CompanyRow = {
+  id: number;
+  name?: string;
+  website?: string | null;
+  fixture_run_id?: string | null;
+};
+
+const companyLookup = (
+  matches: CompanyRow[],
+  error: { message: string } | null = null,
+) => {
+  const respond = (data: CompanyRow[]) =>
+    Promise.resolve({ data: error ? null : data, error });
+  return {
+    select: () => ({
+      eq: () =>
+        Object.assign(respond(matches), {
+          is: (column: "fixture_run_id", value: null) =>
+            respond(matches.filter((row) => (row[column] ?? null) === value)),
+        }),
+    }),
+  };
+};
 
 const companyLookupMiss = companyLookup([]);
 
@@ -79,11 +99,7 @@ describe("addNoteToContact", () => {
         website: "https://acme.com",
         sales_id: 42,
       };
-      mockFrom.mockReturnValue({
-        select: () => ({
-          eq: () => Promise.resolve({ data: [existingCompany], error: null }),
-        }),
-      });
+      mockFrom.mockReturnValue(companyLookup([existingCompany]));
 
       const result = await getOrCreateCompanyFromDomain({
         domain: "acme.com",
@@ -156,12 +172,7 @@ describe("addNoteToContact", () => {
     });
 
     it("throws when fetching the company fails", async () => {
-      mockFrom.mockReturnValue({
-        select: () => ({
-          eq: () =>
-            Promise.resolve({ data: null, error: { message: "DB error" } }),
-        }),
-      });
+      mockFrom.mockReturnValue(companyLookup([], { message: "DB error" }));
 
       await expect(
         getOrCreateCompanyFromDomain({
@@ -367,12 +378,8 @@ describe("addNoteToContact", () => {
               }),
           }),
         })
-        .mockReturnValueOnce({
-          // 2nd call: fetch company → found
-          select: () => ({
-            eq: () => Promise.resolve({ data: [existingCompany], error: null }),
-          }),
-        })
+        // 2nd call: fetch company → found
+        .mockReturnValueOnce(companyLookup([existingCompany]))
         .mockReturnValueOnce(companyLookupMiss)
         .mockReturnValueOnce(companyLookupMiss)
         .mockReturnValueOnce({
@@ -443,11 +450,7 @@ describe("addNoteToContact", () => {
               }),
           }),
         })
-        .mockReturnValueOnce({
-          select: () => ({
-            eq: () => Promise.resolve({ data: [existingCompany], error: null }),
-          }),
-        })
+        .mockReturnValueOnce(companyLookup([existingCompany]))
         .mockReturnValueOnce(companyLookupMiss)
         .mockReturnValueOnce(companyLookupMiss)
         .mockReturnValueOnce({
@@ -766,6 +769,112 @@ describe("addNoteToContact", () => {
       expect(consoleSpy).toHaveBeenCalled();
 
       consoleSpy.mockRestore();
+    });
+
+    describe("when a fixture company matches the sender", () => {
+      const fixtureCompany = {
+        id: 50,
+        name: "Acme",
+        website: "https://acme.com",
+        fixture_run_id: "run-alpha",
+      };
+      const ordinaryCompany = {
+        ...fixtureCompany,
+        id: 90,
+        fixture_run_id: null,
+      };
+
+      const receiveMail = async (companies: CompanyRow[]) => {
+        const insertCompany = vi.fn((company: object) => ({
+          select: () =>
+            Promise.resolve({ data: [{ ...company, id: 200 }], error: null }),
+        }));
+        const insertContact = vi.fn((contact: { company_id: number }) => {
+          const isCrossScope = companies.some(
+            ({ id, fixture_run_id }) =>
+              id === contact.company_id && fixture_run_id,
+          );
+          return {
+            select: () =>
+              Promise.resolve(
+                isCrossScope
+                  ? {
+                      data: null,
+                      error: {
+                        code: "42501",
+                        message: "Cross-scope reference to public.companies",
+                      },
+                    }
+                  : { data: [{ ...contact, id: 10 }], error: null },
+              ),
+          };
+        });
+        const insertNote = vi.fn().mockResolvedValue({ error: null });
+        const tables: Record<string, unknown> = {
+          companies: { ...companyLookup(companies), insert: insertCompany },
+          contacts: {
+            select: () => ({ contains: () => orderedRows([]) }),
+            insert: insertContact,
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          },
+          contact_notes: { insert: insertNote },
+        };
+        mockFrom.mockImplementation((table: string) => tables[table]);
+
+        const response = await addNoteToContact(baseParams);
+
+        return { response, insertCompany, insertContact, insertNote };
+      };
+
+      it("links the new contact to the ordinary company and logs the mail", async () => {
+        const { response, insertCompany, insertContact, insertNote } =
+          await receiveMail([fixtureCompany, ordinaryCompany]);
+
+        expect(response).toBeUndefined();
+        expect(insertCompany).not.toHaveBeenCalled();
+        expect(insertContact).toHaveBeenCalledWith(
+          expect.objectContaining({ company_id: 90 }),
+        );
+        expect(insertNote).toHaveBeenCalledWith(
+          expect.objectContaining({ contact_id: 10, text: "A note" }),
+        );
+      });
+
+      it("creates an ordinary company when only the fixture company matches", async () => {
+        const { response, insertCompany, insertContact, insertNote } =
+          await receiveMail([fixtureCompany]);
+
+        expect(response).toBeUndefined();
+        expect(insertCompany).toHaveBeenCalledWith({
+          name: "Acme",
+          sales_id: 1,
+          website: "https://acme.com",
+        });
+        expect(insertContact).toHaveBeenCalledWith(
+          expect.objectContaining({ company_id: 200 }),
+        );
+        expect(insertNote).toHaveBeenCalledWith(
+          expect.objectContaining({ contact_id: 10, text: "A note" }),
+        );
+      });
+
+      it("links the lowest-id ordinary company and leaves the fixture out of the warning", async () => {
+        const { response, insertContact, insertNote } = await receiveMail([
+          { ...ordinaryCompany, id: 120 },
+          fixtureCompany,
+          ordinaryCompany,
+        ]);
+
+        expect(response).toBeUndefined();
+        expect(insertContact).toHaveBeenCalledWith(
+          expect.objectContaining({ company_id: 90 }),
+        );
+        expect(insertNote).toHaveBeenCalledWith(
+          expect.objectContaining({
+            text: "> ⚠️ When this email arrived, it matched 2 companies. The new contact was linked to [Acme](#/companies/90/show). Other matches: [Acme](#/companies/120/show). You can change the company by editing the contact.\n\nA note",
+          }),
+        );
+      });
     });
   });
 });

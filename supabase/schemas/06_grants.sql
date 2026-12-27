@@ -19,6 +19,13 @@ grant execute on function crm_private.is_crm_member() to authenticated, service_
 revoke all on function crm_private.channel_key(text, text) from public, anon;
 grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
 
+revoke all on function crm_private.current_fixture_run_id() from public, anon;
+grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
+
+revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text) from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
@@ -177,6 +184,9 @@ grant all on table public.favicons_excluded_domains to service_role;
 
 revoke all on table public.user_invitations from anon, authenticated;
 grant all on table public.user_invitations to service_role;
+
+revoke all on table public.fixture_runs from public, anon, authenticated;
+grant all on table public.fixture_runs to service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;
