@@ -35,6 +35,16 @@ function mergeObjectArraysUnique<T>(
   return Array.from(map.values());
 }
 
+// A list can still name deleted contacts or tags, and the database rejects writing those back.
+function existingIds(table: "contacts" | "tags", ids: Array<number | bigint>) {
+  return sql<number[]>`array(
+    select listed.id
+    from unnest(${ids}::bigint[]) with ordinality as listed(id, position)
+    join ${sql.table(table)} as existing on existing.id = listed.id
+    order by listed.position
+  )`;
+}
+
 function mergeContactData(winner: Contact, loser: Contact) {
   // Merge emails
   const mergedEmails = mergeObjectArraysUnique(
@@ -73,7 +83,10 @@ function mergeContactData(winner: Contact, loser: Contact) {
           : loser.last_seen
         : (winner.last_seen ?? loser.last_seen),
     sales_id: winner.sales_id ?? loser.sales_id,
-    tags: mergeArraysUnique(winner.tags || [], loser.tags || []),
+    tags: existingIds(
+      "tags",
+      mergeArraysUnique(winner.tags || [], loser.tags || []),
+    ),
   };
 }
 
@@ -135,7 +148,7 @@ async function mergeContacts(
         );
         await trx
           .updateTable("deals")
-          .set({ contact_ids: newContactIds })
+          .set({ contact_ids: existingIds("contacts", newContactIds) })
           .where("id", "=", deal.id)
           .execute();
       }

@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(28);
+select plan(41);
 
 insert into public.user_invitations (user_id) values
   ('00000000-0000-4000-8000-000000000012'),
@@ -203,6 +203,18 @@ select lives_ok(
 );
 
 select throws_ok(
+  pg_temp.as_fixture($$update public.deals set contact_ids = '{-1,-2}', stage = 'lost' where id = -1$$),
+  '23503', 'Missing parent reference to public.contacts',
+  'reject a fixture deal update that sends back its list with a deleted contact'
+);
+
+select results_eq(
+  'select stage from public.deals where id = -1',
+  $$values ('won')$$,
+  'the rejected update leaves the stage unchanged'
+);
+
+select throws_ok(
   pg_temp.as_fixture($$update public.deals set contact_ids = '{-2}' where id = -1$$),
   '23503', 'Missing parent reference to public.contacts',
   'reject a fixture deal list replaced with only its deleted contact'
@@ -214,9 +226,20 @@ select lives_ok(
 );
 
 -- Rows written before the scope trigger rejected missing ids can still hold them.
-alter table public.contacts disable trigger zz_enforce_fixture_scope;
+alter table public.contacts disable trigger user;
 update public.contacts set tags = '{-1,-99}' where id = -1;
-alter table public.contacts enable trigger zz_enforce_fixture_scope;
+alter table public.contacts enable trigger user;
+
+select lives_ok(
+  pg_temp.as_fixture($$update public.contacts set title = 'Doctor' where id = -1$$),
+  'a fixture contact that lists a missing tag can still change title'
+);
+
+select throws_ok(
+  pg_temp.as_fixture($$update public.contacts set tags = '{-1,-99}' where id = -1$$),
+  '23503', 'Missing parent reference to public.tags',
+  'reject a fixture contact update that sends back its list with a missing tag'
+);
 
 select throws_ok(
   pg_temp.as_fixture($$update public.contacts set tags = '{-99}' where id = -1$$),
@@ -253,6 +276,84 @@ select throws_ok(
   pg_temp.as_member($$update public.deals set contact_ids = '{-99}' where id = -702$$),
   '23503', 'Missing parent reference to public.contacts',
   'reject an ordinary deal update that adds a missing contact'
+);
+
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000014');
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000014', 'former@example.invalid', false);
+update public.sales set id = -1, fixture_run_id = 'run-alpha'
+where user_id = '00000000-0000-4000-8000-000000000014';
+
+select lives_ok(
+  pg_temp.as_fixture($$
+    insert into public.tasks (id, contact_id, text, sales_id, fixture_run_id)
+    values (-1, -1, 'Reassigned task', -1, 'run-alpha')
+  $$),
+  'a fixture task can be assigned to a teammate in the same run'
+);
+
+delete from public.sales where id = -1;
+
+select lives_ok(
+  pg_temp.as_fixture($$update public.tasks set text = 'Renamed' where id = -1$$),
+  'a fixture task that names a deleted teammate can still change text'
+);
+
+select throws_ok(
+  pg_temp.as_fixture($$update public.tasks set sales_id = -1 where id = -1$$),
+  '23503', 'Missing parent reference to public.sales',
+  'reject a fixture task update that sends back its deleted teammate'
+);
+
+select lives_ok(
+  pg_temp.as_fixture($$
+    insert into public.contacts (id, first_name, tags, avatar, fixture_run_id) values
+      (-81, 'Deleted', null, '{}', 'run-alpha'),
+      (-82, 'Loser', '{-1}', '{}', 'run-alpha'),
+      (-83, 'Winner', null, '{}', 'run-alpha');
+    insert into public.deals (id, name, contact_ids, stage, fixture_run_id)
+    values (-84, 'Merged deal', '{-81,-82}', 'opportunity', 'run-alpha');
+    delete from public.contacts where id = -81
+  $$),
+  'a fixture deal lists a deleted contact and one about to be merged'
+);
+
+alter table public.contacts disable trigger user;
+update public.contacts set tags = '{-99}' where id = -83;
+alter table public.contacts enable trigger user;
+
+select lives_ok(
+  pg_temp.as_fixture('select public.merge_contacts(-82, -83)'),
+  'a fixture user can merge contacts when a list names a deleted contact or a missing tag'
+);
+
+select results_eq(
+  'select contact_ids from public.deals where id = -84',
+  $$values ('{-83}'::bigint[])$$,
+  'the merged deal lists only the remaining contact'
+);
+
+select results_eq(
+  'select id, tags from public.contacts where id in (-82, -83)',
+  $$values (-83::bigint, '{-1}'::bigint[])$$,
+  'the merge keeps the winner with the tags that exist'
+);
+
+select lives_ok(
+  pg_temp.as_member($$
+    insert into public.contacts (id, first_name, avatar) values
+      (-704, 'Third contact', '{}'),
+      (-705, 'Fourth contact', '{}');
+    update public.deals set contact_ids = '{-700,-703,-704}' where id = -701;
+    select public.merge_contacts(-703, -705)
+  $$),
+  'a member can merge contacts of an ordinary deal that lists a reused id'
+);
+
+select results_eq(
+  'select contact_ids from public.deals where id = -701',
+  $$values ('{-705,-704}'::bigint[])$$,
+  'the ordinary deal keeps its other contact and lists the winner'
 );
 
 select * from finish();

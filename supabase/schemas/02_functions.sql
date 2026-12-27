@@ -399,19 +399,17 @@ BEGIN
   -- 2. Reassign contact notes from loser to winner
   UPDATE contact_notes SET contact_id = winner_id WHERE contact_id = loser_id;
 
-  -- 3. Update deals - replace loser with winner in contact_ids array
+  -- 3. Update deals - replace loser with winner in contact_ids array, dropping deleted contacts
   FOR deal_record IN
     SELECT id, contact_ids
     FROM deals
     WHERE contact_ids @> ARRAY[loser_id]
   LOOP
     UPDATE deals
-    SET contact_ids = (
-      SELECT ARRAY(
-        SELECT DISTINCT unnest(
-          array_remove(deal_record.contact_ids, loser_id) || ARRAY[winner_id]
-        )
-      )
+    SET contact_ids = ARRAY(
+      SELECT id FROM contacts
+      WHERE id = ANY(array_remove(deal_record.contact_ids, loser_id) || winner_id)
+      ORDER BY id
     )
     WHERE id = deal_record.id;
   END LOOP;
@@ -485,12 +483,11 @@ BEGIN
   merged_phones := (SELECT jsonb_agg(value) FROM jsonb_each(phone_map));
   merged_phones := COALESCE(merged_phones, '[]'::jsonb);
 
-  -- Merge tags (remove duplicates)
+  -- Merge tags (remove duplicates and deleted tags)
   merged_tags := ARRAY(
-    SELECT DISTINCT unnest(
-      COALESCE(winner_contact.tags, ARRAY[]::bigint[]) ||
-      COALESCE(loser_contact.tags, ARRAY[]::bigint[])
-    )
+    SELECT id FROM tags
+    WHERE id = ANY(winner_contact.tags || loser_contact.tags)
+    ORDER BY id
   );
 
   -- 5. Update winner with merged data
