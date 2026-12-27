@@ -121,9 +121,14 @@ const MAIL_HEADER_FAMILIES =
   "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
 const MAIL_HEADER_FIELD = String.raw`(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)`;
 const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
+const HEADER_PADDING = String.raw`[\p{Cf}\p{Z}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
-  String.raw`^(?:[^\S\r\n]|\*)*${MAIL_HEADER_FIELD}(?:[^\S\r\n]|\*)*:`,
-  "im",
+  `^${HEADER_PADDING}${MAIL_HEADER_FIELD}${HEADER_PADDING}:`,
+  "imu",
+);
+const DATE_HEADER_LINE = new RegExp(
+  String.raw`^${HEADER_PADDING}Date${HEADER_PADDING}:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}`,
+  "imu",
 );
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
@@ -153,7 +158,7 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     key: /^(?:body|html|text|(?:text|html|email|message)_body|body_(?:text|html)|raw(?:_(?:e?mail|message))?|mime|(?:mail_|email_)?headers|snippet|eml|rfc_?822)$/,
     content: [
       MAIL_HEADER_LINE,
-      /^(?:[^\S\r\n]|\*)*Date(?:[^\S\r\n]|\*)*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
+      DATE_HEADER_LINE,
       /data:[^,\s]{0,100};base64,/i,
       OPAQUE_BASE64_RUN,
     ],
