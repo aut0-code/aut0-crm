@@ -91,6 +91,10 @@ const POPULATED_URL_KEY = new RegExp(
   "g",
 );
 const MAIL_LINK_KEY = /^(?:su|details)$/;
+const GMAIL_SEARCH_OPERATOR =
+  /^(https:\/\/mail\.google\.com\/[^#]*#search\/)(?:bcc|cc|from|subject|to):(?=\S)/;
+const CALENDAR_TEMPLATE_TITLE_KEY =
+  /^(https:\/\/calendar\.google\.com\/[^?#]*\?(?=(?:[^#]*&)?action=TEMPLATE(?:[&#]|$))(?:[^#]*&)?)text(?==)/;
 
 // IANA-registered mail fields plus common unregistered ones. Date is matched
 // separately because "Date:" is also ordinary prose.
@@ -121,9 +125,14 @@ const MAIL_HEADER_FAMILIES =
   "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
 const MAIL_HEADER_FIELD = String.raw`(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)`;
 const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
+const HEADER_PADDING = String.raw`[\p{Cf}\p{Z}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
-  String.raw`^(?:[^\S\r\n]|\*)*${MAIL_HEADER_FIELD}(?:[^\S\r\n]|\*)*:`,
-  "im",
+  `^${HEADER_PADDING}${MAIL_HEADER_FIELD}${HEADER_PADDING}:`,
+  "imu",
+);
+const DATE_HEADER_LINE = new RegExp(
+  String.raw`^${HEADER_PADDING}Date${HEADER_PADDING}:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}`,
+  "imu",
 );
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
@@ -153,7 +162,7 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     key: /^(?:body|html|text|(?:text|html|email|message)_body|body_(?:text|html)|raw(?:_(?:e?mail|message))?|mime|(?:mail_|email_)?headers|snippet|eml|rfc_?822)$/,
     content: [
       MAIL_HEADER_LINE,
-      /^(?:[^\S\r\n]|\*)*Date(?:[^\S\r\n]|\*)*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
+      DATE_HEADER_LINE,
       /data:[^,\s]{0,100};base64,/i,
       OPAQUE_BASE64_RUN,
     ],
@@ -231,6 +240,12 @@ const omitCalendarEventId = (value: string): string => {
   return url.href;
 };
 
+const omitGmailSearchOperator = (text: string): string =>
+  text.replace(GMAIL_SEARCH_OPERATOR, "$1");
+
+const omitCalendarTitleKey = (url: string): string =>
+  url.replace(CALENDAR_TEMPLATE_TITLE_KEY, "$1");
+
 const isMailHeaderKey = (key: string): boolean => {
   const camelCaseSplit = toSnakeCase(key);
   const camelCaseIntact = toSnakeCase(key.toLowerCase());
@@ -259,17 +274,22 @@ const findUrlReasons = (value: string): ReasonCode[] => {
     URL.canParse(value) && isPublicOrSignedLink(new URL(value));
   const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
   return [
-    ...listUrlDecodings(value, decodeUrlParameters).flatMap((text) =>
+    ...listUrlDecodings(
+      omitCalendarTitleKey(value),
+      decodeUrlParameters,
+    ).flatMap((text) =>
       [...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
         findUrlKeyReasons(key, isRejectedLink),
       ),
     ),
-    ...listUrlDecodings(value).flatMap((text) =>
-      // Line-anchored rules must also match at the start of a URL component.
-      [text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
-        findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+    ...listUrlDecodings(value)
+      .map(omitGmailSearchOperator)
+      .flatMap((text) =>
+        // Line-anchored rules must also match at the start of a URL component.
+        [text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
+          findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+        ),
       ),
-    ),
     ...listUrlDecodings(omitCalendarEventId(value)).flatMap((text) =>
       findTextReasons(text, isOpaqueRule),
     ),

@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(104);
+select plan(144);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -59,6 +59,21 @@ begin
   reset role;
   perform pg_temp.clear_jwt();
   return v_val;
+end;
+$$;
+
+create function pg_temp.exec_as_role(p_role text, p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  if p_role = 'authenticated' then
+    perform pg_temp.exec_as_auth('00000000-0000-4000-8000-000000000002', p_sql);
+    return;
+  end if;
+  execute format('set local role %I', p_role);
+  execute p_sql;
+  reset role;
 end;
 $$;
 
@@ -513,6 +528,63 @@ select results_eq(
   $$,
   'attribution: a note and the contact update it triggers share one correlation_id'
 );
+
+create temporary view api_role_tables as
+select role, tbl
+from unnest(array['authenticated', 'service_role']) as role
+cross join unnest(array[
+  'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+  'tasks', 'tags', 'sales', 'configuration'
+]) as tbl;
+
+select throws_ok(
+  format('select pg_temp.exec_as_role(%L, %L)', role, format('truncate public.%I cascade', tbl)),
+  '42501',
+  format('permission denied for table %s', tbl),
+  format('%s cannot truncate %s', role, tbl)
+)
+from api_role_tables;
+
+select ok(
+  (
+    select bool_and(has_table_privilege(role, format('public.%I', tbl), privilege))
+    from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE']) as privilege
+  ),
+  format('%s keeps select, insert, update and delete on %s', role, tbl)
+)
+from api_role_tables;
+
+select lives_ok(
+  format(
+    'select pg_temp.exec_as_role(%L, %L)',
+    role,
+    format(
+      $$
+        insert into public.tags (name, color) values (%1$L, 'red');
+        update public.tags set color = 'blue' where name = %1$L;
+        delete from public.tags where name = %1$L;
+      $$,
+      'tag of ' || role
+    )
+  ),
+  format('%s inserts, updates and deletes a tag', role)
+)
+from unnest(array['authenticated', 'service_role']) as role;
+
+select results_eq(
+  format(
+    $$
+      select operation
+      from public.crm_audit_events
+      where entity_type = 'tags' and actor_type = %L
+      order by id
+    $$,
+    actor_type
+  ),
+  array['insert', 'update', 'delete'],
+  format('each %s tag write, including the delete, appended one event', role)
+)
+from (values ('authenticated', 'human'), ('service_role', 'system')) as actors(role, actor_type);
 
 select * from finish();
 
