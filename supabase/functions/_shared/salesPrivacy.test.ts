@@ -106,6 +106,8 @@ const rejections: [
 ];
 
 const MARKER = "SYNTH-LEAK-0001";
+const MAIL_URL = "https://mail.google.com/mail/";
+const OPAQUE_RUN = "aB3d".repeat(16);
 
 const forbidden: [
   reason: string,
@@ -131,6 +133,19 @@ const forbidden: [
       source_url: `https://mail.google.com/mail/#search/%ZZ+patient+id%3A${MARKER}`,
     },
   ],
+  ["patient_detail", "bare label", { summary: `Patient: ${MARKER}` }],
+  ["patient_detail", "plural label", { summary: `Patients: ${MARKER}` }],
+  ["patient_detail", "short label", { summary: `Seen today. Pt: ${MARKER}` }],
+  [
+    "patient_detail",
+    "text that forms when the source URL is normalized",
+    { source_url: `${MAIL_URL}#search/MR\nN:${MARKER}` },
+  ],
+  [
+    "patient_detail",
+    "twice-encoded text in the source URL",
+    { source_url: `${MAIL_URL}#search/patient%2520id%253A${MARKER}` },
+  ],
   ["dispute_detail", "key", { dispute_id: MARKER }],
   ["dispute_detail", "nested key", { metadata: [{ claimNumber: MARKER }] }],
   [
@@ -142,10 +157,84 @@ const forbidden: [
   ["dispute_detail", "bare claim number", { summary: `Claim 1234 ${MARKER}` }],
   ["dispute_detail", "dispute text", { summary: `Dispute ID ${MARKER}` }],
   ["dispute_detail", "IDR text", { summary: `IDR case: ${MARKER}` }],
+  [
+    "dispute_detail",
+    "ID label with a value that has no digit",
+    { summary: `Dispute ID: SYNTHETIC ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "ID label with no delimiter or digit",
+    { summary: `Claim ID SYNTHETIC ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "detail label",
+    { summary: `Call notes. Denial reason: untimely ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "bare label on its own line",
+    { summary: `Hello\nDispute: untimely ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "source URL query key",
+    { source_url: `${MAIL_URL}?claim_id=${MARKER}` },
+  ],
   ["raw_mail", "key", { body: MARKER }],
   ["raw_mail", "camelCase key", { HtmlBody: MARKER }],
   ["raw_mail", "nested key", { metadata: { headers: [MARKER] } }],
   ["raw_mail", "mail headers", { summary: `Hello\nSubject: ${MARKER}` }],
+  [
+    "raw_mail",
+    "recipient headers",
+    { summary: `To: ${MARKER}@example.invalid\r\nCc: team@example.invalid` },
+  ],
+  ...["Cc", "Bcc", "Sender", "Delivered-To", "In-Reply-To", "X-Mailer"].map(
+    (header): [string, string, Record<string, unknown>] => [
+      "raw_mail",
+      `${header} header`,
+      { summary: `Hello\r\n${header}: ${MARKER}` },
+    ],
+  ),
+  [
+    "raw_mail",
+    "Date header",
+    { summary: `Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}` },
+  ],
+  ["raw_mail", "bold header", { summary: `*To:* ${MARKER}` }],
+  [
+    "raw_mail",
+    "header after whitespace that trimming removes",
+    { summary: `\u00a0Subject: ${MARKER}` },
+  ],
+  ...[
+    ["body", `?view=cm&body=${MARKER}`],
+    ["encoded body key", `?view=cm&b%6Fdy=${MARKER}`],
+    ["subject", `?view=cm&su=${MARKER}`],
+    ["recipient", `?view=cm&to=${MARKER}@example.invalid`],
+    ["fragment body", `#inbox?compose=new&body=${MARKER}`],
+    [
+      "nested mailto body",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3Fbody%3D${MARKER}`,
+    ],
+    ["header text", `?q=Subject%3A+${MARKER}`],
+    ["base64 run", `?q=${MARKER}${OPAQUE_RUN}`],
+    ["base64 run in the fragment", `#inbox/${MARKER}${OPAQUE_RUN}`],
+    ["base64 run posing as an event id", `?eid=${MARKER}${OPAQUE_RUN}`],
+  ].map(([description, suffix]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `source URL ${description}`,
+    { source_url: `${MAIL_URL}${suffix}` },
+  ]),
+  [
+    "raw_mail",
+    "base64 run beside a calendar event id",
+    {
+      source_url: `https://calendar.google.com/calendar/event?eid=x&q=${MARKER}${OPAQUE_RUN}`,
+    },
+  ],
   ["raw_mail", "base64 run", { summary: `${MARKER}${"aB3d".repeat(16)}` }],
   ["raw_mail", "data URI", { summary: `data:text/html;base64,${MARKER}` }],
   ["attachment", "key", { attachments: [{ label: MARKER }] }],
@@ -377,6 +466,21 @@ describe("forbidden content", () => {
 
   it.each([
     ["sales prose", { summary: "Claims team raised a dispute: wants a demo." }],
+    [
+      "practice-level volumes",
+      { summary: "Patients: 200 per week. Patient volume: rising." },
+    ],
+    [
+      "dispute product talk",
+      { summary: "Asked how we track each claim number and denial code." },
+    ],
+    ["a to-do line", { summary: "To do: send pricing\nDate: next Tuesday" }],
+    [
+      "a mail link with view parameters and an empty body",
+      {
+        source_url: `${MAIL_URL}u/0/?ui=2&view=om&body=&permmsgid=msg-f%3A1234#label/Sales/${"aB3d".repeat(8)}`,
+      },
+    ],
     [
       "a calendar link with a long opaque event id",
       {

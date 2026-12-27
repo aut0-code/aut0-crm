@@ -81,6 +81,13 @@ const SESSIONLESS_PATH_SEGMENTS = new Set(["ical", "embed"]);
 const OPAQUE_BASE64_RUN =
   /(?<![\w+/-])(?=[\w+/-]*[A-Z])(?=[\w+/-]*[a-z])(?=[\w+/-]*[\d+/])[\w+/-]{64}/;
 
+const CALENDAR_HOST = "calendar.google.com";
+const CALENDAR_EVENT_ID_KEY = "eid";
+const URL_DECODE_PASSES = 3;
+const URL_DELIMITERS = /[/?&#;=]/g;
+const POPULATED_URL_KEY = /(?:^|[?&#;])([^/?&#;=]+)=(?=\s*[^\s&#])/g;
+const MAIL_LINK_KEY = /^(?:to|cc|bcc|from|su|subject|details)$/;
+
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
     reason: "patient_detail",
@@ -88,6 +95,7 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     content: [
       /(?<![a-z])(?:MRN|DOB|SSN|date of birth|medical record (?:number|no))(?![a-z])/i,
       /(?<![a-z])patient(?:'s)?[\s_-]*(?:id|name|mrn|dob|record|chart)(?![a-z])/i,
+      /(?<![a-z])(?:(?:patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])/i,
       /(?<![a-z])(?:ICD[- ]?(?:9|10)(?:-(?:CM|PCS))?|diagnosis|dx)(?: codes?)?(?:\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
     ],
   },
@@ -97,13 +105,17 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     content: [
       /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)(?:[\s_-]*[:#=]\s*|[\s_-]+(?:id|no\.?|number|code|case|ref(?:erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d/i,
       /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+(?:[a-z]{1,5}-?)?\d{4}/i,
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]*id(?![a-z])/i,
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)(?:[\s_-]+(?:no|number|code|case|ref(?:erence)?|details?|reason|amount|status|outcome)\.?){1,3}\s*[:#=]\s*\S/i,
+      /^[ \t]*(?:claim|dispute|appeal|denial)\s*[:#=]\s*\S/im,
     ],
   },
   {
     reason: "raw_mail",
     key: /^(?:body|html|text|(?:text|html|email|message)_body|body_(?:text|html)|raw(?:_(?:e?mail|message))?|mime|(?:mail_|email_)?headers|snippet|eml|rfc_?822)$/,
     content: [
-      /^[ \t]*(?:From|Subject|Reply-To|Received|Message-ID|MIME-Version|Return-Path|Content-(?:Type|Transfer-Encoding)):/im,
+      /^[ \t*]*(?:From|To|Cc|Bcc|Sender|Subject|Reply-To|In-Reply-To|Delivered-To|Received|Message-ID|MIME-Version|Return-Path|Content-[a-z-]+|(?:Resent|List|ARC|X)-[a-z\d-]+|DKIM-Signature|Authentication-Results)[ \t]*:/im,
+      /^[ \t*]*Date[ \t]*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
       /data:[^,\s]{0,100};base64,/i,
       OPAQUE_BASE64_RUN,
     ],
@@ -147,20 +159,55 @@ const findKeyReasons = (key: string): ReasonCode[] => {
   );
 };
 
+const findTextReasons = (
+  text: string,
+  shouldTest: (pattern: RegExp) => boolean = () => true,
+): ReasonCode[] =>
+  FORBIDDEN_RULES.filter(({ content }) =>
+    content.some((pattern) => shouldTest(pattern) && pattern.test(text)),
+  ).map(({ reason }) => reason);
+
 const decodeUrlText = (url: string): string =>
   new URLSearchParams(`url=${url.replaceAll("&", "%26")}`).get("url") ?? url;
 
-const findContentReasons = (key: string, value: string): ReasonCode[] => {
-  const isSourceUrl = key === "source_url";
-  const text = isSourceUrl ? decodeUrlText(value) : value;
-  const isCalendarEventIdMatch = (pattern: RegExp) =>
-    isSourceUrl && pattern === OPAQUE_BASE64_RUN;
-  return FORBIDDEN_RULES.filter(({ content }) =>
-    content.some(
-      (pattern) => !isCalendarEventIdMatch(pattern) && pattern.test(text),
-    ),
-  ).map(({ reason }) => reason);
+const listUrlDecodings = (url: string, passes = URL_DECODE_PASSES): string[] =>
+  passes === 0
+    ? [url]
+    : [url, ...listUrlDecodings(decodeUrlText(url), passes - 1)];
+
+const omitCalendarEventId = (value: string): string => {
+  if (!URL.canParse(value)) return value;
+  const url = new URL(value);
+  if (url.host === CALENDAR_HOST) {
+    url.searchParams.delete(CALENDAR_EVENT_ID_KEY);
+  }
+  return url.href;
 };
+
+const findUrlKeyReasons = (key: string): ReasonCode[] =>
+  MAIL_LINK_KEY.test(toSnakeCase(key)) ? ["raw_mail"] : findKeyReasons(key);
+
+const findUrlReasons = (value: string): ReasonCode[] => {
+  const decodings = listUrlDecodings(value);
+  const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
+  return [
+    ...decodings.flatMap((text) => [
+      ...[...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
+        findUrlKeyReasons(key),
+      ),
+      // Line-anchored rules must also match at the start of a URL component.
+      ...[text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
+        findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+      ),
+    ]),
+    ...listUrlDecodings(omitCalendarEventId(value)).flatMap((text) =>
+      findTextReasons(text, isOpaqueRule),
+    ),
+  ];
+};
+
+const findContentReasons = (key: string, value: string): ReasonCode[] =>
+  key === "source_url" ? findUrlReasons(value) : findTextReasons(value);
 
 const isEmptyValue = (value: unknown): boolean => {
   if (value == null || value === false) return true;
@@ -376,9 +423,12 @@ const screenAndCheck = (
     summary: checkSummary(fields.summary),
   };
   const record = projectRecord(checked);
-  return record
-    ? { status: "accepted", record }
-    : { status: "rejected", errors: collectErrors(checked) };
+  if (!record) return { status: "rejected", errors: collectErrors(checked) };
+  // Normalizing a value can form forbidden text that its raw input did not hold.
+  const projected = scanForForbidden(record);
+  return projected.reasons.length > 0
+    ? { status: "review", reasons: projected.reasons }
+    : { status: "accepted", record };
 };
 
 export const validateSalesSummary = (
