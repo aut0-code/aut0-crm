@@ -316,6 +316,30 @@ const forbidden: [
       "nested mailto header key with the signed query prefix",
       `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FX-Amz-Synth%3D${MARKER}`,
     ],
+    [
+      "encoded extension header key with an encoded hash value",
+      `?%58-Mailer=%23${MARKER}`,
+    ],
+    [
+      "encoded content header key with an encoded hash value",
+      `?Cont%65nt-Description=%23${MARKER}`,
+    ],
+    [
+      "nested mailto encoded extension header key with an encoded hash value",
+      `?extsrc=mailto&url=${encodeURIComponent(`mailto:a@example.invalid?%58-Mailer=%23${MARKER}`)}`,
+    ],
+    [
+      "twice-encoded extension header key with an encoded ampersand value",
+      `?%2558-Mailer=%26${MARKER}`,
+    ],
+    [
+      "encoded extension header key with a space before an encoded hash",
+      `?%58-Mailer=+%23${MARKER}`,
+    ],
+    [
+      "nested mailto header key with only its question mark encoded",
+      `?extsrc=mailto&url=mailto:a@example.invalid%3FX-Mailer=%23${MARKER}`,
+    ],
     ...MAIL_HEADERS.map((header) => [
       `nested mailto ${header} key`,
       `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3F${header}%3D${MARKER}`,
@@ -607,6 +631,16 @@ describe("forbidden content", () => {
       "a nested mailto link with no header",
       {
         source_url: `${MAIL_URL}?extsrc=mailto&url=mailto%3Aa%40example.invalid`,
+      },
+    ],
+    [
+      "an encoded header key with no value before the fragment",
+      { source_url: `${MAIL_URL}?%58-Mailer=&b%6Fdy=#inbox` },
+    ],
+    [
+      "a nested link with an empty body before its own fragment",
+      {
+        source_url: `${MAIL_URL}?continue=${encodeURIComponent(`${MAIL_URL}?body=#inbox`)}`,
       },
     ],
     [

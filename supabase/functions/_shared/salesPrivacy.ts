@@ -85,7 +85,11 @@ const CALENDAR_HOST = "calendar.google.com";
 const CALENDAR_EVENT_ID_KEY = "eid";
 const URL_DECODE_PASSES = 3;
 const URL_DELIMITERS = /[/?&#;=]/g;
-const POPULATED_URL_KEY = /(?:^|[?&#;])([^/?&#;=]+)=(?=\s*[^\s&#])/g;
+const POPULATED_URL_VALUE = /=(?=\s*[^\s&#])/g;
+const POPULATED_URL_KEY = new RegExp(
+  `(?:^|[?&#;])([^/?&#;=]+)${POPULATED_URL_VALUE.source}`,
+  "g",
+);
 const MAIL_LINK_KEY = /^(?:su|details)$/;
 
 // IANA-registered mail fields plus common unregistered ones. Date is matched
@@ -204,10 +208,19 @@ const findTextReasons = (
 const decodeUrlText = (url: string): string =>
   new URLSearchParams(`url=${url.replaceAll("&", "%26")}`).get("url") ?? url;
 
-const listUrlDecodings = (url: string, passes = URL_DECODE_PASSES): string[] =>
+// Decoding turns an encoded "#", "&" or space at the start of a value into a
+// delimiter, so the "_" keeps the value populated at the next level.
+const decodeUrlParameters = (url: string): string =>
+  decodeUrlText(url.replace(POPULATED_URL_VALUE, "=_"));
+
+const listUrlDecodings = (
+  url: string,
+  decode = decodeUrlText,
+  passes = URL_DECODE_PASSES,
+): string[] =>
   passes === 0
     ? [url]
-    : [url, ...listUrlDecodings(decodeUrlText(url), passes - 1)];
+    : [url, ...listUrlDecodings(decode(url), decode, passes - 1)];
 
 const omitCalendarEventId = (value: string): string => {
   if (!URL.canParse(value)) return value;
@@ -240,22 +253,23 @@ const findUrlKeyReasons = (
 };
 
 const findUrlReasons = (value: string): ReasonCode[] => {
-  const decodings = listUrlDecodings(value);
   // AWS "X-Amz-*" keys also fit the "X-*" mail family. Exempting them on a link
   // that checkSourceUrl does not reject would accept a nested header.
   const isRejectedLink =
     URL.canParse(value) && isPublicOrSignedLink(new URL(value));
   const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
   return [
-    ...decodings.flatMap((text) => [
-      ...[...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
+    ...listUrlDecodings(value, decodeUrlParameters).flatMap((text) =>
+      [...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
         findUrlKeyReasons(key, isRejectedLink),
       ),
+    ),
+    ...listUrlDecodings(value).flatMap((text) =>
       // Line-anchored rules must also match at the start of a URL component.
-      ...[text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
+      [text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
         findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
       ),
-    ]),
+    ),
     ...listUrlDecodings(omitCalendarEventId(value)).flatMap((text) =>
       findTextReasons(text, isOpaqueRule),
     ),
