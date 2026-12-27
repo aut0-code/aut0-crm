@@ -108,8 +108,8 @@ begin
   where source = lead_source and source_id = lead_source_id;
 
   if lead_id is null then
-    insert into public.contacts (first_name, last_name)
-    values (lead_first_name, lead_last_name)
+    insert into public.contacts (first_name, last_name, first_seen, last_seen, tags)
+    values (lead_first_name, lead_last_name, now(), now(), '{}')
     returning id into lead_id;
 
     insert into public.contact_sources (source, source_id, contact_id)
@@ -425,7 +425,13 @@ BEGIN
   -- 2. Reassign contact notes from loser to winner
   UPDATE contact_notes SET contact_id = winner_id WHERE contact_id = loser_id;
 
-  -- 3. Update deals - replace loser with winner in contact_ids array
+  -- 3. Move source IDs and identifiers so the winner keeps the loser's identity
+  UPDATE contact_sources SET contact_id = winner_id WHERE contact_id = loser_id;
+  INSERT INTO contact_identifiers (contact_id, type, value)
+  SELECT winner_id, type, value FROM contact_identifiers WHERE contact_id = loser_id
+  ON CONFLICT DO NOTHING;
+
+  -- 4. Update deals - replace loser with winner in contact_ids array
   FOR deal_record IN
     SELECT id, contact_ids
     FROM deals
@@ -442,7 +448,7 @@ BEGIN
     WHERE id = deal_record.id;
   END LOOP;
 
-  -- 4. Merge contact data
+  -- 5. Merge contact data
 
   -- Get email arrays
   winner_emails := COALESCE(winner_contact.email_jsonb, '[]'::jsonb);
@@ -519,7 +525,7 @@ BEGIN
     )
   );
 
-  -- 5. Update winner with merged data
+  -- 6. Update winner with merged data
   UPDATE contacts SET
     avatar = COALESCE(winner_contact.avatar, loser_contact.avatar),
     gender = COALESCE(winner_contact.gender, loser_contact.gender),
@@ -538,7 +544,7 @@ BEGIN
     tags = merged_tags
   WHERE id = winner_id;
 
-  -- 6. Delete loser contact
+  -- 7. Delete loser contact
   DELETE FROM contacts WHERE id = loser_id;
 
   RETURN winner_id;

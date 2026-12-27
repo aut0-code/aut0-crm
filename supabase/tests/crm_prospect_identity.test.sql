@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(25);
+select plan(28);
 
 insert into public.user_invitations (user_id)
 values ('00000000-0000-4000-8000-000000000009');
@@ -27,6 +27,9 @@ create temporary table new_leads as
 select c.first_name, c.last_name, c.email_jsonb, c.phone_jsonb, c.company_id, s.source, s.source_id
 from public.contacts c
 join public.contact_sources s on s.contact_id = c.id;
+
+create temporary table new_lead_defaults as
+select tags, first_seen, last_seen from public.contacts_summary;
 
 insert into public.companies (id, name, logo) values (-1, 'Test Practice', '{}');
 insert into public.contact_company_memberships (contact_id, company_id, role)
@@ -62,6 +65,12 @@ select bag_eq(
     ('Test', 'Manager', null, null, null, 'workbook', 'P-2'),
     ('Test', 'Unknown', null, null, null, 'workbook', 'P-3')$$,
   'a lead needs only a source identity and a name'
+);
+
+select results_eq(
+  'select distinct tags, first_seen, last_seen from new_lead_defaults',
+  $$values ('{}'::bigint[], now(), now())$$,
+  'a new lead has the tags and seen dates the Contacts pages expect'
 );
 
 select bag_eq(
@@ -130,6 +139,38 @@ select bag_eq(
   'table contacts_after_conflict',
   'table contacts_after_replay',
   'conflicting identifiers leave every contact separate'
+);
+
+set local role authenticated;
+create temporary table merge_pair as
+select
+  public.find_or_create_lead('workbook', 'M-1', 'Test', 'Loser') as loser_id,
+  public.find_or_create_lead('workbook', 'M-2', 'Test', 'Winner') as winner_id;
+insert into public.contact_identifiers (contact_id, type, value)
+select loser_id, 'npi', '1000000004' from merge_pair
+union all
+select loser_id, 'research_profile', 'R-4' from merge_pair
+union all
+select winner_id, 'research_profile', 'R-4' from merge_pair;
+create temporary table merge_result as
+select public.merge_contacts(loser_id, winner_id) as id from merge_pair;
+create temporary table merge_replay as
+select source_id, public.find_or_create_lead('workbook', source_id, 'Test', 'Replay') as id
+from (values ('M-1'), ('M-2')) as replayed(source_id);
+reset role;
+
+select bag_eq(
+  'table merge_replay',
+  $$select source_id, winner_id from merge_pair, (values ('M-1'), ('M-2')) as expected(source_id)$$,
+  'after a merge, both source IDs resolve to the surviving contact'
+);
+
+select bag_eq(
+  $$select i.contact_id, i.type, i.value
+    from public.contact_identifiers i join merge_pair on i.contact_id in (loser_id, winner_id)$$,
+  $$select winner_id, type, value
+    from merge_pair, (values ('npi', '1000000004'), ('research_profile', 'R-4')) as expected(type, value)$$,
+  'a merge keeps the identifiers of both contacts once each'
 );
 
 select throws_ok(
