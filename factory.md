@@ -28,6 +28,11 @@ hold:
     - docs/product.md
     - docs/factory/**
     - vercel.json
+routing:
+  slots:
+    build:
+      - {harness: claude, model: claude-opus-5-6, effort: high}
+      - {harness: codex, model: gpt-6.3-astra, effort: high}
 qa:
   enabled: true
   gate: report
