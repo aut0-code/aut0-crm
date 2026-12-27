@@ -279,6 +279,28 @@ const forbidden: [
     "header after whitespace that trimming removes",
     { summary: `\u00a0Subject: ${MARKER}` },
   ],
+  ["raw_mail", "header with no prefix", { summary: `X-Mailer: ${MARKER}` }],
+  ...[
+    ["a zero-width space", `\u200bX-Mailer: ${MARKER}`],
+    ["a zero-width space before Subject", `\u200bSubject: ${MARKER}`],
+    ["a zero-width non-joiner", `\u200cX-Mailer: ${MARKER}`],
+    ["a space and a zero-width space", ` \u200bX-Mailer: ${MARKER}`],
+    ["a newline and a zero-width space", `Hello\n\u200bX-Mailer: ${MARKER}`],
+    ["a byte order mark", `Hello\n\ufeffX-Mailer: ${MARKER}`],
+    [
+      "a zero-width space before Date",
+      `\u200bDate: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+  ].map(([prefix, summary]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `header hidden by ${prefix}`,
+    { summary },
+  ]),
+  [
+    "raw_mail",
+    "header with a zero-width space before the colon",
+    { summary: `X-Mailer\u200b: ${MARKER}` },
+  ],
   ...[
     ["body", `?view=cm&body=${MARKER}`],
     ["encoded body key", `?view=cm&b%6Fdy=${MARKER}`],
@@ -657,6 +679,14 @@ describe("forbidden content", () => {
       { summary: "Asked how we track each claim number and denial code." },
     ],
     ["a to-do line", { summary: "To do: send pricing\nDate: next Tuesday" }],
+    [
+      "prose with a zero-width joiner",
+      { summary: "Team \u{1f469}\u200d\u{1f4bb} wants a demo" },
+    ],
+    [
+      "a long run of byte order marks with no header",
+      { summary: `Hello\n${"\ufeff".repeat(400)}pricing` },
+    ],
     [
       "header words used as prose",
       {
