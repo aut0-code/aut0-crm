@@ -1,7 +1,22 @@
 --
 -- Functions
--- This file declares all PL/pgSQL functions in the public schema.
+-- This file declares the functions of the public and crm_private schemas.
 --
+
+create schema if not exists crm_private;
+
+-- SECURITY DEFINER avoids RLS recursion when public.sales SELECT evaluates membership.
+CREATE OR REPLACE FUNCTION "crm_private"."is_crm_member"() RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+  select exists (
+    select 1
+    from public.sales
+    where user_id = (select auth.uid())
+      and disabled = false
+  );
+$$;
 
 CREATE OR REPLACE FUNCTION "public"."cleanup_note_attachments"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
@@ -331,9 +346,7 @@ CREATE OR REPLACE FUNCTION "public"."is_active_sale"() RETURNS boolean
     LANGUAGE "sql" STABLE
     SET "search_path" TO ''
     AS $$
-  select exists (
-    select 1 from public.sales where user_id = auth.uid() and disabled = false
-  );
+  select crm_private.is_crm_member();
 $$;
 
 CREATE OR REPLACE FUNCTION "public"."is_admin"() RETURNS boolean
