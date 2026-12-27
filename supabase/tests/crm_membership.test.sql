@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(87);
+select plan(150);
 
 create function pg_temp.set_auth_jwt(p_uid uuid)
 returns void
@@ -26,6 +26,21 @@ as $$
 begin
   perform set_config('request.jwt.claim.sub', '', true);
   perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+create function pg_temp.anon_init_state()
+returns bigint
+language plpgsql
+as $$
+declare
+  v_state bigint;
+begin
+  perform pg_temp.clear_jwt();
+  set local role anon;
+  select is_initialized into strict v_state from public.init_state;
+  reset role;
+  return v_state;
 end;
 $$;
 
@@ -138,9 +153,37 @@ begin
 end;
 $$;
 
+select is(pg_temp.anon_init_state(), 0::bigint, 'anon sees an empty workspace before signup');
+
+insert into auth.users (
+  id, instance_id, aud, role, email, raw_user_meta_data,
+  created_at, updated_at, is_sso_user
+) values (
+  '00000000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000000',
+  'authenticated', 'authenticated', 'admin@example.test',
+  '{"first_name":"Admin","last_name":"Bootstrap"}'::jsonb,
+  now(), now(), false
+);
+
+select is(pg_temp.anon_init_state(), 1::bigint, 'anon sees initialization immediately after signup');
+
+select is(
+  pg_temp.query_bigint_as(
+    '00000000-0000-4000-8000-000000000001',
+    $$select count(*) from public.sales where user_id = auth.uid() and administrator and not disabled$$
+  ),
+  1::bigint,
+  'first user reads their active administrator row without an invitation'
+);
+
+select is(
+  pg_temp.query_text_as('00000000-0000-4000-8000-000000000001', 'select public.is_admin()')::boolean,
+  true,
+  'bootstrap administrator has admin rights'
+);
+
 do $$
 declare
-  v_admin_uid uuid := '00000000-0000-4000-8000-000000000001';
   v_a_uid uuid := '00000000-0000-4000-8000-000000000002';
   v_b_uid uuid := '00000000-0000-4000-8000-000000000003';
   v_d_uid uuid := '00000000-0000-4000-8000-000000000004';
@@ -152,18 +195,10 @@ declare
   v_tag_id bigint;
   v_task_id bigint;
 begin
-  insert into auth.users (
-    id, instance_id, aud, role, email, raw_user_meta_data,
-    created_at, updated_at, is_sso_user
-  ) values (
-    v_admin_uid, '00000000-0000-0000-0000-000000000000',
-    'authenticated', 'authenticated', 'admin@example.test',
-    '{"first_name":"Admin","last_name":"Bootstrap"}'::jsonb,
-    now(), now(), false
-  );
-
+  set local role service_role;
   insert into public.user_invitations (user_id)
   values (v_a_uid), (v_b_uid), (v_d_uid);
+  reset role;
 
   insert into auth.users (
     id, instance_id, aud, role, email, raw_user_meta_data,
@@ -244,6 +279,18 @@ begin
   perform set_config('crm_test.task_id', v_task_id::text, true);
 end;
 $$;
+
+select is_empty('select user_id from public.user_invitations', 'signup consumes all three invitations');
+
+select is(
+  pg_temp.query_text_as(uid, 'select public.is_admin()')::boolean,
+  false,
+  format('invited teammate %s has no admin rights', label)
+)
+from (values
+  ('A', '00000000-0000-4000-8000-000000000002'::uuid),
+  ('B', '00000000-0000-4000-8000-000000000003'::uuid)
+) as teammate(label, uid);
 
 select throws_ok(
   $$
@@ -555,6 +602,233 @@ select ok(
   ),
   'crm_private is not in pgrst.db_schemas'
 );
+
+select is(
+  pg_temp.returning_count_as(actor.uid, stmt),
+  0::bigint,
+  format('%s cannot %s via direct SQL', actor.label, action)
+)
+from (values
+  ('teammate A', '00000000-0000-4000-8000-000000000002'::uuid),
+  ('admin', '00000000-0000-4000-8000-000000000001'::uuid)
+) as actor(label, uid)
+cross join (values
+  ('promote A', $$update public.sales set administrator = true where user_id = '00000000-0000-4000-8000-000000000002'$$),
+  ('promote B', $$update public.sales set administrator = true where user_id = '00000000-0000-4000-8000-000000000003'$$),
+  ('disable B', $$update public.sales set disabled = true where user_id = '00000000-0000-4000-8000-000000000003'$$),
+  ('re-enable D', $$update public.sales set disabled = false where user_id = '00000000-0000-4000-8000-000000000004'$$)
+) as changes(action, stmt);
+
+select is(
+  pg_temp.returning_count_as(
+    '00000000-0000-4000-8000-000000000002',
+    $$delete from public.sales where user_id = '00000000-0000-4000-8000-000000000003'$$,
+    true
+  ),
+  0::bigint,
+  'teammate A cannot delete B'
+);
+
+select throws_ok(
+  format('select pg_temp.exec_as_auth(%L, %L)', actor.uid, stmt),
+  '42501',
+  null,
+  format('%s cannot %s via direct SQL', actor.label, action)
+)
+from (values
+  ('teammate A', '00000000-0000-4000-8000-000000000002'::uuid),
+  ('admin', '00000000-0000-4000-8000-000000000001'::uuid)
+) as actor(label, uid)
+cross join (values
+  ('create a sale', $$insert into public.sales (email, administrator, user_id)
+    values ('blocked@example.test', true, '00000000-0000-4000-8000-000000000005')$$),
+  ('list invitations', 'select user_id from public.user_invitations'),
+  ('invite a user', $$insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000005')$$)
+) as changes(action, stmt);
+
+select is_empty(
+  $$
+    select policyname, cmd from pg_policies
+    where schemaname = 'public' and tablename = 'sales'
+      and cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL')
+      and roles && array['public', 'anon', 'authenticated', 'mcp_authenticator']::name[]
+  $$,
+  'no sales write policies apply to API or MCP callers'
+);
+
+select is(
+  has_table_privilege('anon', 'public.sales', 'INSERT, UPDATE, DELETE'),
+  false,
+  'anon has no sales write privileges'
+);
+
+select is(
+  has_table_privilege(caller, 'public.user_invitations', 'SELECT, INSERT, UPDATE, DELETE'),
+  false,
+  format('%s has no invitation privileges', caller)
+)
+from (values ('authenticated'), ('anon'), ('mcp_authenticator')) as roles(caller);
+
+select ok(
+  (select not rolinherit and not rolsuper and not rolbypassrls
+     and pg_has_role(rolname, 'authenticated', 'member')
+     and not pg_has_role(rolname, 'service_role', 'member')
+   from pg_roles where rolname = 'mcp_authenticator'),
+  'MCP can assume authenticated without inheriting privileges or bypassing RLS'
+);
+
+select results_eq(
+  $$select user_id, administrator, disabled from public.sales order by user_id$$,
+  $$values
+    ('00000000-0000-4000-8000-000000000001'::uuid, true, false),
+    ('00000000-0000-4000-8000-000000000002'::uuid, false, false),
+    ('00000000-0000-4000-8000-000000000003'::uuid, false, false),
+    ('00000000-0000-4000-8000-000000000004'::uuid, false, true)
+  $$,
+  'only the bootstrap user is admin and only D is disabled after denied changes'
+);
+
+select is(
+  pg_temp.returning_count_as(
+    uid,
+    $$update public.configuration set config = '{"title":"Admin Config"}' where id = 1$$
+  ),
+  expected,
+  format('%s updates %s configuration rows', label, expected)
+)
+from (values
+  ('teammate A', '00000000-0000-4000-8000-000000000002'::uuid, 0::bigint),
+  ('admin', '00000000-0000-4000-8000-000000000001'::uuid, 1::bigint)
+) as actor(label, uid, expected);
+
+select is(
+  pg_temp.count_as('00000000-0000-4000-8000-000000000003', name),
+  1::bigint,
+  format('active B reads %s before removal', name)
+)
+from (values ('deals'), ('companies_summary'), ('contacts_summary')) as tbl(name);
+
+select ok(
+  pg_temp.count_as('00000000-0000-4000-8000-000000000003', 'activity_log') > 0,
+  'active B sees activity before removal'
+);
+
+select is(
+  pg_temp.returning_count_as(
+    '00000000-0000-4000-8000-000000000003',
+    $$update public.deals set description = 'Active update before removal'$$
+  ),
+  1::bigint,
+  'active B updates the deal before removal'
+);
+
+update public.sales set disabled = true where user_id = '00000000-0000-4000-8000-000000000003';
+
+select is(
+  pg_temp.count_as('00000000-0000-4000-8000-000000000003', name),
+  0::bigint,
+  format('removed B sees no %s with unchanged claims', name)
+)
+from (values
+  ('companies'), ('contacts'), ('contact_notes'), ('deals'), ('deal_notes'), ('tasks'), ('tags'),
+  ('companies_summary'), ('contacts_summary'), ('activity_log')
+) as tbl(name);
+
+select is(
+  pg_temp.query_bigint_as(
+    '00000000-0000-4000-8000-000000000003',
+    'select count(*) from public.sales where user_id = auth.uid() and disabled'
+  ),
+  1::bigint,
+  'removed B still sees their own disabled sales row'
+);
+
+select is(
+  pg_temp.query_bigint_as(
+    '00000000-0000-4000-8000-000000000003',
+    'select count(*) from public.sales where user_id <> auth.uid()'
+  ),
+  0::bigint,
+  'removed B sees no teammates'
+);
+
+select throws_ok(
+  format('select pg_temp.exec_as_auth(%L, %L)', '00000000-0000-4000-8000-000000000003', stmt),
+  '42501',
+  null,
+  format('removed B cannot insert %s', name)
+)
+from (values
+  ('deals', $$insert into public.deals (name, stage) values ('Blocked Deal', 'opportunity')$$),
+  ('tasks', $$insert into public.tasks (contact_id, text) values (current_setting('crm_test.contact_id')::bigint, 'Blocked task')$$)
+) as inserts(name, stmt);
+
+select is(
+  pg_temp.returning_count_as('00000000-0000-4000-8000-000000000003', stmt, rollback_on_hit),
+  0::bigint,
+  format('removed B cannot %s', action)
+)
+from (values
+  ('update deals', $$update public.deals set description = 'Blocked change'$$, false),
+  ('update tasks', $$update public.tasks set text = 'Blocked change'$$, false),
+  ('delete deals', 'delete from public.deals', true),
+  ('delete tasks', 'delete from public.tasks', true),
+  ('re-enable self', 'update public.sales set disabled = false where user_id = auth.uid()', false)
+) as changes(action, stmt, rollback_on_hit);
+
+select is(
+  (select disabled from public.sales where user_id = '00000000-0000-4000-8000-000000000003'),
+  true,
+  'B remains disabled'
+);
+
+select is(
+  (select description from public.deals where id = current_setting('crm_test.deal_id')::bigint),
+  'Active update before removal',
+  'the last authorized deal update persists'
+);
+
+select is(
+  pg_temp.query_text_as(
+    '00000000-0000-4000-8000-000000000002',
+    $$select description from public.deals where id = current_setting('crm_test.deal_id')::bigint$$
+  ),
+  'Active update before removal',
+  'active A still reads the last update by B'
+);
+
+select is(
+  pg_temp.returning_count_as(
+    '00000000-0000-4000-8000-000000000002',
+    $$update public.deals set description = 'Active update after removal'$$
+  ),
+  1::bigint,
+  'active A can still update the deal'
+);
+
+update public.sales set disabled = true where user_id = '00000000-0000-4000-8000-000000000001';
+
+select is(
+  pg_temp.query_text_as('00000000-0000-4000-8000-000000000001', 'select public.is_admin()')::boolean,
+  false,
+  'removed admin loses admin rights with unchanged claims'
+);
+
+select is(
+  pg_temp.count_as('00000000-0000-4000-8000-000000000001', 'deals'),
+  0::bigint,
+  'removed admin sees no deals'
+);
+
+select is(
+  pg_temp.returning_count_as('00000000-0000-4000-8000-000000000001', stmt),
+  0::bigint,
+  format('removed admin cannot %s', action)
+)
+from (values
+  ('update configuration', $$update public.configuration set config = '{}' where id = 1$$),
+  ('re-enable self', 'update public.sales set disabled = false where user_id = auth.uid()')
+) as changes(action, stmt);
 
 select * from finish();
 
