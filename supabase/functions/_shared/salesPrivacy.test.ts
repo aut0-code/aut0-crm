@@ -1,8 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_FUTURE_SKEW_MS,
   MAX_PARTICIPANTS,
+  MAX_SCAN_DEPTH,
+  MAX_SCAN_NODES,
   MAX_SUMMARY_LENGTH,
   toLogEvent,
   validateSalesSummary,
@@ -103,6 +105,250 @@ const rejections: [
   ["summary", "too long", "too_long", "S".repeat(MAX_SUMMARY_LENGTH + 1)],
 ];
 
+const MARKER = "SYNTH-LEAK-0001";
+const MAIL_URL = "https://mail.google.com/mail/";
+const OPAQUE_RUN = "aB3d".repeat(16);
+
+// Every "mail" and "MIME" field in the IANA message header registries, then
+// common unregistered fields. Date and List-Unsubscribe have their own tests.
+// https://www.iana.org/assignments/message-headers
+const MAIL_HEADERS = `
+  Accept-Language Alternate-Recipient ARC-Authentication-Results
+  ARC-Message-Signature ARC-Seal Archived-At Authentication-Results
+  Auto-Submitted Autoforwarded Autosubmitted Base Bcc Cc Comments
+  Content-Alternative Content-Base Content-Description Content-Disposition
+  Content-Duration Content-features Content-ID Content-Identifier
+  Content-Language Content-Location Content-MD5 Content-Return
+  Content-Transfer-Encoding Content-Translation-Type Content-Type Conversion
+  Conversion-With-Loss DL-Expansion-History Deferred-Delivery Delivery-Date
+  Discarded-X400-IPMS-Extensions Discarded-X400-MTS-Extensions
+  Disclose-Recipients Disposition-Notification-Options
+  Disposition-Notification-To DKIM-Signature Downgraded-Bcc Downgraded-Cc
+  Downgraded-Disposition-Notification-To Downgraded-Final-Recipient
+  Downgraded-From Downgraded-In-Reply-To Downgraded-Mail-From
+  Downgraded-Message-Id Downgraded-Original-Recipient Downgraded-Rcpt-To
+  Downgraded-References Downgraded-Reply-To Downgraded-Resent-Bcc
+  Downgraded-Resent-Cc Downgraded-Resent-From Downgraded-Resent-Reply-To
+  Downgraded-Resent-Sender Downgraded-Resent-To Downgraded-Return-Path
+  Downgraded-Sender Downgraded-To Encoding Encrypted Expires Expiry-Date From
+  Generate-Delivery-Report HP-Outer Importance In-Reply-To Incomplete-Copy
+  Keywords Language Latest-Delivery-Time List-Archive List-Help List-ID
+  List-Owner List-Post List-Subscribe
+  Message-Context Message-ID Message-Type MIME-Version MMHS-Exempted-Address
+  MMHS-Extended-Authorisation-Info MMHS-Subject-Indicator-Codes
+  MMHS-Handling-Instructions MMHS-Message-Instructions
+  MMHS-Codress-Message-Indicator MMHS-Originator-Reference
+  MMHS-Primary-Precedence MMHS-Copy-Precedence MMHS-Message-Type
+  MMHS-Other-Recipients-Indicator-To MMHS-Other-Recipients-Indicator-CC
+  MMHS-Acp127-Message-Identifier MMHS-Originator-PLAD MT-Priority Obsoletes
+  Organization Original-Encoded-Information-Types Original-From
+  Original-Message-ID Original-Recipient Originator-Return-Address
+  Original-Subject PICS-Label Prevent-NonDelivery-Report Priority Received
+  Received-SPF References Reply-By Reply-To Require-Recipient-Valid-Since
+  Resent-Bcc Resent-Cc Resent-Date Resent-From Resent-Message-ID
+  Resent-Reply-To Resent-Sender Resent-To Return-Path Sender Sensitivity
+  Solicitation Subject Supersedes TLS-Report-Domain TLS-Report-Submitter
+  TLS-Required To VBR-Info X400-Content-Identifier X400-Content-Return
+  X400-Content-Type X400-MTS-Identifier X400-Originator X400-Received
+  X400-Recipients X400-Trace
+  Apparently-To Author CFBL-Address CFBL-Feedback-ID Delivered-To
+  EDIINT-Features Eesst-Version Errors-To Face Form-Sub Jabber-ID
+  MMHS-Authorizing-Users Privicon SIO-Label SIO-Label-History Wrong-Recipient
+  X-Archived-At X-Face X-Mittente X-Ricevuta X-Riferimento-Message-ID
+  X-TipoRicevuta X-Trasporto X-VerificaSicurezza
+  Autocrypt BIMI-Location BIMI-Selector DomainKey-Signature Envelope-From
+  Envelope-To Feedback-ID Mail-Followup-To Mail-Reply-To Precedence
+  Return-Receipt-To Thread-Index Thread-Topic User-Agent X-Mailer
+`
+  .trim()
+  .split(/\s+/);
+
+const forbidden: [
+  reason: string,
+  description: string,
+  overrides: Record<string, unknown>,
+][] = [
+  ["patient_detail", "key", { patient_name: MARKER }],
+  ["patient_detail", "camelCase key", { patientMRN: MARKER }],
+  ["patient_detail", "nested key", { metadata: { member: { dob: MARKER } } }],
+  [
+    "patient_detail",
+    "participant key",
+    { participant_ids: [{ kind: "contact", id: 1, ssn: MARKER }] },
+  ],
+  ["patient_detail", "MRN text", { summary: `Call re MRN ${MARKER}` }],
+  ["patient_detail", "DOB text", { summary: `DOB 1900-01-01 ${MARKER}` }],
+  ["patient_detail", "ICD-10 text", { summary: `ICD-10: ${MARKER}` }],
+  ["patient_detail", "text in an unknown key", { notes: `MRN: ${MARKER}` }],
+  [
+    "patient_detail",
+    "encoded text in the source URL",
+    {
+      source_url: `https://mail.google.com/mail/#search/%ZZ+patient+id%3A${MARKER}`,
+    },
+  ],
+  ["patient_detail", "bare label", { summary: `Patient: ${MARKER}` }],
+  ["patient_detail", "plural label", { summary: `Patients: ${MARKER}` }],
+  ["patient_detail", "short label", { summary: `Seen today. Pt: ${MARKER}` }],
+  [
+    "patient_detail",
+    "text that forms when the source URL is normalized",
+    { source_url: `${MAIL_URL}#search/MR\nN:${MARKER}` },
+  ],
+  [
+    "patient_detail",
+    "twice-encoded text in the source URL",
+    { source_url: `${MAIL_URL}#search/patient%2520id%253A${MARKER}` },
+  ],
+  ["dispute_detail", "key", { dispute_id: MARKER }],
+  ["dispute_detail", "nested key", { metadata: [{ claimNumber: MARKER }] }],
+  [
+    "dispute_detail",
+    "participant key",
+    { participant_ids: [{ kind: "contact", id: 1, claim_id: MARKER }] },
+  ],
+  ["dispute_detail", "claim text", { summary: `Claim #${MARKER}` }],
+  ["dispute_detail", "bare claim number", { summary: `Claim 1234 ${MARKER}` }],
+  ["dispute_detail", "dispute text", { summary: `Dispute ID ${MARKER}` }],
+  ["dispute_detail", "IDR text", { summary: `IDR case: ${MARKER}` }],
+  [
+    "dispute_detail",
+    "ID label with a value that has no digit",
+    { summary: `Dispute ID: SYNTHETIC ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "ID label with no delimiter or digit",
+    { summary: `Claim ID SYNTHETIC ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "detail label",
+    { summary: `Call notes. Denial reason: untimely ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "bare label on its own line",
+    { summary: `Hello\nDispute: untimely ${MARKER}` },
+  ],
+  [
+    "dispute_detail",
+    "source URL query key",
+    { source_url: `${MAIL_URL}?claim_id=${MARKER}` },
+  ],
+  ["raw_mail", "key", { body: MARKER }],
+  ["raw_mail", "camelCase key", { HtmlBody: MARKER }],
+  ["raw_mail", "nested key", { metadata: { headers: [MARKER] } }],
+  ["raw_mail", "mail headers", { summary: `Hello\nSubject: ${MARKER}` }],
+  [
+    "raw_mail",
+    "recipient headers",
+    { summary: `To: ${MARKER}@example.invalid\r\nCc: team@example.invalid` },
+  ],
+  ...MAIL_HEADERS.map((header): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `${header} header`,
+    { summary: `Hello\r\n${header}: ${MARKER}` },
+  ]),
+  [
+    "raw_mail",
+    "threading header",
+    { summary: `References: <${MARKER}@example.invalid>` },
+  ],
+  [
+    "raw_mail",
+    "folded header",
+    { summary: `Hello\r\nREFERENCES :\r\n <${MARKER}@example.invalid>` },
+  ],
+  [
+    "raw_mail",
+    "Date header",
+    { summary: `Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}` },
+  ],
+  ["raw_mail", "bold header", { summary: `*To:* ${MARKER}` }],
+  ["raw_mail", "bold header name", { summary: `**References**: ${MARKER}` }],
+  [
+    "raw_mail",
+    "header indented with a non-breaking space",
+    { summary: `Hello\n\u00a0References: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "header after whitespace that trimming removes",
+    { summary: `\u00a0Subject: ${MARKER}` },
+  ],
+  ...[
+    ["body", `?view=cm&body=${MARKER}`],
+    ["encoded body key", `?view=cm&b%6Fdy=${MARKER}`],
+    ["subject", `?view=cm&su=${MARKER}`],
+    ["recipient", `?view=cm&to=${MARKER}@example.invalid`],
+    ["fragment body", `#inbox?compose=new&body=${MARKER}`],
+    [
+      "nested mailto body",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3Fbody%3D${MARKER}`,
+    ],
+    ["header text", `?q=Subject%3A+${MARKER}`],
+    ["threading header text", `?q=References%3A+${MARKER}`],
+    ["threading key", `?view=cm&references=${MARKER}`],
+    [
+      "nested mailto threading key",
+      `?extsrc=mailto&url=mailto%3Aa%40example.invalid%3FIn-Reply-To%3D${MARKER}`,
+    ],
+    ["base64 run", `?q=${MARKER}${OPAQUE_RUN}`],
+    ["base64 run in the fragment", `#inbox/${MARKER}${OPAQUE_RUN}`],
+    ["base64 run posing as an event id", `?eid=${MARKER}${OPAQUE_RUN}`],
+  ].map(([description, suffix]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `source URL ${description}`,
+    { source_url: `${MAIL_URL}${suffix}` },
+  ]),
+  [
+    "raw_mail",
+    "base64 run beside a calendar event id",
+    {
+      source_url: `https://calendar.google.com/calendar/event?eid=x&q=${MARKER}${OPAQUE_RUN}`,
+    },
+  ],
+  ["raw_mail", "base64 run", { summary: `${MARKER}${"aB3d".repeat(16)}` }],
+  ["raw_mail", "data URI", { summary: `data:text/html;base64,${MARKER}` }],
+  ["attachment", "key", { attachments: [{ label: MARKER }] }],
+  ["attachment", "nested key", { metadata: { fileName: MARKER } }],
+  ["attachment", "file name", { summary: `Sent ${MARKER}.pdf` }],
+  ["attachment", "cue", { summary: `See attached ${MARKER}` }],
+  ["unrelated_content", "key", { newsletter: MARKER }],
+  ["unrelated_content", "nested key", { metadata: { quoted_text: MARKER } }],
+  ["unrelated_content", "quoted line", { summary: `Yes\n> ${MARKER}` }],
+  [
+    "unrelated_content",
+    "reply chain",
+    { summary: `On Mon, 1 Jan 2026, ${MARKER} wrote:` },
+  ],
+  ["unrelated_content", "bulk mail", { summary: `${MARKER} Unsubscribe` }],
+  ["unrelated_content", "auto-reply", { summary: `Out of office ${MARKER}` }],
+];
+
+const nest = (depth: number): unknown =>
+  depth === 0 ? MARKER : { child: nest(depth - 1) };
+
+const withThrowingGetter = (key: string) =>
+  Object.defineProperty(buildInput(), key, {
+    enumerable: true,
+    get: () => {
+      throw new Error(MARKER);
+    },
+  });
+
+const buildCyclicInput = () => {
+  const input: Record<string, unknown> = buildInput({ notes: MARKER });
+  input.self = input;
+  return input;
+};
+
+const REJECTED_INPUT = {
+  status: "rejected",
+  errors: [{ field: "input", code: "invalid" }],
+};
+
 describe("validateSalesSummary", () => {
   it("accepts a minimal summary and returns exactly the approved fields", () => {
     const result = validateAccepted(
@@ -132,7 +378,7 @@ describe("validateSalesSummary", () => {
   it("drops unknown fields from the record and the log event", () => {
     const input = buildInput({
       notes: "SYNTH-EXTRA-0001",
-      body: "SYNTH-EXTRA-0002",
+      extra_tag: "SYNTH-EXTRA-0002",
       cc: ["SYNTH-EXTRA-0003@example.test"],
       participant_ids: [
         { kind: "contact", id: 101, email: "SYNTH-EXTRA-0004@example.test" },
@@ -210,6 +456,219 @@ describe("validateSalesSummary", () => {
   );
 });
 
+describe("forbidden content", () => {
+  const consoleSpies = () =>
+    (["log", "warn", "error", "info", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+  let spies: ReturnType<typeof consoleSpies>;
+
+  beforeEach(() => {
+    spies = consoleSpies();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const expectNoLeak = (result: ReturnType<typeof validate>) => {
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+    expect(JSON.stringify(toLogEvent(result))).not.toContain(MARKER);
+    spies.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+  };
+
+  it.each(forbidden)(
+    "routes %s (%s) to review without leaking into result, log event, or console",
+    (reason, _description, overrides) => {
+      const input = buildInput(overrides);
+      expect(JSON.stringify(input)).toContain(MARKER);
+
+      const result = validate(input);
+
+      expect(result).toEqual({ status: "review", reasons: [reason] });
+      expectNoLeak(result);
+    },
+  );
+
+  it.each(["List-Unsubscribe", "List-Unsubscribe-Post"])(
+    "routes a %s header to review as raw mail and unrelated content",
+    (header) => {
+      const result = validate(
+        buildInput({ summary: `Hello\r\n${header}: ${MARKER}` }),
+      );
+
+      expect(result).toEqual({
+        status: "review",
+        reasons: ["raw_mail", "unrelated_content"],
+      });
+      expectNoLeak(result);
+    },
+  );
+
+  it("prefers review over rejected when forbidden markers accompany invalid fields", () => {
+    const result = validate(
+      buildInput({ direction: MARKER, summary: "", claim_id: MARKER }),
+    );
+
+    expect(result).toEqual({ status: "review", reasons: ["dispute_detail"] });
+    expectNoLeak(result);
+  });
+
+  it("returns deduplicated canonical reasons when multiple forbidden categories appear", () => {
+    const result = validate(
+      buildInput({
+        newsletter: MARKER,
+        attachments: [MARKER],
+        body: MARKER,
+        claim_id: MARKER,
+        dispute_id: MARKER,
+        patient_id: MARKER,
+      }),
+    );
+
+    expect(result).toEqual({
+      status: "review",
+      reasons: [
+        "patient_detail",
+        "dispute_detail",
+        "raw_mail",
+        "attachment",
+        "unrelated_content",
+      ],
+    });
+  });
+
+  it("drops empty or nullish forbidden keys without false-positive review", () => {
+    const result = validateAccepted(
+      buildInput({
+        attachments: [],
+        body: undefined,
+        claim: {},
+        has_attachments: false,
+        patient_id: null,
+        snippet: " ",
+      }),
+    );
+
+    expect(Object.keys(result.record).sort()).toEqual(RECORD_FIELDS);
+  });
+
+  it.each([
+    ["sales prose", { summary: "Claims team raised a dispute: wants a demo." }],
+    [
+      "practice-level volumes",
+      { summary: "Patients: 200 per week. Patient volume: rising." },
+    ],
+    [
+      "dispute product talk",
+      { summary: "Asked how we track each claim number and denial code." },
+    ],
+    ["a to-do line", { summary: "To do: send pricing\nDate: next Tuesday" }],
+    [
+      "header words used as prose",
+      {
+        summary:
+          "Checked references: two clinics.\nReferences requested.\nPriority accounts: north region.\nFollow-up: send comments",
+      },
+    ],
+    [
+      "a mail link with view parameters and an empty body",
+      {
+        source_url: `${MAIL_URL}u/0/?ui=2&view=om&body=&permmsgid=msg-f%3A1234#label/Sales/${"aB3d".repeat(8)}`,
+      },
+    ],
+    [
+      "a calendar link with a long opaque event id",
+      {
+        source_url: `https://calendar.google.com/calendar/event?eid=${"aB3d".repeat(24)}`,
+      },
+    ],
+    [
+      "a full participant list with contact fields",
+      {
+        participant_ids: buildParticipants(MAX_PARTICIPANTS).map((ref) => ({
+          ...ref,
+          ...Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [`extra_${index}`, "x"]),
+          ),
+        })),
+      },
+    ],
+  ])("accepts %s", (_description, overrides) => {
+    expect(validate(buildInput(overrides)).status).toBe("accepted");
+  });
+
+  it.each([
+    ["summary", REJECTED_INPUT],
+    ["patient_mrn", { status: "review", reasons: ["patient_detail"] }],
+  ])(
+    "never throws and leaks no markers when reading %s throws",
+    (key, expected) => {
+      const input = withThrowingGetter(key);
+      expect(() => Reflect.get(input, key)).toThrow(MARKER);
+
+      const result = validate(input);
+
+      expect(result).toEqual(expected);
+      expectNoLeak(result);
+    },
+  );
+
+  it.each([
+    [
+      "a proxy with throwing keys",
+      new Proxy(buildInput({ notes: MARKER }), {
+        ownKeys: () => {
+          throw new Error(MARKER);
+        },
+      }),
+      "rejected",
+    ],
+    ["a cyclic object", buildCyclicInput(), "accepted"],
+    [
+      "an over-deep object",
+      buildInput({ extra: nest(MAX_SCAN_DEPTH + 1) }),
+      "rejected",
+    ],
+    [
+      "an over-large object",
+      buildInput({ extra: Array(MAX_SCAN_NODES + 1).fill(MARKER) }),
+      "rejected",
+    ],
+    [
+      "an over-deep object with a forbidden key",
+      buildInput({ extra: nest(MAX_SCAN_DEPTH + 1), body: MARKER }),
+      "review",
+    ],
+  ])(
+    "never throws and leaks no markers on %s",
+    (_description, input, status) => {
+      const result = validate(input);
+
+      expect(result.status).toBe(status);
+      expectNoLeak(result);
+    },
+  );
+
+  it("screens the summary it returns when the field is inherited or changes between reads", () => {
+    const text = `MRN: ${MARKER}`;
+    const { summary, ...own } = buildInput();
+    const inherited = Object.assign(Object.create({ summary: text }), own);
+    let reads = 0;
+    const changing = Object.defineProperty(buildInput(), "summary", {
+      enumerable: true,
+      get: () => (reads++ === 0 ? summary : text),
+    });
+
+    const results = [validate(inherited), validate(changing)];
+
+    results.forEach((result) => {
+      expect(result).toEqual({ status: "review", reasons: ["patient_detail"] });
+      expectNoLeak(result);
+    });
+  });
+});
+
 describe("toLogEvent", () => {
   it("carries only status and allowlisted metadata for an accepted summary", () => {
     const event = toLogEvent(validate(buildInput()));
@@ -220,6 +679,12 @@ describe("toLogEvent", () => {
       occurred_at: "2026-01-01T08:00:00.000Z",
       participant_count: 2,
     });
+  });
+
+  it("carries only status and reason codes for a review log event", () => {
+    const event = toLogEvent(validate(buildInput({ body: MARKER })));
+
+    expect(event).toEqual({ status: "review", reasons: ["raw_mail"] });
   });
 
   it("carries only status and error codes for a rejected summary", () => {

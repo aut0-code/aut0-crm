@@ -18,8 +18,16 @@ export type FieldError = {
   code: FieldErrorCode;
 };
 
+export type ReasonCode =
+  | "patient_detail"
+  | "dispute_detail"
+  | "raw_mail"
+  | "attachment"
+  | "unrelated_content";
+
 export type SalesSummaryResult =
   | { status: "accepted"; record: SalesSummaryRecord }
+  | { status: "review"; reasons: ReasonCode[] }
   | { status: "rejected"; errors: FieldError[] };
 
 export type SalesSummaryLogEvent =
@@ -29,6 +37,7 @@ export type SalesSummaryLogEvent =
       occurred_at: string;
       participant_count: number;
     }
+  | { status: "review"; reasons: ReasonCode[] }
   | { status: "rejected"; errors: FieldError[] };
 
 export type SalesSummaryOptions = {
@@ -36,11 +45,21 @@ export type SalesSummaryOptions = {
   now?: Date;
 };
 
+type ForbiddenRule = {
+  reason: ReasonCode;
+  key: RegExp;
+  content: readonly RegExp[];
+};
+
+type ScanOutcome = { reasons: ReasonCode[]; isIncomplete: boolean };
+
 type Checked<T> = { value: T } | { code: FieldErrorCode };
 
 export const MAX_SUMMARY_LENGTH = 500;
 export const MAX_PARTICIPANTS = 50;
 export const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+export const MAX_SCAN_DEPTH = 8;
+export const MAX_SCAN_NODES = 2_000;
 export const DEFAULT_SOURCE_HOSTS: readonly string[] = [
   "mail.google.com",
   "calendar.google.com",
@@ -59,8 +78,228 @@ const BEARER_QUERY_KEYS = new Set([
 const SIGNED_QUERY_PREFIX = "x-amz-";
 const SESSIONLESS_PATH_SEGMENTS = new Set(["ical", "embed"]);
 
+const OPAQUE_BASE64_RUN =
+  /(?<![\w+/-])(?=[\w+/-]*[A-Z])(?=[\w+/-]*[a-z])(?=[\w+/-]*[\d+/])[\w+/-]{64}/;
+
+const CALENDAR_HOST = "calendar.google.com";
+const CALENDAR_EVENT_ID_KEY = "eid";
+const URL_DECODE_PASSES = 3;
+const URL_DELIMITERS = /[/?&#;=]/g;
+const POPULATED_URL_KEY = /(?:^|[?&#;])([^/?&#;=]+)=(?=\s*[^\s&#])/g;
+const MAIL_LINK_KEY = /^(?:su|details)$/;
+
+// IANA-registered mail fields plus common unregistered ones. Date is matched
+// separately because "Date:" is also ordinary prose.
+// https://www.iana.org/assignments/message-headers
+const MAIL_HEADER_NAMES = `
+  Accept-Language Alternate-Recipient Apparently-To Archived-At
+  Authentication-Results Author Auto-Submitted Autocrypt Autoforwarded
+  Autosubmitted Base Bcc Cc Comments Conversion Conversion-With-Loss
+  DL-Expansion-History Deferred-Delivery Delivered-To Delivery-Date
+  Disclose-Recipients DKIM-Signature DomainKey-Signature EDIINT-Features
+  Eesst-Version Encoding Encrypted Envelope-From Envelope-To Errors-To Expires
+  Expiry-Date Face Feedback-ID Form-Sub From Generate-Delivery-Report HP-Outer
+  Importance In-Reply-To Incomplete-Copy Jabber-ID Keywords Language
+  Latest-Delivery-Time Mail-Followup-To Mail-Reply-To Message-Context Message-ID
+  Message-Type MIME-Version MT-Priority Obsoletes Organization
+  Original-Encoded-Information-Types Original-From Original-Message-ID
+  Original-Recipient Original-Subject Originator-Return-Address PICS-Label
+  Precedence Prevent-NonDelivery-Report Priority Privicon Received Received-SPF
+  References Reply-By Reply-To Require-Recipient-Valid-Since Return-Path
+  Return-Receipt-To Sender Sensitivity SIO-Label SIO-Label-History Solicitation
+  Subject Supersedes Thread-Index Thread-Topic TLS-Required To User-Agent
+  VBR-Info Wrong-Recipient
+`
+  .trim()
+  .split(/\s+/)
+  .join("|");
+const MAIL_HEADER_FAMILIES =
+  "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
+const MAIL_HEADER_NAME = new RegExp(`^(?:${MAIL_HEADER_NAMES})$`, "i");
+const MAIL_HEADER_LINE = new RegExp(
+  String.raw`^(?:[^\S\r\n]|\*)*(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)(?:[^\S\r\n]|\*)*:`,
+  "im",
+);
+
+const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
+  {
+    reason: "patient_detail",
+    key: /(?:^|_)(?:patient|medical_record|diagnos[ei]s|icd|(?:dob|date_of_birth|birth_?date|mrn|chart_number|phi|ssn|social_security)s?(?:_|$))/,
+    content: [
+      /(?<![a-z])(?:MRN|DOB|SSN|date of birth|medical record (?:number|no))(?![a-z])/i,
+      /(?<![a-z])patient(?:'s)?[\s_-]*(?:id|name|mrn|dob|record|chart)(?![a-z])/i,
+      /(?<![a-z])(?:(?:patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])/i,
+      /(?<![a-z])(?:ICD[- ]?(?:9|10)(?:-(?:CM|PCS))?|diagnosis|dx)(?: codes?)?(?:\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
+    ],
+  },
+  {
+    reason: "dispute_detail",
+    key: /(?:^|_)(?:dispute|claim|appeal|idr|arbitration|denial|remittance|(?:eob|era)s?(?:_|$))/,
+    content: [
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)(?:[\s_-]*[:#=]\s*|[\s_-]+(?:id|no\.?|number|code|case|ref(?:erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d/i,
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+(?:[a-z]{1,5}-?)?\d{4}/i,
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]*id(?![a-z])/i,
+      /(?<![a-z])(?:claim|dispute|appeal|idr|arbitration|eob|denial)(?:[\s_-]+(?:no|number|code|case|ref(?:erence)?|details?|reason|amount|status|outcome)\.?){1,3}\s*[:#=]\s*\S/i,
+      /^[ \t]*(?:claim|dispute|appeal|denial)\s*[:#=]\s*\S/im,
+    ],
+  },
+  {
+    reason: "raw_mail",
+    key: /^(?:body|html|text|(?:text|html|email|message)_body|body_(?:text|html)|raw(?:_(?:e?mail|message))?|mime|(?:mail_|email_)?headers|snippet|eml|rfc_?822)$/,
+    content: [
+      MAIL_HEADER_LINE,
+      /^(?:[^\S\r\n]|\*)*Date(?:[^\S\r\n]|\*)*:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}/im,
+      /data:[^,\s]{0,100};base64,/i,
+      OPAQUE_BASE64_RUN,
+    ],
+  },
+  {
+    reason: "attachment",
+    key: /(?:^|_)attachment|^(?:files|file_?name|file_(?:data|content|url)|blobs)$/,
+    content: [
+      /\S\.(?:pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])/i,
+      /Content-Disposition:\s*attachment/i,
+      /(?<![a-z])(?:(?:see|find) attached(?![a-z])|attachments?\s*:)/i,
+    ],
+  },
+  {
+    reason: "unrelated_content",
+    key: /^(?:unrelated|quoted_(?:text|reply)|thread_history|newsletter|mailing_list|auto_reply|out_of_office|mailbox_dump)/,
+    content: [
+      /^[ \t]*>/m,
+      /(?<![a-z])On [\s\S]{1,200}?\swrote:/i,
+      /--[ \t]*original message|forwarded message/i,
+      /unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification/i,
+    ],
+  },
+];
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const toSnakeCase = (key: string): string =>
+  key
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+    .replace(/[^A-Za-z\d]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .toLowerCase();
+
+const findKeyReasons = (key: string): ReasonCode[] => {
+  const name = toSnakeCase(key);
+  return FORBIDDEN_RULES.filter((rule) => rule.key.test(name)).map(
+    ({ reason }) => reason,
+  );
+};
+
+const findTextReasons = (
+  text: string,
+  shouldTest: (pattern: RegExp) => boolean = () => true,
+): ReasonCode[] =>
+  FORBIDDEN_RULES.filter(({ content }) =>
+    content.some((pattern) => shouldTest(pattern) && pattern.test(text)),
+  ).map(({ reason }) => reason);
+
+const decodeUrlText = (url: string): string =>
+  new URLSearchParams(`url=${url.replaceAll("&", "%26")}`).get("url") ?? url;
+
+const listUrlDecodings = (url: string, passes = URL_DECODE_PASSES): string[] =>
+  passes === 0
+    ? [url]
+    : [url, ...listUrlDecodings(decodeUrlText(url), passes - 1)];
+
+const omitCalendarEventId = (value: string): string => {
+  if (!URL.canParse(value)) return value;
+  const url = new URL(value);
+  if (url.host === CALENDAR_HOST) {
+    url.searchParams.delete(CALENDAR_EVENT_ID_KEY);
+  }
+  return url.href;
+};
+
+const findUrlKeyReasons = (key: string): ReasonCode[] => {
+  const name = toSnakeCase(key);
+  const isMailField =
+    MAIL_LINK_KEY.test(name) || MAIL_HEADER_NAME.test(name.replace(/_/g, "-"));
+  return isMailField ? ["raw_mail"] : findKeyReasons(key);
+};
+
+const findUrlReasons = (value: string): ReasonCode[] => {
+  const decodings = listUrlDecodings(value);
+  const isOpaqueRule = (pattern: RegExp) => pattern === OPAQUE_BASE64_RUN;
+  return [
+    ...decodings.flatMap((text) => [
+      ...[...text.matchAll(POPULATED_URL_KEY)].flatMap(([, key]) =>
+        findUrlKeyReasons(key),
+      ),
+      // Line-anchored rules must also match at the start of a URL component.
+      ...[text, text.replace(URL_DELIMITERS, "\n")].flatMap((variant) =>
+        findTextReasons(variant, (pattern) => !isOpaqueRule(pattern)),
+      ),
+    ]),
+    ...listUrlDecodings(omitCalendarEventId(value)).flatMap((text) =>
+      findTextReasons(text, isOpaqueRule),
+    ),
+  ];
+};
+
+const findContentReasons = (key: string, value: string): ReasonCode[] =>
+  key === "source_url" ? findUrlReasons(value) : findTextReasons(value);
+
+const isEmptyValue = (value: unknown): boolean => {
+  if (value == null || value === false) return true;
+  if (typeof value === "string") return !value.trim();
+  if (Array.isArray(value)) return value.length === 0;
+  return (
+    Object.prototype.toString.call(value) === "[object Object]" &&
+    Object.keys(value).length === 0
+  );
+};
+
+const scanForForbidden = (...roots: unknown[]): ScanOutcome => {
+  const found = new Set<ReasonCode>();
+  const seen = new WeakSet<object>();
+  let nodeCount = 0;
+  let isIncomplete = false;
+
+  const addAll = (reasons: ReasonCode[]) =>
+    reasons.forEach((reason) => found.add(reason));
+
+  const visitProperty = (parent: object, key: string, depth: number) => {
+    const keyReasons = findKeyReasons(key);
+    try {
+      const value: unknown = Reflect.get(parent, key);
+      if (!isEmptyValue(value)) addAll(keyReasons);
+      visit(value, key, depth);
+    } catch {
+      addAll(keyReasons);
+      isIncomplete = true;
+    }
+  };
+
+  const visit = (value: unknown, key: string, depth: number) => {
+    nodeCount += 1;
+    if (depth > MAX_SCAN_DEPTH || nodeCount > MAX_SCAN_NODES) {
+      isIncomplete = true;
+      return;
+    }
+    if (typeof value === "string") addAll(findContentReasons(key, value));
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    for (const childKey of Object.keys(value)) {
+      if (nodeCount > MAX_SCAN_NODES) return;
+      visitProperty(value, childKey, depth + 1);
+    }
+  };
+
+  roots.forEach((root) => visitProperty({ root }, "root", 0));
+  return {
+    reasons: FORBIDDEN_RULES.map(({ reason }) => reason).filter((reason) =>
+      found.has(reason),
+    ),
+    isIncomplete,
+  };
+};
 
 const isCalendarDate = (date: string): boolean => {
   const midnight = new Date(`${date}T00:00:00Z`);
@@ -186,6 +425,49 @@ const projectRecord = ({
   };
 };
 
+const readApprovedFields = (
+  input: Record<string, unknown>,
+): Record<keyof SalesSummaryRecord, unknown> | undefined => {
+  try {
+    const { direction, occurred_at, participant_ids, source_url, summary } =
+      input;
+    return { direction, occurred_at, participant_ids, source_url, summary };
+  } catch {
+    return undefined;
+  }
+};
+
+const rejectInput = (): SalesSummaryResult => ({
+  status: "rejected",
+  errors: [{ field: "input", code: "invalid" }],
+});
+
+const screenAndCheck = (
+  input: unknown,
+  sourceHosts: readonly string[],
+  now: Date,
+): SalesSummaryResult => {
+  if (!isObject(input)) return rejectInput();
+  const fields = readApprovedFields(input);
+  const { reasons, isIncomplete } = scanForForbidden(fields, input);
+  if (reasons.length > 0) return { status: "review", reasons };
+  if (!fields || isIncomplete) return rejectInput();
+  const checked: CheckedFields = {
+    direction: checkDirection(fields.direction),
+    occurred_at: checkOccurredAt(fields.occurred_at, now),
+    participant_ids: checkParticipants(fields.participant_ids),
+    source_url: checkSourceUrl(fields.source_url, sourceHosts),
+    summary: checkSummary(fields.summary),
+  };
+  const record = projectRecord(checked);
+  if (!record) return { status: "rejected", errors: collectErrors(checked) };
+  // Normalizing a value can form forbidden text that its raw input did not hold.
+  const projected = scanForForbidden(record);
+  return projected.reasons.length > 0
+    ? { status: "review", reasons: projected.reasons }
+    : { status: "accepted", record };
+};
+
 export const validateSalesSummary = (
   input: unknown,
   {
@@ -193,23 +475,11 @@ export const validateSalesSummary = (
     now = new Date(),
   }: SalesSummaryOptions = {},
 ): SalesSummaryResult => {
-  if (!isObject(input)) {
-    return {
-      status: "rejected",
-      errors: [{ field: "input", code: "invalid" }],
-    };
+  try {
+    return screenAndCheck(input, sourceHosts, now);
+  } catch {
+    return rejectInput();
   }
-  const checked: CheckedFields = {
-    direction: checkDirection(input.direction),
-    occurred_at: checkOccurredAt(input.occurred_at, now),
-    participant_ids: checkParticipants(input.participant_ids),
-    source_url: checkSourceUrl(input.source_url, sourceHosts),
-    summary: checkSummary(input.summary),
-  };
-  const record = projectRecord(checked);
-  return record
-    ? { status: "accepted", record }
-    : { status: "rejected", errors: collectErrors(checked) };
 };
 
 export const toLogEvent = (
@@ -220,6 +490,9 @@ export const toLogEvent = (
       status: "rejected",
       errors: result.errors.map(({ field, code }) => ({ field, code })),
     };
+  }
+  if (result.status === "review") {
+    return { status: "review", reasons: [...result.reasons] };
   }
   const { direction, occurred_at, participant_ids } = result.record;
   return {
