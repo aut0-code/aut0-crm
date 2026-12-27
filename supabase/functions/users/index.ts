@@ -10,6 +10,16 @@ import {
   normalizeSecondaryEmails,
 } from "./secondaryEmails.ts";
 
+/** Mirrors public.is_admin(), which supabaseAdmin bypasses. */
+const isWorkspaceAdmin = (sale: any) =>
+  sale.administrator === true &&
+  sale.disabled === false &&
+  sale.fixture_run_id === null;
+
+const isSelfSalesId = (salesId: unknown, currentSaleId: number) =>
+  ["number", "string"].includes(typeof salesId) &&
+  String(salesId) === String(currentSaleId);
+
 async function updateSaleDisabled(user_id: string, disabled: boolean) {
   return await supabaseAdmin
     .from("sales")
@@ -127,12 +137,12 @@ async function updateSaleAvatar(user_id: string, avatar: string) {
 }
 
 async function inviteUser(req: Request, currentUserSale: any) {
-  const { email, password, first_name, last_name, disabled, administrator } =
-    await req.json();
-
-  if (!currentUserSale.administrator) {
+  if (!isWorkspaceAdmin(currentUserSale)) {
     return createErrorResponse(401, "Not Authorized");
   }
+
+  const { email, password, first_name, last_name, disabled, administrator } =
+    await req.json();
 
   const takenEmail = await findEmailUsedByAnotherSale(
     email ? [email.trim().toLowerCase()] : [],
@@ -271,6 +281,13 @@ async function patchUser(req: Request, currentUserSale: any) {
     administrator,
     disabled,
   } = await req.json();
+  const isAdmin = isWorkspaceAdmin(currentUserSale);
+
+  // Users can only update their own profile unless they are an administrator
+  if (!isAdmin && !isSelfSalesId(sales_id, currentUserSale.id)) {
+    return createErrorResponse(401, "Not Authorized");
+  }
+
   const { data: sale } = await supabaseAdmin
     .from("sales")
     .select("*")
@@ -279,11 +296,6 @@ async function patchUser(req: Request, currentUserSale: any) {
 
   if (!sale) {
     return createErrorResponse(404, "Not Found");
-  }
-
-  // Users can only update their own profile unless they are an administrator
-  if (!currentUserSale.administrator && currentUserSale.id !== sale.id) {
-    return createErrorResponse(401, "Not Authorized");
   }
 
   if (email && email.trim().toLowerCase() !== sale.email.toLowerCase()) {
@@ -355,7 +367,7 @@ async function patchUser(req: Request, currentUserSale: any) {
   const { data, error: userError } =
     await supabaseAdmin.auth.admin.updateUserById(sale.user_id, {
       email,
-      ...(currentUserSale.administrator && {
+      ...(isAdmin && {
         ban_duration: disabled ? "87600h" : "none",
       }),
       user_metadata: { first_name, last_name },
@@ -380,7 +392,7 @@ async function patchUser(req: Request, currentUserSale: any) {
   }
 
   // Only administrators can update the administrator and disabled status
-  if (!currentUserSale.administrator) {
+  if (!isAdmin) {
     const { data: new_sale } = await supabaseAdmin
       .from("sales")
       .select("*")
