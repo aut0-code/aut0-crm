@@ -83,3 +83,31 @@ create or replace trigger on_auth_user_created
 create or replace trigger on_auth_user_updated
     after update on auth.users
     for each row execute function public.handle_update_user();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.companies
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.contacts
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.contact_notes
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.deals
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.deal_notes
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.tasks
+    for each row execute function crm_private.enforce_fixture_scope();
+
+create or replace trigger zz_enforce_fixture_scope
+    before insert or update on public.tags
+    for each row execute function crm_private.enforce_fixture_scope();
