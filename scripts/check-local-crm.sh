@@ -28,8 +28,6 @@ api_health=unchecked
 app_health=unchecked
 config_url=
 scratch=
-checkout_claim=
-slot_claim=
 teardown=not-started
 
 fail() {
@@ -39,24 +37,10 @@ fail() {
     exit "$1"
 }
 
-# Boot's guards cannot see a run that is between its own guards and its first
-# write, so two runs could both boot and then tear down each other's stack. ln
-# creates the claim in one step, and the link target names the run that owns it.
-claim() {
-    ln -sn "${scratch##*/}" "$1" 2>/dev/null ||
-        fail 2 lane:claimed "Another run holds this lane. If none is alive, delete $1."
-}
-
-release_claims() {
-    for path in "$checkout_claim" "$slot_claim"; do
-        [ "$(readlink "$path")" != "${scratch##*/}" ] || rm -f "$path"
-    done
-}
-
-# Boot prints the lane only after its own guards pass. Without that line, a stack
-# in this slot belongs to someone else.
-boot_owns_lane() {
-    grep -qx "project_id=$project_id" "$scratch/boot.log"
+# Boot records what it is about to own. A workdir or stack without its line
+# belongs to someone else.
+boot_recorded() {
+    grep -qx "$1" "$scratch/boot.log"
 }
 
 lane_is_clean() {
@@ -75,8 +59,8 @@ tear_down_lane() {
         0 | 129 | 130 | 143) ;;
         *) return 0 ;;
     esac
-    boot_owns_lane || { teardown=not-started; return 0; }
-    if [ -e .supabase-e2e/supabase/config.toml ]; then
+    boot_recorded lane_workdir=created || { teardown=not-started; return 0; }
+    if boot_recorded lane_stack=starting; then
         npx --no-install supabase stop --workdir .supabase-e2e --no-backup >/dev/null 2>&1 || return 0
     fi
     rm -rf .supabase-e2e && lane_is_clean && teardown=stopped
@@ -89,7 +73,7 @@ finish() {
     set +eu
     [ "$exit_code" = 0 ] || failure=${failure:-unexpected}
     tear_down_lane
-    [ -z "$scratch" ] || [ "$teardown" = failed ] || release_claims
+    [ -z "$scratch" ] || [ "$teardown" = failed ] || release_lane "$LANE_CLAIM"
     [ -z "$scratch" ] || rm -rf "$scratch"
     if [ "$teardown" = failed ]; then
         exit_code=6
@@ -141,12 +125,11 @@ eval "$lane"
 api_url=http://127.0.0.1:$api_port
 app_url=http://127.0.0.1:$app_port
 
+. scripts/factory-claim.sh
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/check-local-crm.XXXXXX")
-checkout_claim=$(git rev-parse --absolute-git-dir)/check-local-crm.claim
-# Slots are shared by every checkout on the host, so this ignores TMPDIR.
-slot_claim=/tmp/check-local-crm-$project_id.claim
-claim "$checkout_claim"
-claim "$slot_claim"
+# Boot reads this to find that its lane is already claimed.
+export LANE_CLAIM="${scratch##*/}"
+claim_lane "$LANE_CLAIM" || fail 2 lane:claimed "Nothing was changed."
 sh scripts/factory-setup.sh >"$scratch/setup.log" 2>&1 ||
     fail 3 setup:failed "Setup failed. Run sh scripts/factory-setup.sh to see why."
 
