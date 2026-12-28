@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(71);
+select plan(84);
 
 create function pg_temp.run_as(p_role text, p_sql text)
 returns jsonb
@@ -262,7 +262,8 @@ select is(
 select is(
   (select array_agg(distinct contact.fixture_run_id) from public.crm_import_batch_rows trace
     join public.crm_import_batches batch on batch.id = trace.batch_id
-    join public.contacts contact on contact.id = trace.contact_id
+    join public.contact_sources origin on origin.id = trace.contact_source_id
+    join public.contacts contact on contact.id = origin.contact_id
     where batch.fixture_run_id = 'import-test'),
   '{import-test}', 'a fixture batch touches only fixture contacts'
 );
@@ -295,6 +296,97 @@ select results_eq(
   $$ values (-6::bigint, 'Bound Elsewhere') $$,
   'the named contact is bound and keeps its values'
 );
+
+select is(
+  crm_private.import_account_key('  Test  PRACTICE', 'Austin ', 'TX', '78701-1234'),
+  '["test practice", "austin", "tx", "78701"]',
+  'a practice is keyed on its name, city, state and five-digit ZIP, as in the preview'
+);
+select is(
+  pg_temp.apply(pg_temp.batch() || jsonb_build_object('source', 'shared_zip', 'rcm_links', '[]'::jsonb) || '{
+    "accounts": [
+      {"key": "a", "name": "Test Practice A", "city": "Austin", "state": "TX", "zip": "78799"},
+      {"key": "b", "name": "Test Practice B", "city": "Austin", "state": "TX", "zip": "78799",
+        "channels": [{"kind": "email", "value": "office@b.example.invalid"}]},
+      {"key": "a again", "name": "TEST practice  a", "city": "austin", "state": "tx", "zip": "78799-0001"},
+      {"key": "a elsewhere", "name": "Test Practice A", "city": "Round Rock", "state": "TX", "zip": "78799"}
+    ],
+    "prospects": [
+      {"source_id": "Z-A", "first_name": "Test", "practice_key": "a"},
+      {"source_id": "Z-B", "first_name": "Test", "practice_key": "b"},
+      {"source_id": "Z-A2", "first_name": "Test", "practice_key": "a again"},
+      {"source_id": "Z-A3", "first_name": "Test", "practice_key": "a elsewhere"}
+    ]
+  }') -> 'replayed',
+  'false', 'practices that share a ZIP can be imported together'
+);
+select results_eq(
+  $$ select origin.source_id, company.name, company.city from public.contact_sources origin
+     join public.contact_company_memberships member on member.contact_id = origin.contact_id
+     join public.companies company on company.id = member.company_id
+     where origin.source = 'shared_zip' order by 1 $$,
+  $$ values
+    ('Z-A', 'Test Practice A', 'Austin'), ('Z-A2', 'Test Practice A', 'Austin'),
+    ('Z-A3', 'Test Practice A', 'Round Rock'), ('Z-B', 'Test Practice B', 'Austin') $$,
+  'only the same name and place is the same practice'
+);
+select results_eq(
+  $$ select origin.source_id from public.contact_outreach_eligibility reach
+     join public.contact_sources origin on origin.contact_id = reach.contact_id
+     where reach.value = 'office@b.example.invalid' $$,
+  $$ values ('Z-B') $$,
+  'a practice email reaches only that practice'
+);
+
+create function pg_temp.traces()
+returns jsonb
+language sql
+as $$
+  select jsonb_agg(jsonb_build_array(batch_id, sheet, source_id, outcome) order by batch_id, sheet, source_id)
+  from public.crm_import_batch_rows;
+$$;
+create temporary table before_sales as select pg_temp.traces() as traces;
+create temporary table imported as
+select source_id, contact_id from public.contact_sources where source = 'workbook' and fixture_run_id is null;
+grant select on imported to authenticated;
+
+select is(
+  pg_temp.run_as('authenticated', format(
+    'select to_jsonb(public.merge_contacts(%s, -6))', (select contact_id from imported where source_id = 'P-001')
+  )),
+  '-6', 'sales can merge an imported contact'
+);
+select is(pg_temp.traces(), traces, 'a merge keeps every import outcome') from before_sales;
+select results_eq(
+  $$ select trace.sheet, trace.outcome, origin.contact_id
+     from public.crm_import_batch_rows trace
+     join public.crm_import_batches batch on batch.id = trace.batch_id
+     join public.contact_sources origin on origin.id = trace.contact_source_id
+     where batch.source = 'workbook' and batch.fixture_run_id is null and trace.source_id = 'P-001' order by 1 $$,
+  $$ values ('master', 'created', -6::bigint), ('working', 'created', -6::bigint) $$,
+  'the merged rows lead to the surviving contact'
+);
+
+set local role authenticated;
+delete from public.contacts where id = (select contact_id from imported where source_id = 'P-003');
+delete from public.contact_sources where contact_id = (select contact_id from imported where source_id = 'P-004');
+update public.contacts set company_id = null where id = (select contact_id from imported where source_id = 'P-002');
+delete from public.contact_company_memberships where contact_id = (select contact_id from imported where source_id = 'P-002');
+delete from public.contact_identifiers where contact_id = (select contact_id from imported where source_id = 'P-002');
+delete from public.rcm_practice_links;
+reset role;
+create temporary table after_sales as select pg_temp.census() as census;
+
+select isnt(after_sales.census, before_invalid.census, 'sales removed imported records') from after_sales, before_invalid;
+select is(pg_temp.apply(pg_temp.batch()) -> 'replayed', 'true', 'a replay still works after sales merge and remove records');
+select is(pg_temp.census(), census, 'the replay does not restore what sales removed') from after_sales;
+select is(pg_temp.traces(), traces, 'removed records and the replay keep every import outcome') from before_sales;
+select is(
+  pg_temp.apply(jsonb_set(pg_temp.batch(), '{prospects,5}', '{"source_id": "P-006", "do_not_contact": true}')),
+  '{"error": "23505", "text": "import batch conflict: this batch was applied without prospect 6 crm_import_prospect_not_applied"}',
+  'a replay refuses a prospect that the batch did not apply'
+);
+select is(pg_temp.census(), census, 'the refused prospect writes nothing') from after_sales;
 
 select is(pg_temp.run_as(api_role, attempt.statement) ->> 'error', '42501', format('%s cannot %s', api_role, attempt.label))
 from unnest(array['authenticated', 'anon']) as api_role

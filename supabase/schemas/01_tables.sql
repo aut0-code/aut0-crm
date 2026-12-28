@@ -354,7 +354,8 @@ create table public.crm_import_batch_rows (
   source_id text not null
     constraint crm_import_batch_rows_source_id_check
     check (source_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
-  contact_id bigint not null references public.contacts(id) on update cascade on delete cascade,
+  -- The binding follows a merge. It is null once the binding is deleted, and the row keeps its outcome.
+  contact_source_id bigint references public.contact_sources(id) on delete set null,
   outcome text not null
     constraint crm_import_batch_rows_outcome_check
     check (outcome in ('created', 'matched')),
@@ -563,4 +564,4 @@ create index crm_activity_events_company_timeline_idx
   on public.crm_activity_events (company_id, occurred_at, id);
 create index crm_activity_events_deal_timeline_idx
   on public.crm_activity_events (deal_id, occurred_at, id);
-create index crm_import_batch_rows_contact_id_idx on public.crm_import_batch_rows (contact_id);
+create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
