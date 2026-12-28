@@ -168,6 +168,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/AccessSettings.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/search/searchModel.ts",
           "type": "registry:component"
         },
@@ -245,6 +249,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/workspace-access.ts",
           "type": "registry:component"
         },
         {
@@ -820,6 +828,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useOutreachDrafts.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useContactProspect.ts",
           "type": "registry:component"
         },
@@ -865,6 +877,18 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/OutreachDraftPreview.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/OutreachDraftEditor.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/OutreachDraft.tsx",
           "type": "registry:component"
         },
         {

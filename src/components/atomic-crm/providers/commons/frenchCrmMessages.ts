@@ -248,6 +248,60 @@ export const frenchCrmMessages = {
           unresolved_shared_address:
             "Adresse partagée non résolue : une réponse ne peut pas être attribuée à une seule personne.",
         },
+        drafts: {
+          title: "Brouillons de prise de contact",
+          loading: "Chargement des brouillons",
+          load_error: "Impossible de charger les brouillons.",
+          empty: "Aucun brouillon pour le moment.",
+          no_address:
+            "Ajoutez une adresse email ou un numéro de téléphone pour rédiger un brouillon.",
+          agent_session:
+            "Les sessions agent peuvent préparer des brouillons, mais ni les approuver ni les envoyer.",
+          compose: "Rédiger un brouillon",
+          edit: "Modifier le brouillon",
+          edit_version: "Modifier le brouillon v%{version}",
+          version: "v%{version}",
+          state: {
+            pending: "En attente d’approbation",
+            approved: "Approuvé",
+            rejected: "Refusé",
+          },
+          to: "À",
+          address_missing:
+            "Cette adresse n’est plus disponible. Votre texte est conservé tant que cette fenêtre est ouverte. Choisissez une autre adresse, ou ajoutez-en une au contact dans un autre onglet.",
+          scope: {
+            direct: "Directe",
+            shared: "Partagée par le cabinet",
+          },
+          subject: "Objet",
+          body: "Message",
+          other_recipients:
+            "%{smart_count} autre personne figure sur ce brouillon. |||| %{smart_count} autres personnes figurent sur ce brouillon.",
+          blocked_title: "Pourquoi l’envoi est bloqué",
+          blocks: {
+            unchecked: "Les restrictions de contact ne sont pas confirmées.",
+            pending:
+              "En attente d’approbation : un approbateur désigné doit décider.",
+            rejected:
+              "Refusé : modifiez le brouillon pour demander une nouvelle décision.",
+            invalidated:
+              "L’approbation de la v%{version} ne s’applique plus. Cette version demande une nouvelle décision.",
+            delivery_off:
+              "L’envoi est désactivé : les brouillons sont enregistrés, jamais envoyés.",
+          },
+          compose_help:
+            "Rédigez le brouillon, puis relisez-le avant de l’enregistrer.",
+          approved_help:
+            "La v%{version} est approuvée. Vos changements créent une nouvelle version qui demande une nouvelle décision.",
+          review: "Relire le brouillon",
+          review_title: "Relire le brouillon exact",
+          review_help:
+            "Vérifiez l’adresse et le texte. L’enregistrement n’envoie rien.",
+          back: "Revenir à la modification",
+          save: "Enregistrer le brouillon",
+          save_version: "Enregistrer en v%{version}",
+          saved: "Brouillon enregistré en v%{version}",
+        },
         draft_errors: {
           invalid:
             "Non enregistré : vérifiez chaque adresse et retirez les informations de patient ou de litige, les emails cités et les pièces jointes.",
@@ -686,6 +740,35 @@ export const frenchCrmMessages = {
       title: "Importer depuis JSON",
     },
     settings: {
+      access: {
+        active: "Actif",
+        admin: "Admin",
+        approver: "Approbateur",
+        description:
+          "Les personnes qui peuvent se connecter à cet espace de travail, et leurs droits.",
+        empty: "Aucun membre pour l'instant.",
+        errors: {
+          config_invalid:
+            "Les invitations ne sont pas configurées sur ce serveur. Demandez à un administrateur de vérifier sa configuration.",
+          human_required:
+            "Seules des personnes peuvent consulter les membres de l'espace de travail.",
+          invalid_input: "Saisissez une adresse e-mail valide.",
+          invite: "L'invitation a échoué. Réessayez.",
+          invite_domain_not_allowed:
+            "Seules les adresses example.invalid peuvent être invitées tant que l'envoi des invitations est désactivé.",
+          load: "Impossible de charger les membres de l'espace de travail.",
+          revoke: "L'accès n'a pas été révoqué. Réessayez.",
+        },
+        invite: "Inviter",
+        invite_success: "%{name} a été invité(e)",
+        invite_title: "Inviter un membre",
+        invited: "Invité",
+        loading: "Chargement des membres de l'espace de travail",
+        revoke: "Révoquer",
+        revoke_member: "Révoquer %{name}",
+        revoke_success: "Accès révoqué pour %{name}",
+        revoked: "Révoqué",
+      },
       about: "À propos",
       companies: {
         sectors: "Secteurs",
@@ -714,6 +797,7 @@ export const frenchCrmMessages = {
       title: "Paramètres",
       app_title: "Titre de l'application",
       sections: {
+        access: "Accès",
         branding: "Image de marque",
       },
       validation: {

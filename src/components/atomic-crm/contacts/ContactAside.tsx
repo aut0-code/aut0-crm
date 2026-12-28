@@ -14,6 +14,7 @@ import { AsideSection } from "../misc/AsideSection";
 import type { Contact } from "../types";
 import { ContactMergeButton } from "./ContactMergeButton";
 import { ExportVCardButton } from "./ExportVCardButton";
+import { OutreachDraft } from "./OutreachDraft";
 
 export const ContactAside = ({ link = "edit" }: { link?: "edit" | "show" }) => {
   const record = useRecordContext<Contact>();
@@ -40,6 +41,8 @@ export const ContactAside = ({ link = "edit" }: { link?: "edit" | "show" }) => {
       >
         <ContactPersonalInfo />
       </AsideSection>
+
+      {link === "edit" && <OutreachDraft />}
 
       <AsideSection
         title={translate("resources.contacts.field_categories.background_info")}

@@ -46,13 +46,14 @@ export type DraftRecipientEdit = Pick<DraftRecipient, "contact_id"> &
 
 export type DraftDecision = {
   revision_id: Identifier;
+  revision_number: number;
   decision: "approved" | "rejected";
 };
 
 export type DraftApproval = {
   state: "pending" | DraftDecision["decision"];
   /** The latest approved revision that a newer revision replaced. */
-  invalidatedRevisionId: Identifier | null;
+  invalidatedRevisionNumber: number | null;
 };
 
 export type OutreachDraft = {
@@ -125,6 +126,26 @@ export const getChannelRestrictions = (
 ): ChannelRestriction[] =>
   channels.find((candidate) => isSameChannel(candidate, channel))
     ?.restrictions ?? ["channel_unreachable"];
+
+/**
+ * A suppression follows the address, but a draft can only reach its recipient
+ * through the same scope and company.
+ */
+export const getRecipientRestrictions = (
+  outreach: ContactOutreach,
+  recipient: Omit<OutreachChannel, "restrictions">,
+): ChannelRestriction[] => {
+  const isReachable = outreach.channels.some(
+    (channel) =>
+      channel.scope === recipient.scope &&
+      String(channel.company_id) === String(recipient.company_id) &&
+      isSameChannel(channel, recipient),
+  );
+  const restrictions = getChannelRestrictions(outreach, recipient);
+  return isReachable
+    ? restrictions
+    : [...new Set([...restrictions, "channel_unreachable" as const])];
+};
 
 export const getSessionActor = async (): Promise<SessionActor> => {
   const { data, error } = await getSupabaseClient().auth.getSession();
@@ -216,8 +237,8 @@ export const getDraftApproval = (
     .at(-1);
   return {
     state,
-    invalidatedRevisionId:
-      state === "approved" ? null : (lastApproved?.revision_id ?? null),
+    invalidatedRevisionNumber:
+      state === "approved" ? null : (lastApproved?.revision_number ?? null),
   };
 };
 
@@ -238,7 +259,7 @@ export const fetchOutreachDraft = async (
       hint: "crm_draft_not_found",
     });
   }
-  const [recipients, decisions] = await Promise.all([
+  const [recipients, decisions, revisions] = await Promise.all([
     readRows<DraftRecipient>(
       supabase
         .from("crm_outreach_draft_recipients")
@@ -248,19 +269,58 @@ export const fetchOutreachDraft = async (
         .eq("revision_id", draft.current_revision_id)
         .order("contact_id"),
     ),
-    readRows<DraftDecision>(
+    readRows<Omit<DraftDecision, "revision_number">>(
       supabase
         .from("crm_outreach_approval_decisions")
         .select("revision_id, decision")
         .eq("draft_id", draftId)
         .order("id"),
     ),
+    readRows<{ id: Identifier; revision_number: number }>(
+      supabase
+        .from("crm_outreach_draft_revisions")
+        .select("id, revision_number")
+        .eq("draft_id", draftId),
+    ),
   ]);
+  const revisionNumbers = new Map(
+    revisions.map(({ id, revision_number }) => [id, revision_number]),
+  );
   return {
     ...draft,
     recipients,
-    approval: getDraftApproval(draft.current_revision_id, decisions),
+    approval: getDraftApproval(
+      draft.current_revision_id,
+      decisions.map((decision) => ({
+        ...decision,
+        revision_number: revisionNumbers.get(decision.revision_id)!,
+      })),
+    ),
   };
+};
+
+export const fetchContactDrafts = async (
+  contactId: Identifier,
+): Promise<OutreachDraft[]> => {
+  const supabase = getSupabaseClient();
+  const revisions = await readRows<{ revision_id: Identifier }>(
+    supabase
+      .from("crm_outreach_draft_recipients")
+      .select("revision_id")
+      .eq("contact_id", contactId),
+  );
+  if (revisions.length === 0) return [];
+  const drafts = await readRows<{ id: Identifier }>(
+    supabase
+      .from("crm_outreach_drafts")
+      .select("id")
+      .in(
+        "current_revision_id",
+        revisions.map(({ revision_id }) => revision_id),
+      )
+      .order("id", { ascending: false }),
+  );
+  return Promise.all(drafts.map(({ id }) => fetchOutreachDraft(id)));
 };
 
 const toOptionalNumericId = (id: Identifier | null) =>
