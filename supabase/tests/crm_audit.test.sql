@@ -3,9 +3,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(120);
+select plan(173);
 
-create function pg_temp.set_auth_jwt(p_uid uuid)
+create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
 language plpgsql
 as $$
@@ -13,7 +13,7 @@ begin
   perform set_config('request.jwt.claim.sub', '', true);
   perform set_config(
     'request.jwt.claims',
-    json_build_object('sub', p_uid, 'role', 'authenticated')::text,
+    json_build_object('sub', p_uid, 'role', 'authenticated', 'app_metadata', p_app_metadata)::text,
     true
   );
 end;
@@ -29,12 +29,16 @@ begin
 end;
 $$;
 
-create function pg_temp.exec_as_auth(p_uid uuid, p_sql text)
+create function pg_temp.exec_as_auth(
+  p_uid uuid,
+  p_sql text,
+  p_app_metadata jsonb default '{}'::jsonb
+)
 returns void
 language plpgsql
 as $$
 begin
-  perform pg_temp.set_auth_jwt(p_uid);
+  perform pg_temp.set_auth_jwt(p_uid, p_app_metadata);
   set local role authenticated;
   execute p_sql;
   reset role;
@@ -164,7 +168,7 @@ select results_eq(
   'the only audit policy is an active-member read'
 );
 
--- The first signup bootstraps the administrator; A joins by invitation.
+-- The first signup bootstraps the administrator; A and the agent join by invitation.
 insert into auth.users (
   id, instance_id, aud, role, email, raw_user_meta_data,
   created_at, updated_at, is_sso_user
@@ -176,7 +180,9 @@ insert into auth.users (
 );
 
 set local role service_role;
-insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000002');
+insert into public.user_invitations (user_id) values
+  ('00000000-0000-4000-8000-000000000002'),
+  ('00000000-0000-4000-8000-000000000003');
 reset role;
 
 insert into auth.users (
@@ -187,11 +193,19 @@ insert into auth.users (
   'authenticated', 'authenticated', 'teammate-a@example.test',
   '{"first_name":"Teammate","last_name":"Alpha"}'::jsonb,
   now(), now(), false
+), (
+  '00000000-0000-4000-8000-000000000003', '00000000-0000-0000-0000-000000000000',
+  'authenticated', 'authenticated', 'agent@example.test',
+  '{"first_name":"Synthetic","last_name":"Agent"}'::jsonb,
+  now(), now(), false
 );
 
 select pg_temp.exec_as_auth(
   '00000000-0000-4000-8000-000000000002',
-  $$insert into public.contacts (first_name, last_name, avatar) values ('Alex', 'Rivera', '{}'::jsonb)$$
+  $$
+    insert into public.contacts (first_name, last_name, avatar, last_seen)
+    values ('Alex', 'Rivera', '{}'::jsonb, '2020-01-01')
+  $$
 );
 
 create temporary view contact_event as
@@ -303,6 +317,216 @@ select results_eq(
   $$ select (select count(*) from public.contacts), (select count(*) from public.crm_audit_events) $$,
   $$ select contacts, events from counts_before $$,
   'a rejected write leaves neither a contact nor an event'
+);
+
+-- Each request below runs in its own savepoint: its rows then carry their own
+-- subtransaction id as xmin, although the whole file is one transaction.
+create function pg_temp.new_request()
+returns void
+language sql
+as $$
+  select
+    set_config('crm.audit_reason', '', true),
+    set_config('crm.audit_correlation_id', '', true),
+    set_config('crm.audit_actor_type', '', true),
+    set_config('crm.audit_actor_id', '', true),
+    set_config(
+      'test.last_event_id',
+      (select coalesce(max(id), 0)::text from public.crm_audit_events),
+      true
+    );
+$$;
+
+create temporary view request_event as
+select *, xmin::text as event_xmin
+from public.crm_audit_events
+where id > current_setting('test.last_event_id')::bigint;
+
+-- Nulls become '<null>', so an expected null fails when there is no event.
+create function pg_temp.request_event_is(p_request text, p_expected jsonb)
+returns setof text
+language sql
+as $$
+  select is(
+    (
+      select string_agg(coalesce(to_jsonb(e) ->> expected.key, '<null>'), ' | ')
+      from request_event e
+    ),
+    coalesce(expected.value, '<null>'),
+    format('attribution: %s records %s', p_request, expected.key)
+  )
+  from jsonb_each_text(p_expected) as expected;
+$$;
+
+savepoint request;
+select pg_temp.new_request();
+select set_config('crm.audit_reason', 'contact_qualification', true);
+select set_config('crm.audit_correlation_id', '00000000-0000-4000-8000-0000000000a1', true);
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000003',
+  $$update public.contacts set title = 'Synthetic Title 9c2e' where first_name = 'Alex'$$,
+  '{"actor_type":"agent"}'
+);
+release savepoint request;
+
+select pg_temp.request_event_is('agent update', jsonb_build_object(
+  'actor_type', 'agent',
+  'actor_user_id', '00000000-0000-4000-8000-000000000003',
+  'actor_id', '00000000-0000-4000-8000-000000000003',
+  'actor_sales_id', (select id from public.sales where email = 'agent@example.test'),
+  'occurred_at', now(),
+  'operation', 'update',
+  'entity_type', 'contacts',
+  'entity_id', (select id from public.contacts where first_name = 'Alex'),
+  'reason', 'contact_qualification',
+  'correlation_id', '00000000-0000-4000-8000-0000000000a1',
+  'changed_fields', array['title'],
+  'event_xmin', (select xmin::text from public.contacts where first_name = 'Alex')
+));
+select is(
+  (select position('Synthetic Title 9c2e' in string_agg(e::text, ' ')) from request_event e),
+  0,
+  'attribution: agent update event does not store the new value'
+);
+select isnt(
+  (select event_xmin from request_event),
+  (select event_xmin from contact_event where operation = 'insert'),
+  'attribution: agent update event was written apart from member A''s insert event'
+);
+
+savepoint request;
+select pg_temp.new_request();
+select set_config('crm.audit_actor_type', 'system', true);
+select set_config('crm.audit_actor_id', 'spoofed-actor', true);
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$update public.contacts set background = 'Synthetic background' where first_name = 'Alex'$$
+);
+release savepoint request;
+
+select pg_temp.request_event_is('human update with a spoofed actor', jsonb_build_object(
+  'actor_type', 'human',
+  'actor_user_id', '00000000-0000-4000-8000-000000000002',
+  'actor_id', '00000000-0000-4000-8000-000000000002',
+  'actor_sales_id', (select id from public.sales where email = 'teammate-a@example.test'),
+  'occurred_at', now(),
+  'operation', 'update',
+  'entity_type', 'contacts',
+  'entity_id', (select id from public.contacts where first_name = 'Alex'),
+  'reason', 'record_updated',
+  'changed_fields', array['background'],
+  'event_xmin', (select xmin::text from public.contacts where first_name = 'Alex')
+));
+select is(
+  (
+    select count(*) from public.crm_audit_events
+    where correlation_id in (select correlation_id from request_event)
+  ),
+  1::bigint,
+  'attribution: human update has a correlation_id of its own'
+);
+
+savepoint request;
+select pg_temp.new_request();
+select set_config('crm.audit_actor_type', 'agent', true);
+select set_config('crm.audit_actor_id', 'import-agent.synthetic', true);
+select set_config('crm.audit_reason', 'import_sync', true);
+select set_config('crm.audit_correlation_id', '00000000-0000-4000-8000-0000000000c1', true);
+set local role service_role;
+insert into public.contacts (first_name, avatar) values ('Imported', '{}'::jsonb);
+reset role;
+release savepoint request;
+
+select pg_temp.request_event_is('agent insert without a JWT', jsonb_build_object(
+  'actor_type', 'agent',
+  'actor_user_id', null,
+  'actor_id', 'import-agent.synthetic',
+  'actor_sales_id', null,
+  'occurred_at', now(),
+  'operation', 'insert',
+  'entity_type', 'contacts',
+  'entity_id', (select id from public.contacts where first_name = 'Imported'),
+  'reason', 'import_sync',
+  'correlation_id', '00000000-0000-4000-8000-0000000000c1',
+  'changed_fields', '{}'::text[],
+  'event_xmin', (select xmin::text from public.contacts where first_name = 'Imported')
+));
+
+savepoint request;
+select pg_temp.new_request();
+update public.contacts set title = 'Synthetic title' where first_name = 'Imported';
+release savepoint request;
+
+select pg_temp.request_event_is('system update', jsonb_build_object(
+  'actor_type', 'system',
+  'actor_user_id', null,
+  'actor_id', 'system',
+  'actor_sales_id', null,
+  'occurred_at', now(),
+  'operation', 'update',
+  'entity_type', 'contacts',
+  'entity_id', (select id from public.contacts where first_name = 'Imported'),
+  'reason', 'record_updated',
+  'changed_fields', array['title'],
+  'event_xmin', (select xmin::text from public.contacts where first_name = 'Imported')
+));
+select is(
+  (
+    select count(*) from public.crm_audit_events
+    where correlation_id in (select correlation_id from request_event)
+  ),
+  1::bigint,
+  'attribution: system update has a correlation_id of its own'
+);
+
+savepoint request;
+select pg_temp.new_request();
+select set_config('crm.audit_actor_type', 'human', true);
+select throws_ok(
+  $$insert into public.contacts (first_name, avatar) values ('Unattributed', '{}'::jsonb)$$,
+  '22023',
+  'invalid crm.audit_actor_type',
+  'attribution: a write without a JWT cannot claim a human actor'
+);
+release savepoint request;
+
+select results_eq(
+  $$
+    select
+      (select count(*) from public.contacts where first_name = 'Unattributed'),
+      (select count(*) from request_event)
+  $$,
+  $$ values (0::bigint, 0::bigint) $$,
+  'attribution: the rejected human claim leaves neither a contact nor an event'
+);
+
+savepoint request;
+select pg_temp.new_request();
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000003',
+  $$
+    insert into public.contact_notes (contact_id, text, date)
+    select id, 'Synthetic note', now() from public.contacts where first_name = 'Alex'
+  $$,
+  '{"actor_type":"agent"}'
+);
+release savepoint request;
+
+select results_eq(
+  $$
+    select entity_type, operation, changed_fields, actor_type, actor_id
+    from public.crm_audit_events
+    where correlation_id = (
+      select correlation_id from request_event where entity_type = 'contact_notes'
+    )
+    order by entity_type
+  $$,
+  $$
+    values
+      ('contact_notes', 'insert', '{}'::text[], 'agent', '00000000-0000-4000-8000-000000000003'),
+      ('contacts', 'update', '{last_seen}'::text[], 'agent', '00000000-0000-4000-8000-000000000003')
+  $$,
+  'attribution: a note and the contact update it triggers share one correlation_id'
 );
 
 create temporary view api_role_tables as
@@ -530,17 +754,17 @@ select results_eq(
 
 set local role service_role;
 insert into public.user_invitations (user_id) values
-  ('00000000-0000-4000-8000-000000000003'),
-  ('00000000-0000-4000-8000-000000000004');
+  ('00000000-0000-4000-8000-000000000006'),
+  ('00000000-0000-4000-8000-000000000007');
 reset role;
 
 insert into auth.users (id, email, is_sso_user) values
-  ('00000000-0000-4000-8000-000000000003', 'alpha@example.test', false),
-  ('00000000-0000-4000-8000-000000000004', 'beta@example.test', false);
+  ('00000000-0000-4000-8000-000000000006', 'alpha@example.test', false),
+  ('00000000-0000-4000-8000-000000000007', 'beta@example.test', false);
 
 insert into public.fixture_runs (run_id) values ('run-alpha'), ('run-beta');
-update public.sales set fixture_run_id = 'run-alpha' where user_id = '00000000-0000-4000-8000-000000000003';
-update public.sales set fixture_run_id = 'run-beta' where user_id = '00000000-0000-4000-8000-000000000004';
+update public.sales set fixture_run_id = 'run-alpha' where user_id = '00000000-0000-4000-8000-000000000006';
+update public.sales set fixture_run_id = 'run-beta' where user_id = '00000000-0000-4000-8000-000000000007';
 
 insert into public.configuration (id) values (1) on conflict do nothing;
 update public.configuration set config = config where id = 1;
@@ -549,8 +773,8 @@ create temporary view members as
 select member, uid, (select id from public.sales where user_id = uid) as sales_id
 from (values
   ('production', '00000000-0000-4000-8000-000000000002'::uuid),
-  ('alpha', '00000000-0000-4000-8000-000000000003'),
-  ('beta', '00000000-0000-4000-8000-000000000004')
+  ('alpha', '00000000-0000-4000-8000-000000000006'),
+  ('beta', '00000000-0000-4000-8000-000000000007')
 ) as m(member, uid);
 
 select pg_temp.exec_as_auth(uid, format(
