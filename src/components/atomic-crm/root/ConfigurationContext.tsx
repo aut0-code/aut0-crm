@@ -4,6 +4,7 @@ import { useStore } from "ra-core";
 import type { DealStage, LabeledValue, NoteStatus } from "../types";
 import { defaultConfiguration } from "./defaultConfiguration";
 import { replaceInheritedBranding } from "./inheritedBranding";
+import { upgradeLegacyDealStages } from "./legacyDealStages";
 
 export const CONFIGURATION_STORE_KEY = "app.configuration";
 
@@ -28,7 +29,10 @@ export const useConfigurationContext = () => {
   // Merge with defaults so that missing fields in stored config
   // fall back to default values (e.g. when new settings are added)
   return useMemo(
-    () => replaceInheritedBranding({ ...defaultConfiguration, ...config }),
+    () =>
+      upgradeLegacyDealStages(
+        replaceInheritedBranding({ ...defaultConfiguration, ...config }),
+      ),
     [config],
   );
 };

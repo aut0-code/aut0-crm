@@ -229,6 +229,11 @@ create table public.deals (
     sales_id bigint,
     index smallint,
     fixture_run_id text references public.fixture_runs(run_id),
+    signed_on date,
+    signature_evidence text,
+    lost_reason text,
+    onboarded_on date,
+    first_used_on date,
     -- Rejects implausible dates, e.g. typos such as 5-digit years, plus BC dates and infinity, which the UI cannot display
     constraint deals_expected_closing_date_range check (expected_closing_date between '1900-01-01' and '2900-12-31')
 );
@@ -427,6 +432,27 @@ create table public.crm_outreach_draft_recipients (
   constraint crm_outreach_draft_recipients_contact_key unique (revision_id, contact_id)
 );
 
+create table public.crm_outreach_approval_decisions (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null,
+  revision_id bigint not null,
+  content_hash text not null,
+  recipient_count integer not null,
+  decision text not null
+    constraint crm_outreach_approval_decisions_decision_check check (decision in ('approved', 'rejected')),
+  reason text
+    constraint crm_outreach_approval_decisions_reason_check
+    check (reason is null or (length(reason) <= 500 and crm_private.is_safe_outreach_text(reason))),
+  decided_at timestamptz not null,
+  decider_user_id uuid not null,
+  decider_sales_id bigint not null,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_approval_decisions_revision_key unique (revision_id),
+  constraint crm_outreach_approval_decisions_revision_fkey
+    foreign key (revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
 create or replace function crm_private.is_import_counts(p_counts jsonb)
 returns boolean
 language sql
@@ -558,8 +584,8 @@ create table public.crm_audit_events (
   correlation_id uuid not null,
   changed_fields text[] not null default '{}',
   fixture_run_id text,
-  -- One per row, kept across id changes but not id reuse. Null on events older than this column.
-  history_id uuid
+  -- One per row, kept across id changes but not id reuse.
+  history_id uuid not null
 );
 
 -- The history of each row that took an id in this transaction and has no audit event for it yet.
@@ -570,6 +596,39 @@ create table crm_private.pending_audit_histories (
   entity_id bigint not null,
   history_id uuid not null,
   primary key (transaction_id, entity_id, entity_type)
+);
+
+-- Every known contact and sales member on an activity, including the one in its contact_id.
+create table public.crm_activity_participants (
+  event_id bigint not null references public.crm_activity_events(id) on delete cascade,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint crm_activity_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint crm_activity_participants_person_key
+    unique nulls not distinct (event_id, contact_id, sales_id)
+);
+
+-- One row for each mailbox copy of a message that Gmail capture has decided on, as hashes only.
+-- A copy is ambiguous if it names no single contact or another one than the logged activity.
+-- A message with an ambiguous copy stays off the timeline unless a reviewer logs it.
+create table crm_private.gmail_message_copies (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  copy_key text not null,
+  is_ambiguous boolean not null,
+  constraint gmail_message_copies_copy_key
+    unique nulls not distinct (fixture_run_id, source_event_id, copy_key)
+);
+
+-- Every known participant of a message with an ambiguous copy. An activity that a reviewer logs takes them.
+create table crm_private.gmail_held_participants (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint gmail_held_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint gmail_held_participants_person_key
+    unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
 );
 
 --
@@ -676,6 +735,10 @@ create index crm_audit_events_entity_idx
 create index crm_audit_events_correlation_id_idx
   on public.crm_audit_events (correlation_id);
 create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
+create index crm_activity_participants_contact_id_idx
+  on public.crm_activity_participants (contact_id);
+create index gmail_held_participants_contact_id_idx
+  on crm_private.gmail_held_participants (contact_id);
 create index crm_activity_events_contact_timeline_idx
   on public.crm_activity_events (contact_id, occurred_at, id);
 create index crm_activity_events_company_timeline_idx
@@ -691,3 +754,5 @@ create index crm_outreach_draft_recipients_contact_id_idx
 create index crm_outreach_draft_recipients_fixture_run_id_idx
   on public.crm_outreach_draft_recipients (fixture_run_id) where fixture_run_id is not null;
 create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
+create index crm_outreach_approval_decisions_fixture_run_id_idx
+  on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;

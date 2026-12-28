@@ -1,22 +1,30 @@
 import { DragDropContext, type OnDragEndResponder } from "@hello-pangea/dnd";
 import isEqual from "lodash/isEqual";
-import { useDataProvider, useListContext, type DataProvider } from "ra-core";
+import {
+  useDataProvider,
+  useListContext,
+  useNotify,
+  type DataProvider,
+} from "ra-core";
 import { useEffect, useState } from "react";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 import { DealColumn } from "./DealColumn";
 import type { DealsByStage } from "./stages";
-import { getDealsByStage } from "./stages";
+import { getDealsByStage, getMoveRefusal } from "./stages";
 
 export const DealListContent = () => {
   const { dealStages } = useConfigurationContext();
   const { data: unorderedDeals, isPending, refetch } = useListContext<Deal>();
   const dataProvider = useDataProvider();
+  const notify = useNotify();
 
   const [dealsByStage, setDealsByStage] = useState<DealsByStage>(
     getDealsByStage([], dealStages),
   );
+  // Restores the board after a refused move, when a refetch returns the same deals
+  const [refusedMoves, setRefusedMoves] = useState(0);
 
   useEffect(() => {
     if (unorderedDeals) {
@@ -26,7 +34,7 @@ export const DealListContent = () => {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unorderedDeals]);
+  }, [unorderedDeals, refusedMoves]);
 
   if (isPending) return null;
 
@@ -47,12 +55,13 @@ export const DealListContent = () => {
     const sourceStage = source.droppableId;
     const destinationStage = destination.droppableId;
     const sourceDeal = dealsByStage[sourceStage][source.index]!;
-    const destinationDeal = dealsByStage[destinationStage][
-      destination.index
-    ] ?? {
-      stage: destinationStage,
-      index: undefined, // undefined if dropped after the last item
-    };
+    const refusal = getMoveRefusal(sourceDeal.stage, destinationStage);
+    if (refusal) {
+      notify(refusal, { type: "warning" });
+      return;
+    }
+    const destinationIndex =
+      dealsByStage[destinationStage][destination.index]?.index; // undefined if dropped after the last item
 
     // compute local state change synchronously
     setDealsByStage(
@@ -65,9 +74,20 @@ export const DealListContent = () => {
     );
 
     // persist the changes
-    updateDealStage(sourceDeal, destinationDeal, dataProvider).then(() => {
-      refetch();
-    });
+    updateDealStage(
+      sourceDeal,
+      { stage: destinationStage, index: destinationIndex },
+      dataProvider,
+    ).then(
+      () => {
+        refetch();
+      },
+      () => {
+        notify("resources.deals.moved.error", { type: "error" });
+        setRefusedMoves((count) => count + 1);
+        refetch();
+      },
+    );
   };
 
   return (
@@ -139,6 +159,13 @@ const updateDealStage = async (
     });
     const destinationIndex = destination.index ?? columnDeals.length + 1;
 
+    // First the deal that was moved: if it is refused, no other deal changes
+    await dataProvider.update("deals", {
+      id: source.id,
+      data: { index: destinationIndex },
+      previousData: source,
+    });
+
     if (source.index > destinationIndex) {
       // deal moved up, eg
       // dest   src
@@ -158,12 +185,6 @@ const updateDealStage = async (
               previousData: deal,
             }),
           ),
-        // for the deal that was moved, update its index
-        dataProvider.update("deals", {
-          id: source.id,
-          data: { index: destinationIndex },
-          previousData: source,
-        }),
       ]);
     } else {
       // deal moved down, e.g
@@ -184,12 +205,6 @@ const updateDealStage = async (
               previousData: deal,
             }),
           ),
-        // for the deal that was moved, update its index
-        dataProvider.update("deals", {
-          id: source.id,
-          data: { index: destinationIndex },
-          previousData: source,
-        }),
       ]);
     }
   } else {
@@ -210,6 +225,15 @@ const updateDealStage = async (
       ]);
     const destinationIndex = destination.index ?? destinationDeals.length + 1;
 
+    // First the dragged deal: if its move is refused, no other deal changes
+    await dataProvider.update("deals", {
+      id: source.id,
+      data: {
+        index: destinationIndex,
+        stage: destination.stage,
+      },
+      previousData: source,
+    });
     await Promise.all([
       // decrease index on the deals after the source index in the source columns
       ...sourceDeals
@@ -231,15 +255,6 @@ const updateDealStage = async (
             previousData: deal,
           }),
         ),
-      // change the dragged deal to take the destination index and column
-      dataProvider.update("deals", {
-        id: source.id,
-        data: {
-          index: destinationIndex,
-          stage: destination.stage,
-        },
-        previousData: source,
-      }),
     ]);
   }
 };

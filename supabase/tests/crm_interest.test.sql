@@ -200,7 +200,7 @@ select is(
   (select result -> 'deal_id' from opened where label = 'expressed'),
   'more interest from a contact with one open deal is evidence for that deal'
 );
-update public.deals set stage = 'lost' where id = (select (result ->> 'deal_id')::bigint from opened where label = 'solo');
+update public.deals set stage = 'lost', lost_reason = 'Chose another vendor' where id = (select (result ->> 'deal_id')::bigint from opened where label = 'solo');
 select isnt(
   pg_temp.as_member(pg_temp.interest_sql('{"source_event_id": "solo-2", "contact_id": -3, "interest": "expressed"}')) -> 'deal_id',
   (select result -> 'deal_id' from opened where label = 'solo'),
@@ -257,7 +257,7 @@ select is(
 create temporary table deals_before_ambiguous as select * from public.deals;
 select is(
   pg_temp.as_member($$select to_jsonb(m) from public.email_reply_matches m where email = 'office@example.invalid'$$),
-  '{"email": "office@example.invalid", "contact_id": null}', 'a shared address matches no single person'
+  '{"email": "office@example.invalid", "contact_id": null, "fixture_run_id": null}', 'a shared address matches no single person'
 );
 select is(
   pg_temp.as_member(pg_temp.interest_sql('{"source_event_id": "shared-1", "channel": "email", "company_id": -1, "interest": "expressed"}'))
