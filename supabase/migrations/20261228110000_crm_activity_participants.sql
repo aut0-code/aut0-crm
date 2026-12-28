@@ -9,7 +9,8 @@ create table if not exists public.crm_activity_participants (
 );
 
 -- One row for each mailbox copy of a message that Gmail capture has decided on, as hashes only.
--- A message with an ambiguous copy stays off the timeline.
+-- A copy is ambiguous if it names no single contact or another one than the logged activity.
+-- A message with an ambiguous copy stays off the timeline unless a reviewer logs it.
 create table if not exists crm_private.gmail_message_copies (
   fixture_run_id text references public.fixture_runs(run_id),
   source_event_id text not null,
@@ -138,7 +139,7 @@ begin
 end;
 $$;
 
--- One row per fixture run, because a run's contacts must not decide who owns an address in another.
+-- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
 create or replace view public.email_reply_matches with (security_invoker = on) as

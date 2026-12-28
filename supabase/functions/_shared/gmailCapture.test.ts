@@ -128,8 +128,7 @@ const storedParticipants = async () =>
     )
   ).rows;
 
-/** Runs `test` with extra rows that no other test sees. */
-const withRows = async (sql: string, test: () => Promise<void>) => {
+const withRolledBackRows = async (sql: string, test: () => Promise<void>) => {
   await database.exec(`begin; ${sql}`);
   try {
     await test();
@@ -279,7 +278,7 @@ describe("captureGmailPage", () => {
     async (_case, winnerId) => {
       await capture([message({ cc: OMAR })]);
 
-      await withRows(
+      await withRolledBackRows(
         `insert into public.contacts (id, first_name, last_name) values (103, 'Jan', 'Synthetic');
        select set_config('request.jwt.claims', '{"sub": "${SALE_USER_ID}", "role": "authenticated"}', true);
        set local role authenticated;
@@ -345,22 +344,108 @@ describe("captureGmailPage", () => {
       ]);
     });
 
-    it("keeps the activity that a reviewer logs for the held message", async () => {
-      const { held } = await capture([sentCopy]);
-      const { participant_ids: _participants, ...event } = held[0];
-      await query("select public.log_crm_activity($1::text::jsonb)", [
+    const reviewAs = (contactId: number, held: EmailActivity) => {
+      const { participant_ids: _participants, ...event } = held;
+      return query("select public.log_crm_activity($1::text::jsonb)", [
         JSON.stringify({
           ...event,
           source: "gmail",
           channel: "email",
-          contact_id: OMAR_ID,
+          contact_id: contactId,
         }),
       ]);
+    };
+
+    it("keeps the activity that a reviewer logs for the held message", async () => {
+      const { held } = await capture([sentCopy]);
+      await reviewAs(OMAR_ID, held[0]);
 
       const { report } = await capture([inboxCopy], FOUNDER);
 
       expect(report).toMatchObject({ already_logged: 1, held: 0 });
       expect(await storedActivities()).toMatchObject([{ contact_id: OMAR_ID }]);
+    });
+
+    describe("and a later sync resolves it to another contact", () => {
+      const shareJane = `insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${JANE}');`;
+      const unshareJane = `delete from public.contact_channels where value = '${JANE}';`;
+
+      it.each([
+        ["inbox copy first", inbox, "", JANE_ID, shareJane, sent],
+        ["sent copy first", sent, shareJane, OMAR_ID, unshareJane, inbox],
+      ])(
+        "moves the message from the timeline to one unassigned item: %s",
+        (_case, first, setup, firstContactId, change, second) =>
+          withRolledBackRows(setup, async () => {
+            const { held, holdForReview } = createReviewQueue();
+            const sync = async ({ payloads, account }: typeof sent) =>
+              captureGmailPage(
+                await pageOf(payloads, account),
+                query,
+                holdForReview,
+              );
+            await sync(first);
+            await database.exec(change);
+            const replay = await sync(first);
+
+            expect(replay).toMatchObject({ already_logged: 1, held: 0 });
+            expect(await storedActivities()).toMatchObject([
+              { contact_id: firstContactId },
+            ]);
+
+            const conflict = await sync(second);
+            const replays = [await sync(first), await sync(second)];
+
+            for (const report of [conflict, ...replays]) {
+              expect(report).toMatchObject({
+                logged: 0,
+                already_logged: 0,
+                held: 1,
+              });
+            }
+            expect(await storedActivities()).toEqual([]);
+            expect(await storedParticipants()).toEqual([]);
+            expect([...held.values()]).toMatchObject([{ contact_id: null }]);
+            const [{ participant_ids }] = held.values();
+            expect(participant_ids).toHaveLength(3);
+            expect(participant_ids).toEqual(
+              expect.arrayContaining([CONTACT_JANE, CONTACT_OMAR, SALE]),
+            );
+          }),
+      );
+
+      it("keeps the activity that a reviewer logs after the conflict", async () => {
+        await capture([inboxCopy], FOUNDER);
+
+        await withRolledBackRows(shareJane, async () => {
+          const { held } = await capture([sentCopy]);
+          await reviewAs(JANE_ID, held[0]);
+
+          await capture([inboxCopy], FOUNDER);
+          const { report } = await capture([sentCopy]);
+
+          expect(report).toMatchObject({ already_logged: 1, held: 0 });
+          expect(await storedActivities()).toMatchObject([
+            { contact_id: JANE_ID },
+          ]);
+        });
+      });
+
+      it("keeps the activity when that contact is the winner of a merge", async () => {
+        await capture([inboxCopy], FOUNDER);
+
+        await withRolledBackRows(
+          `select public.merge_contacts(${JANE_ID}, ${OMAR_ID});`,
+          async () => {
+            const { report } = await capture([sentCopy]);
+
+            expect(report).toMatchObject({ already_logged: 1, held: 0 });
+            expect(await storedActivities()).toMatchObject([
+              { contact_id: OMAR_ID },
+            ]);
+          },
+        );
+      });
     });
   });
 
@@ -389,7 +474,7 @@ describe("captureGmailPage", () => {
     `;
 
     it("does not match a fixture contact", () =>
-      withRows(addFixtureContact(STRANGER), async () => {
+      withRolledBackRows(addFixtureContact(STRANGER), async () => {
         const { report } = await capture([UNRELATED]);
 
         expect(report).toMatchObject({ logged: 0, skipped: { unrelated: 1 } });
@@ -397,7 +482,7 @@ describe("captureGmailPage", () => {
       }));
 
     it("still matches a contact whose address a fixture contact shares", () =>
-      withRows(addFixtureContact(JANE), async () => {
+      withRolledBackRows(addFixtureContact(JANE), async () => {
         await capture([INBOUND]);
 
         expect(await storedActivities()).toMatchObject([
@@ -410,7 +495,7 @@ describe("captureGmailPage", () => {
         id: "18c0000000000001",
       });
 
-      await withRows(addFixtureContact(STRANGER), async () => {
+      await withRolledBackRows(addFixtureContact(STRANGER), async () => {
         await query("select public.log_crm_activity($1::text::jsonb)", [
           JSON.stringify({
             source: "gmail",
@@ -436,7 +521,7 @@ describe("captureGmailPage", () => {
     it("refuses a fixture contact as a participant", async () => {
       await capture([INBOUND]);
 
-      await withRows(addFixtureContact(STRANGER), () =>
+      await withRolledBackRows(addFixtureContact(STRANGER), () =>
         expect(
           query(
             `insert into public.crm_activity_participants (event_id, contact_id)
@@ -448,7 +533,7 @@ describe("captureGmailPage", () => {
     });
 
     it("does not name a fixture run's sales member", () =>
-      withRows(
+      withRolledBackRows(
         `insert into public.fixture_runs (run_id) values ('${FIXTURE_RUN}');
          update public.sales set fixture_run_id = '${FIXTURE_RUN}' where id = ${SALE_ID};`,
         async () => {
@@ -721,7 +806,7 @@ describe("translateGmailPage", () => {
   });
 
   it("resolves a sales member's registered alias on a colleague's copy", () =>
-    withRows(
+    withRolledBackRows(
       `update public.sales set secondary_emails = '["Alias@Example.test"]' where id = ${SALE_ID};`,
       async () => {
         const fields = { to: JANE, cc: FOUNDER };

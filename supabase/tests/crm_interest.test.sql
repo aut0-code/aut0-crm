@@ -257,7 +257,7 @@ select is(
 create temporary table deals_before_ambiguous as select * from public.deals;
 select is(
   pg_temp.as_member($$select to_jsonb(m) from public.email_reply_matches m where email = 'office@example.invalid'$$),
-  '{"email": "office@example.invalid", "contact_id": null}', 'a shared address matches no single person'
+  '{"email": "office@example.invalid", "contact_id": null, "fixture_run_id": null}', 'a shared address matches no single person'
 );
 select is(
   pg_temp.as_member(pg_temp.interest_sql('{"source_event_id": "shared-1", "channel": "email", "company_id": -1, "interest": "expressed"}'))

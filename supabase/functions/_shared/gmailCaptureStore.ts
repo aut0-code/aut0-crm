@@ -8,6 +8,7 @@ type Id = number | bigint;
 
 export type MessageState = {
   eventId: Id | null;
+  contactId: number | null;
   hasAmbiguousCopy: boolean;
   copyKeys: ReadonlySet<string>;
 };
@@ -24,7 +25,7 @@ export const loadMessageStates = async (
   query: Query,
 ): Promise<ReadonlyMap<string, MessageState>> => {
   const { rows } = await query(
-    `select message.id, event.id as event_id,
+    `select message.id, event.id as event_id, event.contact_id,
        coalesce(bool_or(copy.is_ambiguous), false) as has_ambiguous_copy,
        coalesce(array_agg(copy.copy_key) filter (where copy.copy_key is not null), '{}') as copy_keys
      from unnest($2::text[]) as message(id)
@@ -35,7 +36,7 @@ export const loadMessageStates = async (
      left join crm_private.gmail_message_copies copy
        on copy.source_event_id = message.id
        and copy.fixture_run_id is not distinct from run.id
-     group by message.id, event.id`,
+     group by message.id, event.id, event.contact_id`,
     [ACTIVITY_SOURCE, messageIds],
   );
   return new Map(
@@ -43,13 +44,15 @@ export const loadMessageStates = async (
       rows as {
         id: string;
         event_id: Id | null;
+        contact_id: Id | null;
         has_ambiguous_copy: boolean;
         copy_keys: string[];
       }[]
-    ).map(({ id, event_id, has_ambiguous_copy, copy_keys }) => [
+    ).map(({ id, event_id, contact_id, has_ambiguous_copy, copy_keys }) => [
       id,
       {
         eventId: event_id,
+        contactId: contact_id === null ? null : Number(contact_id),
         hasAmbiguousCopy: has_ambiguous_copy,
         copyKeys: new Set(copy_keys),
       },
@@ -104,5 +107,22 @@ export const logActivity = async (
   await addParticipants(event_id, participant_ids, query);
 };
 
-export const removeActivity = (eventId: Id, query: Query) =>
-  query("delete from public.crm_activity_events where id = $1", [eventId]);
+/** Returns the participants that the removed activity had. */
+export const removeActivity = async (
+  eventId: Id,
+  query: Query,
+): Promise<ParticipantRef[]> => {
+  const { rows } = await query(
+    `select case when contact_id is null then 'sale' else 'contact' end as kind,
+       coalesce(contact_id, sales_id) as id
+     from public.crm_activity_participants where event_id = $1
+     order by contact_id, sales_id`,
+    [eventId],
+  );
+  await query("delete from public.crm_activity_events where id = $1", [
+    eventId,
+  ]);
+  return (rows as { kind: ParticipantRef["kind"]; id: Id }[]).map(
+    ({ kind, id }) => ({ kind, id: Number(id) }),
+  );
+};

@@ -228,7 +228,7 @@ cross join lateral (
     crm_private.is_restricted_channel(channel.kind, channel.value) as channel_restricted
 ) as flags;
 
--- One row per fixture run, because a run's contacts must not decide who owns an address in another.
+-- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
 create or replace view public.email_reply_matches with (security_invoker = on) as

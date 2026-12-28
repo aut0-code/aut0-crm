@@ -262,6 +262,19 @@ const toActivity = (
   };
 };
 
+const mergeParticipants = (
+  known: ParticipantRef[],
+  added: ParticipantRef[],
+): ParticipantRef[] => [
+  ...known,
+  ...added.filter(
+    ({ kind, id }) =>
+      !known.some(
+        (participant) => participant.kind === kind && participant.id === id,
+      ),
+  ),
+];
+
 /** Names a contact only if every copy does: a recipient in Bcc shows only on the sender's copy. */
 const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
   const [first, ...others] = copies.map(({ activity }) => activity);
@@ -269,21 +282,15 @@ const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
     (merged, { contact_id, participant_ids }) => ({
       ...merged,
       contact_id: merged.contact_id === contact_id ? contact_id : null,
-      participant_ids: [
-        ...merged.participant_ids,
-        ...participant_ids.filter(
-          ({ kind, id }) =>
-            !merged.participant_ids.some(
-              (known) => known.kind === kind && known.id === id,
-            ),
-        ),
-      ],
+      participant_ids: mergeParticipants(
+        merged.participant_ids,
+        participant_ids,
+      ),
     }),
     first,
   );
 };
 
-/** Groups the page's eligible copies by message. A message with no eligible copy counts as unrelated. */
 const readMessages = async (
   { stream, events, designatedAccounts }: GmailPage,
   query: Query,
@@ -358,17 +365,26 @@ const captureMessage = async (
     return wasHeld && eventId === null ? "held" : "already_logged";
 
   const activity = mergeCopies(evidence);
+  const loggedContactId = state?.contactId ?? null;
+  const isAmbiguous =
+    activity.contact_id === null ||
+    (loggedContactId !== null && loggedContactId !== activity.contact_id);
   await recordCopies(
     activity.source_event_id,
     evidence.map(({ copyKey }) => copyKey),
-    activity.contact_id === null,
+    isAmbiguous,
     query,
   );
   // An activity for a held message was logged by whoever reviewed it, so it stays.
   if (wasHeld) return eventId === null ? "held" : "already_logged";
-  if (activity.contact_id === null) {
-    if (eventId !== null) await removeActivity(eventId, query);
-    return activity;
+  if (isAmbiguous) {
+    const removed =
+      eventId === null ? [] : await removeActivity(eventId, query);
+    return {
+      ...activity,
+      contact_id: null,
+      participant_ids: mergeParticipants(removed, activity.participant_ids),
+    };
   }
   if (eventId !== null) {
     await addParticipants(eventId, activity.participant_ids, query);
@@ -407,7 +423,7 @@ const capturePage = async (
 
 /**
  * Logs each message that identifies one contact and hands the rest to `holdForReview`.
- * A later copy that does not identify that contact moves the message from the timeline to review.
+ * A later copy that names another contact or none moves the message from the timeline to review.
  * Run it in the sync sink's transaction, so a failure leaves no part of the page.
  */
 export const captureGmailPage = async (

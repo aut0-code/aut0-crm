@@ -533,7 +533,8 @@ create table public.crm_activity_participants (
 );
 
 -- One row for each mailbox copy of a message that Gmail capture has decided on, as hashes only.
--- A message with an ambiguous copy stays off the timeline.
+-- A copy is ambiguous if it names no single contact or another one than the logged activity.
+-- A message with an ambiguous copy stays off the timeline unless a reviewer logs it.
 create table crm_private.gmail_message_copies (
   fixture_run_id text references public.fixture_runs(run_id),
   source_event_id text not null,
