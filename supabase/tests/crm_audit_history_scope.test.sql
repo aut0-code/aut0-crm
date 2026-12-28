@@ -3,9 +3,12 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(22);
+select plan(60);
 
-create function pg_temp.sign_up_users(p_is_dated boolean)
+create function pg_temp.sign_up_users(
+  p_is_dated boolean,
+  p_names text[] default array['bootstrap', 'ordinary', 'alpha', 'beta', 'disabled-alpha']
+)
 returns void
 language plpgsql
 as $$
@@ -15,7 +18,7 @@ declare
   v_user_id uuid;
 begin
   for v_name, v_position in
-    select * from unnest(array['bootstrap', 'ordinary', 'alpha', 'beta', 'disabled-alpha']) with ordinality
+    select * from unnest(p_names) with ordinality
   loop
     v_user_id := format('00000000-0000-4000-8000-00000000000%s', case when p_is_dated then 9 - v_position else v_position end);
     insert into public.user_invitations (user_id) select v_user_id where v_position > 1;
@@ -93,7 +96,7 @@ $$;
 
 -- `supabase test db` mounts only this directory, but the CLI records the SQL of each migration it applies.
 select to_regclass('supabase_migrations.schema_migrations') is not null as is_cli_database \gset
-create function pg_temp.replay_recorded_migration()
+create function pg_temp.replay_recorded_migration(p_version text default '20261228050000')
 returns void
 language plpgsql
 as $$
@@ -101,11 +104,80 @@ declare
   v_statement text;
 begin
   for v_statement in
-    select unnest(statements) from supabase_migrations.schema_migrations where version = '20261228050000'
+    select unnest(statements) from supabase_migrations.schema_migrations where version = p_version
   loop
     execute v_statement;
   end loop;
 end;
+$$;
+
+create function pg_temp.undo_audit_scope_migrations()
+returns void
+language sql
+as $$
+  alter policy "Active members read audit events" on public.crm_audit_events
+    using ((select crm_private.is_crm_member()));
+  alter table public.crm_audit_events drop column history_id, drop column fixture_run_id;
+  drop table crm_private.pending_audit_histories;
+$$;
+
+create function pg_temp.write_as(p_name text, p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  if p_name = 'service_role' then
+    set local role service_role;
+  else
+    perform set_config('request.jwt.claim.sub', (
+      select id::text from auth.users where email = p_name || '@example.invalid'
+    ), true);
+    set local role authenticated;
+  end if;
+  execute p_sql;
+  reset role;
+  perform set_config('request.jwt.claim.sub', '', true);
+end;
+$$;
+
+create function pg_temp.operations_read_by(p_name text, p_entity_type text, p_entity_id bigint)
+returns text[]
+language plpgsql
+as $$
+declare
+  v_operations text[];
+begin
+  perform set_config('request.jwt.claim.sub', (
+    select id::text from auth.users where email = p_name || '@example.invalid'
+  ), true);
+  set local role authenticated;
+  select coalesce(array_agg(operation order by id), '{}')
+  into v_operations
+  from public.crm_audit_events
+  where entity_type = p_entity_type and entity_id = p_entity_id;
+  reset role;
+  perform set_config('request.jwt.claim.sub', '', true);
+  return v_operations;
+end;
+$$;
+
+create function pg_temp.readers_of_sales_insert(p_sales_id bigint)
+returns text[]
+language sql
+as $$
+  select array_agg(name order by position)
+  from unnest(array['ordinary', 'alpha', 'beta']) with ordinality as readers(name, position)
+  where 'insert' = any(pg_temp.operations_read_by(name, 'sales', p_sales_id));
+$$;
+
+create function pg_temp.add_and_delete_tag(p_id bigint)
+returns text
+language sql
+as $$
+  select format(
+    'insert into public.tags (id, name, color) values (%1$s, ''Gone'', ''#000''); delete from public.tags where id = %1$s',
+    p_id
+  );
 $$;
 
 alter table public.crm_audit_events alter column history_id drop not null;
@@ -285,6 +357,42 @@ update public.sales set fixture_run_id = 'run-old' where id = -2;
 select pg_temp.runs_at_sales_id(-1) as updated_between_moves_runs \gset
 rollback to savepoint before_scenario;
 
+select pg_temp.sign_up_users(false) \g /dev/null
+select id as ordinary_id from public.sales where email = 'ordinary@example.invalid' \gset
+select id as alpha_id from public.sales where email = 'alpha@example.invalid' \gset
+select id as beta_id from public.sales where email = 'beta@example.invalid' \gset
+select pg_temp.move_users(), pg_temp.sign_in(), pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.readers_of_sales_insert(:ordinary_id) as signed_in_ordinary_readers,
+  pg_temp.readers_of_sales_insert(:alpha_id) as signed_in_alpha_readers,
+  pg_temp.readers_of_sales_insert(:beta_id) as signed_in_beta_readers \gset
+rollback to savepoint before_scenario;
+
+select pg_temp.sign_up_users(false) \g /dev/null
+select id as ordinary_id from public.sales where email = 'ordinary@example.invalid' \gset
+select id as alpha_id from public.sales where email = 'alpha@example.invalid' \gset
+select id as beta_id from public.sales where email = 'beta@example.invalid' \gset
+select pg_temp.move_users(), pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.readers_of_sales_insert(:ordinary_id) as not_signed_in_ordinary_readers,
+  pg_temp.readers_of_sales_insert(:alpha_id) as not_signed_in_alpha_readers,
+  pg_temp.readers_of_sales_insert(:beta_id) as not_signed_in_beta_readers \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -320,6 +428,114 @@ select is(:'updated_between_moves'::text, '1,2,1,1,1,1,2',
 select is(:'updated_between_moves_runs'::text[], array['run-old', 'run-old', 'run-old', null],
   'a later run assignment reaches the moved row''s earlier events, not those of the row that took its id');
 select ok(:'is_history_required'::boolean, 'every event must have a history');
+
+select is(
+  array[:'signed_in_ordinary_readers', :'signed_in_alpha_readers', :'signed_in_beta_readers'],
+  array['{ordinary}', '{alpha}', '{beta}'],
+  'after a sign-in, only its own user reads each original sales insert'
+);
+select is(
+  array[:'not_signed_in_ordinary_readers', :'not_signed_in_alpha_readers', :'not_signed_in_beta_readers'],
+  array['{ordinary}', '{alpha}', '{beta}'],
+  'without the sign-in, the readers are the same'
+);
+
+select pg_temp.sign_up_users(false, array[
+  'bootstrap', 'ordinary', 'alpha', 'beta', 'joins-alpha', 'leaves-alpha', 'gone-alpha', 'later-alpha'
+]) \g /dev/null
+select id as ordinary_id from public.sales where email = 'ordinary@example.invalid' \gset
+select id as alpha_id from public.sales where email = 'alpha@example.invalid' \gset
+select id as beta_id from public.sales where email = 'beta@example.invalid' \gset
+select id as gone_alpha_id from public.sales where email = 'gone-alpha@example.invalid' \gset
+select id as later_alpha_id from public.sales where email = 'later-alpha@example.invalid' \gset
+
+update public.sales set id = -28 where id = :beta_id;
+update public.sales set fixture_run_id = 'run-beta' where id = -28;
+update public.sales set id = -18, fixture_run_id = 'run-alpha' where id = :alpha_id;
+update public.sales set id = -8 where id = :ordinary_id;
+update public.sales set fixture_run_id = 'run-alpha'
+where email in ('leaves-alpha@example.invalid', 'gone-alpha@example.invalid');
+
+select pg_temp.write_as('ordinary', pg_temp.add_and_delete_tag(601)),
+  pg_temp.write_as('alpha', $$insert into public.tags (id, name, color) values (601, 'Reused', '#000')$$),
+  pg_temp.write_as('alpha', pg_temp.add_and_delete_tag(602)),
+  pg_temp.write_as('ordinary', $$insert into public.tags (id, name, color) values (602, 'Reused', '#000')$$) \g /dev/null
+
+select pg_temp.write_as('ordinary', $$insert into public.tags (id, name, color) values (603, 'Gone', '#000')$$),
+  pg_temp.write_as('joins-alpha', 'delete from public.tags where id = 603') \g /dev/null
+update public.sales set fixture_run_id = 'run-alpha' where email = 'joins-alpha@example.invalid';
+select pg_temp.write_as('joins-alpha', pg_temp.add_and_delete_tag(604)) \g /dev/null
+
+select pg_temp.write_as('leaves-alpha', $$insert into public.tags (id, name, color) values (605, 'Kept', '#000')$$),
+  pg_temp.write_as('leaves-alpha', pg_temp.add_and_delete_tag(606)) \g /dev/null
+update public.sales set fixture_run_id = 'run-beta' where email = 'leaves-alpha@example.invalid';
+
+select pg_temp.write_as('gone-alpha', $$insert into public.tags (id, name, color) values (607, 'Kept', '#000')$$),
+  pg_temp.write_as('gone-alpha', pg_temp.add_and_delete_tag(608)) \g /dev/null
+delete from public.sales where id = :gone_alpha_id;
+
+select pg_temp.write_as('service_role',
+    $$insert into public.tags (id, name, color, fixture_run_id) values (609, 'Gone', '#000', 'run-alpha')$$),
+  pg_temp.write_as('alpha', $$update public.tags set color = '#111' where id = 609$$),
+  pg_temp.write_as('service_role', 'delete from public.tags where id = 609'),
+  pg_temp.write_as('service_role', $$
+    insert into public.tags (id, name, color, fixture_run_id) values (610, 'Gone', '#000', 'run-alpha');
+    delete from public.tags where id = 610;
+  $$) \g /dev/null
+
+select pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+
+select is(
+  pg_temp.operations_read_by(reader, entity_type, entity_id), expected,
+  format('%s reads %s of %s', reader, expected, label)
+)
+from (values
+  ('a production tag deleted before a fixture tag reused its id',
+   'tags', 601::bigint, '{insert,delete}'::text[], '{insert}'::text[], '{}'::text[]),
+  ('a fixture tag deleted before a production tag reused its id',
+   'tags', 602, '{insert}', '{insert,delete}', '{}'),
+  ('a production tag deleted by a member who later joined a run',
+   'tags', 603, '{insert,delete}', '{}', '{}'),
+  ('a fixture tag deleted by a member after joining the run',
+   'tags', 604, '{}', '{insert,delete}', '{}'),
+  ('a fixture tag deleted by a member who later moved to another run',
+   'tags', 606, '{}', '{insert,delete}', '{}'),
+  ('a fixture tag deleted by a user whose sales row is gone',
+   'tags', 608, '{}', '{insert,delete}', '{}'),
+  ('the deleted sales row of a fixture user',
+   'sales', :gone_alpha_id, '{}', '{insert,update,delete}', '{}'),
+  ('a fixture tag created and deleted by service_role but updated by a run member',
+   'tags', 609, '{}', '{insert,update,delete}', '{}'),
+  ('a tag written only by service_role, so nothing records its run',
+   'tags', 610, '{insert,delete}', '{}', '{}'),
+  ('the original insert of a sales row whose id changed before its run',
+   'sales', :beta_id, '{}', '{}', '{insert}'),
+  ('the later events of that sales row',
+   'sales', -28, '{}', '{}', '{update,update}')
+) as events(label, entity_type, entity_id, ordinary, alpha, beta)
+cross join lateral (values ('ordinary', ordinary), ('alpha', alpha), ('beta', beta)) as reads(reader, expected);
+
+update public.sales set id = -90 where id = :later_alpha_id;
+update public.sales set id = -91 where id = -90;
+update public.sales set fixture_run_id = 'run-alpha' where id = -91;
+select is(
+  pg_temp.operations_read_by(reader, 'sales', :later_alpha_id)
+    || pg_temp.operations_read_by(reader, 'sales', -90)
+    || pg_temp.operations_read_by(reader, 'sales', -91),
+  expected,
+  format('after the migration, %s reads %s of a sales row whose id changed before its run', reader, expected)
+)
+from (values
+  ('ordinary', '{}'::text[]), ('alpha', '{insert,update,update,update}'), ('beta', '{}')
+) as reads(reader, expected);
 
 select * from finish();
 
