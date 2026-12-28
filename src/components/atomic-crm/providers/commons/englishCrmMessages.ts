@@ -374,6 +374,7 @@ export const englishCrmMessages = {
       reset_password: "Reset Password",
     },
     auth: {
+      access_removed: "Your access to this CRM has been removed.",
       first_name: "First name",
       last_name: "Last name",
       confirm_password: "Confirm password",

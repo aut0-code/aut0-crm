@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(154);
+select plan(159);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -696,6 +696,61 @@ from (values
   ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}', 'agent'),
   ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{}}', 'human')
 ) as merges(claims, expected);
+
+create function pg_temp.sales_events_from_auth_update(p_set text)
+returns table (operation text, entity_id bigint, changed_fields text[])
+language plpgsql
+as $$
+declare
+  v_last_event_id bigint;
+begin
+  select max(id) into v_last_event_id from public.crm_audit_events;
+  execute format(
+    'update auth.users set %s where id = %L', p_set, '00000000-0000-4000-8000-000000000002'
+  );
+  return query
+    select e.operation, e.entity_id, e.changed_fields
+    from public.crm_audit_events e
+    where e.id > v_last_event_id and e.entity_type = 'sales'
+    order by e.id;
+end;
+$$;
+
+select is_empty(
+  $$ select * from pg_temp.sales_events_from_auth_update('last_sign_in_at = now()') $$,
+  'a sign-in that changes no profile field appends no sales event'
+);
+
+select results_eq(
+  format('select * from pg_temp.sales_events_from_auth_update(%L)', auth_update),
+  format(
+    $$
+      select 'update', id, %L::text[]
+      from public.sales
+      where user_id = '00000000-0000-4000-8000-000000000002'
+    $$,
+    changed_fields
+  ),
+  label
+)
+from (values
+  ($$email = 'teammate-a2@example.test'$$,
+   '{email}', 'an email change appends one sales event'),
+  ($$email = 'Teammate-A2@example.test'$$,
+   '{email}', 'an email change in letter case only appends one sales event'),
+  ($$raw_user_meta_data = '{"first_name":"Renamed","last_name":"Beta"}'$$,
+   '{first_name,last_name}', 'a name change appends one sales event')
+) as profile_changes(auth_update, changed_fields, label);
+
+select results_eq(
+  $$
+    select first_name, last_name, email::text
+    from public.sales
+    where user_id = '00000000-0000-4000-8000-000000000002'
+  $$,
+  $$ values ('Renamed', 'Beta', 'Teammate-A2@example.test') $$,
+  'the sales profile follows the auth profile'
+);
 
 select * from finish();
 

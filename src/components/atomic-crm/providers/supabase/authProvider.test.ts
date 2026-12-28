@@ -1,37 +1,131 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAuthProvider } from "./authProvider";
+import { getAuthProvider, isHostedSupabase } from "./authProvider";
 
-const { signOut, select } = vi.hoisted(() => ({
-  signOut: vi.fn(),
-  select: vi.fn(),
-}));
+const IS_INITIALIZED_KEY = "RaStore.auth.is_initialized";
+const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
+const LOOPBACK_URL = "http://127.0.0.1:54341";
+const HOSTED_URL = "https://abc.supabase.co";
+
+const { signOut, getSession, getUser, selectInitState, fetchSale, config } =
+  vi.hoisted(() => ({
+    signOut: vi.fn(),
+    getSession: vi.fn(),
+    getUser: vi.fn(),
+    selectInitState: vi.fn(),
+    fetchSale: vi.fn(),
+    config: { supabaseUrl: "" },
+  }));
+
+vi.mock("../../root/config", () => ({ config }));
 
 vi.mock("./supabase", () => ({
   getSupabaseClient: () => ({
-    auth: { signOut },
-    from: () => ({ select }),
+    auth: { signOut, getSession, getUser },
+    from: (table: string) => ({
+      select: (columns: string) =>
+        table === "init_state"
+          ? selectInitState()
+          : {
+              match: (filter: { user_id: string }) => ({
+                maybeSingle: () => fetchSale(filter.user_id, columns),
+              }),
+            },
+    }),
   }),
 }));
 
-describe("Supabase session isolation", () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-    localStorage.removeItem("RaStore.auth.is_initialized");
-    localStorage.removeItem("RaStore.auth.current_sale");
-    signOut.mockResolvedValue({ error: null });
-    select.mockResolvedValue({ data: [{ is_initialized: 0 }] });
+const buildSale = (overrides = {}) => ({
+  id: 1,
+  first_name: "Avery",
+  last_name: "Test",
+  avatar: null,
+  administrator: false,
+  disabled: false,
+  user_id: "user-a",
+  ...overrides,
+});
+
+const buildAccessToken = (sessionId: string, issuedAt = 0) =>
+  `header.${btoa(JSON.stringify({ session_id: sessionId, iat: issuedAt }))}.signature`;
+
+const signInAs = (
+  userId: string,
+  accessToken = buildAccessToken(`session-of-${userId}`),
+) => {
+  const user = { id: userId };
+  getSession.mockResolvedValue({
+    data: { session: { user, access_token: accessToken } },
+    error: null,
+  });
+  getUser.mockResolvedValue({ data: { user }, error: null });
+};
+
+const respondWithSale = (sale: object | null) =>
+  fetchSale.mockResolvedValue({ data: sale, error: null, status: 200 });
+
+const respondWithError = (status: number) =>
+  fetchSale.mockResolvedValue({
+    data: null,
+    error: { message: "Request failed" },
+    status,
   });
 
+const cacheSale = (sale: object) =>
+  localStorage.setItem(CURRENT_SALE_KEY, JSON.stringify(sale));
+
+const readCachedSale = () =>
+  JSON.parse(localStorage.getItem(CURRENT_SALE_KEY) ?? "null");
+
+const activeMemberReply = { data: buildSale(), error: null, status: 200 };
+
+const deferSaleReply = () => {
+  let reply = (_response: object) => {};
+  fetchSale.mockReturnValueOnce(
+    new Promise<object>((resolve) => {
+      reply = resolve;
+    }),
+  );
+  return (response: object) => reply(response);
+};
+
+const signOutEndsSession = () =>
+  signOut.mockImplementation(async () => {
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+    return { error: null };
+  });
+
+// The query string loads a second copy of the module, with its own state.
+const openOtherTab = async () => {
+  // @ts-expect-error TypeScript does not resolve query strings
+  const otherTab = await import("./authProvider?other-tab");
+  expect(otherTab.getAuthProvider).not.toBe(getAuthProvider);
+  return otherTab.getAuthProvider() as ReturnType<typeof getAuthProvider>;
+};
+
+const listContacts = { action: "list", resource: "contacts" };
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.removeItem(IS_INITIALIZED_KEY);
+  localStorage.removeItem(CURRENT_SALE_KEY);
+  config.supabaseUrl = LOOPBACK_URL;
+  signOut.mockResolvedValue({ error: null });
+  selectInitState.mockResolvedValue({ data: [{ is_initialized: 1 }] });
+  signInAs("user-a");
+  respondWithSale(buildSale());
+});
+
+describe("Supabase session isolation", () => {
   it("logs out only the browser session and clears the identity cache", async () => {
-    localStorage.setItem("RaStore.auth.is_initialized", "true");
-    localStorage.setItem("RaStore.auth.current_sale", '{"id":1}');
+    localStorage.setItem(IS_INITIALIZED_KEY, "true");
+    cacheSale(buildSale());
 
     await getAuthProvider().logout({});
 
     expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
-    expect(localStorage.getItem("RaStore.auth.is_initialized")).toBeNull();
-    expect(localStorage.getItem("RaStore.auth.current_sale")).toBeNull();
+    expect(localStorage.getItem(IS_INITIALIZED_KEY)).toBeNull();
+    expect(readCachedSale()).toBeNull();
   });
 
   it("propagates logout errors", async () => {
@@ -42,12 +136,453 @@ describe("Supabase session isolation", () => {
     expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
   });
 
-  it("preserves other sessions when redirecting an uninitialized CRM to signup", async () => {
+  it.each([
+    { name: "loopback", url: LOOPBACK_URL, redirectTo: "/sign-up" },
+    { name: "hosted", url: HOSTED_URL, redirectTo: "/login" },
+  ])(
+    "preserves other sessions when redirecting an uninitialized $name CRM to $redirectTo",
+    async ({ url, redirectTo }) => {
+      config.supabaseUrl = url;
+      selectInitState.mockResolvedValue({ data: [{ is_initialized: 0 }] });
+
+      await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
+        redirectTo,
+        message: false,
+      });
+
+      expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    },
+  );
+});
+
+describe("Supabase session membership", () => {
+  it("accepts an active member and refreshes the cached sale", async () => {
+    cacheSale(buildSale({ administrator: true }));
+
+    await expect(getAuthProvider().checkAuth({})).resolves.toBeUndefined();
+
+    expect(signOut).not.toHaveBeenCalled();
+    expect(readCachedSale()).toEqual(buildSale());
+  });
+
+  it.each([
+    { name: "missing", sale: null },
+    { name: "disabled", sale: buildSale({ disabled: true }) },
+  ])("ends the local session when the sales row is $name", async ({ sale }) => {
+    cacheSale(buildSale());
+    respondWithSale(sale);
+
     await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
-      redirectTo: "/sign-up",
-      message: false,
+      redirectTo: "/login",
+      message: "crm.auth.access_removed",
     });
 
     expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("fails closed when the server rejects the membership query", async () => {
+    cacheSale(buildSale());
+    respondWithError(500);
+
+    await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
+      redirectTo: "/login",
+    });
+
+    expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("keeps a verified member signed in while the server is unreachable", async () => {
+    cacheSale(buildSale());
+    respondWithError(0);
+
+    await expect(getAuthProvider().checkAuth({})).resolves.toBeUndefined();
+
+    expect(signOut).not.toHaveBeenCalled();
+    expect(readCachedSale()).toEqual(buildSale());
+  });
+
+  it("fails closed when the server is unreachable and the cached sale belongs to another user", async () => {
+    cacheSale(buildSale({ user_id: "user-b" }));
+    respondWithError(0);
+
+    await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
+      redirectTo: "/login",
+    });
+
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("rejects without a membership query when there is no session", async () => {
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    await expect(getAuthProvider().checkAuth({})).rejects.toBeUndefined();
+
+    expect(fetchSale).not.toHaveBeenCalled();
+  });
+
+  it("denies access to a disabled sale and allows an active one", async () => {
+    respondWithSale(buildSale({ disabled: true }));
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      false,
+    );
+
+    respondWithSale(buildSale());
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { name: "disabled", sale: buildSale({ disabled: true }) },
+    { name: "missing", sale: null },
+  ])(
+    "denies access and drops the cached sale once a verified member is $name",
+    async ({ sale }) => {
+      const authProvider = getAuthProvider();
+      await authProvider.checkAuth({});
+      respondWithSale(sale);
+
+      await expect(authProvider.canAccess!(listContacts)).resolves.toBe(false);
+
+      expect(readCachedSale()).toBeNull();
+    },
+  );
+
+  it("applies a role change to the next permission check", async () => {
+    cacheSale(buildSale({ administrator: true }));
+
+    await expect(
+      getAuthProvider().canAccess!({ action: "list", resource: "sales" }),
+    ).resolves.toBe(false);
+  });
+
+  it("denies access when the server rejects the membership query", async () => {
+    cacheSale(buildSale());
+    respondWithError(500);
+
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      false,
+    );
+  });
+
+  it("keeps the access of a verified member while the server is unreachable", async () => {
+    cacheSale(buildSale());
+    respondWithError(0);
+
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      true,
+    );
+  });
+
+  it("shares one membership query between simultaneous permission checks", async () => {
+    const authProvider = getAuthProvider();
+
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => authProvider.canAccess!(listContacts)),
+    );
+
+    expect(results).toEqual(Array(25).fill(true));
+    expect(fetchSale).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Supabase membership replies that arrive after the session changed", () => {
+  const lateReplies = [
+    {
+      name: "active",
+      response: {
+        data: buildSale({ first_name: "Outdated" }),
+        error: null,
+        status: 200,
+      },
+    },
+    { name: "missing", response: { data: null, error: null, status: 200 } },
+    {
+      name: "disabled",
+      response: {
+        data: buildSale({ disabled: true }),
+        error: null,
+        status: 200,
+      },
+    },
+    {
+      name: "failed",
+      response: { data: null, error: { message: "Failed" }, status: 500 },
+    },
+  ];
+  const nextSale = buildSale({ id: 2, first_name: "Blake", user_id: "user-b" });
+
+  beforeEach(() => {
+    localStorage.setItem(IS_INITIALIZED_KEY, "true");
+    signOutEndsSession();
+  });
+
+  it.each([
+    {
+      name: "checkAuth",
+      read: () => getAuthProvider().checkAuth({}),
+    },
+    {
+      name: "canAccess",
+      read: () => getAuthProvider().canAccess!(listContacts),
+    },
+    {
+      name: "getIdentity",
+      read: () => getAuthProvider().getIdentity!(),
+    },
+  ])("does not restore the identity after logout from $name", async (check) => {
+    const reply = deferSaleReply();
+    const pending = Promise.allSettled([check.read()]);
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    await getAuthProvider().logout({});
+    reply(activeMemberReply);
+    await pending;
+
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("does not keep an identity cached while logout is in progress", async () => {
+    let finishSignOut = () => {};
+    signOut.mockReturnValue(
+      new Promise((resolve) => {
+        finishSignOut = () => resolve({ error: null });
+      }),
+    );
+    const authProvider = getAuthProvider();
+
+    const logout = authProvider.logout({});
+    await authProvider.getIdentity!();
+    finishSignOut();
+    await logout;
+
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("does not sign out twice when a check fails while logout is in progress", async () => {
+    let finishSignOut = () => {};
+    signOut.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSignOut = () => resolve({ error: null });
+      }),
+    );
+    const authProvider = getAuthProvider();
+    const reply = deferSaleReply();
+    const pending = Promise.allSettled([authProvider.checkAuth({})]);
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    const logout = authProvider.logout({});
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+    await pending;
+    finishSignOut();
+    await logout;
+
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it.each(lateReplies)(
+    "keeps the next user signed in when the previous check gets a late $name reply",
+    async ({ response }) => {
+      const reply = deferSaleReply();
+      const abortController = new AbortController();
+      const authProvider = getAuthProvider();
+      const pending = Promise.allSettled([
+        authProvider.checkAuth({ signal: abortController.signal }),
+      ]);
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      await authProvider.logout({});
+      abortController.abort();
+      signInAs("user-b");
+      respondWithSale(nextSale);
+      await authProvider.checkAuth({});
+      reply(response);
+      await pending;
+
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(readCachedSale()).toEqual(nextSale);
+    },
+  );
+
+  it.each(lateReplies)(
+    "rechecks the current user when the session was replaced elsewhere before a late $name reply",
+    async ({ response }) => {
+      const reply = deferSaleReply();
+      const pending = getAuthProvider().checkAuth({});
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      signInAs("user-b");
+      respondWithSale(nextSale);
+      reply(response);
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(signOut).not.toHaveBeenCalled();
+      expect(readCachedSale()).toEqual(nextSale);
+    },
+  );
+
+  it.each(lateReplies)(
+    "keeps the new session of the same user from another tab after a late $name reply",
+    async ({ response }) => {
+      const tabA = getAuthProvider();
+      const tabB = await openOtherTab();
+      await tabA.checkAuth({});
+      fetchSale.mockClear();
+      const reply = deferSaleReply();
+      const pending = tabA.checkAuth({});
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      await tabB.logout({});
+      signInAs("user-a", buildAccessToken("session-2"));
+      await tabB.checkAuth({});
+      reply(response);
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(readCachedSale()).toEqual(buildSale());
+    },
+  );
+
+  it("tells the sessions of a user apart when the access token is opaque", async () => {
+    signInAs("user-a", "opaque-1");
+    const reply = deferSaleReply();
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", "opaque-2");
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("does not check a new session with the pending query of the previous one", async () => {
+    const reply = deferSaleReply();
+    const authProvider = getAuthProvider();
+    const previousCheck = authProvider.checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", buildAccessToken("session-2"));
+    const nextCheck = authProvider.checkAuth({});
+    await new Promise((resolve) => setTimeout(resolve));
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+
+    await expect(previousCheck).resolves.toBeUndefined();
+    await expect(nextCheck).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("accepts a reply that arrives after a token refresh of the same session", async () => {
+    signInAs("user-a", buildAccessToken("session-1", 1));
+    const reply = deferSaleReply();
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", buildAccessToken("session-1", 2));
+    reply(activeMemberReply);
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(fetchSale).toHaveBeenCalledOnce();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(readCachedSale()).toEqual(buildSale());
+  });
+
+  it("keeps a session opened in another tab when the CRM is late to report it was uninitialized", async () => {
+    localStorage.removeItem(IS_INITIALIZED_KEY);
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+    let replyInitState = (_response: object) => {};
+    selectInitState.mockReturnValueOnce(
+      new Promise<object>((resolve) => {
+        replyInitState = resolve;
+      }),
+    );
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(selectInitState).toHaveBeenCalledOnce());
+
+    signInAs("user-a");
+    replyInitState({ data: [{ is_initialized: 0 }] });
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("does not sign out when a canceled check learns late that the CRM was uninitialized", async () => {
+    localStorage.removeItem(IS_INITIALIZED_KEY);
+    let replyInitState = (_response: object) => {};
+    selectInitState.mockReturnValue(
+      new Promise<object>((resolve) => {
+        replyInitState = resolve;
+      }),
+    );
+    const abortController = new AbortController();
+    const pending = Promise.allSettled([
+      getAuthProvider().checkAuth({ signal: abortController.signal }),
+    ]);
+
+    abortController.abort();
+    replyInitState({ data: [{ is_initialized: 0 }] });
+    await pending;
+
+    expect(signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("Supabase current sale cache", () => {
+  it("caches the current sale with its user_id", async () => {
+    await getAuthProvider().getIdentity!();
+
+    expect(readCachedSale()).toEqual(buildSale());
+    expect(fetchSale).toHaveBeenCalledExactlyOnceWith(
+      "user-a",
+      "id, first_name, last_name, avatar, administrator, disabled, user_id",
+    );
+  });
+
+  it("reuses the cached sale of the session user", async () => {
+    cacheSale(buildSale({ first_name: "Cached" }));
+
+    const identity = await getAuthProvider().getIdentity!();
+
+    expect(identity.fullName).toBe("Cached Test");
+    expect(fetchSale).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "belongs to another user", user_id: "user-b" },
+    { name: "has no user_id", user_id: undefined },
+  ])("refetches when the cached sale $name", async ({ user_id }) => {
+    cacheSale(buildSale({ first_name: "Stale", user_id }));
+
+    const identity = await getAuthProvider().getIdentity!();
+
+    expect(identity.fullName).toBe("Avery Test");
+    expect(readCachedSale()).toEqual(buildSale());
+  });
+});
+
+describe("isHostedSupabase", () => {
+  it.each([
+    undefined,
+    "",
+    "http://127.0.0.1:54341",
+    "http://127.1.2.3:54341",
+    "http://localhost:54321",
+    "http://api.localhost",
+    "http://[::1]:54321",
+  ])("treats %s as local", (url) => {
+    expect(isHostedSupabase(url)).toBe(false);
+  });
+
+  it.each([
+    "https://abc.supabase.co",
+    "http://10.0.0.5:8000",
+    "https://127.0.0.1.example.invalid",
+    "https://localhost.example.invalid",
+    "not a url",
+  ])("treats %s as hosted", (url) => {
+    expect(isHostedSupabase(url)).toBe(true);
   });
 });
