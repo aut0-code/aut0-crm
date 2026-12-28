@@ -63,6 +63,30 @@ describe("schemaInventoryProblems", () => {
     ]);
   });
 
+  it("rejects a function that returns a view created later in schema order", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "schema-inventory-"));
+    dirs.push(root);
+    const migrationsDir = path.join(root, "migrations");
+    const schemasDir = path.join(root, "schemas");
+    mkdirSync(migrationsDir);
+    mkdirSync(schemasDir);
+    writeFileSync(
+      path.join(migrationsDir, "20261227160150_crm_sales_report.sql"),
+      "create view public.sales_report as select 1 as id; create function public.get_sales_report() returns setof public.sales_report language sql as $$ select * from public.sales_report $$;",
+    );
+    writeFileSync(
+      path.join(schemasDir, "02_functions.sql"),
+      "create function public.get_sales_report() returns setof public.sales_report language sql as $$ select 1 $$;",
+    );
+    writeFileSync(
+      path.join(schemasDir, "03_views.sql"),
+      "create view public.sales_report as select 1 as id;",
+    );
+    expect(schemaInventoryProblems(migrationsDir, schemasDir)).toEqual([
+      "Create view public.sales_report before function public.get_sales_report. supabase/schemas files load in filename order, and the function returns that view.",
+    ]);
+  });
+
   it("finds no missing tables, views, functions or policies in supabase/schemas", () => {
     expect(
       schemaInventoryProblems(

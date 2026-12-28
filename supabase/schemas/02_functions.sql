@@ -2631,64 +2631,6 @@ as $$
   from company, contact, deal, contact_note, deal_note, task;
 $$;
 
-create or replace function crm_private.sales_report_for_run(p_run_id text)
-returns setof public.sales_report
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
-begin
-  if p_run_id is null or btrim(p_run_id) = '' then
-    raise exception 'A fixture run id is required' using errcode = '22023';
-  end if;
-
-  if crm_private.current_fixture_run_id() is distinct from p_run_id and not public.is_admin() then
-    raise exception 'Not allowed to read this fixture run' using errcode = '42501';
-  end if;
-
-  if not exists (select 1 from public.fixture_runs where run_id = p_run_id) then
-    raise exception 'Unknown fixture run' using errcode = '22023';
-  end if;
-
-  return query select * from crm_private.report_totals(p_run_id);
-end;
-$$;
-
-create or replace function public.get_sales_report(p_test_mode boolean default false, p_fixture_run_id text default null)
-returns setof public.sales_report
-language plpgsql
-stable
-set search_path = ''
-as $$
-begin
-  if p_test_mode is null then
-    raise exception 'Report mode is required' using errcode = '22023';
-  end if;
-
-  if not p_test_mode then
-    if p_fixture_run_id is not null then
-      raise exception 'A fixture run id requires test mode' using errcode = '22023';
-    end if;
-    if current_user <> 'service_role' and not public.is_active_sale() then
-      raise exception 'Not allowed to read the sales report' using errcode = '42501';
-    end if;
-    return query select * from public.sales_report;
-    return;
-  end if;
-
-  if current_user <> 'service_role' then
-    return query select * from crm_private.sales_report_for_run(p_fixture_run_id);
-    return;
-  end if;
-
-  if not exists (select 1 from public.fixture_runs where run_id = p_fixture_run_id) then
-    raise exception 'Unknown fixture run' using errcode = '22023';
-  end if;
-  return query select * from crm_private.report_totals(p_fixture_run_id);
-end;
-$$;
-
 create or replace function crm_private.current_request_principal()
 returns text
 language plpgsql

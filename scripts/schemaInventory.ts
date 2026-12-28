@@ -28,6 +28,10 @@ const CREATE_FUNCTION = new RegExp(
   String.raw`create\s+(?:or\s+replace\s+)?function\s+(${QUALIFIED})\s*\(`,
   "gi",
 );
+const FUNCTION_RETURN = new RegExp(
+  String.raw`\breturns\s+(?:setof\s+)?(${QUALIFIED})`,
+  "i",
+);
 const DROP_FUNCTION = new RegExp(
   String.raw`drop\s+function\s+(?:if\s+exists\s+)?(${QUALIFIED})`,
   "gi",
@@ -163,5 +167,59 @@ export const schemaInventoryProblems = (
   missing("view", views, schemaViews, "03_views.sql");
   missing("function", functions, schemaFunctions, "02_functions.sql");
   missing("policy", policies, schemaPolicies, "05_policies.sql");
+  problems.push(...viewReturnOrderProblems(schemasDir, schemaViews));
+  return problems;
+};
+
+const viewReturnOrderProblems = (
+  schemasDir: string,
+  schemaViews: Set<string>,
+): string[] => {
+  const createdViews = new Set<string>();
+  const problems: string[] = [];
+
+  for (const { sql } of readSqlDir(schemasDir)) {
+    const events: {
+      index: number;
+      kind: "view" | "function";
+      name: string;
+      returns?: string;
+    }[] = [];
+    for (const match of sql.matchAll(CREATE_VIEW)) {
+      events.push({
+        index: match.index ?? 0,
+        kind: "view",
+        name: normalize(match[1]),
+      });
+    }
+    for (const match of sql.matchAll(CREATE_FUNCTION)) {
+      const start = match.index ?? 0;
+      const header = sql.slice(start, start + 800);
+      const returned = header.match(FUNCTION_RETURN)?.[1];
+      events.push({
+        index: start,
+        kind: "function",
+        name: normalize(match[1]),
+        returns: returned ? normalize(returned) : undefined,
+      });
+    }
+    events.sort((left, right) => left.index - right.index);
+    for (const event of events) {
+      if (event.kind === "view") {
+        createdViews.add(event.name);
+        continue;
+      }
+      if (
+        event.returns &&
+        schemaViews.has(event.returns) &&
+        !createdViews.has(event.returns)
+      ) {
+        problems.push(
+          `Create view ${event.returns} before function ${event.name}. supabase/schemas files load in filename order, and the function returns that view.`,
+        );
+      }
+    }
+  }
+
   return problems;
 };
