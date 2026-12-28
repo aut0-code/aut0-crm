@@ -17,6 +17,8 @@ alter table public.crm_activity_events enable row level security;
 alter table public.crm_outreach_drafts enable row level security;
 alter table public.crm_outreach_draft_revisions enable row level security;
 alter table public.crm_outreach_draft_recipients enable row level security;
+alter table public.crm_import_batches enable row level security;
+alter table public.crm_import_batch_rows enable row level security;
 alter table public.contact_research_edits enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;

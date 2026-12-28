@@ -376,3 +376,16 @@ alter default privileges for role postgres in schema public revoke all on functi
 
 revoke all on function public.overdue_tasks(text, timestamptz) from public, anon;
 grant execute on function public.overdue_tasks(text, timestamptz) to authenticated, service_role;
+
+revoke all on table public.crm_import_batches, public.crm_import_batch_rows from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_import_batches_id_seq from public, anon, authenticated, service_role;
+grant select, insert on table public.crm_import_batches, public.crm_import_batch_rows to service_role;
+
+revoke all on function crm_private.is_import_counts(jsonb) from public, anon, authenticated;
+grant execute on function crm_private.is_import_counts(jsonb) to service_role;
+
+revoke all on function crm_private.import_account_key(text, text, text, text) from public, anon, authenticated;
+grant execute on function crm_private.import_account_key(text, text, text, text) to service_role;
+
+revoke all on function public.apply_import_batch(jsonb) from public, anon, authenticated;
+grant execute on function public.apply_import_batch(jsonb) to service_role;

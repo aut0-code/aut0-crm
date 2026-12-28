@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GoogleConnect from "../google-connect/index.ts";
 import type * as GoogleConsent from "./googleConsent.ts";
 import type { TrustedMembershipRecord } from "./principal.ts";
@@ -249,6 +249,10 @@ beforeEach(async () => {
   google = await import("../google-connect/index.ts");
   consent = await import("./googleConsent.ts");
   serve = google.createGoogleConnectHandler(buildDeps());
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("selected and unselected identities", () => {
