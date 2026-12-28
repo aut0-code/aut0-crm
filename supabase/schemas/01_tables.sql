@@ -119,6 +119,7 @@ as $$
     'record_created', 'record_updated', 'record_deleted',
     'user_action', 'agent_action',
     'deal_stage_change', 'contact_qualification', 'followup_scheduled',
+    'followup_rescheduled', 'followup_completed',
     'membership_change', 'contact_merge', 'import_sync',
     'config_change', 'system_sync'
   ]), false);
@@ -354,7 +355,8 @@ create table public.tasks (
     done_date timestamp with time zone,
     sales_id bigint,
     created_at timestamp with time zone not null default now(),
-    fixture_run_id text references public.fixture_runs(run_id)
+    fixture_run_id text references public.fixture_runs(run_id),
+    deal_id bigint
 );
 
 create table public.configuration (
@@ -463,6 +465,9 @@ alter table public.sales
 alter table public.tasks
     add constraint tasks_contact_id_fkey foreign key (contact_id) references public.contacts(id) on update cascade on delete cascade;
 
+alter table public.tasks
+    add constraint tasks_deal_id_fkey foreign key (deal_id) references public.deals(id) on update cascade on delete set null;
+
 -- Legacy primary key constraint names (from before snake_case rename)
 alter table only public.contact_notes
     add constraint "contactNotes_pkey" primary key (id);
@@ -495,6 +500,7 @@ create index contacts_fixture_run_id_idx on public.contacts using btree (fixture
 create index contact_notes_fixture_run_id_idx on public.contact_notes using btree (fixture_run_id) where fixture_run_id is not null;
 create index deals_fixture_run_id_idx on public.deals using btree (fixture_run_id) where fixture_run_id is not null;
 create index deal_notes_fixture_run_id_idx on public.deal_notes using btree (fixture_run_id) where fixture_run_id is not null;
+create index tasks_deal_id_idx on public.tasks using btree (deal_id) where deal_id is not null;
 create index tasks_fixture_run_id_idx on public.tasks using btree (fixture_run_id) where fixture_run_id is not null;
 create index tags_fixture_run_id_idx on public.tags using btree (fixture_run_id) where fixture_run_id is not null;
 create index crm_audit_events_entity_idx
