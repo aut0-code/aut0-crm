@@ -112,6 +112,22 @@ create or replace trigger zz_enforce_fixture_scope
     before insert or update on public.tags
     for each row execute function crm_private.enforce_fixture_scope();
 
+-- Nested updates are exempt: handle_tag_deleted removes deleted tags from contacts one at a time.
+create or replace trigger zz_enforce_fixture_scope_assigned
+    before update of tags on public.contacts
+    for each row when (new.fixture_run_id is not null and pg_trigger_depth() = 0)
+    execute function crm_private.enforce_assigned_fixture_parents();
+
+create or replace trigger zz_enforce_fixture_scope_assigned
+    before update of contact_ids on public.deals
+    for each row when (new.fixture_run_id is not null)
+    execute function crm_private.enforce_assigned_fixture_parents();
+
+create or replace trigger zz_enforce_fixture_scope_assigned
+    before update of sales_id on public.tasks
+    for each row when (new.fixture_run_id is not null)
+    execute function crm_private.enforce_assigned_fixture_parents();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();

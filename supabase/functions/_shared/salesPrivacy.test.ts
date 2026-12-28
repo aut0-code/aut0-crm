@@ -301,6 +301,21 @@ const forbidden: [
     ],
     ["a newline and a Hangul filler", `Hello\n\u3164X-Mailer: ${MARKER}`],
     ["a newline and a variation selector", `Hello\n\ufe0fX-Mailer: ${MARKER}`],
+    ["a space and a combining grapheme joiner", ` \u034fX-Mailer: ${MARKER}`],
+    ["a CRLF and a Hangul filler", `Hello\r\n\u3164X-Mailer: ${MARKER}`],
+    ["a CRLF and a variation selector", `Hello\r\n\ufe0fX-Mailer: ${MARKER}`],
+    [
+      "a combining grapheme joiner before Date",
+      `\u034fDate: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+    [
+      "a Hangul filler before Date",
+      `\u3164Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+    [
+      "a variation selector before Date",
+      `\ufe0fDate: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
   ].map(([prefix, summary]): [string, string, Record<string, unknown>] => [
     "raw_mail",
     `header hidden by ${prefix}`,
@@ -310,6 +325,42 @@ const forbidden: [
     "raw_mail",
     "header with a zero-width space before the colon",
     { summary: `X-Mailer\u200b: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "header with a combining grapheme joiner before the colon",
+    { summary: `X-Mailer\u034f: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "header with a Hangul filler before the colon",
+    { summary: `X-Mailer\u3164: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "header with a variation selector before the colon",
+    { summary: `X-Mailer\ufe0f: ${MARKER}` },
+  ],
+  ...[
+    ["a combining grapheme joiner", `X-\u034fMailer: ${MARKER}`],
+    [
+      "a combining grapheme joiner on a later line",
+      `Hello\nX-\u034fMailer: ${MARKER}`,
+    ],
+    ["a zero-width space", `Sub\u200bject: ${MARKER}`],
+    [
+      "a combining grapheme joiner in Date",
+      `Da\u034fte: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+  ].map(([splitter, summary]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `header split by ${splitter}`,
+    { summary },
+  ]),
+  [
+    "raw_mail",
+    "Date header spaced with byte order marks",
+    { summary: `Date: Thu, 1\ufeffJan\ufeff2026\n${MARKER}` },
   ],
   ...[
     ["body", `?view=cm&body=${MARKER}`],
@@ -694,8 +745,32 @@ describe("forbidden content", () => {
       { summary: "Team \u{1f469}\u200d\u{1f4bb} wants a demo" },
     ],
     [
+      "prose with a combining grapheme joiner",
+      { summary: "Team\u034f wants a demo" },
+    ],
+    [
       "a long run of byte order marks with no header",
       { summary: `Hello\n${"\ufeff".repeat(400)}pricing` },
+    ],
+    [
+      "prose with an emoji variation selector",
+      { summary: "Team \u2764\ufe0f wants a demo" },
+    ],
+    [
+      "prose with a combining grapheme joiner",
+      { summary: "Follow\u034fup call scheduled for Tuesday" },
+    ],
+    [
+      "a long run of combining grapheme joiners with no header",
+      { summary: `Hello\n${"\u034f".repeat(400)}pricing` },
+    ],
+    [
+      "a long run of Hangul fillers with no header",
+      { summary: `Hello\n${"\u3164".repeat(400)}pricing` },
+    ],
+    [
+      "a long run of variation selectors with no header",
+      { summary: `Hello\n${"\ufe0f".repeat(400)}pricing` },
     ],
     [
       "header words used as prose",

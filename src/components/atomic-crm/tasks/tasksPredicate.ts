@@ -47,5 +47,9 @@ export const isDueThisWeek = (dateString: string) => {
 
 export const isDueLater = (dateString: string) => {
   const dueDate = new Date(dateString);
-  return dueDate >= endOfWeek(new Date(), { weekStartsOn: 0 });
+  return (
+    // On Saturday the week ends today, before tomorrow does.
+    dueDate >= endOfTomorrow() &&
+    dueDate >= endOfWeek(new Date(), { weekStartsOn: 0 })
+  );
 };
