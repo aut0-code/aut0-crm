@@ -167,7 +167,7 @@ test.describe("MCP tools", () => {
     const { result } = await send(request, token, INITIALIZE);
 
     expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.0.0" });
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.1.0" });
   });
 
   test("gives a teammate the read and edit tools", async ({ request }) => {
@@ -176,6 +176,7 @@ test.describe("MCP tools", () => {
     expect(await listToolNames(request, token)).toEqual([
       "complete_task",
       "display_task_list",
+      "find_prospects",
       "list_tasks",
     ]);
 
@@ -207,6 +208,7 @@ test.describe("MCP tools", () => {
 
     expect(await listToolNames(request, token)).toEqual([
       "display_task_list",
+      "find_prospects",
       "list_tasks",
     ]);
     expect(
