@@ -266,8 +266,8 @@ create table public.crm_audit_events (
   correlation_id uuid not null,
   changed_fields text[] not null default '{}',
   fixture_run_id text,
-  -- One per row, kept across id changes but not id reuse. Null on events older than this column.
-  history_id uuid
+  -- One per row, kept across id changes but not id reuse.
+  history_id uuid not null
 );
 
 -- The history of each row that took an id in this transaction and has no audit event for it yet.
