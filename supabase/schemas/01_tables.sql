@@ -78,6 +78,7 @@ create table public.contact_sources (
     source_id text not null check (source_id ~ '^\S(.*\S)?$'),
     contact_id bigint not null,
     fixture_run_id text,
+    id bigint generated always as identity primary key,
     constraint contact_sources_source_key unique nulls not distinct (source, source_id, fixture_run_id)
 );
 
@@ -153,6 +154,51 @@ create table public.contact_restrictions (
     restricted_at timestamp with time zone not null default clock_timestamp(),
     restricted_by uuid default auth.uid(),
     unique (contact_id, source, reason_code)
+);
+
+-- The refused names match the patient and dispute key rules in supabase/functions/_shared/salesPrivacy.ts.
+create or replace function crm_private.is_research_map(map jsonb, value_type text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_typeof(map) = 'object' and not exists (
+    select 1
+    from jsonb_each(case when jsonb_typeof(map) = 'object' then map else '{}' end) as entry
+    where entry.key !~ '^[a-z]+(_[a-z]+)*$'
+      or length(entry.key) > 63
+      or entry.key ~ '(^|_)(patient|medical_record|diagnos[ei]s|icd|(dob|date_of_birth|birth_?date|mrn|chart_number|phi|ssn|social_security)s?(_|$))'
+      or entry.key ~ '(^|_)(dispute|claim|appeal|idr|arbitration|denial|remittance|(eob|era)s?(_|$))'
+      or jsonb_typeof(entry.value) not in (value_type, 'null')
+  );
+$$;
+
+-- Domains, because a failed table check would echo the refused row in its error detail.
+create domain crm_private.research_scores as jsonb check (crm_private.is_research_map(value, 'number'));
+create domain crm_private.relationship_flags as jsonb check (crm_private.is_research_map(value, 'boolean'));
+create domain crm_private.sales_profile as text check (length(value) <= 500);
+
+create table public.contact_research_snapshots (
+  id bigint generated always as identity primary key,
+  contact_source_id bigint not null references public.contact_sources(id) on delete cascade,
+  snapshot_key text not null check (snapshot_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  captured_at timestamptz not null,
+  recorded_at timestamptz not null default clock_timestamp(),
+  scores crm_private.research_scores not null default '{}',
+  sales_profile crm_private.sales_profile,
+  in_working_cohort boolean,
+  relationship_flags crm_private.relationship_flags not null default '{}',
+  unique (contact_source_id, snapshot_key)
+);
+
+-- What sales entered by hand. Null, or a flag that is not listed, keeps the imported value. A flag
+-- set to null is unknown and an empty profile is blank, whatever was imported.
+create table public.contact_research_edits (
+  contact_id bigint primary key references public.contacts(id) on update cascade on delete cascade,
+  sales_profile crm_private.sales_profile,
+  in_working_cohort boolean,
+  relationship_flags crm_private.relationship_flags not null default '{}'
 );
 
 create table public.contact_notes (
