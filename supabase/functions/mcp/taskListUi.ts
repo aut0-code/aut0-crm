@@ -5,7 +5,7 @@
 
 export const TASK_LIST_UI_URI = "ui://atomic-crm/task-list";
 
-export const TASK_LIST_HTML = /*html*/ `
+const TASK_LIST_HTML = /*html*/ `
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -22,7 +22,8 @@ export const TASK_LIST_HTML = /*html*/ `
   .task.done { opacity:0.45; }
   .task.updating .check { opacity:0.5; cursor:wait; }
   .check { width:20px; height:20px; min-width:20px; margin-top:1px; border:1.5px solid #888; border-radius:999px; background:transparent; cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; color:transparent; font-size:12px; line-height:1; transition:background 0.15s, border-color 0.15s, color 0.15s; }
-  .check:hover:not(:disabled) { border-color:#2563eb; background:rgba(37,99,235,0.12); }
+  span.check { cursor:default; }
+  button.check:hover:not(:disabled) { border-color:#2563eb; background:rgba(37,99,235,0.12); }
   .check.checked { background:#10b981; border-color:#10b981; color:white; }
   .check.checked::after { content:"\\2713"; }
   .task-content { flex:1; min-width:0; }
@@ -41,7 +42,7 @@ export const TASK_LIST_HTML = /*html*/ `
   html.dark .contact { color:#93c5fd; }
   html.dark .empty { color:#b8b8b8; }
   html.dark .error { color:#f87171; }
-  html.dark .check:hover:not(:disabled) { border-color:#60a5fa; background:rgba(96,165,250,0.18); }
+  html.dark button.check:hover:not(:disabled) { border-color:#60a5fa; background:rgba(96,165,250,0.18); }
   @media (prefers-color-scheme: dark) {
     html:not(.light) body { color:#f5f5f5; }
     html:not(.light) .task { background:rgba(255,255,255,0.04); }
@@ -50,7 +51,7 @@ export const TASK_LIST_HTML = /*html*/ `
     html:not(.light) .contact { color:#93c5fd; }
     html:not(.light) .empty { color:#b8b8b8; }
     html:not(.light) .error { color:#f87171; }
-    html:not(.light) .check:hover:not(:disabled) { border-color:#60a5fa; background:rgba(96,165,250,0.18); }
+    html:not(.light) button.check:hover:not(:disabled) { border-color:#60a5fa; background:rgba(96,165,250,0.18); }
   }
 </style>
 </head>
@@ -61,6 +62,7 @@ export const TASK_LIST_HTML = /*html*/ `
   // Injected server-side; empty string when not configured, in which case
   // contact names render as plain text instead of links.
   const CRM_BASE_URL = '__CRM_BASE_URL__';
+  const CAN_COMPLETE_TASKS = '__CAN_COMPLETE_TASKS__' === 'true';
 
   // -------- JSON-RPC plumbing over postMessage --------
   const pending = new Map();
@@ -162,14 +164,21 @@ export const TASK_LIST_HTML = /*html*/ `
       const checkClasses = ['check'];
       if (done) checkClasses.push('checked');
 
+      const completionControl = () => el('button', {
+        type: 'button',
+        class: checkClasses.join(' '),
+        'aria-label': done ? 'Already done' : 'Mark as done',
+        disabled: done,
+        onclick: () => complete(t),
+      });
+      const doneMarker = () => done && el('span', {
+        class: checkClasses.join(' '),
+        role: 'img',
+        'aria-label': 'Done',
+      });
+
       const card = el('div', { class: classes.join(' ') }, [
-        el('button', {
-          type: 'button',
-          class: checkClasses.join(' '),
-          'aria-label': done ? 'Already done' : 'Mark as done',
-          disabled: done,
-          onclick: () => complete(t),
-        }),
+        CAN_COMPLETE_TASKS ? completionControl() : doneMarker(),
         el('div', { class: 'task-content' }, [
           el('div', { class: 'task-text', text: t.text || '(no description)' }),
           meta.length ? el('div', { class: 'task-meta' }, meta) : null,
@@ -347,3 +356,16 @@ export const TASK_LIST_HTML = /*html*/ `
 </body>
 </html>
 `;
+
+export function renderTaskListHtml({
+  crmBaseUrl,
+  canCompleteTasks,
+}: {
+  crmBaseUrl: string;
+  canCompleteTasks: boolean;
+}): string {
+  return TASK_LIST_HTML.replace(/__CRM_BASE_URL__/g, crmBaseUrl).replace(
+    "__CAN_COMPLETE_TASKS__",
+    String(canCompleteTasks),
+  );
+}
