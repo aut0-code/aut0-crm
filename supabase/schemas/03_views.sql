@@ -205,6 +205,29 @@ select
   ) as is_contactable
 from public.contacts co;
 
+-- Restrictions only. An eligible channel still needs an approval before anyone uses it.
+create or replace view public.contact_outreach_eligibility with (security_invoker = on) as
+select
+  channel.contact_id,
+  channel.scope,
+  channel.company_id,
+  channel.kind,
+  channel.value,
+  not (flags.contact_restricted or flags.channel_restricted) as is_eligible,
+  case
+    when channel.scope = 'shared' and flags.channel_restricted then 'channel_restricted'
+    when flags.contact_restricted then 'contact_restricted'
+    when flags.channel_restricted then 'channel_restricted'
+  end as denial
+from public.contact_reachable_channels channel
+cross join lateral (
+  select
+    exists (
+      select 1 from public.contact_restrictions restriction where restriction.contact_id = channel.contact_id
+    ) as contact_restricted,
+    crm_private.is_restricted_channel(channel.kind, channel.value) as channel_restricted
+) as flags;
+
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
 create or replace view public.email_reply_matches with (security_invoker = on) as
