@@ -2,10 +2,12 @@ import { supabaseDataProvider } from "ra-supabase-core";
 import {
   HttpError,
   withLifecycleCallbacks,
+  type CreateParams,
   type DataProvider,
   type GetListParams,
   type Identifier,
   type ResourceCallbacks,
+  type UpdateParams,
 } from "ra-core";
 import type {
   ContactNote,
@@ -23,6 +25,7 @@ import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
 import { getProspectList, getProspectOne } from "./prospect-list";
+import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
 import { getSupabaseClient } from "./supabase";
 
@@ -103,14 +106,29 @@ const getDataProviderWithCustomMethods = () => {
         return baseDataProvider.getOne("companies_summary", params);
       }
       if (resource === "contacts") {
-        return getProspectOne(
-          (contactParams) =>
-            baseDataProvider.getOne("contacts_summary", contactParams),
-          params,
-        );
+        const { providerEdit: isProviderEdit, ...meta } = params.meta ?? {};
+        const getContact = (contactParams: any) =>
+          getProspectOne(
+            (summaryParams) =>
+              baseDataProvider.getOne("contacts_summary", summaryParams),
+            contactParams,
+          );
+        return isProviderEdit
+          ? getProvider(getContact, { ...params, meta })
+          : getContact(params);
       }
 
       return baseDataProvider.getOne(resource, params);
+    },
+    async create(resource: string, params: CreateParams): Promise<any> {
+      return resource === "contacts" && params.meta?.providerEdit
+        ? createProvider(params)
+        : baseDataProvider.create(resource, params);
+    },
+    async update(resource: string, params: UpdateParams): Promise<any> {
+      return resource === "contacts" && params.meta?.providerEdit
+        ? updateProvider(params)
+        : baseDataProvider.update(resource, params);
     },
 
     async signUp({ email, password, first_name, last_name }: SignUpData) {

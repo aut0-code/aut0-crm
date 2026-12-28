@@ -332,8 +332,8 @@ test("shows only the new identity after switching accounts", async ({
   await expectSignedOut(page, scenario);
 
   await submitCredentials(page, invitedB.email);
-  await expect(page.getByText("Latest Activity")).toBeVisible();
   await expect(page).toHaveURL(/\/#\/$/);
+  await expect(page.getByText("Latest Activity")).toBeVisible();
 
   const identity = await openIdentity(page, isMobile, invitedB);
   await expect(identity).toContainText(invitedB.first_name);

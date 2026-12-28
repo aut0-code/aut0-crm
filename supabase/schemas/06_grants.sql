@@ -305,6 +305,8 @@ revoke all on public.crm_delivery_attempts from public, anon, authenticated, ser
 revoke all on sequence public.crm_delivery_attempts_id_seq from public, anon, authenticated, service_role;
 grant select on public.crm_delivery_attempts to authenticated, service_role;
 
+revoke all on table public.crm_calendar_copies from public, anon, authenticated, service_role;
+
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
 

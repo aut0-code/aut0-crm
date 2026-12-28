@@ -1,0 +1,81 @@
+import { Ban, Bot, CircleAlert } from "lucide-react";
+import { useTranslate } from "ra-core";
+import { useRef } from "react";
+
+import { LoadError } from "../companies/AccountLinks";
+import type { ChannelRestriction } from "../providers/supabase/compose-draft";
+import type { Contact } from "../types";
+import type { useContactOutreach } from "./useContactOutreach";
+
+export const ContactRestrictionStatus = ({
+  record,
+  status: { outreach, isChecking, isError, retry },
+}: {
+  record: Contact;
+  status: ReturnType<typeof useContactOutreach>;
+}) => {
+  const translate = useTranslate();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hasChannel =
+    Boolean(record.email_jsonb?.length || record.phone_jsonb?.length) ||
+    Boolean(outreach?.channels.length);
+
+  return (
+    <div ref={containerRef} tabIndex={-1} className="text-sm outline-none">
+      {isError && (
+        <div className="pb-2">
+          <LoadError
+            message={translate("resources.contacts.outreach.load_error")}
+            onRetry={() => {
+              // Retry disappears once used, which would lose the keyboard focus.
+              containerRef.current?.focus();
+              retry();
+            }}
+          />
+        </div>
+      )}
+      {isChecking && !isError && (
+        <p role="status" className="py-1 text-muted-foreground">
+          {translate("resources.contacts.outreach.checking")}
+        </p>
+      )}
+      {outreach?.restrictionCodes.map((code) => (
+        <p key={code} className="flex gap-x-2 py-1 text-destructive">
+          <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {translate(`resources.contacts.outreach.reasons.${code}`)}
+        </p>
+      ))}
+      {outreach?.actor === "agent" && (
+        <p className="flex gap-x-2 py-1 text-muted-foreground">
+          <Bot aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {translate("resources.contacts.outreach.agent_session")}
+        </p>
+      )}
+      {outreach && !hasChannel && (
+        <p className="py-1 text-muted-foreground">
+          {translate("resources.contacts.outreach.empty")}
+        </p>
+      )}
+    </div>
+  );
+};
+
+/** The contact's own restriction is left out: the status above already names it. */
+export const ChannelRestrictions = ({
+  restrictions,
+}: {
+  restrictions: ChannelRestriction[];
+}) => {
+  const translate = useTranslate();
+  return restrictions
+    .filter((restriction) => restriction !== "contact_restricted")
+    .map((restriction) => (
+      <p
+        key={restriction}
+        className="flex gap-x-1 pb-1 pl-6 text-xs text-muted-foreground"
+      >
+        <CircleAlert aria-hidden className="mt-0.5 size-3 shrink-0" />
+        {translate(`resources.contacts.outreach.channel.${restriction}`)}
+      </p>
+    ));
+};

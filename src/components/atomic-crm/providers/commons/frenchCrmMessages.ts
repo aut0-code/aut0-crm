@@ -206,6 +206,41 @@ export const frenchCrmMessages = {
         tags: "Étiquettes",
         tasks: "Tâches",
       },
+      outreach: {
+        agent_session:
+          "Les sessions agent ne peuvent contacter personne. Un membre de l’équipe doit le faire.",
+        checking: "Vérification des restrictions de contact",
+        empty: "Aucun email ni numéro de téléphone enregistré.",
+        load_error:
+          "Impossible de charger les restrictions de contact : les liens de contact sont désactivés.",
+        practice_channels: "Partagés par le cabinet",
+        reasons: {
+          requested:
+            "Ne pas contacter : cette personne a demandé à ne pas être contactée.",
+          dispute:
+            "Ne pas contacter : un litige est en cours avec cette personne.",
+          legal: "Ne pas contacter : restriction légale.",
+          source_flag: "Ne pas contacter : signalé dans la source importée.",
+        },
+        channel: {
+          channel_restricted:
+            "Restreint : cette adresse atteint aussi une personne à ne pas contacter.",
+          channel_unreachable:
+            "Retirée ou inutilisable pour une prise de contact.",
+          unresolved_shared_address:
+            "Adresse partagée non résolue : une réponse ne peut pas être attribuée à une seule personne.",
+        },
+        draft_errors: {
+          invalid:
+            "Non enregistré : vérifiez chaque adresse et retirez les informations de patient ou de litige, les emails cités et les pièces jointes.",
+          stale_revision:
+            "Non enregistré : ce brouillon a une version plus récente. Rechargez-le avant de le modifier.",
+          unchanged:
+            "Non enregistré : le brouillon a déjà exactement ce contenu.",
+          not_found: "Ce brouillon n’existe plus, ou vous n’y avez pas accès.",
+          unknown: "Impossible d’enregistrer le brouillon. Réessayez.",
+        },
+      },
       prospects: {
         all: "Tous",
         call: "Appeler",
