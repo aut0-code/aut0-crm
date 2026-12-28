@@ -7,10 +7,13 @@ import {
   DesktopSuccess,
   DesktopLoading,
   DesktopError,
+  Prospects,
+  ProspectsMobile,
   BulkTagButton,
   NonAdminAccountManagerFilter,
 } from "./ContactList.stories";
 import {
+  MobileError,
   MobileSuccess,
   MobileWithNameSearch,
 } from "./ContactList.mobile.stories";
@@ -40,10 +43,7 @@ describe("ContactList", () => {
       .not.toBeInTheDocument();
   });
 
-  /**
-   * The desktop version doesn't show a skeleton yet
-   */
-  it.skip("renders a skeleton while loading", async () => {
+  it("renders a skeleton while loading", async () => {
     const screen = await render(<DesktopLoading />);
 
     await expect
@@ -51,13 +51,104 @@ describe("ContactList", () => {
       .not.toBeNull();
   });
 
-  it("renders an error notification when loading contacts fails", async () => {
+  it("offers a retry instead of an empty list when loading contacts fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const screen = await render(<DesktopError />);
 
     await expect
       .element(screen.getByText("Error loading contacts"))
       .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Retry" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "No contacts found" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("switches between all prospects and the priority cohort, keeping filters", async () => {
+    const screen = await render(<Prospects />);
+    const priority = screen.getByRole("button", { name: "Priority" });
+
+    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await screen.getByRole("textbox", { name: "Specialty" }).fill("dermat");
+    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+
+    await priority.click();
+    await expect.element(screen.getByText("1 prospect")).toBeVisible();
+    await expect.element(screen.getByText("Avery Test")).toBeVisible();
+    await expect.element(priority).toHaveAttribute("aria-pressed", "true");
+
+    await screen.getByRole("button", { name: "All", exact: true }).click();
+    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  });
+
+  it("filters prospects by practice", async () => {
+    const screen = await render(<Prospects />);
+
+    await screen.getByRole("combobox", { name: "Practice" }).click();
+    await screen.getByRole("option", { name: "Harbor" }).click();
+
+    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect
+      .element(screen.getByText("Casey Test"))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps the switch on screen when no prospect matches", async () => {
+    const screen = await render(<Prospects />);
+
+    await screen.getByRole("button", { name: "Priority" }).click();
+    await screen.getByRole("button", { name: "Not contactable" }).click();
+
+    await expect.element(screen.getByText("0 prospects")).toBeVisible();
+    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+    await screen.getByRole("button", { name: "All", exact: true }).click();
+    await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  });
+
+  it("labels direct, shared and blocked prospects", async () => {
+    const screen = await render(<Prospects />);
+
+    for (const [name, status] of [
+      [/Avery Test/, "Direct"],
+      [/Blake Test/, "Shared"],
+      [/Casey Test/, "Blocked"],
+    ] as const) {
+      await expect
+        .element(screen.getByRole("link", { name }).getByText(status))
+        .toBeVisible();
+    }
+  });
+
+  it("offers email or call outreach, but none for a blocked prospect", async () => {
+    const screen = await render(<Prospects />);
+
+    await expectOutreachLinks(screen);
+  });
+
+  it("clears a zero-result search typed just before, with every other filter", async () => {
+    const screen = await render(<Prospects />);
+    const search = screen.getByPlaceholder("Search name, company...");
+    const specialty = screen.getByRole("textbox", { name: "Specialty" });
+    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await screen.getByRole("button", { name: "Priority" }).click();
+    await search.fill("nobody");
+    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+
+    await specialty.fill("cardio");
+    await screen
+      .getByRole("button", { name: "Clear search and filters" })
+      .click();
+    await waitForFilterDebounce();
+
+    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await expect.element(search).toHaveValue("");
+    await expect.element(specialty).toHaveValue("");
+    await expect
+      .element(screen.getByRole("button", { name: "All", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 
   it("shows the bulk tag button only after selecting contacts", async () => {
@@ -254,6 +345,81 @@ describe("ContactList", () => {
       await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
     });
 
+    it("filters prospects from the sheet, showing status and removable filters", async () => {
+      const screen = await render(<ProspectsMobile />);
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await screen.getByRole("combobox", { name: "Practice" }).click();
+      await screen.getByRole("option", { name: "Harbor" }).click();
+      await screen.getByRole("textbox", { name: "Specialty" }).fill("cardio");
+      await screen.getByRole("button", { name: "Confirm" }).click();
+
+      await expect.element(screen.getByText("1 prospect")).toBeVisible();
+      await expect.element(screen.getByText("Shared")).toBeVisible();
+      await screen.getByRole("button", { name: "cardio" }).click();
+      await expect.element(screen.getByText("2 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Harbor" }).click();
+      await expect.element(screen.getByText("Blocked")).toBeVisible();
+    });
+
+    it("clears a filter typed just before pressing Clear filters", async () => {
+      const screen = await render(<ProspectsMobile />);
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await screen.getByRole("button", { name: "Not contactable" }).click();
+      const specialty = screen.getByRole("textbox", { name: "Specialty" });
+
+      await specialty.fill("cardio");
+      await screen.getByRole("button", { name: "Clear filters" }).click();
+      await expect.element(specialty).not.toBeInTheDocument();
+      await waitForFilterDebounce();
+
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "cardio" }))
+        .not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await expect.element(specialty).toHaveValue("");
+    });
+
+    it("offers email or call outreach, but none for a blocked prospect", async () => {
+      const screen = await render(<ProspectsMobile />);
+
+      await expectOutreachLinks(screen);
+    });
+
+    it("clears a zero-result filter from the list, without the sheet", async () => {
+      const screen = await render(<ProspectsMobile />);
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      const specialty = screen.getByRole("textbox", { name: "Specialty" });
+      await specialty.fill("nothing");
+      await screen.getByRole("button", { name: "Confirm" }).click();
+      await expect.element(screen.getByText("No contacts found")).toBeVisible();
+
+      await screen
+        .getByRole("button", { name: "Clear search and filters" })
+        .click();
+      await waitForFilterDebounce();
+
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await expect.element(specialty).toHaveValue("");
+    });
+
+    it("offers a retry instead of an empty list when loading contacts fails", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const screen = await render(<MobileError />);
+
+      await expect
+        .element(screen.getByRole("button", { name: "Retry" }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("No contacts found"))
+        .not.toBeInTheDocument();
+    });
+
     it("drops a name search it has no search box to show", async () => {
       const screen = await render(<MobileWithNameSearch />);
 
@@ -287,6 +453,26 @@ describe("ContactList", () => {
     });
   });
 });
+
+// FilterLiveForm applies an edit 500 ms after the last keystroke.
+const waitForFilterDebounce = () =>
+  new Promise((resolve) => setTimeout(resolve, 800));
+
+const expectOutreachLinks = async (
+  screen: Awaited<ReturnType<typeof render>>,
+) => {
+  await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  const links = Array.from(
+    screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
+  );
+  expect(
+    links.map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual([
+    ["Email", "mailto:avery@example.invalid"],
+    ["Call", "tel:+15550100100"],
+  ]);
+  expect(links.some((link) => link.parentElement?.closest("a"))).toBe(false);
+};
 
 const getSelectionCheckboxes = (container: HTMLElement) =>
   Array.from(container.querySelectorAll('[data-slot="checkbox"]')).map(

@@ -241,7 +241,7 @@ begin
   returning id into v_contact_note_id;
 
   insert into public.deals (name, company_id, stage)
-  values ('Acme Group Deal', v_company_id, 'opportunity')
+  values ('Acme Group Deal', v_company_id, 'initial')
   returning id into v_deal_id;
 
   insert into public.deal_notes (deal_id, text)
@@ -373,7 +373,7 @@ from (
     ($$select count(*) from public.contacts$$, 'anon cannot select contacts'),
     ($$insert into public.contacts (first_name, avatar) values ('Anon', '{}'::jsonb)$$, 'anon cannot insert contacts'),
     ($$select count(*) from public.deals$$, 'anon cannot select deals'),
-    ($$insert into public.deals (name, stage) values ('Anon Deal', 'opportunity')$$, 'anon cannot insert deals')
+    ($$insert into public.deals (name, stage) values ('Anon Deal', 'initial')$$, 'anon cannot insert deals')
 ) as anon_cases(stmt, descr);
 
 select is(
@@ -434,7 +434,7 @@ cross join lateral (
     ('companies', $$insert into public.companies (name, logo) values ('Blocked Co', '{}'::jsonb)$$),
     ('contacts', $$insert into public.contacts (first_name, avatar) values ('Blocked', '{}'::jsonb)$$),
     ('contact_notes', format($$insert into public.contact_notes (contact_id, text) values (%s, 'Blocked note')$$, current_setting('crm_test.contact_id'))),
-    ('deals', $$insert into public.deals (name, stage) values ('Blocked Deal', 'opportunity')$$),
+    ('deals', $$insert into public.deals (name, stage) values ('Blocked Deal', 'initial')$$),
     ('deal_notes', format($$insert into public.deal_notes (deal_id, text) values (%s, 'Blocked note')$$, current_setting('crm_test.deal_id'))),
     ('tasks', format($$insert into public.tasks (contact_id, text) values (%s, 'Blocked task')$$, current_setting('crm_test.contact_id'))),
     ('tags', $$insert into public.tags (name, color) values ('Blocked Tag', '#000000')$$),
@@ -456,7 +456,7 @@ cross join (
     ('companies', $$update public.companies set name = 'Tampered'$$),
     ('contacts', $$update public.contacts set first_name = 'Tampered'$$),
     ('contact_notes', $$update public.contact_notes set text = 'Tampered'$$),
-    ('deals', $$update public.deals set stage = 'lost'$$),
+    ('deals', $$update public.deals set stage = 'lost', lost_reason = 'Tampered'$$),
     ('deal_notes', $$update public.deal_notes set text = 'Tampered'$$),
     ('tasks', $$update public.tasks set text = 'Tampered'$$),
     ('tags', $$update public.tags set name = 'Tampered'$$),
@@ -759,7 +759,7 @@ select throws_ok(
   format('removed B cannot insert %s', name)
 )
 from (values
-  ('deals', $$insert into public.deals (name, stage) values ('Blocked Deal', 'opportunity')$$),
+  ('deals', $$insert into public.deals (name, stage) values ('Blocked Deal', 'initial')$$),
   ('tasks', $$insert into public.tasks (contact_id, text) values (current_setting('crm_test.contact_id')::bigint, 'Blocked task')$$)
 ) as inserts(name, stmt);
 

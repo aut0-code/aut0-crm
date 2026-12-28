@@ -22,6 +22,7 @@ import type { ConfigurationContextValue } from "../../root/ConfigurationContext"
 import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
+import { getProspectList, getProspectOne } from "./prospect-list";
 import { searchDealCategories } from "./searchDealCategories";
 import { getSupabaseClient } from "./supabase";
 
@@ -71,7 +72,11 @@ const getDataProviderWithCustomMethods = () => {
         return baseDataProvider.getList("companies_summary", params);
       }
       if (resource === "contacts") {
-        return baseDataProvider.getList("contacts_summary", params);
+        return getProspectList(
+          (contactParams) =>
+            baseDataProvider.getList("contacts_summary", contactParams),
+          params,
+        );
       }
       if (resource === "activity_log") {
         const { data, total } = await baseDataProvider.getList(
@@ -98,7 +103,11 @@ const getDataProviderWithCustomMethods = () => {
         return baseDataProvider.getOne("companies_summary", params);
       }
       if (resource === "contacts") {
-        return baseDataProvider.getOne("contacts_summary", params);
+        return getProspectOne(
+          (contactParams) =>
+            baseDataProvider.getOne("contacts_summary", contactParams),
+          params,
+        );
       }
 
       return baseDataProvider.getOne(resource, params);

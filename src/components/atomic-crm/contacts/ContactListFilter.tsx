@@ -17,6 +17,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { ActiveFilterButton } from "../misc/ActiveFilterButton";
 import { AccountManagerFilter } from "../sales/AccountManagerInput";
 import { getTagStyle } from "../tags/getTagStyle";
+import { ProspectFilterSummary, ProspectFilters } from "./ProspectFilters";
 
 export const ContactListFilter = () => {
   const { noteStatuses } = useConfigurationContext();
@@ -37,6 +38,8 @@ export const ContactListFilter = () => {
           : { placeholder: translate("resources.contacts.filters.search") }
       }
     >
+      <ProspectFilters />
+
       <FilterCategory
         label="resources.contacts.fields.last_seen"
         icon={<Clock />}
@@ -171,7 +174,7 @@ export const ContactListFilterSummary = () => {
   });
   const { filterValues } = useListContext();
   const hasFilters = !!Object.entries(filterValues || {}).filter(
-    ([key]) => key !== "q",
+    ([key]) => key !== "q" && key !== "prospect_cohort",
   ).length;
 
   if (!hasFilters) {
@@ -180,6 +183,7 @@ export const ContactListFilterSummary = () => {
 
   return (
     <div className="flex flex-wrap items-start mb-4 gap-1">
+      <ProspectFilterSummary />
       <ActiveFilterButton
         className="w-auto justify-between h-8"
         label="resources.contacts.filters.today"

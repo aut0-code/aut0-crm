@@ -30,3 +30,20 @@ export const getDealsByStage = (
   });
   return dealsByStage;
 };
+
+const CLOSED_STAGES = ["won", "lost"];
+
+/**
+ * Why the board cannot save a move, as a translation key. The board cannot
+ * collect the evidence a close needs, and the database refuses to reopen a deal
+ * or return it to Initial.
+ */
+export const getMoveRefusal = (from: string, to: string): string | null => {
+  if (from === to) return null;
+  if (CLOSED_STAGES.includes(from)) return "resources.deals.moved.not_allowed";
+  if (CLOSED_STAGES.includes(to)) return "resources.deals.moved.needs_evidence";
+  // Only a deal in an older custom stage can still enter Initial
+  const isAllowed =
+    to === "in-discussion" || (to === "initial" && from !== "in-discussion");
+  return isAllowed ? null : "resources.deals.moved.not_allowed";
+};

@@ -14,17 +14,22 @@ import { ReferenceField } from "@/components/admin/reference-field";
 import { TextField } from "@/components/admin/text-field";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
-import { RotateCcw } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Mail, Phone, RotateCcw } from "lucide-react";
 
 import { Status } from "../misc/Status";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
+import { toTelHref } from "./contactModel";
+import { ProspectStatusBadge } from "./ProspectStatusBadge";
 import { TagsList } from "./TagsList";
 
-export const ContactListContent = () => {
-  const translate = useTranslate();
+export const ContactListContent = ({
+  onClearFilters,
+}: {
+  onClearFilters: () => void;
+}) => {
   const {
     data: contacts,
     error,
@@ -72,7 +77,7 @@ export const ContactListContent = () => {
   }
 
   if (error) {
-    return null;
+    return <ContactListError />;
   }
 
   return (
@@ -87,11 +92,7 @@ export const ContactListContent = () => {
       ))}
 
       {contacts.length === 0 && (
-        <div className="p-4">
-          <div className="text-muted-foreground">
-            {translate("resources.contacts.empty.title", {})}
-          </div>
-        </div>
+        <ContactListNoResults onClearFilters={onClearFilters} />
       )}
     </div>
   );
@@ -128,8 +129,9 @@ const ContactItemContent = ({
       >
         <Avatar />
         <div className="flex-1 min-w-0">
-          <div className="font-medium">
-            {`${contact.first_name} ${contact.last_name ?? ""}`}
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <span>{`${contact.first_name} ${contact.last_name ?? ""}`}</span>
+            <ProspectStatusBadge prospect={contact.prospect} />
           </div>
           {contact.title || contact.company_id != null || contact.nb_tasks ? (
             <div className="text-sm text-muted-foreground">
@@ -171,18 +173,92 @@ const ContactItemContent = ({
           </div>
         )}
       </Link>
+      <ProspectOutreachLink prospect={contact.prospect} />
     </div>
   );
 };
 
-export const ContactListContentMobile = () => {
+const OUTREACH_LINKS = {
+  email: { Icon: Mail, toHref: (value: string) => `mailto:${value}` },
+  phone: { Icon: Phone, toHref: toTelHref },
+} as const;
+
+const ProspectOutreachLink = ({
+  prospect,
+}: {
+  prospect: Contact["prospect"];
+}) => {
   const translate = useTranslate();
-  const {
-    data: contacts,
-    error,
-    isPending,
-    refetch,
-  } = useListContext<Contact>();
+  if (!prospect?.outreach_channel) return null;
+
+  const { kind, value } = prospect.outreach_channel;
+  const { Icon, toHref } = OUTREACH_LINKS[kind];
+  return (
+    <a
+      href={toHref(value)}
+      title={value}
+      className={buttonVariants({
+        variant: "outline",
+        size: "sm",
+        className: "ml-4",
+      })}
+    >
+      <Icon aria-hidden />
+      {translate(
+        kind === "email"
+          ? "resources.contacts.prospects.email"
+          : "resources.contacts.prospects.call",
+      )}
+    </a>
+  );
+};
+
+const ContactListNoResults = ({
+  onClearFilters,
+}: {
+  onClearFilters: () => void;
+}) => {
+  const translate = useTranslate();
+  return (
+    <div className="flex flex-col items-start gap-3 p-4">
+      <div className="text-muted-foreground">
+        {translate("resources.contacts.empty.title")}
+      </div>
+      <Button variant="outline" size="sm" onClick={onClearFilters}>
+        {translate("resources.contacts.prospects.clear_filters")}
+      </Button>
+    </div>
+  );
+};
+
+const ContactListError = () => {
+  const translate = useTranslate();
+  const { refetch } = useListContext<Contact>();
+  return (
+    <div role="alert" className="p-4">
+      <div className="text-center text-muted-foreground mb-4">
+        {translate("resources.contacts.list.error_loading")}
+      </div>
+      <div className="text-center mt-2">
+        <Button
+          onClick={() => {
+            refetch();
+          }}
+        >
+          <RotateCcw />
+          {translate("crm.common.retry")}
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+export const ContactListContentMobile = ({
+  onClearFilters,
+}: {
+  onClearFilters: () => void;
+}) => {
+  const { data: contacts, error, isPending } = useListContext<Contact>();
   const oneSecondHasPassed = useTimeout(1000);
 
   if (isPending) {
@@ -210,88 +286,84 @@ export const ContactListContentMobile = () => {
   }
 
   if (error && !contacts) {
-    return (
-      <div className="p-4">
-        <div className="text-center text-muted-foreground mb-4">
-          {translate("resources.contacts.list.error_loading")}
-        </div>
-        <div className="text-center mt-2">
-          <Button
-            onClick={() => {
-              refetch();
-            }}
-          >
-            <RotateCcw />
-            {translate("crm.common.retry")}
-          </Button>
-        </div>
-      </div>
-    );
+    return <ContactListError />;
   }
 
   return (
     <div className="md:divide-y">
       {contacts.map((contact) => (
         <RecordContextProvider key={contact.id} value={contact}>
-          <ContactItemContentMobile contact={contact} />
+          <ContactItemContentMobile
+            contact={contact}
+            isOutreachChecked={!error}
+          />
         </RecordContextProvider>
       ))}
       {contacts.length === 0 && (
-        <div className="p-4">
-          <div className="text-muted-foreground">
-            {translate("resources.contacts.empty.title")}
-          </div>
-        </div>
+        <ContactListNoResults onClearFilters={onClearFilters} />
       )}
     </div>
   );
 };
 
-const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
+const ContactItemContentMobile = ({
+  contact,
+  isOutreachChecked,
+}: {
+  contact: Contact;
+  /** False when the last refresh failed: the cached outreach channel may be blocked by now. */
+  isOutreachChecked: boolean;
+}) => {
   const translate = useTranslate();
   return (
-    <Link
-      to={`/contacts/${contact.id}/show`}
-      className="flex flex-row gap-4 items-center py-2 hover:bg-muted transition-colors"
-    >
-      <Avatar />
-      <div className="flex flex-col grow justify-between">
-        <div className="flex-1 min-w-0">
-          <div className="flex justify-between">
-            <div className="font-medium">
-              <RecordRepresentation />
+    <div className="flex items-center hover:bg-muted transition-colors">
+      <Link
+        to={`/contacts/${contact.id}/show`}
+        className="flex flex-1 min-w-0 flex-row gap-4 items-center py-2"
+      >
+        <Avatar />
+        <div className="flex flex-col grow min-w-0 justify-between">
+          <div className="flex-1 min-w-0">
+            <div className="flex justify-between">
+              <div className="font-medium">
+                <RecordRepresentation />
+              </div>
+              <Status status={contact.status} />
             </div>
-            <Status status={contact.status} />
-          </div>
-          <div className="text-sm text-muted-foreground">
-            <div className="flex flex-col gap-1">
-              <span>
-                {contact.title && contact.company_id != null
-                  ? `${translate("resources.contacts.position_at", {
-                      title: contact.title,
-                    })} `
-                  : contact.title}
-                {contact.company_id != null && (
-                  <ReferenceField
-                    source="company_id"
-                    reference="companies"
-                    link={false}
-                  >
-                    <TextField source="name" />
-                  </ReferenceField>
-                )}
-              </span>
-              {contact.nb_tasks ? (
+            <div className="text-sm text-muted-foreground">
+              <div className="flex flex-col gap-1">
                 <span>
-                  {translate("crm.common.task_count", {
-                    smart_count: contact.nb_tasks,
-                  })}
+                  {contact.title && contact.company_id != null
+                    ? `${translate("resources.contacts.position_at", {
+                        title: contact.title,
+                      })} `
+                    : contact.title}
+                  {contact.company_id != null && (
+                    <ReferenceField
+                      source="company_id"
+                      reference="companies"
+                      link={false}
+                    >
+                      <TextField source="name" />
+                    </ReferenceField>
+                  )}
                 </span>
-              ) : null}
+                {contact.nb_tasks ? (
+                  <span>
+                    {translate("crm.common.task_count", {
+                      smart_count: contact.nb_tasks,
+                    })}
+                  </span>
+                ) : null}
+                <ProspectStatusBadge prospect={contact.prospect} />
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </Link>
+      </Link>
+      {isOutreachChecked && (
+        <ProspectOutreachLink prospect={contact.prospect} />
+      )}
+    </div>
   );
 };

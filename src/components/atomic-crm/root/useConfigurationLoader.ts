@@ -10,6 +10,7 @@ import {
   type ConfigurationContextValue,
 } from "./ConfigurationContext";
 import { defaultTaskTypes } from "./defaultConfiguration";
+import { upgradeLegacyDealStages } from "./legacyDealStages";
 
 export const LEGACY_DEFAULT_TASK_TYPES: readonly LabeledValue[] = Object.freeze(
   [
@@ -37,7 +38,7 @@ export const isLegacyDefaultTaskTypes = (
       item.label === LEGACY_DEFAULT_TASK_TYPES[index].label,
   );
 
-export const resolveConfiguration = (
+const resolveTaskTypes = (
   cached: Partial<ConfigurationContextValue> | undefined,
   server: Partial<ConfigurationContextValue>,
 ): Partial<ConfigurationContextValue> | null => {
@@ -60,6 +61,18 @@ export const resolveConfiguration = (
   }
 
   return null;
+};
+
+export const resolveConfiguration = (
+  cached: Partial<ConfigurationContextValue> | undefined,
+  server: Partial<ConfigurationContextValue>,
+): Partial<ConfigurationContextValue> | null => {
+  const resolved = resolveTaskTypes(cached, server);
+  if (resolved) return upgradeLegacyDealStages(resolved);
+  if (!cached) return null;
+
+  const upgraded = upgradeLegacyDealStages(cached);
+  return upgraded === cached ? null : upgraded;
 };
 
 const verifiedServerConfigs = new WeakSet<Partial<ConfigurationContextValue>>();

@@ -128,6 +128,11 @@ create or replace trigger zz_enforce_fixture_scope_assigned
     for each row when (new.fixture_run_id is not null)
     execute function crm_private.enforce_assigned_fixture_parents();
 
+-- "zza_" runs after the fixture scope checks, so a cross-scope or missing parent is reported first.
+create or replace trigger zza_enforce_deal_stage
+    before insert or update on public.deals
+    for each row execute function crm_private.enforce_deal_stage();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();
@@ -157,6 +162,40 @@ create or replace trigger retire_removed_channels
 create or replace trigger zz_enforce_account_link_scope
     after insert or update on public.contact_company_memberships
     for each row execute function crm_private.enforce_account_link_scope();
+
+create or replace trigger zz_enforce_activity_participant_scope
+  before insert or update on public.crm_activity_participants
+  for each row execute function crm_private.enforce_activity_participant_scope();
+
+create or replace trigger add_held_participants
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.add_held_participants();
+
+create or replace trigger zz_enforce_activity_scope
+  before insert or update on public.crm_activity_events
+  for each row execute function crm_private.enforce_activity_scope();
+
+create or replace trigger reject_outreach_revision_mutation
+  before update or delete on public.crm_outreach_draft_revisions
+  for each row execute function crm_private.reject_outreach_draft_mutation();
+
+create or replace trigger reject_outreach_recipient_mutation
+  before update or delete on public.crm_outreach_draft_recipients
+  for each row execute function crm_private.reject_outreach_draft_mutation();
+
+create or replace trigger guard_outreach_draft_head
+  before update or delete on public.crm_outreach_drafts
+  for each row execute function crm_private.guard_outreach_draft_head();
+
+create or replace trigger enforce_outreach_revision_insert
+  before insert on public.crm_outreach_draft_revisions
+  for each row execute function crm_private.enforce_outreach_revision_insert();
+
+create or replace trigger enforce_outreach_recipient_insert
+  before insert on public.crm_outreach_draft_recipients
+  for each row execute function crm_private.enforce_outreach_recipient_insert();
 
 create or replace trigger crm_audit_companies
     after insert or update or delete on public.companies

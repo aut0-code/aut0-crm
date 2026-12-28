@@ -1,5 +1,6 @@
 import jsonExport from "jsonexport/dist";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   downloadCSV,
   InfiniteListBase,
@@ -30,10 +31,18 @@ import {
   ContactListFilterSummary,
   ContactListFilter,
 } from "./ContactListFilter";
+import { ProspectCohortSwitch } from "./ProspectCohortSwitch";
 import { TopToolbar } from "../layout/TopToolbar";
 import { InfinitePagination } from "../misc/InfinitePagination";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
+
+const queryOptions = {
+  meta: { prospect: true },
+  onError: () => {
+    /* Disable error notification as the list layouts show the error */
+  },
+};
 
 export const ContactList = () => {
   const { identity } = useGetIdentity();
@@ -47,27 +56,50 @@ export const ContactList = () => {
       perPage={25}
       sort={{ field: "last_seen", order: "DESC" }}
       exporter={exporter}
+      queryOptions={queryOptions}
     >
       <ContactListLayoutDesktop />
     </List>
   );
 };
 
+const useClearAllFilters = () => {
+  const { setFilters } = useListContext();
+  const [clearCount, setClearCount] = useState(0);
+
+  const clearAllFilters = () => {
+    // FilterLiveForm applies a pending edit when it unmounts. Remount the filters
+    // first, so that the edit cannot land after the clear.
+    flushSync(() => setClearCount((count) => count + 1));
+    setFilters({}, []);
+  };
+  return { clearCount, clearAllFilters };
+};
+
 const ContactListLayoutDesktop = () => {
-  const { data, isPending, filterValues } = useListContext();
+  const { data, error, isPending, isPlaceholderData, filterValues } =
+    useListContext();
+  const { clearCount, clearAllFilters } = useClearAllFilters();
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (isPending) return null;
-
-  if (!data?.length && !hasFilters) return <ContactEmpty />;
+  if (
+    !isPending &&
+    !isPlaceholderData &&
+    !error &&
+    !data?.length &&
+    !hasFilters
+  ) {
+    return <ContactEmpty />;
+  }
 
   return (
     <div className="flex flex-row gap-8">
-      <ContactListFilter />
+      <ContactListFilter key={clearCount} />
       <div className="w-full flex flex-col gap-4">
+        <ProspectCohortSwitch />
         <Card className="py-0">
-          <ContactListContent />
+          <ContactListContent onClearFilters={clearAllFilters} />
         </Card>
       </div>
       <BulkActionsToolbar>
@@ -104,11 +136,7 @@ export const ContactListMobile = () => {
       perPage={25}
       sort={{ field: "last_seen", order: "DESC" }}
       exporter={exporter}
-      queryOptions={{
-        onError: () => {
-          /* Disable error notification as ContactListLayoutMobile handles it */
-        },
-      }}
+      queryOptions={queryOptions}
     >
       <ContactListLayoutMobile />
     </InfiniteListBase>
@@ -117,8 +145,16 @@ export const ContactListMobile = () => {
 
 const ContactListLayoutMobile = () => {
   const translate = useTranslate();
-  const { isPending, data, error, filterValues, displayedFilters, setFilters } =
-    useListContext();
+  const {
+    isPending,
+    isPlaceholderData,
+    data,
+    error,
+    filterValues,
+    displayedFilters,
+    setFilters,
+  } = useListContext();
+  const { clearCount, clearAllFilters } = useClearAllFilters();
 
   // No search box here to show or clear a name search set on desktop or in a URL
   const { q, ...filtersWithoutSearch } = filterValues ?? {};
@@ -130,7 +166,15 @@ const ContactListLayoutMobile = () => {
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (!isPending && !data?.length && !hasFilters) return <ContactEmpty />;
+  if (
+    !isPending &&
+    !isPlaceholderData &&
+    !error &&
+    !data?.length &&
+    !hasFilters
+  ) {
+    return <ContactEmpty />;
+  }
 
   return (
     <div>
@@ -140,12 +184,15 @@ const ContactListLayoutMobile = () => {
           <h1 className="text-xl font-semibold">
             {translate("resources.contacts.name", { smart_count: 2 })}
           </h1>
-          <ContactListFilter />
+          <ContactListFilter key={clearCount} />
         </div>
       </MobileHeader>
       <MobileContent>
+        <div className="mb-4">
+          <ProspectCohortSwitch />
+        </div>
         <ContactListFilterSummary />
-        <ContactListContentMobile />
+        <ContactListContentMobile onClearFilters={clearAllFilters} />
         {!error && (
           <div className="flex justify-center">
             <InfinitePagination />
@@ -165,7 +212,7 @@ const exporter: Exporter<Contact> = async (records, fetchRelatedRecords) => {
   const sales = await fetchRelatedRecords<Sale>(records, "sales_id", "sales");
   const tags = await fetchRelatedRecords<Tag>(records, "tags", "tags");
 
-  const contacts = records.map((contact) => {
+  const contacts = records.map(({ prospect: _prospect, ...contact }) => {
     const exportedContact = {
       ...contact,
       company:

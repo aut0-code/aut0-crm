@@ -57,6 +57,27 @@ export const frenchCrmMessages = {
         fifty_to_two_hundred_forty_nine_employees: "50-249 employés",
         two_hundred_fifty_or_more_employees: "250 employés ou plus",
       },
+      billing_links: {
+        title: "Relations de facturation",
+        description:
+          "Sociétés qui facturent pour ce compte et cabinets pour lesquels ce compte facture.",
+        loading: "Chargement des relations de facturation",
+        load_error: "Impossible de charger les relations de facturation.",
+        billing_firms: "Sociétés de facturation / RCM",
+        billing_firms_empty: "Aucune société de facturation ou RCM liée.",
+        client_practices: "Cabinets clients",
+        client_practices_empty: "Aucun cabinet client lié.",
+        direction: "Ajouter en tant que",
+        billing_firm: "Société de facturation / RCM",
+        client_practice: "Cabinet client",
+        select_company: "Sélectionner une entreprise",
+        search_company: "Rechercher une entreprise",
+        companies_empty: "Aucune entreprise à lier.",
+        companies_error: "Impossible de charger les entreprises.",
+        link: "Lier",
+        unlink: "Délier",
+        unlink_company: "Délier %{name}",
+      },
       autocomplete: {
         create_error:
           "Une erreur s'est produite lors de la création de l'entreprise",
@@ -173,12 +194,32 @@ export const frenchCrmMessages = {
         before_last_month: "Avant le mois dernier",
         before_this_month: "Avant ce mois-ci",
         before_this_week: "Avant cette semaine",
+        contactability: "Joignabilité",
+        contactable: "Joignable",
+        not_contactable: "Non joignable",
+        practice: "Cabinet",
+        specialty: "Spécialité",
         managed_by_me: "Géré par moi",
         search: "Rechercher nom, entreprise...",
         this_week: "Cette semaine",
         today: "Aujourd'hui",
         tags: "Étiquettes",
         tasks: "Tâches",
+      },
+      prospects: {
+        all: "Tous",
+        call: "Appeler",
+        clear_filters: "Effacer la recherche et les filtres",
+        cohort: "Cohorte",
+        count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
+        priority: "Prioritaires",
+        status: {
+          blocked: "Bloqué",
+          direct: "Direct",
+          none: "Aucun canal",
+          shared: "Partagé",
+        },
       },
       hot: {
         empty_change_status:
@@ -220,6 +261,13 @@ export const frenchCrmMessages = {
       },
       inputs: {
         linked_to: "Lié à",
+      },
+      moved: {
+        error: "Erreur : affaire non déplacée",
+        needs_evidence:
+          "Affaire non déplacée : « Won » exige une date et une preuve de signature, « Lost » exige un motif",
+        not_allowed:
+          "Affaire non déplacée : une affaire ne peut pas revenir à une étape précédente ni être rouverte après sa clôture",
       },
       unarchived: {
         action: "Renvoyer au tableau",

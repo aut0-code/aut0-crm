@@ -44,7 +44,7 @@ insert into record_inserts values
   (2, 'tags', 'id, name, color', '%1$s, ''Priority'', ''#1d4ed8'''),
   (3, 'contacts', 'id, first_name, avatar, company_id, tags', '%1$s, ''Alex'', ''{}'', %2$s, ''{%2$s}'''),
   (4, 'contact_notes', 'id, text, contact_id', '%1$s, ''Contact note'', %2$s'),
-  (5, 'deals', 'id, name, stage, company_id, contact_ids', '%1$s, ''Deal'', ''opportunity'', %2$s, ''{%2$s}'''),
+  (5, 'deals', 'id, name, stage, company_id, contact_ids', '%1$s, ''Deal'', ''initial'', %2$s, ''{%2$s}'''),
   (6, 'deal_notes', 'id, text, deal_id', '%1$s, ''Deal note'', %2$s'),
   (7, 'tasks', 'id, type, text, contact_id', '%1$s, ''Call'', ''Follow up'', %2$s');
 

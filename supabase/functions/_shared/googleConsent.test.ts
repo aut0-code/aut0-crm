@@ -1,0 +1,833 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as GoogleConnect from "../google-connect/index.ts";
+import type * as GoogleConsent from "./googleConsent.ts";
+import type { TrustedMembershipRecord } from "./principal.ts";
+
+const { vault, runVaultSql } = vi.hoisted(() => {
+  const vault = {
+    secrets: new Map<string, string>(),
+    statements: [] as string[],
+    failOn: null as string | null,
+    queue: Promise.resolve() as Promise<unknown>,
+  };
+  const runVaultSql = async (query: string, values: string[]) => {
+    vault.statements.push(query);
+    if (vault.failOn && query.includes(vault.failOn)) {
+      throw new Error(`permission denied near ${values.join(" ")}`);
+    }
+    if (query.includes("pg_advisory_xact_lock")) return { rows: [] };
+    if (query.includes("delete from vault.secrets")) {
+      vault.secrets.delete(values[0]);
+      return { rows: [] };
+    }
+    if (query.includes("vault.create_secret")) {
+      const [secret, name] = values;
+      if (vault.secrets.has(name)) throw new Error("duplicate secret name");
+      vault.secrets.set(name, secret);
+      return { rows: [] };
+    }
+    if (query.includes("from vault.decrypted_secrets")) {
+      const isMatch = query.includes("starts_with")
+        ? (name: string) => name.startsWith(values[0])
+        : (name: string) => name === values[0];
+      const rows = [...vault.secrets]
+        .filter(([name]) => isMatch(name))
+        .map(([name, value]) => ({ name, value }));
+      return { rows };
+    }
+    throw new Error(`Unexpected SQL: ${query}`);
+  };
+  return { vault, runVaultSql };
+});
+
+vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
+vi.mock("https://esm.sh/kysely@0.27.2", () => ({
+  sql: (strings: TemplateStringsArray, ...values: string[]) => ({
+    execute: () => runVaultSql(strings.join("$"), values),
+  }),
+}));
+vi.mock("./db.ts", () => ({
+  db: {
+    transaction: () => ({
+      execute: (work: (trx: unknown) => Promise<unknown>) => {
+        const run = async () => {
+          const snapshot = new Map(vault.secrets);
+          try {
+            return await work({});
+          } catch (error) {
+            vault.secrets = snapshot;
+            throw error;
+          }
+        };
+        const result = vault.queue.then(run);
+        vault.queue = result.catch(() => undefined);
+        return result;
+      },
+    }),
+  },
+}));
+vi.mock("./authentication.ts", async () => {
+  const { respondWithPrincipal } = await import("./principal.ts");
+  type Next = (req: Request, extra?: unknown) => Promise<Response>;
+  return {
+    AuthMiddleware: (req: Request, next: Next) => next(req),
+    UserMiddleware: (req: Request, next: Next) =>
+      next(req, { id: req.headers.get("x-test-user") }),
+    PrincipalMiddleware:
+      (action: "read" | "approve") =>
+      (req: Request, user: { id: string }, next: Next) =>
+        respondWithPrincipal(
+          { userId: user.id, client: "web" },
+          async (userId) => MEMBERS[userId] ?? null,
+          action,
+          (principal) => next(req, principal),
+        ),
+  };
+});
+
+const human = (
+  userId: string,
+  flags: { isApprover: boolean; administrator: boolean },
+): TrustedMembershipRecord => ({
+  kind: "human",
+  userId,
+  saleId: 1,
+  status: "active",
+  ...flags,
+});
+
+const MEMBERS: Record<string, TrustedMembershipRecord> = {
+  approver: human("approver", { isApprover: true, administrator: false }),
+  approver2: human("approver2", { isApprover: true, administrator: false }),
+  admin: human("admin", { isApprover: false, administrator: true }),
+  agent: {
+    kind: "agent",
+    userId: "agent",
+    agentId: "synthetic-agent",
+    status: "active",
+    scopes: ["crm:read", "crm:edit"],
+  },
+};
+
+const SALES = "sales@example.test";
+const EVENTS = "events@example.test";
+const UNSELECTED = "personal@example.test";
+const REDIRECT = "https://crm.example.test/google/callback";
+const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+const MAILBOX_MARKER = "SYNTH-MAILBOX-BODY";
+const START_TIME = new Date("2026-12-28T10:00:00.000Z");
+
+const buildExchange = (overrides: Record<string, unknown> = {}) => ({
+  ok: true as const,
+  identity: { email: SALES, emailVerified: true, subject: "subject-sales" },
+  scopes: [CALENDAR, GMAIL],
+  grant: {
+    accessToken: "SYNTH-ACCESS-1",
+    refreshToken: "SYNTH-REFRESH-1",
+    expiresAt: "2026-12-28T11:00:00.000Z",
+  },
+  ...overrides,
+});
+
+const provider = {
+  exchangeCode: vi.fn(),
+  revokeGrant: vi.fn(),
+  readWithGrant: vi.fn(),
+};
+
+const ENV = {
+  GOOGLE_DESIGNATED_ACCOUNTS: ` Sales@Example.test, ${EVENTS}`,
+  GOOGLE_ALLOWED_REDIRECT_URIS: REDIRECT,
+  GOOGLE_OAUTH_CLIENT_ID: "synthetic-client",
+  GOOGLE_OAUTH_AUTH_URL: "https://accounts.example.test/authorize",
+};
+
+let env: Record<string, string>;
+let now: Date;
+let logs: string[];
+let deployed: (req: Request) => Promise<Response>;
+let serve: (req: Request) => Promise<Response>;
+let google: typeof GoogleConnect;
+let consent: typeof GoogleConsent;
+const fetchSpy = vi.fn();
+
+const buildDeps = () => ({
+  loadConfig: () => google.loadGoogleConsentConfig((name) => env[name]),
+  store: google.createVaultConsentStore(),
+  provider,
+  now: () => now,
+});
+
+const send = async (user: string, body?: unknown, handler = serve) => {
+  const response = await handler(
+    new Request("http://localhost/functions/v1/google-connect", {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "x-test-user": user },
+      body:
+        body === undefined || typeof body === "string"
+          ? (body as string | undefined)
+          : JSON.stringify(body),
+    }),
+  );
+  const text = await response.text();
+  return { status: response.status, text, body: JSON.parse(text) };
+};
+
+const start = async (accountEmail = SALES, user = "approver") => {
+  const { body } = await send(user, {
+    action: "start",
+    accountEmail,
+    redirectUri: REDIRECT,
+  });
+  const url = new URL(body.data.authorizationUrl);
+  return { url, state: url.searchParams.get("state")! };
+};
+
+const callback = (state: string, user = "approver") =>
+  send(user, { action: "callback", state, code: "SYNTH-CODE" });
+
+const connect = async (accountEmail = SALES) =>
+  callback((await start(accountEmail)).state);
+
+const verifyRead = (accountEmail = SALES) =>
+  send("approver", { action: "verify_read", accountEmail });
+
+const disconnect = (accountEmail = SALES) =>
+  send("approver", { action: "disconnect", accountEmail });
+
+const readVault = (kind: "state" | "connection" | "credential") =>
+  [...vault.secrets]
+    .filter(([name]) => name.startsWith(`crm_google_${kind}:`))
+    .map(([, value]) => JSON.parse(value));
+
+const readStatus = async (accountEmail = SALES) => {
+  const { body } = await send("admin");
+  return body.data.connections.find(
+    (connection: { accountEmail: string }) =>
+      connection.accountEmail === accountEmail,
+  );
+};
+
+const useEventsIdentity = (subject = "subject-events") =>
+  provider.exchangeCode.mockResolvedValue(
+    buildExchange({
+      identity: { email: EVENTS, emailVerified: true, subject },
+    }),
+  );
+
+beforeEach(async () => {
+  vi.resetModules();
+  vault.secrets = new Map();
+  vault.statements = [];
+  vault.failOn = null;
+  vault.queue = Promise.resolve();
+  env = { ...ENV };
+  now = START_TIME;
+  // The deployed handler reads the system clock, not buildDeps().now.
+  vi.useFakeTimers({ toFake: ["Date"], now: START_TIME });
+  logs = [];
+  provider.exchangeCode.mockReset().mockResolvedValue(buildExchange());
+  provider.revokeGrant.mockReset().mockResolvedValue({ ok: true });
+  provider.readWithGrant
+    .mockReset()
+    .mockResolvedValue({ ok: true, data: [MAILBOX_MARKER] });
+  fetchSpy.mockReset();
+  vi.stubGlobal("fetch", fetchSpy);
+  for (const method of ["log", "info", "warn", "error"] as const) {
+    vi.spyOn(console, method).mockImplementation((...args) => {
+      logs.push(args.map((arg) => String(arg?.stack ?? arg)).join(" "));
+    });
+  }
+  vi.stubGlobal("Deno", {
+    env: { get: (name: string) => env[name] },
+    serve: (handler: typeof serve) => {
+      deployed = handler;
+    },
+  });
+  google = await import("../google-connect/index.ts");
+  consent = await import("./googleConsent.ts");
+  serve = google.createGoogleConnectHandler(buildDeps());
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("selected and unselected identities", () => {
+  it("connects a designated account and shows it on a separate read", async () => {
+    const response = await connect();
+
+    expect(response.status).toBe(200);
+    expect(await readStatus()).toMatchObject({
+      status: "connected",
+      isDesignated: true,
+      connectedAt: START_TIME.toISOString(),
+    });
+    expect(await readStatus(EVENTS)).toMatchObject({ status: "not_connected" });
+    expect(readVault("credential")).toHaveLength(1);
+  });
+
+  it("refuses to start for an account outside the allowlist", async () => {
+    const response = await send("approver", {
+      action: "start",
+      accountEmail: UNSELECTED,
+      redirectUri: REDIRECT,
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe("account_not_designated");
+    expect(vault.secrets.size).toBe(0);
+  });
+
+  it("refuses the callback when the account left the allowlist after start", async () => {
+    const { state } = await start();
+    env.GOOGLE_DESIGNATED_ACCOUNTS = EVENTS;
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("account_not_designated");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(readVault("connection")).toEqual([]);
+  });
+
+  it("halts reads once the account leaves the allowlist but still allows disconnect", async () => {
+    await connect();
+    env.GOOGLE_DESIGNATED_ACCOUNTS = EVENTS;
+
+    const read = await verifyRead();
+    const status = await readStatus();
+    const disconnected = await disconnect();
+
+    expect(read.body.code).toBe("account_not_designated");
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+    expect(status.isDesignated).toBe(false);
+    expect(disconnected.status).toBe(200);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it.each([
+    ["GOOGLE_DESIGNATED_ACCOUNTS", ""],
+    ["GOOGLE_DESIGNATED_ACCOUNTS", `${SALES},not-an-email`],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", " "],
+    ["GOOGLE_OAUTH_CLIENT_ID", ""],
+    ["GOOGLE_OAUTH_AUTH_URL", "not a url"],
+  ])("fails closed when %s is %j", async (name, value) => {
+    env[name] = value;
+
+    const response = await send("approver", {
+      action: "start",
+      accountEmail: SALES,
+      redirectUri: REDIRECT,
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body.code).toBe("config_invalid");
+    expect(vault.secrets.size).toBe(0);
+  });
+});
+
+describe("caller authorization", () => {
+  it.each(["admin", "agent"])("refuses every change by %s", async (user) => {
+    const { state } = await start();
+    await connect();
+    const before = new Map(vault.secrets);
+    provider.exchangeCode.mockClear();
+
+    const responses = [
+      await send(user, {
+        action: "start",
+        accountEmail: SALES,
+        redirectUri: REDIRECT,
+      }),
+      await callback(state, user),
+      await send(user, { action: "verify_read", accountEmail: SALES }),
+      await send(user, { action: "disconnect", accountEmail: SALES }),
+    ];
+
+    expect(responses.map(({ body }) => body.code)).toEqual(
+      Array(4).fill("approval_forbidden"),
+    );
+    expect(vault.secrets).toEqual(before);
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+  });
+
+  it("keeps agents from listing connections", async () => {
+    const response = await send("agent");
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe("human_required");
+  });
+});
+
+describe("state validation", () => {
+  it("rejects an unknown state", async () => {
+    const response = await callback("0".repeat(64));
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("invalid_state");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it("rejects a state after its lifetime", async () => {
+    const { state } = await start();
+    now = new Date(START_TIME.getTime() + 10 * 60 * 1000);
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("state_expired");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it("exchanges a code once when the same callback arrives twice", async () => {
+    const { state } = await start();
+
+    const responses = await Promise.all([callback(state), callback(state)]);
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(responses.find(({ status }) => status === 409)?.body.code).toBe(
+      "state_replayed",
+    );
+    expect(provider.exchangeCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects and burns a state presented by another approver", async () => {
+    const { state } = await start();
+
+    const stolen = await callback(state, "approver2");
+    const original = await callback(state);
+
+    expect(stolen.status).toBe(403);
+    expect(stolen.body.code).toBe("state_actor_mismatch");
+    expect(original.body.code).toBe("state_replayed");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+  });
+
+  it("stores only a hash of the state and drops expired states", async () => {
+    const { state } = await start();
+    expect(JSON.stringify([...vault.secrets])).not.toContain(state);
+    now = new Date(START_TIME.getTime() + 10 * 60 * 1000);
+
+    await start();
+
+    expect(readVault("state")).toHaveLength(1);
+  });
+
+  it("refuses a redirect URI outside the allowlist", async () => {
+    const response = await send("approver", {
+      action: "start",
+      accountEmail: SALES,
+      redirectUri: `${REDIRECT}/other`,
+    });
+
+    expect(response.body.code).toBe("redirect_uri_not_allowed");
+    expect(vault.secrets.size).toBe(0);
+  });
+});
+
+describe("minimal scopes and account binding", () => {
+  it("requests exactly the two read scopes for the chosen account", async () => {
+    const { url } = await start();
+
+    expect(url.origin + url.pathname).toBe(ENV.GOOGLE_OAUTH_AUTH_URL);
+    expect(url.searchParams.get("scope")).toBe(`${GMAIL} ${CALENDAR}`);
+    expect(url.searchParams.get("include_granted_scopes")).toBe("false");
+    expect(url.searchParams.get("login_hint")).toBe(SALES);
+    expect(url.searchParams.get("redirect_uri")).toBe(REDIRECT);
+  });
+
+  const identity = buildExchange().identity;
+  it.each([
+    [
+      "an extra write scope",
+      { scopes: [GMAIL, CALENDAR, "https://mail.google.com/"] },
+      "scope_excessive",
+    ],
+    ["a missing scope", { scopes: [GMAIL] }, "scope_insufficient"],
+    [
+      "an unverified email",
+      { identity: { ...identity, emailVerified: false } },
+      "unverified_identity",
+    ],
+    [
+      "an empty subject",
+      { identity: { ...identity, subject: "" } },
+      "unverified_identity",
+    ],
+    [
+      "an unselected identity",
+      { identity: { ...identity, email: UNSELECTED } },
+      "account_not_designated",
+    ],
+    [
+      "another designated identity",
+      { identity: { ...identity, email: EVENTS } },
+      "account_mismatch",
+    ],
+  ])("revokes and stores nothing for %s", async (_case, overrides, code) => {
+    provider.exchangeCode.mockResolvedValue(buildExchange(overrides));
+
+    const response = await connect();
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe(code);
+    expect(provider.revokeGrant).toHaveBeenCalledTimes(1);
+    expect(readVault("connection")).toEqual([]);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it("refuses to bind one Google subject to two accounts", async () => {
+    await connect();
+    useEventsIdentity("subject-sales");
+
+    const response = await connect(EVENTS);
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("subject_already_bound");
+    expect(await readStatus(EVENTS)).toMatchObject({ status: "not_connected" });
+    expect(readVault("credential")).toHaveLength(1);
+  });
+
+  it("allows a different subject only after an explicit disconnect", async () => {
+    await connect();
+    provider.exchangeCode.mockResolvedValue(
+      buildExchange({ identity: { ...identity, subject: "subject-other" } }),
+    );
+
+    const conflict = await connect();
+    await disconnect();
+    const rebound = await connect();
+
+    expect(conflict.body.code).toBe("account_binding_conflict");
+    expect(rebound.status).toBe(200);
+    expect(readVault("connection")).toMatchObject([
+      { providerSubject: "subject-other" },
+    ]);
+  });
+
+  it("replaces the stored credential when the same account reconnects", async () => {
+    await connect();
+    const [first] = readVault("connection");
+
+    await connect();
+
+    const [second] = readVault("connection");
+    expect(second.credentialRef).not.toBe(first.credentialRef);
+    expect(readVault("credential")).toHaveLength(1);
+  });
+});
+
+describe("guarded reads, revocation and disconnect", () => {
+  it("reads through the stored grant and returns data only to server callers", async () => {
+    await connect();
+
+    const result = await consent.executeGoogleRead(SALES, {
+      ...buildDeps(),
+      config: buildDeps().loadConfig(),
+    });
+
+    expect(result.data).toEqual([MAILBOX_MARKER]);
+    expect(provider.readWithGrant).toHaveBeenCalledWith({
+      accountEmail: SALES,
+      grant: buildExchange().grant,
+    });
+  });
+
+  it("marks reconnect needed on revocation and halts reads until fresh consent", async () => {
+    await connect();
+    provider.readWithGrant.mockResolvedValueOnce({
+      ok: false,
+      reason: "revoked",
+    });
+
+    const revoked = await verifyRead();
+    const later = await verifyRead();
+
+    expect([revoked, later].map(({ body }) => body.code)).toEqual([
+      "reconnect_required",
+      "reconnect_required",
+    ]);
+    expect(provider.readWithGrant).toHaveBeenCalledTimes(1);
+    expect(await readStatus()).toMatchObject({
+      status: "reconnect_needed",
+      reconnectReason: "provider_revoked",
+    });
+    expect(readVault("credential")).toEqual([]);
+
+    await connect();
+    expect((await verifyRead()).status).toBe(200);
+  });
+
+  it("keeps a newer connection when a read on the replaced grant reports revocation", async () => {
+    await connect();
+    provider.readWithGrant.mockImplementationOnce(async () => {
+      await connect();
+      return { ok: false, reason: "revoked" };
+    });
+
+    await verifyRead();
+
+    expect(await readStatus()).toMatchObject({ status: "connected" });
+    expect(readVault("credential")).toHaveLength(1);
+  });
+
+  it("keeps the connection on a temporary provider error", async () => {
+    await connect();
+    provider.readWithGrant.mockRejectedValueOnce(new Error(MAILBOX_MARKER));
+
+    const response = await verifyRead();
+
+    expect(response.status).toBe(502);
+    expect(await readStatus()).toMatchObject({ status: "connected" });
+  });
+
+  it.each([
+    [
+      "the credential is missing",
+      "credential_missing",
+      () => {
+        for (const name of vault.secrets.keys()) {
+          if (name.startsWith("crm_google_credential:")) {
+            vault.secrets.delete(name);
+          }
+        }
+      },
+    ],
+    [
+      "the stored scopes no longer match",
+      "scopes_changed",
+      () => {
+        for (const [name, value] of vault.secrets) {
+          vault.secrets.set(name, value.replace(`,"${CALENDAR}"`, ""));
+        }
+      },
+    ],
+  ])("marks reconnect needed when %s", async (_case, reason, corrupt) => {
+    await connect();
+    corrupt();
+
+    const response = await verifyRead();
+
+    expect(response.body.code).toBe("reconnect_required");
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+    expect(await readStatus()).toMatchObject({
+      status: "reconnect_needed",
+      reconnectReason: reason,
+    });
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it.each([
+    ["confirmed", () => Promise.resolve({ ok: true })],
+    ["unconfirmed", () => Promise.reject(new Error("SYNTH-REFRESH-1"))],
+  ])(
+    "disconnects and halts reads when provider revocation is %s",
+    async (providerRevocation, revoke) => {
+      await connect();
+      provider.revokeGrant.mockImplementation(revoke);
+
+      const response = await disconnect();
+      const read = await verifyRead();
+
+      expect(response.body.data).toMatchObject({
+        providerRevocation,
+        connection: {
+          status: "disconnected",
+          disconnectedAt: START_TIME.toISOString(),
+        },
+      });
+      expect(read.body.code).toBe("connection_disconnected");
+      expect(provider.readWithGrant).not.toHaveBeenCalled();
+      expect(await readStatus()).toMatchObject({ status: "disconnected" });
+      expect(readVault("credential")).toEqual([]);
+    },
+  );
+
+  it("refuses a callback whose code exchange was running during a disconnect", async () => {
+    await connect();
+    const lateGrant = { ...buildExchange().grant, accessToken: "SYNTH-LATE" };
+    provider.exchangeCode.mockImplementationOnce(async () => {
+      await disconnect();
+      return buildExchange({ grant: lateGrant });
+    });
+
+    const late = await connect();
+    const read = await verifyRead();
+
+    expect(late.body.code).toBe("invalid_state");
+    expect(provider.revokeGrant).toHaveBeenLastCalledWith(lateGrant);
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+    expect(readVault("credential")).toEqual([]);
+    expect(read.body.code).toBe("connection_disconnected");
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unused consent request started before a disconnect", async () => {
+    await connect();
+    const { state } = await start();
+    await disconnect();
+    provider.exchangeCode.mockClear();
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("invalid_state");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
+  it("cancels a pending consent request when an account is disconnected again", async () => {
+    await connect();
+    await disconnect();
+    const { state } = await start();
+    await disconnect();
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("invalid_state");
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
+  it("keeps a fresh connection when a callback from before the disconnect finishes late", async () => {
+    await connect();
+    provider.exchangeCode.mockImplementationOnce(async () => {
+      await disconnect();
+      expect((await connect()).status).toBe(200);
+      return buildExchange();
+    });
+    const { state } = await start();
+
+    const late = await callback(state);
+
+    expect(late.body.code).toBe("invalid_state");
+    expect(await readStatus()).toMatchObject({ status: "connected" });
+    expect(readVault("credential")).toHaveLength(1);
+    expect((await verifyRead()).status).toBe(200);
+  });
+
+  it("keeps another account's pending consent request when one account disconnects", async () => {
+    await connect();
+    const { state } = await start(EVENTS);
+    await disconnect();
+    useEventsIdentity();
+
+    const response = await callback(state);
+
+    expect(response.status).toBe(200);
+    expect(await readStatus(EVENTS)).toMatchObject({ status: "connected" });
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
+  it("refuses to read or disconnect an account that never connected", async () => {
+    const responses = [await verifyRead(), await disconnect()];
+
+    expect(responses.map(({ body }) => body.code)).toEqual([
+      "connection_missing",
+      "connection_missing",
+    ]);
+  });
+});
+
+describe("confidentiality boundary", () => {
+  it("keeps grants, references, codes, states and mailbox content out of responses and logs", async () => {
+    const { state } = await start();
+    const connected = await callback(state);
+    const [{ credentialRef }] = readVault("connection");
+    const outputs = [connected, await send("admin"), await verifyRead()];
+    provider.readWithGrant.mockRejectedValueOnce(
+      new Error(`SYNTH-ACCESS-1 ${MAILBOX_MARKER}`),
+    );
+    outputs.push(await verifyRead());
+    provider.readWithGrant.mockResolvedValueOnce({
+      ok: false,
+      reason: "revoked",
+      detail: MAILBOX_MARKER,
+    });
+    outputs.push(await verifyRead(), await callback(state));
+    provider.exchangeCode.mockRejectedValueOnce(new Error("SYNTH-CODE"));
+    outputs.push(await connect(), await connect(), await disconnect());
+
+    const emitted = [...outputs.map(({ text }) => text), ...logs].join("\n");
+
+    expect(logs.length).toBeGreaterThanOrEqual(outputs.length);
+    for (const secret of ["SYNTH-", credentialRef, state]) {
+      expect(emitted).not.toContain(secret);
+    }
+    expect(emitted).not.toMatch(/credentialRef|accessToken|refreshToken/);
+    expect(logs.join("\n")).not.toContain(SALES);
+  });
+
+  it("persists only in Vault, with the grant apart from the connection", async () => {
+    await connect();
+    await verifyRead();
+    await disconnect();
+    await connect();
+
+    const [connection] = readVault("connection");
+    expect(JSON.stringify(connection)).not.toContain("SYNTH-");
+    expect(
+      vault.secrets.get(`crm_google_credential:${connection.credentialRef}`),
+    ).toContain("SYNTH-REFRESH-1");
+    for (const statement of vault.statements) {
+      expect(statement).toMatch(/vault\.|pg_advisory_xact_lock/);
+      expect(statement).not.toContain("public.");
+    }
+  });
+
+  it("revokes the grant and reports a safe error when Vault refuses the write", async () => {
+    const { state } = await start();
+    provider.exchangeCode.mockImplementation(async () => {
+      vault.failOn = "vault.create_secret";
+      return buildExchange();
+    });
+
+    const response = await callback(state);
+    vault.failOn = null;
+
+    expect(response.status).toBe(500);
+    expect(response.body.code).toBe("storage_error");
+    expect([response.text, ...logs].join("\n")).not.toContain("SYNTH-");
+    expect(provider.revokeGrant).toHaveBeenCalledTimes(1);
+    expect(await readStatus()).toMatchObject({ status: "not_connected" });
+  });
+
+  it("ships without a live provider and makes no network call", async () => {
+    const { state } = await start();
+
+    const response = await send(
+      "approver",
+      { action: "callback", state, code: "SYNTH-CODE" },
+      deployed,
+    );
+
+    expect(response.status).toBe(502);
+    expect(response.body.code).toBe("provider_error");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["text that is not JSON", "not json"],
+    ["a null body", "null"],
+    ["an unknown action", { action: "delete_everything" }],
+    [
+      "a malformed email",
+      { action: "start", accountEmail: "not-an-email", redirectUri: REDIRECT },
+    ],
+    ["an empty state", { action: "callback", state: "", code: "SYNTH-CODE" }],
+    ["a nested code", { action: "callback", state: "a", code: { value: "b" } }],
+    [
+      "an oversized email",
+      {
+        action: "disconnect",
+        accountEmail: `${"a".repeat(5000)}@example.test`,
+      },
+    ],
+  ])("rejects %s", async (_case, body) => {
+    const response = await send("approver", body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("invalid_input");
+    expect(vault.secrets.size).toBe(0);
+  });
+});

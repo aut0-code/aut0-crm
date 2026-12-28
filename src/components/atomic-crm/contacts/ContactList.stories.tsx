@@ -1,9 +1,14 @@
 import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
 
-import { ContactList } from "./ContactList";
+import { ContactList, ContactListMobile } from "./ContactList";
 
-import { StoryWrapper, buildContact, buildSale } from "@/test/StoryWrapper";
+import {
+  StoryWrapper,
+  buildCompany,
+  buildContact,
+  buildSale,
+} from "@/test/StoryWrapper";
 
 const meta = {
   title: "Atomic CRM/Contacts/Contact List",
@@ -77,6 +82,62 @@ export const DesktopError = () => (
   >
     <ResourceContextProvider value="contacts">
       <ContactList />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+// FakeRest compares filters with record fields, so the records carry the filter keys.
+const prospects = [
+  {
+    ...buildContact({ first_name: "Avery", id: 1, last_name: "Test" }),
+    company_id: 1,
+    title: "Dermatology",
+    prospect: {
+      channel_status: "direct" as const,
+      outreach_channel: {
+        kind: "email" as const,
+        value: "avery@example.invalid",
+      },
+    },
+    prospect_cohort: "priority",
+    prospect_contactable: true,
+  },
+  {
+    ...buildContact({ first_name: "Blake", id: 2, last_name: "Test" }),
+    company_id: 1,
+    title: "Cardiology",
+    prospect: {
+      channel_status: "shared" as const,
+      outreach_channel: { kind: "phone" as const, value: "+1 555 010 0100" },
+    },
+    prospect_cohort: "priority",
+    prospect_contactable: true,
+  },
+  {
+    ...buildContact({ first_name: "Casey", id: 3, last_name: "Test" }),
+    title: "Dermatology",
+    prospect: { channel_status: "blocked" as const, outreach_channel: null },
+    prospect_contactable: false,
+  },
+];
+
+const dataForProspects = {
+  companies: [buildCompany({ id: 1, name: "Harbor" })],
+  contacts: prospects,
+};
+
+export const Prospects = () => (
+  <StoryWrapper data={dataForProspects}>
+    <ResourceContextProvider value="contacts">
+      <ContactList />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const ProspectsMobile = () => (
+  <StoryWrapper data={dataForProspects}>
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
     </ResourceContextProvider>
   </StoryWrapper>
 );

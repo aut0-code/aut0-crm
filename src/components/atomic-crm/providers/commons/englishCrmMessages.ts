@@ -55,6 +55,27 @@ export const englishCrmMessages = {
         fifty_to_two_hundred_forty_nine_employees: "50-249 employees",
         two_hundred_fifty_or_more_employees: "250 or more employees",
       },
+      billing_links: {
+        title: "Billing relationships",
+        description:
+          "Firms that bill for this account, and practices this account bills for.",
+        loading: "Loading billing relationships",
+        load_error: "Billing relationships could not be loaded.",
+        billing_firms: "Billing / RCM firms",
+        billing_firms_empty: "No billing or RCM firm is linked yet.",
+        client_practices: "Client practices",
+        client_practices_empty: "No client practice is linked yet.",
+        direction: "Add as",
+        billing_firm: "Billing / RCM firm",
+        client_practice: "Client practice",
+        select_company: "Select a company",
+        search_company: "Search companies",
+        companies_empty: "No company to link.",
+        companies_error: "Companies could not be loaded.",
+        link: "Link",
+        unlink: "Unlink",
+        unlink_company: "Unlink %{name}",
+      },
       autocomplete: {
         create_error: "An error occurred while creating the company",
         create_item: "Create %{item}",
@@ -169,12 +190,32 @@ export const englishCrmMessages = {
         before_last_month: "Before last month",
         before_this_month: "Before this month",
         before_this_week: "Before this week",
+        contactability: "Contactability",
+        contactable: "Contactable",
+        not_contactable: "Not contactable",
+        practice: "Practice",
+        specialty: "Specialty",
         managed_by_me: "Managed by me",
         search: "Search name, company...",
         this_week: "This week",
         today: "Today",
         tags: "Tags",
         tasks: "Tasks",
+      },
+      prospects: {
+        all: "All",
+        call: "Call",
+        clear_filters: "Clear search and filters",
+        cohort: "Cohort",
+        count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
+        priority: "Priority",
+        status: {
+          blocked: "Blocked",
+          direct: "Direct",
+          none: "No channel",
+          shared: "Shared",
+        },
       },
       hot: {
         empty_change_status:
@@ -216,6 +257,13 @@ export const englishCrmMessages = {
       },
       inputs: {
         linked_to: "Linked to",
+      },
+      moved: {
+        error: "Error: deal not moved",
+        needs_evidence:
+          "Deal not moved: Won needs a signature date and evidence, and Lost needs a reason",
+        not_allowed:
+          "Deal not moved: a deal cannot return to an earlier stage or reopen after it closes",
       },
       unarchived: {
         action: "Send back to the board",

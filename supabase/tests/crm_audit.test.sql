@@ -921,7 +921,7 @@ select pg_temp.exec_as_auth(
     delete from public.tasks where text = 'Synthetic Task 5b1e';
 
     insert into public.deals (name, stage, description)
-    values ('Synthetic Deal', 'opportunity', 'Synthetic Description 5b1e');
+    values ('Synthetic Deal', 'initial', 'Synthetic Description 5b1e');
     insert into public.deal_notes (deal_id, text)
     select id, 'Synthetic Deal Note 5b1e' from public.deals where name = 'Synthetic Deal';
 

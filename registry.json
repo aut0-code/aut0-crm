@@ -216,6 +216,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/offlineCache.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/root/legacyDealStages.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/inheritedBranding.ts",
           "type": "registry:component"
         },
@@ -248,6 +256,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/prospect-list.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/index.ts",
           "type": "registry:component"
         },
@@ -257,6 +269,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/supabase/authProvider.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/account-roster.ts",
           "type": "registry:component"
         },
         {
@@ -760,6 +776,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useContactProspect.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useContactImport.tsx",
           "type": "registry:component"
         },
@@ -777,6 +797,18 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/TagsList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ProspectStatusBadge.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ProspectFilters.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx",
           "type": "registry:component"
         },
         {
@@ -856,6 +888,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useCompanyRoster.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/useAccountLinks.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/sizes.ts",
           "type": "registry:component"
         },
@@ -873,6 +913,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyRoster.tsx",
           "type": "registry:component"
         },
         {
@@ -917,6 +961,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/AutocompleteCompanyInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/AccountLinks.tsx",
           "type": "registry:component"
         },
         {

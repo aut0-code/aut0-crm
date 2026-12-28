@@ -228,22 +228,59 @@ cross join lateral (
     crm_private.is_restricted_channel(channel.kind, channel.value) as channel_restricted
 ) as flags;
 
+-- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
 create or replace view public.email_reply_matches with (security_invoker = on) as
 select
-  channel_key as email,
+  entry.channel_key as email,
   case
-    when count(company_id) = 0
-      and count(distinct contact_id) = 1
-      and bool_or(retired_at is null)
-    then min(contact_id)
-  end as contact_id
-from public.contact_channel_entries
-where kind = 'email'
-group by channel_key;
+    when count(entry.company_id) = 0
+      and count(distinct entry.contact_id) = 1
+      and bool_or(entry.retired_at is null)
+    then min(entry.contact_id)
+  end as contact_id,
+  coalesce(contact.fixture_run_id, company.fixture_run_id) as fixture_run_id
+from public.contact_channel_entries entry
+left join public.contacts contact on contact.id = entry.contact_id
+left join public.companies company on company.id = entry.company_id
+where entry.kind = 'email'
+group by entry.channel_key, coalesce(contact.fixture_run_id, company.fixture_run_id);
 
 -- anon reads this before login, but RLS hides sales from anon: the definer
 -- function exposes only whether a user exists.
 create or replace view public.init_state with (security_invoker = on) as
 select public.is_initialized()::integer::bigint as is_initialized;
+
+-- One row for each source that has a snapshot, from its latest one with the manual edits applied.
+-- A contact with manual edits and no snapshot has one row with a null source.
+create or replace view public.contact_research with (security_invoker = on) as
+select
+  co.id as contact_id,
+  imported.source,
+  imported.source_id,
+  imported.snapshot_key,
+  imported.captured_at,
+  imported.scores::jsonb as scores,
+  nullif(coalesce(edited.sales_profile, imported.sales_profile), '') as sales_profile,
+  coalesce(edited.in_working_cohort, imported.in_working_cohort) as in_working_cohort,
+  coalesce(imported.relationship_flags, '{}')::jsonb || coalesce(edited.relationship_flags, '{}')::jsonb as relationship_flags,
+  array_remove(array[
+    case when edited.sales_profile is not null then 'sales_profile' end,
+    case when edited.in_working_cohort is not null then 'in_working_cohort' end,
+    case when edited.relationship_flags <> '{}' then 'relationship_flags' end
+  ], null) as edited_fields,
+  (
+    select coalesce(jsonb_agg(jsonb_build_object('company_id', link.company_id, 'role', link.role) order by link.company_id), '[]')
+    from public.contact_company_memberships link
+    where link.contact_id = co.id
+  ) as firm_links
+from public.contacts co
+left join (
+  select distinct on (snapshot.contact_source_id) origin.contact_id, origin.source, origin.source_id, snapshot.*
+  from public.contact_research_snapshots snapshot
+  join public.contact_sources origin on origin.id = snapshot.contact_source_id
+  order by snapshot.contact_source_id, snapshot.captured_at desc, snapshot.id desc
+) as imported on imported.contact_id = co.id
+left join public.contact_research_edits edited on edited.contact_id = co.id
+where imported.contact_id is not null or edited.contact_id is not null;

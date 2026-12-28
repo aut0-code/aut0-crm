@@ -11,6 +11,7 @@
 // `release` shape of a pg client, so the unit tests drive it with a stub.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import type { Principal } from "../_shared/principal.ts";
 
 export interface SqlQueryResult {
   rows: unknown[];
@@ -41,7 +42,13 @@ export interface QueryOptions {
   readOnly?: boolean;
 }
 
+export type SqlQuery = (text: string, params?: unknown[]) => Promise<unknown[]>;
+
 export interface RlsPostgres {
+  transaction<Result>(
+    work: (query: SqlQuery) => Promise<Result>,
+    options?: QueryOptions,
+  ): Promise<Result>;
   query(
     text: string,
     params?: unknown[],
@@ -141,6 +148,18 @@ export const SEARCH_PATH = "public";
 
 const PERMISSION_DENIED = "42501";
 
+// The database reads app_metadata.actor_type to attribute a write. The token may
+// lack it or predate a change, so the verified principal always decides it.
+export function claimsForPrincipal(
+  claims: Record<string, unknown>,
+  { kind }: Principal,
+): Record<string, unknown> {
+  return {
+    ...claims,
+    app_metadata: { ...(claims.app_metadata as object), actor_type: kind },
+  };
+}
+
 function resolveRole(claims: Record<string, unknown>): string {
   const requested = claims.role;
   if (requested !== ALLOWED_ROLE) {
@@ -151,14 +170,13 @@ function resolveRole(claims: Record<string, unknown>): string {
   return requested;
 }
 
-async function runInTransaction(
+async function runInTransaction<Result>(
   client: SqlClient,
   claims: Record<string, unknown>,
   role: string,
-  text: string,
-  params: unknown[] | undefined,
+  work: (query: SqlQuery) => Promise<Result>,
   options: QueryOptions,
-): Promise<unknown[]> {
+): Promise<Result> {
   await client.query("begin");
   await client.query(`select set_config('request.jwt.claims', $1, true)`, [
     JSON.stringify(claims),
@@ -169,14 +187,17 @@ async function runInTransaction(
   if (options.readOnly) {
     await client.query("set transaction read only");
   }
-  // The extended query protocol runs the text as a single statement.
-  const result = await client.query({
-    text,
-    values: params,
-    queryMode: "extended",
+  const result = await work(async (text, params) => {
+    // The extended query protocol runs the text as a single statement.
+    const { rows } = await client.query({
+      text,
+      values: params,
+      queryMode: "extended",
+    });
+    return rows;
   });
   await client.query("commit");
-  return result.rows;
+  return result;
 }
 
 export function createRlsPostgres(
@@ -184,19 +205,14 @@ export function createRlsPostgres(
   claims: Record<string, unknown>,
 ): RlsPostgres {
   const role = resolveRole(claims);
-  return {
-    async query(text, params, options = {}) {
+  const postgres: RlsPostgres = {
+    query: (text, params, options) =>
+      postgres.transaction((query) => query(text, params), options),
+    async transaction(work, options = {}) {
       const client = await pool.connect();
       let poisoned = false;
       try {
-        return await runInTransaction(
-          client,
-          claims,
-          role,
-          text,
-          params,
-          options,
-        );
+        return await runInTransaction(client, claims, role, work, options);
       } catch (error) {
         try {
           await client.query("rollback");
@@ -227,4 +243,5 @@ export function createRlsPostgres(
       }
     },
   };
+  return postgres;
 }

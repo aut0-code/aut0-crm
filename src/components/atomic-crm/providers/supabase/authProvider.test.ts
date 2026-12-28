@@ -28,7 +28,9 @@ vi.mock("./supabase", () => ({
           ? selectInitState()
           : {
               match: (filter: { user_id: string }) => ({
-                maybeSingle: () => fetchSale(filter.user_id, columns),
+                retry: () => ({
+                  maybeSingle: () => fetchSale(filter.user_id, columns),
+                }),
               }),
             },
     }),
