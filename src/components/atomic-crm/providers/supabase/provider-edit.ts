@@ -1,0 +1,138 @@
+import type { PostgrestError } from "@supabase/supabase-js";
+import {
+  HttpError,
+  type CreateParams,
+  type GetOneParams,
+  type GetOneResult,
+  type Identifier,
+  type UpdateParams,
+} from "ra-core";
+
+import type { ProspectOutreachChannel } from "../../types";
+import { getSupabaseClient } from "./supabase";
+
+export type ProviderChannelDraft = ProspectOutreachChannel & {
+  /** `shared` adds the channel to a linked practice, not to the provider. */
+  scope: "direct" | "shared";
+  /** Practice of a shared channel. Defaults to the provider's own company. */
+  company_id?: Identifier | null;
+};
+
+export type ProviderChannel = ProviderChannelDraft & { is_eligible: boolean };
+
+const EDITABLE_FIELDS = [
+  "first_name",
+  "last_name",
+  "gender",
+  "title",
+  "company_id",
+  "avatar",
+  "linkedin_url",
+  "background",
+  "has_newsletter",
+  "sales_id",
+];
+
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PHONE_LENGTH = 40;
+const PHONE_DIGITS = { min: 7, max: 20 };
+
+const SAVE_FAILED = "The provider could not be saved. Try again.";
+const SAVE_ERRORS: Record<string, string> = {
+  crm_provider_conflict:
+    "This provider changed after you opened it. Reload it, check that your edit still applies, then save again.",
+  crm_channel_invalid:
+    "Enter a valid email address or a phone number of 7 to 20 digits.",
+  crm_channel_company_required:
+    "Link the provider to the practice before you add its shared channel.",
+  crm_provider_not_found:
+    "This provider was not found, or you cannot access it.",
+  "42501": "You do not have permission to save this provider.",
+};
+
+const isValidChannel = ({ kind, value }: ProviderChannelDraft) => {
+  const text = value.trim();
+  if (kind === "email") {
+    return text.length <= MAX_EMAIL_LENGTH && /^[^\s@]+@[^\s@]+$/.test(text);
+  }
+  const digits = text.replace(/\D/g, "").length;
+  return (
+    text.length <= MAX_PHONE_LENGTH &&
+    /^[\d\s()+.-]+$/.test(text) &&
+    digits >= PHONE_DIGITS.min &&
+    digits <= PHONE_DIGITS.max
+  );
+};
+
+const saveProviderEdit = async (
+  { channels_to_add = [], ...data }: Record<string, any>,
+  target?: { id: Identifier; expected_revision: string },
+) => {
+  if (!channels_to_add.every(isValidChannel)) {
+    throw new HttpError(SAVE_ERRORS.crm_channel_invalid, 400, {
+      hint: "crm_channel_invalid",
+    });
+  }
+  const fields = Object.fromEntries(
+    Object.entries(data).filter(([field]) => EDITABLE_FIELDS.includes(field)),
+  );
+  const {
+    data: rows,
+    error,
+    status,
+  } = await getSupabaseClient().rpc("save_provider_edit", {
+    p_payload: { ...fields, ...target, channels_to_add },
+  });
+  if (error) {
+    throw new HttpError(
+      SAVE_ERRORS[error.hint] ?? SAVE_ERRORS[error.code] ?? SAVE_FAILED,
+      status,
+      error,
+    );
+  }
+  const [{ id, revision }] = rows;
+  return { data: { ...data, id, provider_revision: revision } };
+};
+
+export const createProvider = ({ data }: CreateParams): Promise<any> =>
+  saveProviderEdit(data);
+
+/** Refused when `data.provider_revision` is no longer the current revision. */
+export const updateProvider = ({ id, data }: UpdateParams): Promise<any> =>
+  saveProviderEdit(data, { id, expected_revision: data.provider_revision });
+
+const assertRead = (error: PostgrestError | null, status: number) => {
+  if (error) throw new HttpError("Failed to load the provider", status, error);
+};
+
+/** Reads a contact with the revision that `updateProvider` needs and its channels. */
+export const getProvider = async (
+  getContact: (params: GetOneParams) => Promise<GetOneResult>,
+  params: GetOneParams,
+): Promise<GetOneResult> => {
+  // First, so that a change during the reads below refuses the save instead of being overwritten.
+  const revision = await getSupabaseClient().rpc("get_provider_revision", {
+    p_contact_id: params.id,
+  });
+  assertRead(revision.error, revision.status);
+
+  const [contact, channels] = await Promise.all([
+    getContact(params),
+    getSupabaseClient()
+      .from("contact_outreach_eligibility")
+      .select("scope, company_id, kind, value, is_eligible")
+      .eq("contact_id", params.id)
+      .order("scope")
+      .order("company_id")
+      .order("kind")
+      .order("value"),
+  ]);
+  assertRead(channels.error, channels.status);
+  return {
+    data: {
+      ...contact.data,
+      provider_revision: revision.data,
+      provider_channels: (channels.data ?? []) as ProviderChannel[],
+    },
+  };
+};

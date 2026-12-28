@@ -113,3 +113,94 @@ describe("contact avatar", () => {
     expect(savedContact().avatar).toEqual(avatar);
   });
 });
+
+describe("provider edit", () => {
+  const fetchMock = vi.fn();
+  const meta = { providerEdit: true };
+
+  beforeEach(() => {
+    rpc.mockReset().mockResolvedValue({
+      data: [{ id: 1, revision: "revision-2" }],
+      error: null,
+      status: 200,
+    });
+    upload.mockReset().mockResolvedValue({ error: null });
+    fetchMock.mockReset().mockImplementation(
+      async () =>
+        new Response(JSON.stringify([{ id: 1 }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  it("creates a provider through the server rules and stores its picture", async () => {
+    const { data } = await getDataProvider().create("contacts", {
+      data: {
+        first_name: "Test",
+        avatar: {
+          src: "data:image/png;base64,iVBORw0KGgo=",
+          title: "test.png",
+          rawFile: new File(["picture"], "test.png", { type: "image/png" }),
+        },
+      },
+      meta,
+    });
+
+    const [path] = upload.mock.calls[0];
+    expect(rpc).toHaveBeenCalledWith("save_provider_edit", {
+      p_payload: {
+        first_name: "Test",
+        avatar: expect.objectContaining({ path }),
+        channels_to_add: [],
+      },
+    });
+    expect(data).toMatchObject({ id: 1, provider_revision: "revision-2" });
+  });
+
+  it("updates a provider through the server rules with the revision it read", async () => {
+    await getDataProvider().update("contacts", {
+      id: 1,
+      data: { id: 1, title: "Surgeon", provider_revision: "revision-1" },
+      previousData: { id: 1 },
+      meta,
+    });
+
+    expect(rpc).toHaveBeenCalledWith("save_provider_edit", {
+      p_payload: {
+        id: 1,
+        expected_revision: "revision-1",
+        title: "Surgeon",
+        channels_to_add: [],
+      },
+    });
+  });
+
+  it("rejects a save with the HTTP status so an expired session logs out", async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "PGRST303", message: "JWT expired" },
+      status: 401,
+    });
+
+    await expect(
+      getDataProvider().create("contacts", {
+        data: { first_name: "Test" },
+        meta,
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("keeps an update without the flag, such as a new status, on the contact table", async () => {
+    await getDataProvider().update("contacts", {
+      id: 1,
+      data: { status: "warm" },
+      previousData: { id: 1 },
+    });
+
+    expect(rpc).not.toHaveBeenCalled();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/rest/v1/contacts");
+  });
+});
