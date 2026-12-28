@@ -4,6 +4,7 @@
 
 - `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`, `ContactListFilter.tsx`
 - `src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx`, `ProspectFilters.tsx`, `ProspectStatusBadge.tsx`
+- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactPersonalInfo.tsx`, `useContactProspect.ts`
 - `src/components/atomic-crm/providers/supabase/prospect-list.ts`
 - `e2e/prospect-list.spec.ts`
 
@@ -27,13 +28,13 @@ const marker = crypto.randomUUID().slice(0, 8);
 const { id: sales_id } = await run(db.from("sales").select("id").limit(1).single());
 const now = new Date().toISOString();
 const practice = (name) => add("companies", { name: `${name} ${marker}`, sales_id });
-const prospect = (first_name, title, company_id) =>
-  add("contacts", { first_name, last_name: `Prospect-${marker}`, title, company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb: [] });
+const prospect = (first_name, title, company_id, phone_jsonb = []) =>
+  add("contacts", { first_name, last_name: `Prospect-${marker}`, title, company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb });
 const harbor = await practice("Harbor");
 const northside = await practice("Northside");
 const avery = await prospect("Avery", "Dermatology", harbor.id);
 const blake = await prospect("Blake", "Cardiology", harbor.id);
-const casey = await prospect("Casey", "Dermatology", northside.id);
+const casey = await prospect("Casey", "Dermatology", northside.id, [{ number: "+1 555 010 0199", type: "Work" }]);
 await add("contact_channels", { company_id: harbor.id, kind: "phone", value: "+1 555 010 0100" });
 await add("contact_channels", { contact_id: avery.id, kind: "email", value: `avery-${marker}@example.invalid` });
 await add("contact_channels", { contact_id: casey.id, kind: "email", value: `casey-${marker}@example.invalid` });
@@ -64,7 +65,11 @@ Run every step at 1280×800 and 390×844. On mobile, the filters are in the shee
 3. With Not contactable and Priority on, the list says `No contacts found` and the switch and filters stay on screen.
 4. Repeat Priority, Practice, Specialty and Contactable with only the keyboard. Focus stays visible.
 5. At 1280×800, block requests to `/rest/v1/contact_outreach_eligibility` in the browser and reload. After a few automatic retries, the list shows `Error loading contacts` and **Retry**. Unblock them and press **Retry**: the three prospects come back.
+6. Filter by Specialty Dermatology and press **Priority**: only Avery is listed. Open Avery, then return with **Contacts** in the navigation (on mobile, the back arrow in the header). **Priority** is still pressed, the filter is still on and the list reads `1 prospect`. Open Avery again and return with the browser's Back button: same result.
+7. Get a list without results: at 1280×800, type `No such prospect` in the search box; at 390×844, enter `No such specialty` as Specialty and confirm. The list says `No contacts found`. Press **Clear search and filters**, once with the pointer and once with the keyboard. **All** is pressed, the search box and filters are empty and the three prospects are back.
+8. With no filter, Avery's row has an **Email** link to `mailto:avery-<marker>@example.invalid` and Blake's a **Call** link to `tel:+15550100100`. Casey's row has neither. Do not activate the links.
+9. Open Casey (on mobile, then the **Details** tab). The page shows `Blocked` and the phone number `+1 555 010 0199` as plain text, without a `tel:` or `mailto:` link. At 1280×800, press **Edit contact**: the panel beside the form has no such link either.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the three badges and of each count, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/prospect-list.spec.ts` in a separate test instance from the observation session. `--project=prospect-list --no-deps` runs that spec alone.
+Keep sanitized desktop and mobile screenshots of the three badges, of each count, of the list after each return, of the empty search before and after clearing it, and of Casey's row and record page. Keep the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/prospect-list.spec.ts` in a separate test instance from the observation session. `--project=prospect-list --no-deps` runs that spec alone.

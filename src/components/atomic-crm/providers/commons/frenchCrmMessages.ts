@@ -208,8 +208,11 @@ export const frenchCrmMessages = {
       },
       prospects: {
         all: "Tous",
+        call: "Appeler",
+        clear_filters: "Effacer la recherche et les filtres",
         cohort: "Cohorte",
         count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
         priority: "Prioritaires",
         status: {
           blocked: "Bloqué",
