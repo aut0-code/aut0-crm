@@ -1,0 +1,388 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DeliveryPolicyError,
+  type DeliveryMessage,
+  type DeliveryRequest,
+  type DeliverySnapshot,
+} from "./deliveryPolicy.ts";
+import {
+  OutboxError,
+  releaseThroughOutbox,
+  TransportRejectedError,
+  type ClaimAttemptInput,
+  type DeliveryAttemptState,
+  type OutboxStore,
+} from "./outbox.ts";
+
+const SALES = "sales@example.test";
+const EVENTS = "events@example.test";
+const APPROVED_HASH = "a".repeat(64);
+const TIMEOUT_MS = 5_000;
+
+const ENABLED_ENV: Record<string, string | undefined> = {
+  OUTREACH_DELIVERY_ENABLED: "true",
+  OUTREACH_DELIVERY_TEST_IDENTITIES: `${SALES},${EVENTS}`,
+};
+
+const REQUEST: DeliveryRequest = {
+  draftId: 7,
+  revisionId: 21,
+  contentHash: APPROVED_HASH,
+  from: SALES,
+  to: [EVENTS],
+};
+
+const RECIPIENT: DeliverySnapshot["recipients"][number] = {
+  contactId: 3,
+  address: EVENTS,
+  subject: "SYNTH-SUBJECT",
+  body: "SYNTH-BODY",
+  currentAddresses: [EVENTS],
+  isRestricted: false,
+};
+
+const APPROVED: DeliverySnapshot = {
+  currentRevisionId: 21,
+  currentContentHash: APPROVED_HASH,
+  recipients: [RECIPIENT],
+  approval: {
+    revisionId: 21,
+    contentHash: APPROVED_HASH,
+    recipientCount: 1,
+    decision: "approved",
+    isRevoked: false,
+  },
+};
+
+const SUPPRESSED: DeliverySnapshot = {
+  ...APPROVED,
+  recipients: [{ ...RECIPIENT, isRestricted: true }],
+};
+
+const MESSAGE: DeliveryMessage = {
+  from: SALES,
+  to: EVENTS,
+  subject: RECIPIENT.subject,
+  body: RECIPIENT.body,
+};
+
+type StoredAttempt = ClaimAttemptInput & {
+  id: number;
+  state: DeliveryAttemptState;
+  failureCode: string | null;
+};
+
+const createInMemoryStore = () => {
+  let rows: readonly StoredAttempt[] = [];
+  const store: OutboxStore = {
+    claim: async (input) => {
+      const live = rows.find(
+        ({ revisionId, state }) =>
+          revisionId === input.revisionId && state !== "failed",
+      );
+      if (live && live.state !== "failed") {
+        return { attemptId: live.id, state: live.state, isNew: false };
+      }
+      const id = rows.length + 1;
+      rows = [...rows, { id, ...input, state: "claimed", failureCode: null }];
+      return { attemptId: id, state: "claimed", isNew: true };
+    },
+    settle: async ({ attemptId, state, failureCode }) => {
+      const row = rows.find(({ id }) => id === attemptId);
+      if (row?.state !== "claimed") throw new Error("settled only once");
+      const isCodeValid =
+        state === "sent"
+          ? failureCode === null
+          : /^[a-z_]{1,40}$/.test(failureCode ?? "");
+      if (!isCodeValid) throw new Error("invalid failure code");
+      rows = rows.map((stored) =>
+        stored === row ? { ...stored, state, failureCode } : stored,
+      );
+    },
+  };
+  return { store, readRows: () => rows };
+};
+
+const createWorld = () => {
+  const { store, readRows } = createInMemoryStore();
+  const state = {
+    env: ENABLED_ENV,
+    snapshot: APPROVED,
+    transport: async (): Promise<void> => {},
+  };
+  const captured: DeliveryMessage[] = [];
+  const claim = vi.fn(store.claim);
+  const settle = vi.fn(store.settle);
+  const release = (timeoutMs: number | undefined = TIMEOUT_MS) =>
+    releaseThroughOutbox(REQUEST, {
+      getEnv: (name) => state.env[name],
+      loadSnapshot: async () => structuredClone(state.snapshot),
+      transport: (message) => {
+        captured.push(message);
+        return state.transport();
+      },
+      store: { claim, settle },
+      timeoutMs,
+    });
+  return { state, captured, claim, settle, release, readRows };
+};
+
+const failureOf = async (release: Promise<unknown>) => {
+  const error = await release.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof OutboxError || error instanceof DeliveryPolicyError)) {
+    throw new Error("Expected a delivery error", { cause: error });
+  }
+  return error;
+};
+
+const createDeferred = () => {
+  let resolve = () => {};
+  let reject: (reason: Error) => void = () => {};
+  const promise = new Promise<void>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+};
+
+const attempt = (change: Partial<StoredAttempt>): StoredAttempt => ({
+  id: 1,
+  draftId: 7,
+  revisionId: 21,
+  contentHash: APPROVED_HASH,
+  state: "sent",
+  failureCode: null,
+  ...change,
+});
+
+const UNKNOWN = attempt({
+  state: "reconciling",
+  failureCode: "acceptance_unknown",
+});
+const REJECTED = attempt({
+  state: "failed",
+  failureCode: "transport_rejected",
+});
+
+const rejectDelivery = async () => {
+  throw new TransportRejectedError();
+};
+
+describe("outbox release", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("two concurrent releases of the same approved revision capture one attempt", async () => {
+    const world = createWorld();
+    const sending = createDeferred();
+    world.state.transport = () => sending.promise;
+
+    const releases = Promise.allSettled([world.release(), world.release()]);
+    await vi.waitFor(() => expect(world.claim).toHaveBeenCalledTimes(2));
+    sending.resolve();
+    const outcomes = await releases;
+
+    expect(world.captured).toEqual([MESSAGE]);
+    expect(world.readRows()).toEqual([attempt({ state: "sent" })]);
+    expect(outcomes).toEqual([
+      { status: "fulfilled", value: { attemptId: 1, state: "sent" } },
+      {
+        status: "rejected",
+        reason: expect.objectContaining({ code: "reconciliation_required" }),
+      },
+    ]);
+  });
+
+  it("default-off release captures zero", async () => {
+    const world = createWorld();
+    world.state.env = { ...ENABLED_ENV, OUTREACH_DELIVERY_ENABLED: undefined };
+
+    const failure = await failureOf(world.release());
+
+    expect(failure.code).toBe("delivery_disabled");
+    expect(world.captured).toEqual([]);
+    expect(world.readRows()).toEqual([]);
+  });
+
+  it("a retry after a sent attempt does not send again", async () => {
+    const world = createWorld();
+    await world.release();
+
+    const retry = await failureOf(world.release());
+
+    expect(retry.code).toBe("already_sent");
+    expect(world.captured).toHaveLength(1);
+    expect(world.readRows()).toEqual([attempt({ state: "sent" })]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a timeout with unknown acceptance enters reconciliation and a retry does not send again", async () => {
+    const world = createWorld();
+    world.state.transport = () => new Promise(() => {});
+
+    const timedOut = failureOf(world.release());
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    expect(world.readRows()).toEqual([attempt({ state: "claimed" })]);
+    await vi.advanceTimersByTimeAsync(1);
+    const failure = await timedOut;
+    world.state.transport = async () => {};
+    const retry = await failureOf(world.release());
+
+    expect(failure.code).toBe("delivery_unknown");
+    expect(retry.code).toBe("reconciliation_required");
+    expect(world.captured).toHaveLength(1);
+    expect(world.readRows()).toEqual([UNKNOWN]);
+  });
+
+  it.each([
+    ["accepts", (late: ReturnType<typeof createDeferred>) => late.resolve()],
+    [
+      "rejects",
+      (late: ReturnType<typeof createDeferred>) =>
+        late.reject(new TransportRejectedError()),
+    ],
+  ])(
+    "stays in reconciliation when the transport %s after the timeout",
+    async (_name, answer) => {
+      const world = createWorld();
+      const late = createDeferred();
+      world.state.transport = () => late.promise;
+      const timedOut = failureOf(world.release());
+      await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+      await timedOut;
+
+      answer(late);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(world.readRows()).toEqual([UNKNOWN]);
+    },
+  );
+
+  it("an unexpected transport error enters reconciliation without its text", async () => {
+    const world = createWorld();
+    world.state.transport = () => {
+      throw new Error(`connection reset for ${EVENTS}: SYNTH-BODY`);
+    };
+
+    const failure = await failureOf(world.release());
+    const retry = await failureOf(world.release());
+
+    expect([failure.code, retry.code]).toEqual([
+      "delivery_unknown",
+      "reconciliation_required",
+    ]);
+    expect(world.captured).toHaveLength(1);
+    expect(world.readRows()).toEqual([UNKNOWN]);
+    for (const exposed of [failure.message, retry.message]) {
+      expect(exposed).not.toMatch(/@|SYNTH-/);
+    }
+    expect(failure.cause).toBeUndefined();
+  });
+
+  it("a retry after a definite rejection rechecks restrictions", async () => {
+    const world = createWorld();
+    world.state.transport = rejectDelivery;
+    const rejected = await failureOf(world.release());
+    world.state.snapshot = SUPPRESSED;
+    world.state.transport = async () => {};
+
+    const retry = await failureOf(world.release());
+
+    expect(rejected.code).toBe("transport_failed");
+    expect(retry.code).toBe("recipient_suppressed");
+    expect(world.captured).toHaveLength(1);
+    expect(world.readRows()).toEqual([REJECTED]);
+  });
+
+  it("a retry after a definite rejection that is still allowed sends once more and keeps the failed attempt", async () => {
+    const world = createWorld();
+    world.state.transport = rejectDelivery;
+    await failureOf(world.release());
+    world.state.transport = async () => {};
+
+    const retry = await world.release();
+
+    expect(retry).toEqual({ attemptId: 2, state: "sent" });
+    expect(world.captured).toEqual([MESSAGE, MESSAGE]);
+    expect(world.readRows()).toEqual([
+      REJECTED,
+      attempt({ id: 2, state: "sent" }),
+    ]);
+  });
+
+  it.each([
+    ["mailbox_full", "mailbox_full"],
+    [`550 rejected ${EVENTS}`, "transport_rejected"],
+    ["", "transport_rejected"],
+  ])("records the rejection code %j as %s", async (code, recorded) => {
+    const world = createWorld();
+    world.state.transport = async () => {
+      throw new TransportRejectedError(code);
+    };
+
+    const failure = await failureOf(world.release());
+
+    expect(world.readRows()).toEqual([{ ...REJECTED, failureCode: recorded }]);
+    expect(failure.message).not.toContain(EVENTS);
+  });
+
+  it("does not send when the attempt cannot be claimed", async () => {
+    const world = createWorld();
+    world.claim.mockRejectedValueOnce(new Error(`claim failed ${EVENTS}`));
+
+    const failure = await failureOf(world.release());
+
+    expect(failure.code).toBe("attempt_not_recorded");
+    expect(failure.message).not.toContain(EVENTS);
+    expect(world.captured).toEqual([]);
+  });
+
+  it.each([
+    ["an accepted message", async () => {}, "sent_not_recorded"],
+    ["a rejected message", rejectDelivery, "attempt_not_recorded"],
+    [
+      "an unknown acceptance",
+      async () => {
+        throw new Error("connection reset");
+      },
+      "attempt_not_recorded",
+    ],
+  ])(
+    "does not send again when %s could not be recorded",
+    async (_name, transport, code) => {
+      const world = createWorld();
+      world.state.transport = transport;
+      world.settle.mockRejectedValueOnce(new Error("store unavailable"));
+
+      const failure = await failureOf(world.release());
+      const retry = await failureOf(world.release());
+
+      expect([failure.code, retry.code]).toEqual([
+        code,
+        "reconciliation_required",
+      ]);
+      expect(world.captured).toHaveLength(1);
+      expect(world.readRows()).toEqual([attempt({ state: "claimed" })]);
+    },
+  );
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "refuses a timeout of %d before claiming",
+    async (timeoutMs) => {
+      const world = createWorld();
+
+      await expect(world.release(timeoutMs)).rejects.toThrow(RangeError);
+
+      expect(world.captured).toEqual([]);
+      expect(world.readRows()).toEqual([]);
+    },
+  );
+});

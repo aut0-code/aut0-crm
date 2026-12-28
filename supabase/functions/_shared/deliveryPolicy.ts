@@ -93,6 +93,9 @@ export type DeliveryMessage = {
 
 type Denial = { allowed: false; reason: DeliveryDenialCode };
 type Decision = { allowed: true; message: DeliveryMessage } | Denial;
+export type DeliveryDecision =
+  | { allowed: true; request: DeliveryRequest; message: DeliveryMessage }
+  | (Denial & { request: DeliveryRequest | undefined });
 type GetEnv = (name: string) => string | undefined;
 
 export type DeliveryAttempt = {
@@ -206,16 +209,17 @@ const loadFreshSnapshot = async (
   }
 };
 
-const decide = async (
-  request: DeliveryRequest | undefined,
-  { getEnv, loadSnapshot }: DeliveryDeps,
-): Promise<Decision> => {
+export const decideDelivery = async (
+  rawRequest: unknown,
+  { getEnv, loadSnapshot }: Pick<DeliveryDeps, "getEnv" | "loadSnapshot">,
+): Promise<DeliveryDecision> => {
+  const { data: request } = requestSchema.safeParse(rawRequest);
   const parsed = parseDeliveryConfig(getEnv);
-  if (!parsed.allowed) return parsed;
-  if (!request) return deny("invalid_input");
+  if (!parsed.allowed) return { ...parsed, request };
+  if (!request) return { ...deny("invalid_input"), request };
   const snapshot = await loadFreshSnapshot(request, loadSnapshot);
-  if (!snapshot) return deny("snapshot_unavailable");
-  return evaluateDelivery(parsed.config, request, snapshot);
+  if (!snapshot) return { ...deny("snapshot_unavailable"), request };
+  return { ...evaluateDelivery(parsed.config, request, snapshot), request };
 };
 
 const send = async (
@@ -234,16 +238,16 @@ const send = async (
 };
 
 /**
- * Transports must only be called through here. Every call, including a retry,
- * decides again from a fresh read. It does not deduplicate: a retry of a sent message
- * that is still allowed sends it again.
+ * Transports must only be called through here or `releaseThroughOutbox`. Every
+ * call, including a retry, decides again from a fresh read. This one does not
+ * deduplicate: a retry of a sent message that is still allowed sends it again.
  */
 export const deliverAtBoundary = async (
   rawRequest: unknown,
   deps: DeliveryDeps,
 ): Promise<void> => {
-  const { data: request } = requestSchema.safeParse(rawRequest);
-  const decision = await decide(request, deps);
+  const decision = await decideDelivery(rawRequest, deps);
+  const { request } = decision;
   const result = decision.allowed
     ? await send(decision.message, deps.transport)
     : ({ outcome: "denied", reason: decision.reason } as const);
