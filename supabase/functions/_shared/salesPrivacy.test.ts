@@ -357,6 +357,31 @@ const forbidden: [
     "header after a line separator",
     { summary: `\u2028X-Mailer: ${MARKER}` },
   ],
+  ...[
+    ["a line separator", `Hello\u2028X-Mailer: ${MARKER}`],
+    ["a paragraph separator", `Hello\u2029X-Mailer: ${MARKER}`],
+    [
+      "a line separator and a zero-width space",
+      `Hello\u2028\u200bX-Mailer: ${MARKER}`,
+    ],
+    [
+      "a line separator and split by a combining grapheme joiner",
+      `Hello\u2028X-\u034fMailer: ${MARKER}`,
+    ],
+    [
+      "a line separator before Date",
+      `Hello\u2028Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+  ].map(([prefix, summary]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `header after text and ${prefix}`,
+    { summary },
+  ]),
+  [
+    "raw_mail",
+    "X-Mailer header after a non-breaking space",
+    { summary: `\u00a0X-Mailer: ${MARKER}` },
+  ],
   [
     "raw_mail",
     "header with a line separator before the colon",
@@ -773,6 +798,17 @@ describe("forbidden content", () => {
     ],
     ["a to-do line", { summary: "To do: send pricing\nDate: next Tuesday" }],
     [
+      "prose split by line and paragraph separators",
+      {
+        summary:
+          "Call went well\u2028Next step: send pricing\u2029Follow up Tuesday",
+      },
+    ],
+    [
+      "a to-do line after a line separator",
+      { summary: "To do: send pricing\u2028Date: next Tuesday" },
+    ],
+    [
       "prose with a zero-width joiner",
       { summary: "Team \u{1f469}\u200d\u{1f4bb} wants a demo" },
     ],
@@ -898,6 +934,26 @@ describe("forbidden content", () => {
       const elapsedMs = performance.now() - startedAt;
 
       expect(result.record.summary).toBe("!");
+      expect(elapsedMs).toBeLessThan(SCREENING_BUDGET_MS);
+    },
+  );
+
+  it.each([
+    ["line separators", "\u2028\u200b"],
+    ["paragraph separators", "\u2029\u200b"],
+  ])(
+    "screens a long run of %s mixed with zero-width spaces without quadratic backtracking",
+    (_description, pair) => {
+      const input = buildInput({ summary: `${pair.repeat(4000)}!` });
+
+      const startedAt = performance.now();
+      const result = validate(input);
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(result).toEqual({
+        status: "rejected",
+        errors: [{ field: "summary", code: "too_long" }],
+      });
       expect(elapsedMs).toBeLessThan(SCREENING_BUDGET_MS);
     },
   );
