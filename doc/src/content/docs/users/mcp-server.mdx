@@ -3,9 +3,7 @@ title: MCP Server
 description: This document explains how to use MCP Server in Atomic CRM.
 ---
 
-You can interact with the data stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
-
-![MCP Server](../../images/mcp-server.png)
+You can find prospects and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
 
 The Atomic CRM MCP server is powered by Supabase Edge Functions and Supabase OAuth, and requires no installation. Your administrator must first enable the OAuth server on the Supabase instance (see [Enabling The OAuth Server](../../developers/supabase-configuration#enabling-the-oauth-server)).
 
@@ -111,25 +109,30 @@ Note: Atomic CRM MCP works both on the web and mobile versions of Claude.You nee
 
 ## Usage
 
-Once the MCP server is enabled and authenticated, you can start asking questions about your Atomic CRM data directly from your AI assistant. For example, you can ask:
+Once the MCP server is enabled and authenticated, you can ask your AI assistant about your Atomic CRM tasks. For example, you can ask:
 
-- "Can you remind me of the pending tasks for the hot contacts?"
-- "List all open deals with a value greater than $10,000."
-- "What are the top 5 companies by revenue?"
+- "What are my next 10 pending tasks in the CRM?"
+- "Which CRM tasks are due this week, and for which contacts?"
+- "Show my CRM tasks, including the ones already done."
 
-The MCP server will process your queries and return the relevant data from your Atomic CRM instance.
+Your assistant can display the tasks in a widget, with their type, their due date and the name of the linked contact.
 
-When asked about tasks, your agent will display an interactive widget with the list of tasks, allowing you to easily check them off, or navigate to the relevant contact Atomic CRM.
+Teammates can also complete tasks, either by checking them off in the widget or by asking the assistant:
 
-![Task list](../../images/mcp-app.png)
+- "Mark the task about sending the quote as done."
 
-You can also perform actions such as creating new contacts, updating deal statuses, or generating reports using natural language commands.
+You can also ask it to find providers (contacts) and organizations (companies):
 
-- "Create a new contact for john.doe@acme.com"
-- "The deal #1234 has been won. Update its status."
-- "Add a follow-up task about Jeremiah: I should call him next week."
+- "Who works at Harbor Surgical?"
+- "Which provider has the email ada@example.com?"
+- "Whose number is 555-010-1000?"
 
-Finally, if you have other connectors set up, you can ask the AI assistant to combine data from Atomic CRM with data from other sources. For example:
+It can search by business name, CRM ID, source ID or NPI, email, or phone number. For each match you get its linked accounts, its types of channel, whether it is contactable, and whether it is suppressed (do not contact). A shared practice number returns every provider at the practice you can access, and your assistant is told not to pick one of them.
 
-- "Find the contacts I met last week and write a draft email to each of them summarizing our last conversation and suggesting next steps."
-- "Book a meeting for the Acme deal, include the deal notes in the description, and invite the contact person from that deal."
+Agent accounts need the `crm:read` scope to connect, find prospects and list tasks, and the `crm:edit` scope as well to complete them. Without `crm:edit`, the widget is read-only.
+
+The MCP server only gives access to this search and to tasks. To edit contacts or companies, to work with deals or notes, or to create tasks, use the Atomic CRM web app.
+
+Finally, if you have other connectors set up, you can ask the AI assistant to combine your tasks with data from other sources. For example:
+
+- "Block time in my calendar for each CRM task due tomorrow."

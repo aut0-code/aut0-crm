@@ -3,12 +3,41 @@ import { createClient } from "@supabase/supabase-js";
 import { expect, test } from "./fixtures";
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341";
+const AUTH_OPTIONS = {
+  auth: { autoRefreshToken: false, persistSession: false },
+};
+
+const adminSupabase = createClient(
+  SUPABASE_URL,
+  process.env.SERVICE_ROLE_KEY!,
+  AUTH_OPTIONS,
+);
+
+const PROTOCOL_VERSION = "2025-06-18";
+const TASK_TEXT = "Send the synthetic quote";
+const CONTACT_NAME = "Zoé Durand";
+const FORGE_SQL =
+  "SELECT current_user, set_config('request.jwt.claims', 'forged', true) FROM tasks";
+
+const INITIALIZE = {
+  method: "initialize",
+  params: {
+    protocolVersion: PROTOCOL_VERSION,
+    capabilities: {},
+    clientInfo: { name: "synthetic-client", version: "1.0.0" },
+  },
+};
+const LIST_TOOLS = { method: "tools/list", params: {} };
+const callOf = (name: string, args: Record<string, unknown> = {}) => ({
+  method: "tools/call",
+  params: { name, arguments: args },
+});
 
 async function signIn(email: string) {
   const supabase = createClient(
     SUPABASE_URL,
     process.env.VITE_SB_PUBLISHABLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
+    AUTH_OPTIONS,
   );
   const { data, error } = await supabase.auth.signInWithPassword({
     email,
@@ -18,37 +47,85 @@ async function signIn(email: string) {
   return data.session.access_token;
 }
 
-// Returns the text of the tool result: JSON rows, or "Error: ...".
-async function callTool(
-  request: APIRequestContext,
-  token: string,
-  name: "query" | "mutate",
-  sql: string,
-): Promise<string> {
-  const response = await request.post(SUPABASE_URL + "/functions/v1/mcp", {
-    headers: {
-      Authorization: "Bearer " + token,
-      Accept: "application/json, text/event-stream",
-    },
-    data: {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: { sql } },
-    },
-  });
-  const body = await response.text();
-  expect(response.status(), body).toBe(200);
-  const json = body.match(/^data: ([^\n]*)/m)?.[1] ?? body;
-  return JSON.parse(json).result.content[0].text;
+async function updateAuthUser(
+  userId: string,
+  attributes: { app_metadata?: object; ban_duration?: string },
+) {
+  const { error } = await adminSupabase.auth.admin.updateUserById(
+    userId,
+    attributes,
+  );
+  if (error) throw new Error("Failed to update user: " + error.message);
 }
 
-// The unit tests of the validator cannot tell how Postgres reads a query. These
-// run the MCP function against a real one.
-test.describe("MCP SQL tools", () => {
+async function post(
+  request: APIRequestContext,
+  token: string | null,
+  message: { method: string; params: object },
+) {
+  const response = await request.post(SUPABASE_URL + "/functions/v1/mcp", {
+    headers: {
+      ...(token && { Authorization: "Bearer " + token }),
+      Accept: "application/json, text/event-stream",
+    },
+    data: { jsonrpc: "2.0", id: 1, ...message },
+  });
+  return { status: response.status(), body: await response.text() };
+}
+
+async function send(
+  request: APIRequestContext,
+  token: string,
+  message: { method: string; params: object },
+) {
+  const { status, body } = await post(request, token, message);
+  expect(status, body).toBe(200);
+  return JSON.parse(body.match(/^data: ([^\n]*)/m)?.[1] ?? body);
+}
+
+async function readTaskListOffer(request: APIRequestContext, token: string) {
+  const tools = await send(request, token, LIST_TOOLS);
+  const resources = await send(request, token, {
+    method: "resources/list",
+    params: {},
+  });
+  const page = await send(request, token, {
+    method: "resources/read",
+    params: { uri: "ui://atomic-crm/task-list" },
+  });
+  return {
+    descriptions: JSON.stringify([tools.result, resources.result]),
+    html: page.result.contents[0].text as string,
+  };
+}
+
+async function listToolNames(request: APIRequestContext, token: string) {
+  const { result } = await send(request, token, LIST_TOOLS);
+  return result.tools.map(({ name }: { name: string }) => name).sort();
+}
+
+const toolNotFound = (name: string) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  error: { code: -32602, message: `Tool ${name} not found` },
+});
+
+test.describe("MCP tools", () => {
   test.skip(({ isMobile }) => isMobile, "no UI involved");
 
-  let token: string;
+  let john: { id: number; user_id: string };
+  let taskId: number;
+
+  const signInAgent = async (scopes: string[]) => {
+    await updateAuthUser(john.user_id, {
+      app_metadata: {
+        crm_role: "agent",
+        crm_agent_id: "synthetic-agent",
+        crm_scopes: scopes,
+      },
+    });
+    return signIn("john@example.com");
+  };
 
   test.beforeEach(async ({ createSales, createContact }) => {
     await createSales({
@@ -58,100 +135,207 @@ test.describe("MCP SQL tools", () => {
       password: "password",
       administrator: true,
     });
-    const john = await createSales({
+    john = await createSales({
       first_name: "John",
       last_name: "Doe",
       email: "john@example.com",
       password: "password",
     });
-    await createContact({
+    const contact = await createContact({
       first_name: "Zoé",
       last_name: "Durand",
-      title: "CTO -- /* $1 */",
       sales_id: john.id,
     });
-    token = await signIn("john@example.com");
+    const { data, error } = await adminSupabase
+      .from("tasks")
+      .insert({
+        contact_id: contact.id,
+        sales_id: john.id,
+        text: TASK_TEXT,
+        type: "email",
+        due_date: "2030-01-02T00:00:00Z",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error("Failed to create task: " + error.message);
+    taskId = data.id;
   });
 
-  test("runs queries as the caller, logged in as the MCP role", async ({
-    request,
-  }) => {
-    const rows = await callTool(
+  test("initializes with a stable catalog version", async ({ request }) => {
+    const token = await signIn("john@example.com");
+
+    const { result } = await send(request, token, INITIALIZE);
+
+    expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.1.0" });
+  });
+
+  test("gives a teammate the read and edit tools", async ({ request }) => {
+    const token = await signIn("john@example.com");
+
+    expect(await listToolNames(request, token)).toEqual([
+      "complete_task",
+      "display_task_list",
+      "find_prospects",
+      "list_tasks",
+    ]);
+
+    const listed = await send(request, token, callOf("list_tasks"));
+    expect(listed.result.structuredContent.tasks).toEqual([
+      expect.objectContaining({
+        id: taskId,
+        text: TASK_TEXT,
+        contact_name: CONTACT_NAME,
+        done_date: null,
+      }),
+    ]);
+
+    await send(request, token, callOf("complete_task", { id: taskId }));
+    const pending = await send(request, token, callOf("list_tasks"));
+    const all = await send(
       request,
       token,
-      "query",
-      "SELECT current_user, session_user, s.email FROM sales s WHERE s.user_id = auth.uid()",
+      callOf("list_tasks", { include_done: true }),
     );
-
-    expect(JSON.parse(rows)).toEqual([
-      {
-        current_user: "authenticated",
-        session_user: "mcp_authenticator",
-        email: "john@example.com",
-      },
+    expect(pending.result.structuredContent.tasks).toEqual([]);
+    expect(all.result.structuredContent.tasks).toEqual([
+      expect.objectContaining({ id: taskId, done_date: expect.any(String) }),
     ]);
   });
 
-  test("runs the queries an agent writes", async ({ request }) => {
-    const updated = await callTool(
-      request,
-      token,
-      "mutate",
-      "UPDATE contacts SET email_jsonb = '[{\"email\": \"zoe@example.com\"}]', background = '| a | --- | $5' WHERE first_name = 'Zoé' RETURNING background",
-    );
-    const queries: [sql: string, rows: unknown[]][] = [
-      [
-        "SELECT title FROM contacts WHERE title LIKE'%-- /* $1%'",
-        [{ title: "CTO -- /* $1 */" }],
-      ],
-      [
-        "SELECT c.last_name, item->>'email' AS email FROM contacts c, jsonb_array_elements(c.email_jsonb) AS e(item)",
-        [{ last_name: "Durand", email: "zoe@example.com" }],
-      ],
-      [
-        "SELECT count(*) AS total FROM contacts WHERE first_seen > date'2020-01-01'",
-        [{ total: 1 }],
-      ],
-      ["SELECT title FROM global_search('durand')", [{ title: "Zoé Durand" }]],
-    ];
+  test("gives a read-only agent the read tools only", async ({ request }) => {
+    const token = await signInAgent(["crm:read"]);
 
-    expect(JSON.parse(updated)).toEqual([{ background: "| a | --- | $5" }]);
-    for (const [sql, rows] of queries) {
-      const result = await callTool(request, token, "query", sql);
-      expect(result, sql).not.toMatch(/^Error/);
-      expect(JSON.parse(result), sql).toEqual(rows);
-    }
+    expect(await listToolNames(request, token)).toEqual([
+      "display_task_list",
+      "find_prospects",
+      "list_tasks",
+    ]);
+    expect(
+      await send(request, token, callOf("complete_task", { id: taskId })),
+    ).toEqual(toolNotFound("complete_task"));
+
+    const listed = await send(request, token, callOf("list_tasks"));
+    expect(listed.result.structuredContent.tasks).toEqual([
+      expect.objectContaining({ id: taskId, done_date: null }),
+    ]);
   });
 
-  const FORGE = "set_config('request.jwt.claims', 'forged', true)";
-  const FORGE_IN_STRING =
-    "'select to_tsvector(set_config(''request.jwt.claims'', ''forged'', true))'";
-
-  for (const [label, sql] of [
-    ["a direct call", `SELECT ${FORGE}`],
-    ["ts_stat", `SELECT word FROM ts_stat(${FORGE_IN_STRING})`],
-    [
-      "ts_stat as a column",
-      `SELECT s.ts_stat FROM concat(${FORGE_IN_STRING}) s`,
-    ],
-    [
-      "ts_stat as a column of a Unicode-escaped alias",
-      `SELECT U&"\\0073".ts_stat FROM concat(${FORGE_IN_STRING}) s`,
-    ],
-    [
-      "ts_stat as a column of an alias with a no-break space",
-      `SELECT "as\xa0s".ts_stat FROM concat(${FORGE_IN_STRING}) AS\xa0s`,
-    ],
-    ["a nested comment", `SELECT 1 /* /* */ -- */ , ${FORGE}`],
-    ["quotes in comments", `SELECT 1 /* ' */ , ${FORGE} /* ' */`],
-  ]) {
-    test(`refuses to forge the identity through ${label}`, async ({
+  for (const [label, canComplete, getToken] of [
+    ["a teammate", true, () => signIn("john@example.com")],
+    ["a read-only agent", false, () => signInAgent(["crm:read"])],
+  ] as const) {
+    test(`${canComplete ? "offers" : "does not offer"} ${label} task completion`, async ({
       request,
+      page,
     }) => {
-      const result = await callTool(request, token, "query", sql);
+      const token = await getToken();
 
-      expect(result).toMatch(/^Error: .*(not allowed|not supported)/);
-      expect(result).not.toContain("forg");
+      const { descriptions, html } = await readTaskListOffer(request, token);
+      await page.setContent(html);
+      await page.evaluate((text) => {
+        window.postMessage(
+          {
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-input",
+            params: { arguments: { tasks: [{ id: 1, text }] } },
+          },
+          "*",
+        );
+      }, TASK_TEXT);
+
+      await expect(page.getByText(TASK_TEXT)).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Mark as done" }),
+      ).toHaveCount(canComplete ? 1 : 0);
+      expect(/mark (each task )?as done|mark-as-done/.test(descriptions)).toBe(
+        canComplete,
+      );
+    });
+  }
+
+  for (const name of [
+    "query",
+    "mutate",
+    "get_schema",
+    "execute_sql",
+    "sql",
+    "no_such_tool",
+  ]) {
+    test(`answers ${name} with a structured error`, async ({ request }) => {
+      const token = await signIn("john@example.com");
+
+      const answer = await send(
+        request,
+        token,
+        callOf(name, { sql: FORGE_SQL }),
+      );
+
+      expect(answer).toEqual(toolNotFound(name));
+    });
+  }
+
+  for (const [label, token] of [
+    ["no token", null],
+    ["an invalid token", "not-a-token"],
+  ] as const) {
+    test(`refuses a client with ${label}`, async ({ request }) => {
+      for (const message of [INITIALIZE, LIST_TOOLS, callOf("list_tasks")]) {
+        const { status, body } = await post(request, token, message);
+
+        expect(status, message.method).toBe(401);
+        expect(body).not.toContain(TASK_TEXT);
+        expect(body).not.toContain(CONTACT_NAME);
+      }
+    });
+  }
+
+  const DENIALS: [
+    label: string,
+    code: string,
+    getToken: () => Promise<string>,
+  ][] = [
+    [
+      "a teammate disabled after signing in",
+      "membership_revoked",
+      async () => {
+        const token = await signIn("john@example.com");
+        const { error } = await adminSupabase
+          .from("sales")
+          .update({ disabled: true })
+          .eq("id", john.id);
+        if (error) throw new Error("Failed to disable: " + error.message);
+        return token;
+      },
+    ],
+    [
+      "a user banned after signing in",
+      "membership_revoked",
+      async () => {
+        const token = await signIn("john@example.com");
+        await updateAuthUser(john.user_id, { ban_duration: "24h" });
+        return token;
+      },
+    ],
+    [
+      "an agent without the read scope",
+      "scope_denied",
+      () => signInAgent(["crm:edit"]),
+    ],
+  ];
+
+  for (const [label, code, getToken] of DENIALS) {
+    test(`refuses ${label}`, async ({ request }) => {
+      const token = await getToken();
+
+      for (const message of [INITIALIZE, LIST_TOOLS, callOf("list_tasks")]) {
+        const { status, body } = await post(request, token, message);
+
+        expect(status, message.method).toBe(403);
+        expect(JSON.parse(body)).toMatchObject({ code });
+        expect(body).not.toContain(TASK_TEXT);
+        expect(body).not.toContain(CONTACT_NAME);
+      }
     });
   }
 });

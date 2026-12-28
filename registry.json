@@ -880,6 +880,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useAccountLinks.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/sizes.ts",
           "type": "registry:component"
         },
@@ -941,6 +945,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/AutocompleteCompanyInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/AccountLinks.tsx",
           "type": "registry:component"
         },
         {
