@@ -480,7 +480,9 @@ begin
   elsif tg_table_name in ('contact_notes', 'tasks') then
     perform crm_private.assert_fixture_scope(
       'public.contacts', array(select new.contact_id except select old.contact_id), new.fixture_run_id);
-  elsif tg_table_name = 'deal_notes' then
+  end if;
+
+  if tg_table_name in ('deal_notes', 'tasks') then
     perform crm_private.assert_fixture_scope(
       'public.deals', array(select new.deal_id except select old.deal_id), new.fixture_run_id);
   end if;
@@ -1168,6 +1170,30 @@ begin
   end if;
 
   return query select v_stored.id, true;
+end;
+$$;
+
+-- Offsets are refused because PostgreSQL reads '-05:00' as a POSIX zone, five hours ahead of UTC.
+create or replace function public.overdue_tasks(p_time_zone text, p_now timestamptz default now())
+returns setof public.tasks
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_today date;
+begin
+  if (p_time_zone ~ '^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$') is not true then
+    raise exception using errcode = '22023', message = 'invalid time zone';
+  end if;
+  v_today := (p_now at time zone p_time_zone)::date;
+
+  return query
+    select *
+    from public.tasks as task
+    where task.done_date is null
+      and (task.due_date at time zone p_time_zone)::date < v_today
+    order by task.due_date, task.id;
 end;
 $$;
 

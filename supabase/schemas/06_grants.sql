@@ -317,3 +317,6 @@ alter default privileges for role postgres in schema public revoke all on sequen
 -- statement cannot revoke it.
 alter default privileges for role postgres revoke execute on functions from public;
 alter default privileges for role postgres in schema public revoke all on functions from anon;
+
+revoke all on function public.overdue_tasks(text, timestamptz) from public, anon;
+grant execute on function public.overdue_tasks(text, timestamptz) to authenticated, service_role;
