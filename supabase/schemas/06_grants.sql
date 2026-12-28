@@ -98,6 +98,17 @@ revoke all on function public.decide_outreach_draft(bigint, bigint, text, text, 
 from public, anon, authenticated, service_role;
 grant execute on function public.decide_outreach_draft(bigint, bigint, text, text, text) to authenticated;
 
+revoke all on function crm_private.guard_delivery_attempt() from public, anon, authenticated, service_role;
+
+revoke all on function
+  public.claim_delivery_attempt(bigint, bigint, text),
+  public.settle_delivery_attempt(bigint, text, text)
+from public, anon, authenticated, service_role;
+grant execute on function
+  public.claim_delivery_attempt(bigint, bigint, text),
+  public.settle_delivery_attempt(bigint, text, text)
+to service_role;
+
 revoke all on function crm_private.move_deal_activity(bigint, bigint, bigint)
   from public, anon, authenticated, service_role;
 
@@ -289,6 +300,10 @@ from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_outreach_approval_decisions_id_seq from public, anon, authenticated, service_role;
 grant select on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
 to authenticated, service_role;
+
+revoke all on public.crm_delivery_attempts from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_delivery_attempts_id_seq from public, anon, authenticated, service_role;
+grant select on public.crm_delivery_attempts to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;

@@ -205,6 +205,14 @@ create or replace trigger reject_outreach_decision_mutation
   before update or delete or truncate on public.crm_outreach_approval_decisions
   for each statement execute function crm_private.reject_outreach_decision_mutation();
 
+create or replace trigger guard_delivery_attempt_update
+  before update on public.crm_delivery_attempts
+  for each row execute function crm_private.guard_delivery_attempt();
+
+create or replace trigger reject_delivery_attempt_removal
+  before delete or truncate on public.crm_delivery_attempts
+  for each statement execute function crm_private.guard_delivery_attempt();
+
 create or replace trigger crm_audit_companies
     after insert or update or delete on public.companies
     for each row execute function crm_private.record_crm_audit_event();

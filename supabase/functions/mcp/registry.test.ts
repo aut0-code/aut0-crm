@@ -1,6 +1,7 @@
 import { derivePrincipal, type Principal } from "../_shared/principal.ts";
 import {
   CATALOG_VERSION,
+  FORBIDDEN_OUTREACH_TOOL_NAMES,
   GENERIC_SQL_TOOL_NAMES,
   registerCrmTools,
   SERVER_NAME,
@@ -11,6 +12,7 @@ import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
 import { logActivity } from "./tools/logActivity.ts";
 import { manageOpportunity } from "./tools/manageOpportunity.ts";
+import { prepareOutreach, readOutreachDraft } from "./tools/prepareOutreach.ts";
 import { readTimeline } from "./tools/readTimeline.ts";
 import { saveProspect } from "./tools/saveProspect.ts";
 
@@ -38,6 +40,17 @@ const createTool = (name: string, action: ToolAction): TestTool => ({
 const TOOLS = [
   createTool("list_tasks", "read"),
   createTool("complete_task", "edit"),
+];
+
+const ALL_CRM_TOOLS = [
+  "find_prospects",
+  "save_prospect",
+  "log_activity",
+  "manage_opportunity",
+  "prepare_outreach",
+  "read_outreach_draft",
+  "read_timeline",
+  "complete_task",
 ];
 
 const createPrincipal = (
@@ -70,6 +83,8 @@ const createPrincipal = (
 
 const TEAMMATE = createPrincipal({ kind: "human", isApprover: false });
 
+const APPROVER = createPrincipal({ kind: "human", isApprover: true });
+
 const register = (tools: TestTool[], principal: Principal) => {
   const server = createServer();
   const names = registerCrmTools(server, tools, principal, {
@@ -80,7 +95,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.4.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.5.0"]);
   });
 
   it.each([
@@ -108,27 +123,31 @@ describe("MCP tool registry", () => {
   });
 
   it.each([
+    ["a teammate", TEAMMATE, ALL_CRM_TOOLS],
+    ["a human approver", APPROVER, ALL_CRM_TOOLS],
     [
-      "a teammate",
-      TEAMMATE,
-      [
-        "find_prospects",
-        "save_prospect",
-        "log_activity",
-        "manage_opportunity",
-        "read_timeline",
-        "complete_task",
-      ],
+      "an agent with every scope",
+      createPrincipal({
+        kind: "agent",
+        scopes: ["crm:read", "crm:edit", "crm:approve", "crm:send"],
+      }),
+      ALL_CRM_TOOLS,
     ],
     [
       "a read-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:read"] }),
-      ["find_prospects", "read_timeline"],
+      ["find_prospects", "read_outreach_draft", "read_timeline"],
     ],
     [
       "an edit-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:edit"] }),
-      ["save_prospect", "log_activity", "manage_opportunity", "complete_task"],
+      [
+        "save_prospect",
+        "log_activity",
+        "manage_opportunity",
+        "prepare_outreach",
+        "complete_task",
+      ],
     ],
   ])("offers %s the CRM tools they may use", (_label, principal, names) => {
     const server = { registerTool: vi.fn() };
@@ -140,6 +159,8 @@ describe("MCP tool registry", () => {
         saveProspect,
         logActivity,
         manageOpportunity,
+        prepareOutreach,
+        readOutreachDraft,
         readTimeline,
         completeTask,
       ],
@@ -160,6 +181,27 @@ describe("MCP tool registry", () => {
     expect(() =>
       register([...TOOLS, createTool(name, "read")], TEAMMATE),
     ).toThrow(`Generic SQL tool "${name}" is not allowed`);
+  });
+
+  it.each(FORBIDDEN_OUTREACH_TOOL_NAMES)(
+    "refuses an outreach authority tool named %s",
+    (name) => {
+      expect(() =>
+        register([...TOOLS, createTool(name, "edit")], APPROVER),
+      ).toThrow(`Outreach authority tool "${name}" is not allowed`);
+    },
+  );
+
+  it("refuses an approve tool that a human approver would otherwise get", () => {
+    const approve = createTool("decide_draft", "approve" as ToolAction);
+    const server = createServer();
+    const context = { userId: APPROVER.userId };
+
+    expect(APPROVER.permissions[approve.action]).toBe(true);
+    expect(() =>
+      registerCrmTools(server, [...TOOLS, approve], APPROVER, context),
+    ).toThrow('Tool "decide_draft" cannot take the action "approve"');
+    expect(server.handlers.size).toBe(0);
   });
 
   it("refuses two tools with the same name", () => {

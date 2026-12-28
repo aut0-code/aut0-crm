@@ -26,6 +26,7 @@ const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "public.crm_delivery_attempts": 0,
   "public.crm_outreach_approval_decisions": 0,
   "public.crm_outreach_draft_recipients": 1,
   "public.crm_outreach_draft_revisions": 1,
@@ -144,6 +145,12 @@ const moveIdentity = (from: string, to: string) =>
   `update auth.identities set user_id = '${accountOf(to)}' where provider_id = '${accountOf(from)}'`;
 const addCopy = (runId: string | null) =>
   `insert into crm_private.gmail_message_copies values (${runId ? `'${runId}'` : "null"}, 'message', 'copy', false);`;
+
+const ADD_DELIVERY_ATTEMPT = `
+  insert into public.crm_delivery_attempts (draft_id, revision_id, content_hash, state, fixture_run_id)
+  select draft_id, id, content_hash, 'claimed', '${RUN}'
+  from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
+`;
 
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
@@ -290,6 +297,7 @@ describe("previewCleanup", () => {
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
+      ${ADD_DELIVERY_ATTEMPT}
       `,
       () => previewUnchanged(RUN),
     );
@@ -297,6 +305,7 @@ describe("previewCleanup", () => {
     expect(refusals).toEqual([]);
     expect(counts).toEqual({
       ...EXPECTED_PREVIEW,
+      "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
       "public.contact_research_edits": 1,
@@ -666,7 +675,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision and a second revision", async () => {
+  it("clears a run after a decision, a delivery attempt and a second revision", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -675,6 +684,7 @@ describe("clearRun", () => {
     await withPlanted(
       `
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
+      ${ADD_DELIVERY_ATTEMPT}
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
       )
@@ -690,6 +700,7 @@ describe("clearRun", () => {
 
         expect(status).toBe("cleared");
         expect(deleted).toMatchObject({
+          "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
           "public.crm_outreach_draft_revisions": 2,
           "public.crm_outreach_drafts": 1,

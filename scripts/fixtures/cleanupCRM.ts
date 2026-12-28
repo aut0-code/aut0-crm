@@ -72,6 +72,7 @@ const accountRow = <Name extends string>(
 
 /** Every table that cleanup covers, children before their parents. */
 export const RUN_TABLES = [
+  marked("public.crm_delivery_attempts"),
   marked("public.crm_outreach_approval_decisions"),
   marked("public.crm_outreach_draft_recipients"),
   marked("public.crm_outreach_draft_revisions"),
@@ -232,6 +233,7 @@ const AUDIT_ACTOR_ID = "fixture-cleanup";
 const REFUSED_PREFIX = "cleanup_refused";
 
 const DELETE_BLOCKING_TRIGGERS = {
+  "public.crm_delivery_attempts": "reject_delivery_attempt_removal",
   "public.crm_outreach_approval_decisions": "reject_outreach_decision_mutation",
   "public.crm_outreach_draft_recipients": "reject_outreach_recipient_mutation",
   "public.crm_outreach_draft_revisions": "reject_outreach_revision_mutation",
