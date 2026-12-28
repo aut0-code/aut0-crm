@@ -29,10 +29,16 @@ export type OutboxStore = {
   settle: (input: SettleAttemptInput) => Promise<void>;
 };
 
-export type OutboxDeps = Pick<
-  DeliveryDeps,
-  "getEnv" | "loadSnapshot" | "transport"
-> & { store: OutboxStore; timeoutMs?: number };
+export type OutboxDeps = Pick<DeliveryDeps, "getEnv" | "loadSnapshot"> & {
+  /**
+   * Must not start a send once `signal` is aborted, because the attempt is
+   * already settled by then. A transport that waits before it sends must also
+   * check the policy again after that wait.
+   */
+  transport: (message: DeliveryMessage, signal: AbortSignal) => Promise<void>;
+  store: OutboxStore;
+  timeoutMs?: number;
+};
 
 export type OutboxReleaseResult = { attemptId: number; state: "sent" };
 
@@ -86,9 +92,10 @@ const ACCEPTANCE_UNKNOWN: AttemptOutcome = {
 const send = async (
   message: DeliveryMessage,
   transport: OutboxDeps["transport"],
+  signal: AbortSignal,
 ): Promise<AttemptOutcome> => {
   try {
-    await transport(message);
+    await transport(message, signal);
     return { state: "sent", failureCode: null };
   } catch (error) {
     return error instanceof TransportRejectedError
@@ -102,12 +109,19 @@ const sendWithin = async (
   message: DeliveryMessage,
   transport: OutboxDeps["transport"],
 ): Promise<AttemptOutcome> => {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<AttemptOutcome>((resolve) => {
-    timer = setTimeout(() => resolve(ACCEPTANCE_UNKNOWN), timeoutMs);
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(ACCEPTANCE_UNKNOWN);
+    }, timeoutMs);
   });
   try {
-    return await Promise.race([send(message, transport), timeout]);
+    return await Promise.race([
+      send(message, transport, controller.signal),
+      timeout,
+    ]);
   } finally {
     clearTimeout(timer);
   }
