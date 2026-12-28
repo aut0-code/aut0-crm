@@ -3,11 +3,13 @@ import {
   HttpError,
   type GetListParams,
   type GetListResult,
+  type GetOneParams,
+  type GetOneResult,
   type Identifier,
   type RaRecord,
 } from "ra-core";
 
-import type { ProspectChannelStatus } from "../../types";
+import type { Contact, ProspectOutreachChannel } from "../../types";
 import { getSupabaseClient } from "./supabase";
 
 type ProspectFilter = {
@@ -17,10 +19,11 @@ type ProspectFilter = {
 
 type ContactRow = { contact_id: Identifier };
 
-type EligibilityRow = ContactRow & {
-  scope: "direct" | "shared";
-  is_eligible: boolean;
-};
+type EligibilityRow = ContactRow &
+  ProspectOutreachChannel & {
+    scope: "direct" | "shared";
+    is_eligible: boolean;
+  };
 
 type ProspectRead = {
   view: string;
@@ -86,7 +89,7 @@ const readRowsOf = async <Row>(
 
 const ELIGIBILITY: ProspectRead = {
   view: "contact_outreach_eligibility",
-  columns: "contact_id, scope, is_eligible",
+  columns: "contact_id, scope, kind, value, is_eligible",
   orderBy: ["contact_id", "scope", "company_id", "kind", "value"],
 };
 
@@ -185,19 +188,22 @@ const getIdFilter = async ({
   return excluded.length ? { "id@not.in": toIdList(excluded) } : {};
 };
 
-const getChannelStatus = (
+const getProspect = (
   isRestricted: boolean,
   channels: EligibilityRow[],
-): ProspectChannelStatus => {
+): NonNullable<Contact["prospect"]> => {
   const eligible = channels.filter(({ is_eligible }) => is_eligible);
-  if (isRestricted || (channels.length > 0 && eligible.length === 0)) {
-    return "blocked";
+  const channel =
+    eligible.find(({ scope }) => scope === "direct") ?? eligible[0];
+  if (isRestricted || (channels.length > 0 && !channel)) {
+    return { channel_status: "blocked", outreach_channel: null };
   }
-  if (eligible.length === 0) return "none";
-  return eligible.some(({ scope }) => scope === "direct") ? "direct" : "shared";
+  if (!channel) return { channel_status: "none", outreach_channel: null };
+  const { scope, kind, value } = channel;
+  return { channel_status: scope, outreach_channel: { kind, value } };
 };
 
-const withChannelStatus = async (contacts: RaRecord[]) => {
+const withProspect = async (contacts: RaRecord[]) => {
   const ids = contacts.map(({ id }) => id);
   const [restrictions, eligibility] = await Promise.all([
     readRowsOf<ContactRow>(ids, RESTRICTIONS),
@@ -206,23 +212,21 @@ const withChannelStatus = async (contacts: RaRecord[]) => {
   const restrictedIds = new Set(toContactIds(restrictions));
   return contacts.map((contact) => ({
     ...contact,
-    prospect: {
-      channel_status: getChannelStatus(
-        restrictedIds.has(contact.id),
-        eligibility.filter(({ contact_id }) => contact_id === contact.id),
-      ),
-    },
+    prospect: getProspect(
+      restrictedIds.has(contact.id),
+      eligibility.filter(({ contact_id }) => contact_id === contact.id),
+    ),
   }));
 };
 
-/** Lists contacts with the prospect filters, plus each row's channel status when `meta.prospect` is set. */
+/** Lists contacts with the prospect filters, plus each row's outreach status when `meta.prospect` is set. */
 export const getProspectList = async (
   getContacts: (params: GetListParams) => Promise<GetListResult>,
   params: GetListParams,
 ): Promise<GetListResult> => {
   const { prospect_cohort, prospect_contactable, ...filter } =
     params.filter ?? {};
-  const { prospect: hasChannelStatus, ...meta } = params.meta ?? {};
+  const { prospect: hasProspect, ...meta } = params.meta ?? {};
   const idFilter = await getIdFilter({ prospect_cohort, prospect_contactable });
   if (!idFilter) return { data: [], total: 0 };
 
@@ -231,7 +235,19 @@ export const getProspectList = async (
     filter: { ...filter, ...idFilter },
     meta,
   });
-  return hasChannelStatus
-    ? { ...result, data: await withChannelStatus(result.data) }
+  return hasProspect
+    ? { ...result, data: await withProspect(result.data) }
     : result;
+};
+
+/** Reads a contact, plus its outreach status when `meta.prospect` is set. */
+export const getProspectOne = async (
+  getContact: (params: GetOneParams) => Promise<GetOneResult>,
+  params: GetOneParams,
+): Promise<GetOneResult> => {
+  const { prospect: hasProspect, ...meta } = params.meta ?? {};
+  const result = await getContact({ ...params, meta });
+  if (!hasProspect) return result;
+  const [data] = await withProspect([result.data]);
+  return { ...result, data };
 };

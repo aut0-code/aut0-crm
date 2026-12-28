@@ -14,6 +14,8 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
 ];
 
+const CASEY_PHONE = "+1 555 010 0199";
+
 type ProspectName = "Avery" | "Blake" | "Casey";
 
 interface Workspace {
@@ -70,8 +72,10 @@ const test = base.extend<{ workspace: Workspace }>({
       first_name: ProspectName,
       title: string,
       company_id: number,
+      phone_jsonb: { number: string; type: "Work" }[] = [],
     ) =>
       createContact({
+        phone_jsonb,
         first_name,
         last_name: `Prospect-${marker}`,
         title,
@@ -80,7 +84,9 @@ const test = base.extend<{ workspace: Workspace }>({
       });
     const avery = await createProspect("Avery", "Dermatology", harbor.id);
     const blake = await createProspect("Blake", "Cardiology", harbor.id);
-    const casey = await createProspect("Casey", "Dermatology", northside.id);
+    const casey = await createProspect("Casey", "Dermatology", northside.id, [
+      { number: CASEY_PHONE, type: "Work" },
+    ]);
 
     // Channel rows rather than record emails, which would look up a remote avatar.
     await insert("contact_channels", [
@@ -143,6 +149,24 @@ const expectProspects = async (
   }
 };
 
+const isMobile = (page: Page) => page.viewportSize()!.width < 768;
+
+const setFilter = async (page: Page, select: () => Promise<void>) => {
+  if (isMobile(page)) {
+    await page.getByRole("button", { name: "Add filter" }).click();
+  }
+  await select();
+  if (isMobile(page)) {
+    await page.getByRole("button", { name: "Confirm" }).click();
+  }
+};
+
+const fillSpecialty = (page: Page, specialty: string) =>
+  page.getByRole("textbox", { name: "Specialty" }).fill(specialty);
+
+const outreachLinks = (page: Page) =>
+  page.locator('a[href^="mailto:"], a[href^="tel:"]');
+
 interface Scenario {
   title: string;
   select?: (page: Page, workspace: Workspace) => Promise<void>;
@@ -167,8 +191,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     title: "specialty",
-    select: (page) =>
-      page.getByRole("textbox", { name: "Specialty" }).fill("Dermatology"),
+    select: (page) => fillSpecialty(page, "Dermatology"),
     all: ["Avery", "Casey"],
     priority: ["Avery"],
   },
@@ -203,16 +226,8 @@ test("switches All and Priority and filters by practice, specialty and contactab
         await openOwnProspects(page, workspace);
         await expectProspects(page, SCENARIOS[0].all, workspace);
 
-        if (scenario.select) {
-          const isMobile = viewport.width < 768;
-          if (isMobile) {
-            await page.getByRole("button", { name: "Add filter" }).click();
-          }
-          await scenario.select(page, workspace);
-          if (isMobile) {
-            await page.getByRole("button", { name: "Confirm" }).click();
-          }
-        }
+        const { select } = scenario;
+        if (select) await setFilter(page, () => select(page, workspace));
         await expectProspects(page, scenario.all, workspace);
 
         await priority.click();
@@ -249,3 +264,124 @@ test("shows direct, shared and blocked status distinctly", async ({
     }
   }
 });
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`at ${viewport.width}px`, () => {
+    test.use({ viewport });
+
+    test("returns from a record to the same filtered list", async ({
+      page,
+      workspace,
+    }) => {
+      const priority = page.getByRole("button", {
+        name: "Priority",
+        exact: true,
+      });
+      const returnPaths = [
+        () =>
+          isMobile(page)
+            ? page.getByRole("button", { name: "Back to list" }).click()
+            : page.getByRole("link", { name: "Contacts" }).click(),
+        () => page.goBack(),
+      ];
+      await openOwnProspects(page, workspace);
+      await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+      await setFilter(page, () => fillSpecialty(page, "Dermatology"));
+      await expectProspects(page, ["Avery", "Casey"], workspace);
+      await priority.click();
+      await expectProspects(page, ["Avery"], workspace);
+
+      for (const goBackToList of returnPaths) {
+        await prospectRow(page, "Avery", workspace).click();
+        await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
+        await expect(
+          page
+            .getByRole("heading", { name: `Prospect-${workspace.marker}` })
+            .first(),
+        ).toBeVisible();
+        await goBackToList();
+
+        await expectProspects(page, ["Avery"], workspace);
+        await expect(priority).toHaveAttribute("aria-pressed", "true");
+        if (isMobile(page)) {
+          await expect(
+            page.getByRole("button", { name: "Dermatology" }),
+          ).toBeVisible();
+        } else {
+          await expect(
+            page.getByRole("textbox", { name: "Specialty" }),
+          ).toHaveValue("Dermatology");
+        }
+      }
+    });
+
+    test("clears a search without results back to every prospect", async ({
+      page,
+      workspace,
+    }) => {
+      await openOwnProspects(page, workspace);
+      await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+      if (isMobile(page)) {
+        await setFilter(page, () => fillSpecialty(page, "No such specialty"));
+      } else {
+        await page
+          .getByPlaceholder("Search name, company...")
+          .fill("No such prospect");
+      }
+      await expect(page.getByText("No contacts found")).toBeVisible();
+      await expect(
+        page.getByText("0 prospects", { exact: true }),
+      ).toBeVisible();
+
+      const clear = page.getByRole("button", {
+        name: "Clear search and filters",
+      });
+      await clear.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(clear).toBeHidden();
+      const { data, error } = await adminSupabase
+        .from("contacts")
+        .select("first_name")
+        .eq("last_name", `Prospect-${workspace.marker}`);
+      expect(error).toBeNull();
+      expect(data).toHaveLength(3);
+      for (const { first_name } of data!) {
+        await expect(prospectRow(page, first_name, workspace)).toBeVisible();
+      }
+      if (!isMobile(page)) {
+        await expect(
+          page.getByPlaceholder("Search name, company..."),
+        ).toHaveValue("");
+      }
+    });
+
+    test("offers outreach to reachable prospects only", async ({
+      page,
+      workspace,
+    }) => {
+      await openOwnProspects(page, workspace);
+      await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+
+      await expect(outreachLinks(page)).toHaveCount(2);
+      await expect(
+        page.getByRole("link", { name: "Email", exact: true }),
+      ).toHaveAttribute(
+        "href",
+        `mailto:avery-${workspace.marker}@example.invalid`,
+      );
+      await expect(
+        page.getByRole("link", { name: "Call", exact: true }),
+      ).toHaveAttribute("href", "tel:+15550100100");
+
+      await prospectRow(page, "Casey", workspace).click();
+      await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
+      await expect(page.getByText("Blocked", { exact: true })).toBeVisible();
+      if (isMobile(page)) {
+        await page.getByRole("tab", { name: "Details" }).click();
+      }
+      await expect(page.getByText(CASEY_PHONE)).toBeVisible();
+      await expect(outreachLinks(page)).toHaveCount(0);
+    });
+  });
+}

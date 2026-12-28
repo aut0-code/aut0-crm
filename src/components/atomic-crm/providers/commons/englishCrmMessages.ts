@@ -204,8 +204,11 @@ export const englishCrmMessages = {
       },
       prospects: {
         all: "All",
+        call: "Call",
+        clear_filters: "Clear search and filters",
         cohort: "Cohort",
         count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
         priority: "Priority",
         status: {
           blocked: "Blocked",
