@@ -8,6 +8,7 @@ This journey composes, reviews, saves and revises an outreach draft on the recor
 - `src/components/atomic-crm/providers/supabase/compose-draft.ts`
 - `supabase/schemas/02_functions.sql` (`create_outreach_draft`, `revise_outreach_draft`, `decide_outreach_draft`)
 - `supabase/schemas/03_views.sql` (`contact_outreach_eligibility`, `crm_outreach_approval_state`, `email_reply_matches`)
+- `e2e/compose-draft.spec.ts`
 
 ## How to get to it
 
@@ -141,4 +142,4 @@ To count the links on a page, run `document.querySelectorAll('a[href^="mailto:"]
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of Personal info for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted.
+Keep sanitized desktop and mobile screenshots of Personal info for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/compose-draft.spec.ts` in a separate test instance from the observation session. `--project=compose-draft --no-deps` runs that spec alone.
