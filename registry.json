@@ -216,6 +216,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/offlineCache.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/inheritedBranding.ts",
           "type": "registry:component"
         },

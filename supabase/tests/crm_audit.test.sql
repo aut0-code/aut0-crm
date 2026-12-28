@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(195);
+select plan(215);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -113,6 +113,29 @@ select set_eq(
   ],
   'the audit trigger covers exactly the nine CRM tables'
 );
+
+select set_eq(
+  $$
+    select tgrelid from pg_trigger
+    where tgfoid = 'crm_private.reserve_audit_history()'::regprocedure
+      and tgtype = 23 -- row-level, before, insert + update
+      and tgattr = '' -- any column
+      and tgenabled = 'O'
+  $$,
+  $$ select tgrelid from pg_trigger where tgfoid = 'crm_private.record_crm_audit_event()'::regprocedure $$,
+  'every audited table checks its reserved history before each insert and update'
+);
+
+select is(
+  has_function_privilege(role, 'crm_private.reserve_audit_history()', 'execute')
+    or has_function_privilege(role, 'crm_private.current_audit_history(text, bigint, text)', 'execute')
+    or has_table_privilege(
+      role, 'crm_private.pending_audit_histories', 'select, insert, update, delete, truncate, references, trigger'
+    ),
+  false,
+  format('%s has no access to pending audit histories', role)
+)
+from unnest(array['anon', 'authenticated', 'service_role']) as role;
 
 select ok(
   (
@@ -878,7 +901,8 @@ select columns_are(
   'public', 'crm_audit_events',
   array[
     'id', 'occurred_at', 'actor_type', 'actor_user_id', 'actor_sales_id', 'actor_id',
-    'operation', 'entity_type', 'entity_id', 'reason', 'correlation_id', 'changed_fields'
+    'operation', 'entity_type', 'entity_id', 'reason', 'correlation_id', 'changed_fields',
+    'fixture_run_id', 'history_id'
   ],
   'exclusion: the audit log has only metadata columns'
 );
@@ -960,6 +984,316 @@ from (values
     select encrypted_password from auth.users where id = '00000000-0000-4000-8000-000000000002'
   ))
 ) as markers(field, marker);
+
+insert into public.fixture_runs (run_id) values ('run-alpha');
+
+set local role service_role;
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000006');
+reset role;
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000006', 'alpha@example.test', false);
+
+create temporary table fixture_member as
+select id as original_sales_id
+from public.sales
+where user_id = '00000000-0000-4000-8000-000000000006';
+
+update public.sales set id = -10 where user_id = '00000000-0000-4000-8000-000000000006';
+update public.sales set fixture_run_id = 'run-alpha' where id = -10;
+
+select results_eq(
+  $$
+    select operation, entity_id, changed_fields, fixture_run_id
+    from public.crm_audit_events
+    where history_id = (
+      select history_id from public.crm_audit_events
+      where entity_type = 'sales' and entity_id = -10
+      order by id desc
+      limit 1
+    )
+    order by id
+  $$,
+  $$
+    select operation, coalesce(entity_id, original_sales_id), changed_fields, 'run-alpha'
+    from fixture_member
+    cross join (values
+      (1, 'insert', null::bigint, '{}'::text[]),
+      (2, 'update', -10, '{id}'),
+      (3, 'update', -10, '{fixture_run_id}')
+    ) as expected(position, operation, entity_id, changed_fields)
+    order by position
+  $$,
+  'a sales id change and a later run assignment leave the insert and both updates in one history and run'
+);
+
+set local role service_role;
+insert into public.user_invitations (user_id) values
+  ('00000000-0000-4000-8000-000000000007'),
+  ('00000000-0000-4000-8000-000000000008');
+reset role;
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000007', 'beta@example.test', false),
+  ('00000000-0000-4000-8000-000000000008', 'gamma@example.test', false);
+
+create temporary table freed_sales_ids as
+select 'a delete' as freed_by, id, '00000000-0000-4000-8000-000000000007'::uuid as next_user_id
+from public.sales
+where user_id = '00000000-0000-4000-8000-000000000007'
+union all
+select 'an id change', original_sales_id, '00000000-0000-4000-8000-000000000008'
+from fixture_member;
+
+delete from public.sales
+where user_id in ('00000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000008');
+
+create temporary table earlier_events as
+select id, entity_id, history_id, fixture_run_id
+from public.crm_audit_events
+where entity_type = 'sales' and entity_id in (select id from freed_sales_ids);
+
+insert into public.fixture_runs (run_id) values ('run-beta');
+insert into public.sales (id, email, administrator, user_id)
+select id, 'reuse-' || next_user_id || '@example.test', false, next_user_id
+from freed_sales_ids;
+update public.sales set fixture_run_id = 'run-beta' where id in (select id from freed_sales_ids);
+
+select results_eq(
+  format(
+    $$
+      select array_agg(operation order by id), count(history_id), count(distinct history_id),
+        bool_or(history_id in (select history_id from earlier_events)),
+        array_agg(distinct fixture_run_id)
+      from public.crm_audit_events
+      where entity_type = 'sales' and entity_id = %s
+        and id > (select max(id) from earlier_events)
+    $$,
+    id
+  ),
+  $$ values ('{insert,update}'::text[], 2::bigint, 1::bigint, false, '{run-beta}'::text[]) $$,
+  format('a new row that reuses an id freed by %s gets a history of its own', freed_by)
+)
+from freed_sales_ids
+order by freed_by;
+
+select results_eq(
+  format(
+    $$
+      select e.operation, e.fixture_run_id, e.history_id = earlier.history_id
+      from public.crm_audit_events e
+      join earlier_events earlier using (id)
+      where e.entity_id = %s
+      order by e.id
+    $$,
+    id
+  ),
+  case freed_by
+    when 'a delete' then
+      $$ values ('insert', null::text, true), ('delete', null, true) $$
+    else $$ values ('insert', 'run-alpha', true) $$
+  end,
+  format('assigning a run to a row that reuses an id freed by %s leaves the earlier row''s events alone', freed_by)
+)
+from freed_sales_ids
+order by freed_by;
+
+-- The profile sync writes to the arriving sales row before that row's own audit trigger fires.
+create function pg_temp.reuse_sales_id(p_prepare text, p_reuse text)
+returns table (occupant text, events text[], runs text[])
+language plpgsql
+as $$
+declare
+  v_earlier_user uuid := gen_random_uuid();
+  v_new_user uuid := gen_random_uuid();
+  v_id bigint;
+  v_earlier_history uuid;
+  v_new_history uuid;
+begin
+  insert into auth.users (id, email, is_sso_user) values
+    (v_earlier_user, v_earlier_user || '@example.test', true),
+    (v_new_user, v_new_user || '@example.test', true);
+  select id into v_id from public.sales where user_id = v_earlier_user;
+  select history_id into v_earlier_history
+  from public.crm_audit_events
+  where entity_type = 'sales' and entity_id = v_id;
+
+  execute format(p_prepare, v_id, v_new_user);
+  execute format(
+    $sql$
+      with synced as (
+        update auth.users set raw_user_meta_data = '{"first_name":"New"}' where id = %2$L returning id, email
+      )
+    $sql$ || p_reuse,
+    v_id, v_new_user
+  );
+  update public.sales set fixture_run_id = 'run-beta' where user_id = v_earlier_user;
+  update public.sales set administrator = true where user_id = v_new_user;
+  select history_id into v_new_history
+  from public.crm_audit_events
+  where entity_type = 'sales' and entity_id = v_id
+  order by id desc
+  limit 1;
+
+  return query
+    select history.occupant,
+      array_agg(e.operation || e.changed_fields::text order by e.operation, e.changed_fields),
+      array_agg(distinct e.fixture_run_id)
+    from (values ('earlier', v_earlier_history), ('new', v_new_history)) as history(occupant, id)
+    join public.crm_audit_events e on e.history_id = history.id
+    group by history.occupant
+    order by history.occupant;
+end;
+$$;
+
+select results_eq(
+  format('select * from pg_temp.reuse_sales_id(%L, %L)', prepare, reuse),
+  format(
+    'values (%L, %L::text[], %L::text[]), (%L, %L, %L)',
+    'earlier', earlier_events, earlier_runs, 'new', new_events, '{null}'
+  ),
+  format('a profile sync in the statement that reuses an id keeps both histories apart: %s', sequence)
+)
+from (values
+  (
+    'id change, then insert',
+    'with freed as (update public.sales set id = -%1$s where id = %1$s) delete from public.sales where user_id = %2$L',
+    $$
+      insert into public.sales (id, user_id, email, administrator) select %1$s, id, email, false from synced
+    $$,
+    array['insert{}', 'update{fixture_run_id}', 'update{id}'], '{run-beta}',
+    array['insert{}', 'update{administrator}', 'update{first_name}']
+  ),
+  (
+    'delete, then insert',
+    'delete from public.sales where id = %1$s or user_id = %2$L',
+    $$
+      insert into public.sales (id, user_id, email, administrator) select %1$s, id, email, false from synced
+    $$,
+    array['delete{}', 'insert{}'], '{null}',
+    array['insert{}', 'update{administrator}', 'update{first_name}']
+  ),
+  (
+    'id change and insert together',
+    'delete from public.sales where user_id = %2$L',
+    $$
+      , freed as (
+        update public.sales set id = -%1$s from synced where sales.id = %1$s returning synced.id, synced.email
+      )
+      insert into public.sales (id, user_id, email, administrator) select %1$s, id, email, false from freed
+    $$,
+    array['insert{}', 'update{fixture_run_id}', 'update{id}'], '{run-beta}',
+    array['insert{}', 'update{administrator}', 'update{first_name}']
+  ),
+  (
+    'delete and insert together',
+    'delete from public.sales where user_id = %2$L',
+    $$
+      , freed as (
+        delete from public.sales using synced where sales.id = %1$s returning synced.id, synced.email
+      )
+      insert into public.sales (id, user_id, email, administrator) select %1$s, id, email, false from freed
+    $$,
+    array['delete{}', 'insert{}'], '{null}',
+    array['insert{}', 'update{administrator}', 'update{first_name}']
+  ),
+  (
+    'id change, then another row''s id change',
+    'update public.sales set id = -%1$s where id = %1$s',
+    $$
+      update public.sales set id = %1$s from synced where user_id = synced.id
+    $$,
+    array['insert{}', 'update{fixture_run_id}', 'update{id}'], '{run-beta}',
+    array['insert{}', 'update{administrator}', 'update{first_name}', 'update{id}']
+  )
+) as reuses(sequence, prepare, reuse, earlier_events, earlier_runs, new_events);
+
+insert into public.tags (id, name, color) values (-40, 'Kept', 'red');
+insert into public.tags (id, name, color) values (-40, 'Skipped', 'red') on conflict do nothing;
+update public.tags set color = 'blue' where id = -40;
+
+select is(
+  (
+    select array_agg(operation order by id) || count(distinct history_id)::text
+    from public.crm_audit_events
+    where entity_type = 'tags' and entity_id = -40
+  ),
+  '{insert,update,1}'::text[],
+  'an insert skipped by a conflict leaves the existing row in its own history'
+);
+
+-- RETURNING runs before the new row's own audit trigger, and each exception block is a subtransaction.
+create function pg_temp.recolor_tag_in_subtransactions(p_id bigint)
+returns void
+language plpgsql
+as $$
+begin
+  for shade in 1..2 loop
+    begin
+      update public.tags set color = 'shade-' || shade where id = p_id;
+    exception when check_violation then
+      raise;
+    end;
+  end loop;
+end;
+$$;
+
+insert into public.tags (id, name, color) values (-41, 'Nested', 'red')
+returning pg_temp.recolor_tag_in_subtransactions(id);
+
+select is(
+  (
+    select array_agg(operation order by id) || count(distinct history_id)::text
+    from public.crm_audit_events
+    where entity_type = 'tags' and entity_id = -41
+  ),
+  '{update,update,insert,1}'::text[],
+  'writes to a new row from separate subtransactions join the history of its insert'
+);
+
+create function pg_temp.contact_event_runs(p_uid uuid, p_contact_id bigint, p_seed_run text default null)
+returns table (operation text, fixture_run_id text)
+language plpgsql
+as $$
+declare
+  v_update text := format('update public.contacts set title = %L where id = %s', 'Changed', p_contact_id);
+  v_delete text := format('delete from public.contacts where id = %s', p_contact_id);
+begin
+  if p_uid is null then
+    perform pg_temp.exec_as_role('service_role', format(
+      'insert into public.contacts (id, first_name, avatar, fixture_run_id) values (%s, %L, %L, %L)',
+      p_contact_id, 'Scoped', '{}', p_seed_run
+    ));
+    perform pg_temp.exec_as_role('service_role', v_update);
+    perform pg_temp.exec_as_role('service_role', v_delete);
+  else
+    perform pg_temp.exec_as_auth(p_uid, format(
+      'insert into public.contacts (id, first_name, avatar) values (%s, %L, %L)',
+      p_contact_id, 'Scoped', '{}'
+    ));
+    perform pg_temp.exec_as_auth(p_uid, v_update);
+    perform pg_temp.exec_as_auth(p_uid, v_delete);
+  end if;
+
+  return query
+    select e.operation, e.fixture_run_id
+    from public.crm_audit_events e
+    where e.entity_type = 'contacts' and e.entity_id = p_contact_id
+    order by e.id;
+end;
+$$;
+
+select results_eq(
+  format('select * from pg_temp.contact_event_runs(%L, %s, %L)', uid, contact_id, run),
+  format($$ values ('insert', %1$L::text), ('update', %1$L), ('delete', %1$L) $$, run),
+  format('%s writes to a %s row store %s', writer, scope, coalesce(run, 'no run'))
+)
+from (values
+  ('fixture member', 'fixture-run', '00000000-0000-4000-8000-000000000006'::uuid, -30, 'run-alpha'),
+  ('service_role', 'fixture-run', null, -31, 'run-alpha'),
+  ('production member', 'production', '00000000-0000-4000-8000-000000000002', -32, null),
+  ('service_role', 'production', null, -33, null)
+) as writes(writer, scope, uid, contact_id, run);
 
 select * from finish();
 

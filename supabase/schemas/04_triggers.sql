@@ -193,3 +193,40 @@ create or replace trigger crm_audit_sales
 create or replace trigger crm_audit_configuration
     after insert or update or delete on public.configuration
     for each row execute function crm_private.record_crm_audit_event();
+
+-- "zzz_" runs after every other BEFORE trigger, so the id is final.
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.companies
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.contacts
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.contact_notes
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.deals
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.deal_notes
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.tasks
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.tags
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.sales
+    for each row execute function crm_private.reserve_audit_history();
+
+create or replace trigger zzz_reserve_audit_history
+    before insert or update on public.configuration
+    for each row execute function crm_private.reserve_audit_history();

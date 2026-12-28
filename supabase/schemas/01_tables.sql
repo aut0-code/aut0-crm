@@ -264,7 +264,20 @@ create table public.crm_audit_events (
   entity_id bigint not null,
   reason text not null check (crm_private.is_valid_audit_reason(reason)),
   correlation_id uuid not null,
-  changed_fields text[] not null default '{}'
+  changed_fields text[] not null default '{}',
+  fixture_run_id text,
+  -- One per row, kept across id changes but not id reuse. Null on events older than this column.
+  history_id uuid
+);
+
+-- The history of each row that took an id in this transaction and has no audit event for it yet.
+-- Audit triggers fire after the statement, so writes nested in it can reach the row first.
+create table crm_private.pending_audit_histories (
+  transaction_id xid8 not null default pg_current_xact_id(),
+  entity_type text not null,
+  entity_id bigint not null,
+  history_id uuid not null,
+  primary key (transaction_id, entity_id, entity_type)
 );
 
 --
@@ -363,3 +376,4 @@ create index crm_audit_events_entity_idx
   on public.crm_audit_events (entity_type, entity_id, occurred_at desc);
 create index crm_audit_events_correlation_id_idx
   on public.crm_audit_events (correlation_id);
+create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
