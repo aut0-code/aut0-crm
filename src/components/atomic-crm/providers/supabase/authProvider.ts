@@ -1,6 +1,8 @@
 import type { AuthProvider } from "ra-core";
 import { supabaseAuthProvider } from "ra-supabase-core";
 
+import { config } from "../../root/config";
+import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
 import { getSupabaseClient } from "./supabase";
 
@@ -25,6 +27,28 @@ const getBaseAuthProvider = () =>
 // and the current sale in the local storage. They are cleared on logout.
 const IS_INITIALIZED_CACHE_KEY = "RaStore.auth.is_initialized";
 const CURRENT_SALE_CACHE_KEY = "RaStore.auth.current_sale";
+
+type CurrentSale = Pick<
+  Sale,
+  | "id"
+  | "first_name"
+  | "last_name"
+  | "avatar"
+  | "administrator"
+  | "disabled"
+  | "user_id"
+>;
+
+const LOOPBACK_HOST = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
+
+export function isHostedSupabase(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    return !LOOPBACK_HOST.test(new URL(url).hostname);
+  } catch {
+    return true;
+  }
+}
 
 function getLocalStorage(): Storage | null {
   if (typeof window !== "undefined" && window.localStorage) {
@@ -52,37 +76,165 @@ export async function getIsInitialized() {
   return isInitialized;
 }
 
-const getSale = async () => {
-  const storage = getLocalStorage();
-  const cachedValue = storage?.getItem(CURRENT_SALE_CACHE_KEY);
-  if (cachedValue != null) {
-    return JSON.parse(cachedValue);
+interface CurrentSession {
+  userId: string;
+  /** Differs between two sessions of the same user. */
+  key: string;
+}
+
+// Unlike the token itself, its session_id claim survives a token refresh.
+const getSessionId = (accessToken: string): string => {
+  try {
+    const payload = accessToken
+      .split(".")[1]
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    return JSON.parse(atob(payload)).session_id ?? accessToken;
+  } catch {
+    return accessToken;
   }
+};
 
-  const { data: dataSession, error: errorSession } =
-    await getSupabaseClient().auth.getSession();
+// Reads the stored session, which all tabs share.
+const getCurrentSession = async (): Promise<CurrentSession | undefined> => {
+  const { data, error } = await getSupabaseClient().auth.getSession();
+  if (error || data.session == null) return undefined;
 
-  // Shouldn't happen after login but just in case
-  if (dataSession?.session?.user == null || errorSession) {
-    return undefined;
-  }
+  const { user, access_token } = data.session;
+  return { userId: user.id, key: `${user.id}/${getSessionId(access_token)}` };
+};
 
-  const { data: dataSale, error: errorSale } = await getSupabaseClient()
+const readCachedSale = (userId: string): CurrentSale | undefined => {
+  const cachedValue = getLocalStorage()?.getItem(CURRENT_SALE_CACHE_KEY);
+  if (cachedValue == null) return undefined;
+  const sale: CurrentSale = JSON.parse(cachedValue);
+  return sale.user_id === userId ? sale : undefined;
+};
+
+const cacheSale = (sale: CurrentSale) =>
+  getLocalStorage()?.setItem(CURRENT_SALE_CACHE_KEY, JSON.stringify(sale));
+
+const queryOwnSale = async (userId: string) =>
+  getSupabaseClient()
     .from("sales")
-    .select("id, first_name, last_name, avatar, administrator")
-    .match({ user_id: dataSession?.session?.user.id })
-    .single();
+    .select(
+      "id, first_name, last_name, avatar, administrator, disabled, user_id",
+    )
+    .match({ user_id: userId })
+    .maybeSingle<CurrentSale>();
 
-  // Shouldn't happen either as all users are sales but just in case
-  if (dataSale == null || errorSale) {
-    return undefined;
+let pendingQuery:
+  { sessionKey: string; reply: ReturnType<typeof queryOwnSale> } | undefined;
+
+// A list checks permissions once per row, so simultaneous reads share a query.
+const fetchOwnSale = ({ userId, key }: CurrentSession) => {
+  if (pendingQuery?.sessionKey === key) return pendingQuery.reply;
+
+  const reply = queryOwnSale(userId).finally(() => {
+    if (pendingQuery?.reply === reply) pendingQuery = undefined;
+  });
+  pendingQuery = { sessionKey: key, reply };
+  return reply;
+};
+
+// Changes as soon as this tab starts to end a session, which stays readable until
+// sign-out completes. Sessions ended in other tabs are recognized by their key.
+let sessionEpoch = 0;
+
+interface OwnSale {
+  sale: CurrentSale | null;
+  isUnverified: boolean;
+}
+
+/**
+ * Reads the session user's sale from the server and updates the cache.
+ * Returns undefined without a session. Starts over if the session changed while
+ * waiting, so that a late reply is never applied to another session.
+ */
+const readOwnSale = async (
+  signal?: AbortSignal,
+): Promise<OwnSale | undefined> => {
+  const epoch = sessionEpoch;
+  const session = await getCurrentSession();
+  if (session == null) return undefined;
+
+  const { data: sale, error, status } = await fetchOwnSale(session);
+  const currentSession = await getCurrentSession();
+  signal?.throwIfAborted();
+  if (epoch !== sessionEpoch || currentSession?.key !== session.key) {
+    return readOwnSale(signal);
   }
 
-  storage?.setItem(CURRENT_SALE_CACHE_KEY, JSON.stringify(dataSale));
-  return dataSale;
+  if (error) {
+    // postgrest-js reports status 0 when it gets no usable response.
+    const cachedSale =
+      status === 0 ? readCachedSale(session.userId) : undefined;
+    return { sale: cachedSale ?? null, isUnverified: cachedSale == null };
+  }
+
+  if (sale == null || sale.disabled) {
+    getLocalStorage()?.removeItem(CURRENT_SALE_CACHE_KEY);
+  } else {
+    cacheSale(sale);
+  }
+  return { sale, isUnverified: false };
+};
+
+const getSale = async (): Promise<CurrentSale | undefined> => {
+  const session = await getCurrentSession();
+  if (session == null) return undefined;
+
+  const cachedSale = readCachedSale(session.userId);
+  if (cachedSale) return cachedSale;
+
+  return (await readOwnSale())?.sale ?? undefined;
+};
+
+const endLocalSession = async () => {
+  clearCache();
+  try {
+    // Preserve independent MCP OAuth and other browser sessions.
+    return await getSupabaseClient().auth.signOut({ scope: "local" });
+  } finally {
+    // The session stays readable until sign-out ends, so a read may have cached it.
+    clearCache();
+  }
+};
+
+const checkInitialized = async (signal?: AbortSignal): Promise<void> => {
+  const session = await getCurrentSession();
+  const isInitialized = await getIsInitialized();
+  const currentSession = await getCurrentSession();
+  signal?.throwIfAborted();
+  if (isInitialized) return;
+  if (currentSession?.key !== session?.key) return checkInitialized(signal);
+
+  await getSupabaseClient().auth.signOut({ scope: "local" });
+  throw {
+    redirectTo: isHostedSupabase(config.supabaseUrl) ? "/login" : "/sign-up",
+    message: false,
+  };
+};
+
+const checkMembership = async (signal?: AbortSignal) => {
+  const ownSale = await readOwnSale(signal);
+  if (ownSale == null) return Promise.reject();
+
+  const { sale, isUnverified } = ownSale;
+  if (isUnverified) {
+    await endLocalSession();
+    throw { redirectTo: "/login" };
+  }
+
+  if (sale == null || sale.disabled) {
+    await endLocalSession();
+    throw { redirectTo: "/login", message: "crm.auth.access_removed" };
+  }
 };
 
 function clearCache() {
+  sessionEpoch += 1;
+  pendingQuery = undefined;
   const storage = getLocalStorage();
   storage?.removeItem(IS_INITIALIZED_CACHE_KEY);
   storage?.removeItem(CURRENT_SALE_CACHE_KEY);
@@ -105,11 +257,7 @@ export const getAuthProvider = (): AuthProvider => {
       return baseAuthProvider.login(params);
     },
     logout: async () => {
-      clearCache();
-      // Preserve independent MCP OAuth and other browser sessions.
-      const { error } = await getSupabaseClient().auth.signOut({
-        scope: "local",
-      });
+      const { error } = await endLocalSession();
       if (error) {
         throw error;
       }
@@ -137,25 +285,16 @@ export const getAuthProvider = (): AuthProvider => {
         return;
       }
 
-      const isInitialized = await getIsInitialized();
-
-      if (!isInitialized) {
-        await getSupabaseClient().auth.signOut({ scope: "local" });
-        throw {
-          redirectTo: "/sign-up",
-          message: false,
-        };
-      }
-
-      return baseAuthProvider.checkAuth(params);
+      await checkInitialized(params?.signal);
+      await baseAuthProvider.checkAuth(params);
+      await checkMembership(params?.signal);
     },
     canAccess: async (params) => {
       const isInitialized = await getIsInitialized();
       if (!isInitialized) return false;
 
-      // Get the current user
-      const sale = await getSale();
-      if (sale == null) return false;
+      const sale = (await readOwnSale())?.sale;
+      if (sale == null || sale.disabled) return false;
 
       // Compute access rights from the sale role
       const role = sale.administrator ? "admin" : "user";
