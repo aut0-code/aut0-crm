@@ -168,6 +168,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/GoogleConnections.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/settings/AccessSettings.tsx",
           "type": "registry:component"
         },

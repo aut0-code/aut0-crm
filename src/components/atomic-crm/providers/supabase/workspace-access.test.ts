@@ -1,9 +1,18 @@
 import { HttpError } from "ra-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getSupabaseClient } from "./supabase";
 import {
+  completeGoogleConnection,
+  disconnectGoogleConnection,
+  fetchGoogleConnections,
+  fetchIsApprover,
   fetchWorkspaceRoster,
+  formatGoogleConnectError,
   formatWorkspaceAccessError,
+  parseGoogleConsentReturn,
+  startGoogleConnection,
+  stripGoogleConsentParams,
 } from "./workspace-access";
 
 vi.hoisted(() => {
@@ -151,5 +160,392 @@ describe("formatWorkspaceAccessError", () => {
     expect(formatWorkspaceAccessError(error, "fallback").args).toEqual({
       email: "taken@example.invalid",
     });
+  });
+});
+
+const GOOGLE_READ_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/calendar.readonly",
+];
+const salesAccount = {
+  accountId: "a".repeat(64),
+  accountEmail: "sales@example.invalid",
+  status: "connected",
+  scopes: GOOGLE_READ_SCOPES,
+  connectedAt: "2026-12-01T09:00:00.000Z",
+  disconnectedAt: null,
+  reconnectReason: null,
+  isDesignated: true,
+};
+const eventsAccount = {
+  ...salesAccount,
+  accountId: "b".repeat(64),
+  accountEmail: "events@example.invalid",
+  status: "not_connected",
+  scopes: [],
+  connectedAt: null,
+};
+const gmailCursor = {
+  account_id: salesAccount.accountId,
+  source: "gmail",
+  status: "backoff",
+  last_synced_at: "2026-12-02T09:00:00.000Z",
+  last_error_code: "rate_limited",
+};
+const NOT_SYNCED = {
+  status: "not_synced",
+  lastSyncedAt: null,
+  lastErrorCode: null,
+};
+
+const readBody = (init?: RequestInit) => JSON.parse(String(init?.body));
+
+const stubGoogle = ({
+  connect,
+  cursors = () => reply(200, []),
+}: {
+  connect: (init?: RequestInit) => Response;
+  cursors?: (url: URL) => Response;
+}) =>
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/functions/v1/google-connect") return connect(init);
+      if (url.pathname === "/rest/v1/crm_google_sync_cursors") {
+        return cursors(url);
+      }
+      return reply(404, {});
+    },
+  );
+
+const replyWithConnections = (connections: unknown) => () =>
+  reply(200, { data: { connections } });
+
+describe("fetchGoogleConnections", () => {
+  it("joins each designated account with its Gmail and Calendar sync state", async () => {
+    stubGoogle({
+      connect: replyWithConnections([salesAccount, eventsAccount]),
+      cursors: () => reply(200, [gmailCursor]),
+    });
+
+    expect(await fetchGoogleConnections()).toEqual([
+      {
+        ...salesAccount,
+        sync: [
+          {
+            source: "gmail",
+            status: "backoff",
+            lastSyncedAt: "2026-12-02T09:00:00.000Z",
+            lastErrorCode: "rate_limited",
+          },
+          { source: "calendar", ...NOT_SYNCED },
+        ],
+      },
+      {
+        ...eventsAccount,
+        sync: [
+          { source: "gmail", ...NOT_SYNCED },
+          { source: "calendar", ...NOT_SYNCED },
+        ],
+      },
+    ]);
+  });
+
+  it("reads only the cursor columns that members are granted", async () => {
+    let query: URLSearchParams | undefined;
+    stubGoogle({
+      connect: replyWithConnections([salesAccount]),
+      cursors: (url) => {
+        query = url.searchParams;
+        return reply(200, []);
+      },
+    });
+
+    await fetchGoogleConnections();
+
+    expect(query?.get("select")).toBe(
+      "account_id,source,status,last_synced_at,last_error_code",
+    );
+    expect(query?.get("account_id")).toBe(`in.(${salesAccount.accountId})`);
+  });
+
+  it("leaves out accounts that are no longer designated", async () => {
+    stubGoogle({
+      connect: replyWithConnections([
+        salesAccount,
+        { ...eventsAccount, isDesignated: false },
+      ]),
+    });
+
+    const connections = await fetchGoogleConnections();
+
+    expect(connections.map(({ accountEmail }) => accountEmail)).toEqual([
+      salesAccount.accountEmail,
+    ]);
+  });
+
+  it("returns an empty list without reading cursors when no account is designated", async () => {
+    stubGoogle({
+      connect: replyWithConnections([]),
+      cursors: () => reply(500, {}),
+    });
+
+    expect(await fetchGoogleConnections()).toEqual([]);
+  });
+
+  it("drops credential fields that a reply should never contain", async () => {
+    stubGoogle({
+      connect: replyWithConnections([
+        {
+          ...salesAccount,
+          credentialRef: "synthetic-credential-ref",
+          grant: { accessToken: "synthetic-access-token" },
+        },
+      ]),
+    });
+
+    expect(JSON.stringify(await fetchGoogleConnections())).not.toContain(
+      "synthetic-",
+    );
+  });
+
+  it.each([
+    { name: "no connection list", connections: undefined },
+    {
+      name: "an unknown connection status",
+      connections: [{ ...salesAccount, status: "paused" }],
+    },
+    {
+      name: "malformed scopes",
+      connections: [{ ...salesAccount, scopes: "gmail" }],
+    },
+  ])("rejects a reply with $name", async ({ connections }) => {
+    stubGoogle({ connect: replyWithConnections(connections) });
+
+    await expect(fetchGoogleConnections()).rejects.toThrow(
+      "The Google connections could not be read",
+    );
+  });
+
+  it("rejects an unknown sync status", async () => {
+    stubGoogle({
+      connect: replyWithConnections([salesAccount]),
+      cursors: () => reply(200, [{ ...gmailCursor, status: "paused" }]),
+    });
+
+    await expect(fetchGoogleConnections()).rejects.toThrow(
+      "The Google sync state could not be read",
+    );
+  });
+
+  it.each([
+    {
+      name: "connection read",
+      connect: () => reply(403, { code: "human_required" }),
+      status: 403,
+    },
+    {
+      name: "cursor read",
+      connect: replyWithConnections([salesAccount]),
+      cursors: () => reply(401, { message: "JWT expired" }),
+      status: 401,
+    },
+  ])("rejects a refused $name with its status", async ({ status, ...stub }) => {
+    stubGoogle(stub);
+
+    const error = await fetchGoogleConnections().catch((e) => e);
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error.status).toBe(status);
+  });
+});
+
+describe("startGoogleConnection", () => {
+  const REDIRECT_URI = "http://127.0.0.1:5175/#/settings";
+
+  it("returns the consent page for the account and redirect it was given", async () => {
+    stubGoogle({
+      connect: (init) => {
+        const { action, accountEmail, redirectUri } = readBody(init);
+        return reply(200, {
+          data: {
+            authorizationUrl: `http://127.0.0.1/${action}?${new URLSearchParams({ accountEmail, redirectUri })}`,
+            expiresAt: "2026-12-01T09:10:00.000Z",
+          },
+        });
+      },
+    });
+
+    const url = new URL(
+      await startGoogleConnection(salesAccount.accountEmail, REDIRECT_URI),
+    );
+
+    expect(url.pathname).toBe("/start");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      accountEmail: salesAccount.accountEmail,
+      redirectUri: REDIRECT_URI,
+    });
+  });
+
+  it.each([
+    { status: 403, code: "approval_forbidden" },
+    { status: 400, code: "redirect_uri_not_allowed" },
+    { status: 503, code: "config_invalid" },
+  ])("rejects a start refused with $code", async ({ status, code }) => {
+    stubGoogle({ connect: () => reply(status, { status, code }) });
+
+    const error = await startGoogleConnection(
+      salesAccount.accountEmail,
+      REDIRECT_URI,
+    ).catch((e) => e);
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error.status).toBe(status);
+    expect(error.body.code).toBe(code);
+  });
+
+  it.each([undefined, "not a url", "javascript:alert(1)"])(
+    "rejects the consent address %s",
+    async (authorizationUrl) => {
+      stubGoogle({ connect: () => reply(200, { data: { authorizationUrl } }) });
+
+      await expect(
+        startGoogleConnection(salesAccount.accountEmail, REDIRECT_URI),
+      ).rejects.toThrow("The Google consent page could not be opened");
+    },
+  );
+});
+
+describe("completeGoogleConnection", () => {
+  it("returns the address of the account that was connected", async () => {
+    stubGoogle({
+      connect: (init) => {
+        const { action, state, code } = readBody(init);
+        return action === "callback" && state === "s1" && code === "c1"
+          ? reply(200, { data: { connection: salesAccount } })
+          : reply(400, { code: "invalid_input" });
+      },
+    });
+
+    expect(await completeGoogleConnection({ state: "s1", code: "c1" })).toBe(
+      salesAccount.accountEmail,
+    );
+  });
+});
+
+describe("disconnectGoogleConnection", () => {
+  it.each([
+    { providerRevocation: "confirmed", isRevocationUnconfirmed: false },
+    { providerRevocation: "no_grant", isRevocationUnconfirmed: false },
+    { providerRevocation: "unconfirmed", isRevocationUnconfirmed: true },
+  ])(
+    "reports whether Google may still list the access when it is $providerRevocation",
+    async ({ providerRevocation, isRevocationUnconfirmed }) => {
+      stubGoogle({
+        connect: (init) => {
+          const { action, accountEmail } = readBody(init);
+          return action === "disconnect" &&
+            accountEmail === salesAccount.accountEmail
+            ? reply(200, { data: { providerRevocation } })
+            : reply(400, { code: "invalid_input" });
+        },
+      });
+
+      expect(
+        await disconnectGoogleConnection(salesAccount.accountEmail),
+      ).toEqual({ isRevocationUnconfirmed });
+    },
+  );
+});
+
+describe("fetchIsApprover", () => {
+  it.each([
+    { app_metadata: { crm_role: "approver" }, isApprover: true },
+    { app_metadata: {}, isApprover: false },
+    { app_metadata: { crm_role: "agent" }, isApprover: false },
+    {
+      app_metadata: { crm_role: "approver", actor_type: "agent" },
+      isApprover: false,
+    },
+    { app_metadata: undefined, isApprover: false },
+  ])(
+    "is $isApprover for the session metadata $app_metadata",
+    async ({ app_metadata, isApprover }) => {
+      const session = app_metadata ? { user: { app_metadata } } : null;
+      const spy = vi
+        .spyOn(getSupabaseClient().auth, "getSession")
+        .mockResolvedValue({ data: { session }, error: null } as Awaited<
+          ReturnType<ReturnType<typeof getSupabaseClient>["auth"]["getSession"]>
+        >);
+
+      const result = await fetchIsApprover();
+
+      spy.mockRestore();
+      expect(result).toBe(isApprover);
+    },
+  );
+});
+
+describe("parseGoogleConsentReturn", () => {
+  it.each([
+    {
+      search: "?code=simulated%3Asales%40example.invalid&state=s1",
+      expected: {
+        kind: "code",
+        code: "simulated:sales@example.invalid",
+        state: "s1",
+      },
+    },
+    {
+      search: "?error=access_denied&state=s1",
+      expected: { kind: "error", error: "access_denied", state: "s1" },
+    },
+    { search: "", expected: null },
+    { search: "?code=c1", expected: null },
+    { search: "?error=access_denied", expected: null },
+    { search: "?state=s1", expected: null },
+  ])("reads $search", ({ search, expected }) => {
+    expect(parseGoogleConsentReturn(search)).toEqual(expected);
+  });
+});
+
+describe("stripGoogleConsentParams", () => {
+  it.each([
+    {
+      url: "http://127.0.0.1:5175/?code=c1&state=s1#/settings",
+      expected: "/#/settings",
+    },
+    {
+      url: "http://127.0.0.1:5175/crm/?lang=fr&error=access_denied&error_description=No&state=s1#/settings",
+      expected: "/crm/?lang=fr#/settings",
+    },
+  ])("turns $url into $expected", ({ url, expected }) => {
+    expect(stripGoogleConsentParams(new URL(url))).toBe(expected);
+  });
+});
+
+describe("formatGoogleConnectError", () => {
+  it.each([
+    { code: "approval_forbidden", key: "approval_forbidden" },
+    { code: "redirect_uri_not_allowed", key: "config_invalid" },
+    { code: "state_replayed", key: "consent_expired" },
+    { code: "state_expired", key: "consent_expired" },
+    { code: "scope_excessive", key: "scopes_unexpected" },
+  ])("explains $code", ({ code, key }) => {
+    expect(
+      formatGoogleConnectError(
+        new HttpError("raw server text", 400, { code }),
+        "fallback",
+      ),
+    ).toBe(`crm.settings.google.errors.${key}`);
+  });
+
+  it.each([
+    new HttpError("raw server text", 500, { code: "toString" }),
+    new HttpError("raw server text", 500, null),
+    new Error("raw server text"),
+  ])("never shows raw server text", (error) => {
+    expect(formatGoogleConnectError(error, "fallback")).toBe("fallback");
   });
 });

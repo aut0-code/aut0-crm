@@ -2,15 +2,23 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/settings/AccessSettings.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
+- `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
 - `src/components/atomic-crm/providers/supabase/workspace-access.ts`
 - `supabase/functions/users/index.ts`, `roster.ts`
+- `supabase/functions/google-connect/index.ts`, `testProvider.ts`, `supabase/functions/_shared/googleConsent.ts`
+- `supabase/migrations/20261228070100_crm_google_cursors.sql`
 
 ## How to get to it
 
 Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. The mail catcher listens on `<mail_port>`, which is `<api_port>` plus 3. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
 
 `supabase/functions/.env` sets `CRM_INVITE_DELIVERY=none`, so the lane accepts only `example.invalid` invitations and sends no mail. Check that line before inviting anyone. If it is missing, report BLOCKED.
+
+The Google steps use simulated consent and need slot 0, because the committed redirect and consent addresses name ports 5175 and 54341. This must print `4`. If it does not, or the lane has another slot, report the Google steps BLOCKED.
+
+```sh
+grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/#/settings,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
+```
 
 Run the seed from the checkout before each screen size. It adds an admin, an approver and an ordinary member, and replaces the lane's saved configuration with one whose task types include a custom `Site visit`.
 
@@ -68,7 +76,32 @@ console.log(JSON.stringify({ companySectors, taskTypes }));
 READ
 ```
 
-Run the steps at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start. `<settings>` is `http://127.0.0.1:<app_port>/#/settings`. On mobile, the **Access** section is below **Profile**.
+This independent `google-connect` read signs in as the seeded ordinary member and prints each account without its id. It fails if the reply names a credential:
+
+```sh
+node --env-file=.env.e2e --input-type=module <<'GOOGLE'
+import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const { ordinary, password } = JSON.parse(readFileSync("test-results/workspace-access-seed.json", "utf8"));
+const db = createClient(url, key, { auth: { persistSession: false } });
+const signIn = await db.auth.signInWithPassword({ email: ordinary.email, password });
+if (signIn.error) throw signIn.error;
+const { data, error } = await db.functions.invoke("google-connect", { method: "GET" });
+if (error) throw error;
+if (/credential|token|SYNTH-TEST/i.test(JSON.stringify(data).replaceAll("credential_missing", ""))) throw new Error("The reply names a credential");
+for (const { accountEmail, status, scopes, isDesignated } of data.data.connections) console.log({ accountEmail, status, scopes, isDesignated });
+GOOGLE
+```
+
+Connections outlive a seed. Before each screen size, including the first, clear them on this disposable lane so that both accounts start as not connected:
+
+```sh
+docker exec supabase_db_atomic-crm-e2e psql -U postgres -v ON_ERROR_STOP=1 -c "delete from vault.secrets where name like 'crm\_google\_%'"
+```
+
+Run the steps at 1280×800, then clear the connections, seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start. `<settings>` is `http://127.0.0.1:<app_port>/#/settings`. On mobile, the **Access** section is below **Profile**, and **Google connections** is below **Access**.
 
 1. Sign in as the admin and open `<settings>`. **Access** lists Ada, Avery and Olive. Ada reads `Admin` and `Active`, and has no **Revoke** button. Avery reads `Approver`. Avery and Olive read `Invited`, because they have never signed in.
 2. Under **Invite a member**, using only the keyboard, enter the first name `Nora`, the last name `Newcomer` and the seed's `invitee` address, leave **Admin** off, and press **Invite**. Focus stays visible. Nora appears as `Invited` and the fields are empty again. Reload: Nora is still `Invited`.
@@ -89,8 +122,21 @@ Run the steps at 1280×800, then seed again and repeat them at 390×844, each ti
    (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes("approver-");
    ```
 
-10. List the recorded requests. The only host is 127.0.0.1.
+10. Log out and sign in as the approver, then open `<settings>`. **Google connections** lists `sales@example.invalid` and `events@example.invalid`. Both read `Not connected`, and `Not synced yet` for Gmail and for Calendar. Each has a **Connect** button.
+11. Using only the keyboard, press **Connect** on `sales@example.invalid`. Focus stays visible. The simulated consent returns to `/#/settings`. That account reads `Connected`, `Gmail read-only` and `Calendar read-only`, with its Gmail and Calendar sync state, **Reconnect** and **Disconnect**. `events@example.invalid` is unchanged. The address no longer holds `code` or `state`, and the page shows no token, credential or scope address. Reload: the account is still `Connected` and no error appears. The `google-connect` read shows `connected` with the two read-only scopes.
+12. Log out, sign in as the ordinary member and open `<settings>`. **Google connections** shows the same accounts and states, with no **Connect**, **Reconnect** or **Disconnect** button.
+13. Sign in as the approver again and press **Disconnect** on `sales@example.invalid`. It reads `Disconnected`, has **Reconnect** and no **Disconnect**. Reload: it is still `Disconnected` with **Reconnect**. The `google-connect` read shows `disconnected` with no scopes.
+14. Block requests to `/functions/v1/google-connect` in the browser and reload. **Google connections** says `Google connections could not be loaded.` with **Retry**, and **Access** still lists the members. Unblock them and press **Retry**: the accounts come back.
+15. On mobile only, wait two seconds, then run this in the browser console. It must print `false`:
+
+    ```js
+    (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes(
+      "sales@example.invalid",
+    );
+    ```
+
+16. List the recorded requests. The only host is 127.0.0.1.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, and the ordinary member's read-only view, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, the request list, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
+Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, the ordinary member's read-only view, the connected and the disconnected Google account after reloading, and the ordinary member's Google connections, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, including `google-connect`, the request list with `code` and `state` values removed, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
