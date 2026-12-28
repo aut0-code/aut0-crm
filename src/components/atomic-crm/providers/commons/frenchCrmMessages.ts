@@ -249,6 +249,8 @@ export const frenchCrmMessages = {
             rejected: "Refusé",
           },
           to: "À",
+          address_missing:
+            "Cette adresse n’est plus disponible. Votre texte est conservé tant que cette fenêtre est ouverte. Choisissez une autre adresse, ou ajoutez-en une au contact dans un autre onglet.",
           scope: {
             direct: "Directe",
             shared: "Partagée par le cabinet",

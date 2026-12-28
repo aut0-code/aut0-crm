@@ -22,6 +22,7 @@ import type { Contact } from "../types";
 import {
   DraftRestrictions,
   OutreachDraftPreview,
+  type DraftAddress as Address,
   type OutreachStatus,
 } from "./OutreachDraftPreview";
 import { useSaveDraft, type DraftContent } from "./useOutreachDrafts";
@@ -29,10 +30,6 @@ import { useSaveDraft, type DraftContent } from "./useOutreachDrafts";
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_BODY_LENGTH = { email: 4000, text: 1000 };
 
-type Address = Pick<
-  DraftContent,
-  "channel" | "channel_scope" | "company_id" | "recipient_address"
->;
 type DraftFormValues = { address: string; subject?: string; body?: string };
 
 const validateNotBlank = (value?: string) =>
@@ -88,6 +85,9 @@ const getAddresses = (
   ];
 };
 
+const findAddress = (addresses: Address[], key: string) =>
+  addresses.find((address) => getAddressKey(address) === key);
+
 const getDefaultAddress = (channels: OutreachChannel[]) =>
   toAddress(
     channels.find(({ restrictions }) => restrictions.length === 0) ??
@@ -108,6 +108,7 @@ export const OutreachDraftEditor = ({
   onSaved: () => void;
 }) => {
   const channels = status.outreach?.channels ?? [];
+  const addresses = getAddresses(channels, saved);
   const [isReviewing, setIsReviewing] = useState(false);
   const [content, setContent] = useState<DraftContent>(
     () => saved ?? { ...getDefaultAddress(channels), subject: "", body: "" },
@@ -119,6 +120,7 @@ export const OutreachDraftEditor = ({
       status={status}
       draft={draft}
       content={content}
+      isAddressMissing={!findAddress(addresses, getAddressKey(content))}
       onBack={() => setIsReviewing(false)}
       onSaved={onSaved}
     />
@@ -126,7 +128,7 @@ export const OutreachDraftEditor = ({
     <EditStep
       status={status}
       draft={draft}
-      addresses={getAddresses(channels, saved)}
+      addresses={addresses}
       content={content}
       onReview={(next) => {
         setContent(next);
@@ -176,8 +178,6 @@ const EditStep = ({
   const translate = useTranslate();
   const translateDraft = (key: string, options?: Record<string, unknown>) =>
     translate(`resources.contacts.outreach.drafts.${key}`, options);
-  const findAddress = (key: string) =>
-    addresses.find((address) => getAddressKey(address) === key)!;
 
   return (
     <Form
@@ -192,7 +192,8 @@ const EditStep = ({
           subject = "",
           body = "",
         } = values as DraftFormValues;
-        const address = findAddress(key);
+        const address = findAddress(addresses, key);
+        if (!address) return;
         onReview({
           ...address,
           subject: address.channel === "email" ? subject : null,
@@ -210,38 +211,61 @@ const EditStep = ({
             })
           : translateDraft("compose_help")}
       </StepHeader>
-      <SelectInput
-        source="address"
-        label="resources.contacts.outreach.drafts.to"
-        choices={addresses.map((address) => ({
-          id: getAddressKey(address),
-          name: `${address.recipient_address} (${translateDraft(`scope.${address.channel_scope}`)})`,
-        }))}
-        translateChoice={false}
-        validate={required()}
-        helperText={false}
-      />
-      <AddressFields status={status} findAddress={findAddress} />
-      <DialogFooter>
-        <Button type="submit">{translateDraft("review")}</Button>
-      </DialogFooter>
+      <DraftFields status={status} addresses={addresses} content={content} />
     </Form>
   );
 };
 
-const AddressFields = ({
+const MissingAddressAlert = ({ status }: { status: OutreachStatus }) => {
+  const translate = useTranslate();
+  // Without an answer, the restrictions already say that nothing is confirmed.
+  return status.outreach ? (
+    <p role="alert" className="text-destructive">
+      {translate("resources.contacts.outreach.drafts.address_missing")}
+    </p>
+  ) : null;
+};
+
+const DraftFields = ({
   status,
-  findAddress,
+  addresses,
+  content,
 }: {
   status: OutreachStatus;
-  findAddress: (key: string) => Address | undefined;
+  addresses: Address[];
+  content: DraftContent;
 }) => {
-  const address = findAddress(useWatch({ name: "address" }));
-  if (!address) return null;
+  const translate = useTranslate();
+  const key: string = useWatch({ name: "address" });
+  const selected = findAddress(addresses, key);
+  // Outlives the selection, so that the text stays when the address disappears.
+  const [lastAddress, setLastAddress] = useState<Address>(content);
+  if (selected && getAddressKey(selected) !== getAddressKey(lastAddress)) {
+    setLastAddress(selected);
+  }
+  const { channel } = lastAddress;
+  const isMissing = Boolean(key) && !selected;
+  const toChoice = (address: Address) => ({
+    id: getAddressKey(address),
+    name: `${address.recipient_address} (${translate(`resources.contacts.outreach.drafts.scope.${address.channel_scope}`)})`,
+  });
+
   return (
     <>
-      <DraftRestrictions address={address} status={status} />
-      {address.channel === "email" && (
+      <SelectInput
+        source="address"
+        label="resources.contacts.outreach.drafts.to"
+        choices={[
+          ...(isMissing ? [{ ...toChoice(lastAddress), disabled: true }] : []),
+          ...addresses.map(toChoice),
+        ]}
+        translateChoice={false}
+        validate={required()}
+        helperText={false}
+      />
+      {isMissing && <MissingAddressAlert status={status} />}
+      {key && <DraftRestrictions address={lastAddress} status={status} />}
+      {channel === "email" && (
         <TextInput
           source="subject"
           label="resources.contacts.outreach.drafts.subject"
@@ -250,15 +274,20 @@ const AddressFields = ({
         />
       )}
       <TextInput
-        key={address.channel}
+        key={channel}
         source="body"
         label="resources.contacts.outreach.drafts.body"
         multiline
         rows={6}
         inputClassName="min-h-32"
-        validate={validateBody[address.channel]}
+        validate={validateBody[channel]}
         helperText={false}
       />
+      <DialogFooter>
+        <Button type="submit" disabled={isMissing} focusableWhenDisabled>
+          {translate("resources.contacts.outreach.drafts.review")}
+        </Button>
+      </DialogFooter>
     </>
   );
 };
@@ -268,6 +297,7 @@ const ReviewStep = ({
   status,
   draft,
   content,
+  isAddressMissing,
   onBack,
   onSaved,
 }: {
@@ -275,13 +305,14 @@ const ReviewStep = ({
   status: OutreachStatus;
   draft: OutreachDraft | null;
   content: DraftContent;
+  isAddressMissing: boolean;
   onBack: () => void;
   onSaved: () => void;
 }) => {
   const translate = useTranslate();
   const translateDraft = (key: string, options?: Record<string, unknown>) =>
     translate(`resources.contacts.outreach.drafts.${key}`, options);
-  const { error, isPending, mutate } = useSaveDraft(contact.id, draft, onSaved);
+  const { error, isPending, mutate } = useSaveDraft(contact.id, draft);
   const isApproved = draft?.approval.state === "approved";
 
   return (
@@ -299,6 +330,7 @@ const ReviewStep = ({
             : (draft?.approval.invalidatedRevisionNumber ?? null),
         }}
       />
+      {isAddressMissing && <MissingAddressAlert status={status} />}
       {error && (
         <p role="alert" className="text-destructive">
           {translate(getDraftErrorKey(error))}
@@ -316,9 +348,10 @@ const ReviewStep = ({
         </Button>
         <Button
           type="button"
-          disabled={isPending}
+          disabled={isPending || isAddressMissing}
           focusableWhenDisabled
-          onClick={() => mutate(content)}
+          // Skipped once this step is closed, so it cannot close a newer editor.
+          onClick={() => mutate(content, { onSuccess: onSaved })}
         >
           {draft
             ? translateDraft("save_version", {

@@ -9,9 +9,11 @@ import {
   fetchOutreachDraft,
   getChannelRestrictions,
   getDraftErrorKey,
+  getRecipientRestrictions,
   getSessionActor,
   reviseOutreachDraft,
   type DraftRecipient,
+  type OutreachChannel,
 } from "./compose-draft";
 
 type Row = Record<string, unknown>;
@@ -233,6 +235,46 @@ describe("getChannelRestrictions", () => {
     expect(restrictionsOf("555.010.0100")).toEqual([]);
     expect(restrictionsOf("555 010 0199")).toEqual(["channel_unreachable"]);
     expect(restrictionsOf("n/a")).toEqual(["channel_unreachable"]);
+  });
+});
+
+describe("getRecipientRestrictions", () => {
+  const shared = { scope: "shared", company_id: HARBOR };
+
+  it.each([
+    ["the same direct address", {}, {}, []],
+    ["the same practice address", shared, shared, []],
+    ["a practice address only", shared, {}, ["channel_unreachable"]],
+    ["a direct address only", {}, shared, ["channel_unreachable"]],
+    [
+      "another practice's address",
+      { ...shared, company_id: 11 },
+      shared,
+      ["channel_unreachable"],
+    ],
+    [
+      "a suppressed practice address",
+      { ...shared, is_eligible: false, denial: "channel_restricted" },
+      {},
+      ["channel_restricted", "channel_unreachable"],
+    ],
+  ])("checks a recipient against %s", async (_, row, recipient, expected) => {
+    tables = {
+      contact_outreach_eligibility: [
+        buildChannel({ kind: "phone", value: "+1 (555) 010-0100", ...row }),
+      ],
+    };
+    const outreach = await fetchContactOutreach(AVERY);
+
+    expect(
+      getRecipientRestrictions(outreach, {
+        kind: "phone",
+        value: "555.010.0100",
+        scope: "direct",
+        company_id: null,
+        ...recipient,
+      } as OutreachChannel),
+    ).toEqual(expected);
   });
 });
 

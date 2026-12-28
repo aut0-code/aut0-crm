@@ -4,7 +4,7 @@ import { useTranslate } from "ra-core";
 import { cn } from "@/lib/utils";
 
 import {
-  getChannelRestrictions,
+  getRecipientRestrictions,
   type DraftApproval,
 } from "../providers/supabase/compose-draft";
 import type { useContactOutreach } from "./useContactOutreach";
@@ -12,20 +12,25 @@ import type { DraftContent } from "./useOutreachDrafts";
 
 export type OutreachStatus = ReturnType<typeof useContactOutreach>;
 
-type DraftAddress = Pick<DraftContent, "channel" | "recipient_address">;
+export type DraftAddress = Pick<
+  DraftContent,
+  "channel" | "channel_scope" | "company_id" | "recipient_address"
+>;
 
 type BlockListProps = { messages: string[]; className?: string };
 
 const useRestrictionMessages = (
   { outreach, isChecking, isError }: OutreachStatus,
-  { channel, recipient_address }: DraftAddress,
+  { channel, channel_scope, company_id, recipient_address }: DraftAddress,
 ) => {
   const translate = useTranslate();
   const translateOutreach = (key: string) =>
     translate(`resources.contacts.outreach.${key}`);
   const isUnchecked = !outreach || isChecking || isError;
   const restrictions = outreach
-    ? getChannelRestrictions(outreach, {
+    ? getRecipientRestrictions(outreach, {
+        scope: channel_scope,
+        company_id,
         kind: channel === "email" ? "email" : "phone",
         value: recipient_address,
       })
@@ -94,7 +99,9 @@ export const OutreachDraftPreview = ({
         {content.subject !== null && (
           <div>
             <dt>{translateDraft("subject")}</dt>
-            <dd className="font-medium">{content.subject}</dd>
+            <dd className="font-medium whitespace-pre-wrap">
+              {content.subject}
+            </dd>
           </div>
         )}
         <div>

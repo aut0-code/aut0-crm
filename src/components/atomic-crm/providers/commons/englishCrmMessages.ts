@@ -242,6 +242,8 @@ export const englishCrmMessages = {
             rejected: "Rejected",
           },
           to: "To",
+          address_missing:
+            "This address is no longer available. Your text is kept while this window is open. Choose another address, or add one to the contact in another tab.",
           scope: {
             direct: "Direct",
             shared: "Shared by the practice",

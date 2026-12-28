@@ -26,7 +26,6 @@ export const useOutreachDrafts = (contactId: Identifier) => {
 export const useSaveDraft = (
   contactId: Identifier,
   draft: OutreachDraft | null,
-  onSaved: () => void,
 ) => {
   const queryClient = useQueryClient();
   const notify = useNotify();
@@ -49,7 +48,6 @@ export const useSaveDraft = (
         type: "info",
         messageArgs: { version: revision_number },
       });
-      onSaved();
     },
     onError: refreshDrafts,
   });

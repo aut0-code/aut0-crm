@@ -57,10 +57,12 @@ const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
   const hasSaved = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [edited, setEdited] = useState<EditedDraft | null>(null);
+  const [editorKey, setEditorKey] = useState(0);
 
   const openEditor = (next: EditedDraft | null) => {
     hasSaved.current = false;
     setEdited(next);
+    setEditorKey((key) => key + 1);
     setIsOpen(true);
   };
 
@@ -114,6 +116,7 @@ const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
           finalFocus={() => (hasSaved.current ? sectionRef.current : true)}
         >
           <OutreachDraftEditor
+            key={editorKey}
             contact={contact}
             status={status}
             draft={edited?.draft ?? null}

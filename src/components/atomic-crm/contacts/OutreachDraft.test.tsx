@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { render } from "vitest-browser-react";
 import { page as browserPage, userEvent } from "vitest/browser";
 
@@ -146,6 +147,27 @@ const restrictAvery = () => {
   };
 };
 
+const refetchOnFocus = () => {
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+};
+
+const holdFirstSave = () => {
+  let release = () => {};
+  const isReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  serve.mockImplementation(async (path, body) => {
+    if (path === "rpc/create_outreach_draft" && writes.length === 0) {
+      const response = saveRevision(path, body);
+      await isReleased;
+      return response;
+    }
+    return servePostgrest(path, body);
+  });
+  return () => release();
+};
+
 const openContact = async ({
   width,
   height,
@@ -211,7 +233,10 @@ beforeEach(() => {
   refusalHint = null;
   serve.mockImplementation(servePostgrest);
   signIn({});
-  return () => vi.restoreAllMocks();
+  return () => {
+    focusManager.setFocused(undefined);
+    vi.restoreAllMocks();
+  };
 });
 
 describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
@@ -255,6 +280,35 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     await expect.element(card(1)).toMatchTextContent(/Delivery is off/);
     await expectNoSendOrApprove();
   });
+
+  it.each(["Spring visit", "Spring  visit"])(
+    "shows the subject %j exactly as it is saved",
+    async (subject) => {
+      const { compose, dialog, review, save, card } =
+        await openContact(viewport);
+      const readText = (text: Element) => (text as HTMLElement).innerText;
+      await compose.click();
+      await dialog.getByLabelText(/Subject/).fill(subject);
+      await dialog.getByLabelText(/Message/).fill(BODY);
+
+      await review.click();
+
+      await expect.element(save).toBeVisible();
+      expect(readText(dialog.getByText(/^Spring\s+visit$/).element())).toBe(
+        subject,
+      );
+      await save.click();
+      await expect.element(card(1)).toBeVisible();
+      expect(
+        readText(
+          card(1)
+            .getByText(/^Spring\s+visit$/)
+            .element(),
+        ),
+      ).toBe(subject);
+      expect(revisions).toEqual([[buildRecipient({ subject })]]);
+    },
+  );
 
   it("names the suppression reason on the draft and while composing", async () => {
     restrictAvery();
@@ -509,4 +563,148 @@ describe("OutreachDraft", () => {
       blake,
     ]);
   });
+
+  it("keeps a second composition open when the first save completes", async () => {
+    const releaseFirstSave = holdFirstSave();
+    const { screen, compose, dialog, review, save } =
+      await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("First message");
+    await review.click();
+    await save.click();
+    await userEvent.keyboard("{Escape}");
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("Second message");
+
+    releaseFirstSave();
+
+    await expect.element(screen.getByText("First message")).toBeInTheDocument();
+    await expect.element(dialog.getByText("Compose draft")).toBeVisible();
+    await expect
+      .element(dialog.getByLabelText(/Message/))
+      .toHaveValue("Second message");
+    await review.click();
+    await save.click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(revisions.map(([{ body }]) => body)).toEqual([
+      "First message",
+      "Second message",
+    ]);
+  });
+
+  it("starts an empty draft when compose is reopened at once after a save was dismissed", async () => {
+    holdFirstSave();
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await expect.element(compose).toBeEnabled();
+    const composeButton = compose.element() as HTMLElement;
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("First message");
+    await review.click();
+    await save.click();
+
+    await userEvent.keyboard("{Escape}");
+    composeButton.click();
+
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue("");
+  });
+
+  it("keeps the text and waits for another address when the chosen one disappears", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    const missing = /This address is no longer available/;
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    views = { ...views, contact_outreach_eligibility: [] };
+    refetchOnFocus();
+
+    await expect.element(dialog.getByRole("alert")).toMatchTextContent(missing);
+    await expect.element(dialog.getByLabelText(/Subject/)).toHaveValue(SUBJECT);
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    await expect
+      .element(dialog.getByRole("combobox"))
+      .toMatchTextContent(`${EMAIL} (Direct)`);
+    await expect.element(review).toBeDisabled();
+
+    views = {
+      ...views,
+      contact_outreach_eligibility: [{ ...directEmail, value: OFFICE }],
+    };
+    refetchOnFocus();
+    await dialog.getByRole("combobox").click();
+    await browserPage
+      .getByRole("option", { name: `${OFFICE} (Direct)` })
+      .click();
+
+    await expect.element(dialog.getByText(missing)).not.toBeInTheDocument();
+    await review.click();
+    await save.click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(revisions).toEqual([
+      [buildRecipient({ recipient_address: OFFICE })],
+    ]);
+  });
+
+  it("does not save to an address that disappears during the review", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await review.click();
+    await expect.element(save).toBeEnabled();
+
+    views = { ...views, contact_outreach_eligibility: [] };
+    refetchOnFocus();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toMatchTextContent(/This address is no longer available/);
+    await expect.element(save).toBeDisabled();
+    await dialog.getByRole("button", { name: "Back to editing" }).click();
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps the text when the address is cleared", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    await dialog.getByRole("button", { name: /clear/i }).click();
+
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    await review.click();
+    await expect.element(save).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["is only a practice number", { scope: "shared", company_id: HARBOR }, 1],
+    ["is still on file", {}, 0],
+  ])(
+    "checks whether the direct number of a draft %s",
+    async (_, channel, warnings) => {
+      views = {
+        ...views,
+        contact_outreach_eligibility: [{ ...directPhone, ...channel }],
+      };
+      revisions = [
+        [buildRecipient({ recipient_address: PHONE, subject: null })],
+      ];
+
+      const { screen, card, dialog } = await openContact(desktop);
+
+      const retired = "Retired or not usable for outreach.";
+      await expect.element(card(1)).toMatchTextContent(/Pending approval: a/);
+      await expect
+        .element(card(1))
+        .not.toMatchTextContent(/restrictions are not confirmed/);
+      expect(card(1).getByText(retired).elements()).toHaveLength(warnings);
+      await screen.getByRole("button", { name: "Edit draft v1" }).click();
+      await expect.element(dialog.getByLabelText(/Message/)).toBeVisible();
+      expect(dialog.getByText(retired).elements()).toHaveLength(warnings);
+    },
+  );
 });

@@ -127,6 +127,26 @@ export const getChannelRestrictions = (
   channels.find((candidate) => isSameChannel(candidate, channel))
     ?.restrictions ?? ["channel_unreachable"];
 
+/**
+ * A suppression follows the address, but a draft can only reach its recipient
+ * through the same scope and company.
+ */
+export const getRecipientRestrictions = (
+  outreach: ContactOutreach,
+  recipient: Omit<OutreachChannel, "restrictions">,
+): ChannelRestriction[] => {
+  const isReachable = outreach.channels.some(
+    (channel) =>
+      channel.scope === recipient.scope &&
+      String(channel.company_id) === String(recipient.company_id) &&
+      isSameChannel(channel, recipient),
+  );
+  const restrictions = getChannelRestrictions(outreach, recipient);
+  return isReachable
+    ? restrictions
+    : [...new Set([...restrictions, "channel_unreachable" as const])];
+};
+
 export const getSessionActor = async (): Promise<SessionActor> => {
   const { data, error } = await getSupabaseClient().auth.getSession();
   if (error) throw error;
