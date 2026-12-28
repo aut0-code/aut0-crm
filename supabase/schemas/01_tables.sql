@@ -541,6 +541,9 @@ create table public.crm_calendar_copies (
   undated_closures text[] not null default '{}'
     constraint crm_calendar_copies_undated_closures_check
     check (undated_closures <@ array['cancelled', 'private']),
+  private_version bigint
+    constraint crm_calendar_copies_private_version_check
+    check ((status = 'private') = (private_version is not null) and private_version between 0 and version),
   primary key (meeting_key, account_key)
 );
 
