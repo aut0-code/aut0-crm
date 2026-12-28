@@ -9,7 +9,7 @@
 
 ## How to get to it
 
-Setup: a fresh isolated lane from the skill's Launch section. Open `http://127.0.0.1:5175/` and sign up a synthetic operator with a unique address at example.invalid. Then seed three synthetic prospects from the checkout. On a shifted lane slot, export `VITE_SUPABASE_URL` with that lane's API first.
+Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. Open `http://127.0.0.1:<app_port>/` and sign up a synthetic operator with a unique address at example.invalid. Then seed three synthetic prospects from the checkout. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'SEED'
@@ -50,7 +50,7 @@ Avery and Blake are in the working cohort. Casey is restricted and sits in a sep
 
 Run every step at 1280×800 and 390×844. On mobile, the filters are in the sheet behind the filter button in the header, and **Confirm** closes it.
 
-1. Open `http://127.0.0.1:5175/#/contacts`. **All** is pressed and the list reads `3 prospects`. Avery shows `Direct`, Blake `Shared` and Casey `Blocked`, each with its own icon and text.
+1. Open `http://127.0.0.1:<app_port>/#/contacts`. **All** is pressed and the list reads `3 prospects`. Avery shows `Direct`, Blake `Shared` and Casey `Blocked`, each with its own icon and text.
 2. Apply one filter at a time and press **Priority**, then **All**. The filter stays on and the count and rows match this table. Remove the filter before the next one.
 
    | Filter | All | Priority |

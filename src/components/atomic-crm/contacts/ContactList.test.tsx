@@ -334,6 +334,26 @@ describe("ContactList", () => {
       await expect.element(screen.getByText("Blocked")).toBeVisible();
     });
 
+    it("clears a filter typed just before pressing Clear filters", async () => {
+      const screen = await render(<ProspectsMobile />);
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await screen.getByRole("button", { name: "Not contactable" }).click();
+      const specialty = screen.getByRole("textbox", { name: "Specialty" });
+
+      await specialty.fill("cardio");
+      await screen.getByRole("button", { name: "Clear filters" }).click();
+      await expect.element(specialty).not.toBeInTheDocument();
+      await waitForFilterDebounce();
+
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "cardio" }))
+        .not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await expect.element(specialty).toHaveValue("");
+    });
+
     it("offers a retry instead of an empty list when loading contacts fails", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const screen = await render(<MobileError />);
@@ -379,6 +399,10 @@ describe("ContactList", () => {
     });
   });
 });
+
+// FilterLiveForm applies an edit 500 ms after the last keystroke.
+const waitForFilterDebounce = () =>
+  new Promise((resolve) => setTimeout(resolve, 800));
 
 const getSelectionCheckboxes = (container: HTMLElement) =>
   Array.from(container.querySelectorAll('[data-slot="checkbox"]')).map(
