@@ -133,7 +133,8 @@ const settleAttempt = async (store: OutboxStore, input: SettleAttemptInput) => {
 
 /**
  * Sends an approved revision at most once unless the transport definitely
- * rejected it. Every call, including a retry, decides again from a fresh read.
+ * rejected it. Every call, including a retry, decides from a fresh read before
+ * the claim and again after it, because restrictions can change while it waits.
  * An attempt that was never settled stays claimed and blocks another send.
  */
 export const releaseThroughOutbox = async (
@@ -157,7 +158,14 @@ export const releaseThroughOutbox = async (
   }
 
   const { attemptId } = claim;
-  const outcome = await sendWithin(timeoutMs, decision.message, transport);
+  const recheck = await decideDelivery(decision.request, deps);
+  if (!recheck.allowed) {
+    const failureCode = recheck.reason;
+    await settleAttempt(store, { attemptId, state: "failed", failureCode });
+    throw new DeliveryPolicyError(failureCode);
+  }
+
+  const outcome = await sendWithin(timeoutMs, recheck.message, transport);
   await settleAttempt(store, { attemptId, ...outcome });
   if (outcome.state === "failed") {
     throw new DeliveryPolicyError("transport_failed");

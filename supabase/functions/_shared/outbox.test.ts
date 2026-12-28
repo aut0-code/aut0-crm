@@ -127,6 +127,8 @@ const createWorld = () => {
   return { state, captured, claim, settle, release, readRows };
 };
 
+type WorldState = ReturnType<typeof createWorld>["state"];
+
 const failureOf = async (release: Promise<unknown>) => {
   const error = await release.then(
     () => null,
@@ -301,6 +303,62 @@ describe("outbox release", () => {
     expect(world.captured).toHaveLength(1);
     expect(world.readRows()).toEqual([REJECTED]);
   });
+
+  it.each([
+    [
+      "the recipient is restricted",
+      (state: WorldState) => {
+        state.snapshot = SUPPRESSED;
+      },
+      "recipient_suppressed",
+    ],
+    [
+      "delivery is turned off",
+      (state: WorldState) => {
+        state.env = { ...ENABLED_ENV, OUTREACH_DELIVERY_ENABLED: undefined };
+      },
+      "delivery_disabled",
+    ],
+  ])(
+    "a retry does not send when %s while it waits for its claim, and sends once allowed again",
+    async (_name, forbid, code) => {
+      const world = createWorld();
+      world.state.transport = rejectDelivery;
+      await failureOf(world.release());
+      world.state.transport = async () => {};
+      const claiming = createDeferred();
+      const claimNow = world.claim.getMockImplementation()!;
+      world.claim.mockImplementationOnce(async (input) => {
+        await claiming.promise;
+        return claimNow(input);
+      });
+
+      const waiting = failureOf(world.release());
+      await vi.waitFor(() => expect(world.claim).toHaveBeenCalledTimes(2));
+      forbid(world.state);
+      claiming.resolve();
+      const denied = await waiting;
+
+      expect(denied.code).toBe(code);
+      expect(world.captured).toHaveLength(1);
+      const history = [
+        REJECTED,
+        attempt({ id: 2, state: "failed", failureCode: code }),
+      ];
+      expect(world.readRows()).toEqual(history);
+
+      world.state.env = ENABLED_ENV;
+      world.state.snapshot = APPROVED;
+      const allowed = await world.release();
+
+      expect(allowed).toEqual({ attemptId: 3, state: "sent" });
+      expect(world.captured).toHaveLength(2);
+      expect(world.readRows()).toEqual([
+        ...history,
+        attempt({ id: 3, state: "sent" }),
+      ]);
+    },
+  );
 
   it("a retry after a definite rejection that is still allowed sends once more and keeps the failed attempt", async () => {
     const world = createWorld();
