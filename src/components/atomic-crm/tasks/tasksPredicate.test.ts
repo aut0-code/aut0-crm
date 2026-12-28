@@ -207,6 +207,26 @@ describe("tasksPredicate", () => {
     });
   });
 
+  describe("on a Saturday, when the week ends today", () => {
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2026, 11, 26, 10));
+    });
+
+    it("keeps a task due tomorrow out of this week and later", () => {
+      const tomorrow = new Date(2026, 11, 27, 15, 30).toISOString();
+      expect(isDueTomorrow(tomorrow)).toBe(true);
+      expect(isDueThisWeek(tomorrow)).toBe(false);
+      expect(isDueLater(tomorrow)).toBe(false);
+    });
+
+    it("should consider date equal to end of tomorrow as due later only", () => {
+      const endOfTomorrowDate = endOfTomorrow().toISOString();
+      expect(isDueTomorrow(endOfTomorrowDate)).toBe(false);
+      expect(isDueThisWeek(endOfTomorrowDate)).toBe(false);
+      expect(isDueLater(endOfTomorrowDate)).toBe(true);
+    });
+  });
+
   describe("getPostponedDueDate", () => {
     it("returns a full timestamp, not a date-only string", () => {
       expect(getPostponedDueDate(1)).toMatch(/T\d{2}:\d{2}:\d{2}/);
