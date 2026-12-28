@@ -30,6 +30,7 @@ import {
   saveRestorePoint,
   verifyRestorePoint,
 } from "./reconcile.ts";
+import { rehearseCutover } from "./rollback.ts";
 
 type Env = Record<string, string | undefined>;
 type Overrides = {
@@ -96,7 +97,7 @@ const asService = async <T>(work: () => Promise<T>) => {
   }
 };
 
-const apply = async () => {
+const apply = async (connection: Connection = database) => {
   const preview = { paths, expected: EXPECTED, scope: SCOPE };
   const { decisionDigest } = await previewImport({
     ...preview,
@@ -105,7 +106,7 @@ const apply = async () => {
   return asService(() =>
     applyImport({
       ...preview,
-      connection: database,
+      connection,
       approval: {
         inputDigest: digestExports(paths),
         decisionDigest,
@@ -208,6 +209,18 @@ const insertDraftBypassingTriggers = ({
         : ""
     }
     set session_replication_role = origin;`);
+
+const updateSnapshot = (sourceId: string, change: string) =>
+  `update public.contact_research_snapshots set ${change}
+   where contact_source_id = (select id from public.contact_sources where source_id = '${sourceId}')`;
+const contactOf = (sourceId: string) =>
+  `(select contact_id from public.contact_sources where source_id = '${sourceId}')`;
+
+const KNOWN_CONTACT = `
+  insert into public.contacts (id, first_name, last_name, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags)
+  overriding system value values (901, 'Known', 'Contact', '{}', '[]', '[]', now(), now(), '{}');`;
+const KNOWN_ALDER = `${KNOWN_CONTACT}
+  insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101');`;
 
 const watchQueries = () => {
   const statements: string[] = [];
@@ -454,12 +467,6 @@ describe("comparing an applied batch", () => {
     });
   });
 
-  const updateSnapshot = (sourceId: string, change: string) =>
-    `update public.contact_research_snapshots set ${change}
-     where contact_source_id = (select id from public.contact_sources where source_id = '${sourceId}')`;
-  const contactOf = (sourceId: string) =>
-    `(select contact_id from public.contact_sources where source_id = '${sourceId}')`;
-
   it.each<[string, string, [string, number | null][]]>([
     [
       "a changed research score",
@@ -601,12 +608,6 @@ describe("comparing an applied batch", () => {
     ]);
   });
 
-  const KNOWN_CONTACT = `
-    insert into public.contacts (id, first_name, last_name, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags)
-    overriding system value values (901, 'Known', 'Contact', '{}', '[]', '[]', now(), now(), '{}');`;
-  const KNOWN_ALDER = `${KNOWN_CONTACT}
-    insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101');`;
-
   it.each([
     [
       "a channel retired before the import",
@@ -715,6 +716,299 @@ describe("comparing an applied batch", () => {
   });
 });
 
+const rehearse = (restorePoint: unknown, overrides: Overrides = {}) =>
+  asService(() =>
+    rehearseCutover({
+      target: PGLITE,
+      env: {},
+      connection: database,
+      paths,
+      expected: EXPECTED,
+      scope: SCOPE,
+      revision: REVISION,
+      restorePoint,
+      approvedBy: "operator-1",
+      now: new Date(CAPTURED_AT.getTime() + MINUTE),
+      ...overrides,
+    }),
+  );
+
+const asOwner = (sql: string) =>
+  database.exec(`reset role; ${sql}; set role service_role`);
+
+const connectionThat = ({
+  before,
+  after,
+  sql: edit,
+}: {
+  before?: string;
+  after?: string;
+  sql: string;
+}): Connection => ({
+  query: async (sql, params) => {
+    if (before && sql.includes(before)) await asOwner(edit);
+    const result = await database.query<Record<string, unknown>>(sql, params);
+    if (after && sql.includes(after)) await asOwner(edit);
+    return result;
+  },
+});
+
+const APPLY_CALL = "public.apply_import_batch(";
+const APPLY_BEGIN = "begin isolation level repeatable read";
+const ADD_COMPANY =
+  "insert into public.companies (id, name, logo) values (902, 'Manual Company', '{}')";
+
+const ADD_FIXTURE_RUN =
+  "insert into public.fixture_runs (run_id) values ('synthetic-run')";
+const ADD_FIXTURE =
+  "insert into public.tags (id, name, color, fixture_run_id) values (901, 'Fixture', 'red', 'synthetic-run')";
+
+const corruptApply = () =>
+  connectionThat({
+    after: APPLY_CALL,
+    sql: updateSnapshot("SYN-0001", `scores = '{"research": 1}'`),
+  });
+
+describe("rehearsing the cutover", () => {
+  it("applies a matching synthetic batch after the restore point, preview and comparison", async () => {
+    const point = await capture();
+
+    const evidence = await rehearse(point);
+
+    expect(evidence).toMatchObject({
+      revision: REVISION,
+      outcome: "applied",
+      batchId: expect.stringMatching(/^\d+$/),
+      restorePointDigest: point.digest,
+      inputDigest: digestExports(paths),
+      checked: { batch: 5, priority: 4, suppression: 4 },
+      mismatches: [],
+      restoreVerified: null,
+      restoreRefusal: null,
+    });
+    expect(evidence.differences).toContainEqual({
+      cohort: "prospects",
+      expected: 6,
+      source: 6,
+      accepted: 4,
+      reasons: ["duplicate_row", "missing_source_id", "shared_npi"],
+    });
+    await expect(compare()).resolves.toMatchObject({
+      ok: true,
+      batchId: evidence.batchId,
+    });
+  });
+
+  it("rolls back a mismatching batch and leaves every table at its restore point", async () => {
+    const point = await capture();
+    const before = await readTables();
+
+    const evidence = await rehearse(point, { connection: corruptApply() });
+
+    expect(evidence).toMatchObject({
+      outcome: "rolled_back",
+      batchId: null,
+      mismatches: [{ check: "priority", position: 1 }],
+      restoreVerified: true,
+      restoreRefusal: null,
+    });
+    expect(await readTables()).toEqual(before);
+    await expect(verify(point)).resolves.toEqual(point);
+  });
+
+  it("commits the same corrupted batch when applied without the rehearsal", async () => {
+    const point = await capture();
+
+    await apply(corruptApply());
+
+    expect(await listMismatches()).toEqual([["priority", 1]]);
+    await expectRefusal(verify(point), "already_applied");
+  });
+
+  it("applies from the same restore point once the defect behind a rollback is gone", async () => {
+    const point = await capture();
+    await rehearse(point, { connection: corruptApply() });
+
+    const evidence = await rehearse(point);
+
+    expect(evidence).toMatchObject({ outcome: "applied", mismatches: [] });
+  });
+
+  it.each([
+    ["the original restore point", false],
+    ["a restore point captured after the import", true],
+  ])(
+    "replays a second run from %s without writing",
+    async (_, isRecaptured) => {
+      const original = await capture();
+      const first = await rehearse(original);
+      await database.exec(`${ADD_COMPANY};
+      insert into public.contact_research_edits (contact_id, sales_profile)
+      values (${contactOf("SYN-0001")}, 'Edited')`);
+      const point = isRecaptured ? await capture() : original;
+      const before = await readTables();
+
+      const second = await rehearse(point);
+
+      expect(second).toMatchObject({
+        outcome: "replayed",
+        batchId: first.batchId,
+        mismatches: [],
+      });
+      expect(await readTables()).toEqual(before);
+    },
+  );
+
+  it("reports a replay mismatch without touching the applied batch", async () => {
+    const point = await capture();
+    const { batchId } = await rehearse(point);
+    await database.exec(
+      `delete from public.contacts where id = ${contactOf("SYN-0001")}`,
+    );
+    const before = await readTables();
+
+    const evidence = await rehearse(point);
+
+    expect(evidence).toMatchObject({
+      outcome: "replay_mismatch",
+      batchId,
+      restoreVerified: null,
+    });
+    expect(evidence.mismatches).toContainEqual({ check: "batch", position: 1 });
+    expect(await readTables()).toEqual(before);
+  });
+
+  it("keeps earlier manual work through a rollback, even on a contact the import binds to", async () => {
+    await database.exec(`${KNOWN_ALDER} ${ADD_COMPANY}`);
+    const point = await capture();
+    const before = await readTables();
+
+    const evidence = await rehearse(point, { connection: corruptApply() });
+
+    expect(evidence).toMatchObject({
+      outcome: "rolled_back",
+      restoreVerified: true,
+    });
+    expect(before.get("public.companies")).toHaveLength(1);
+    expect(await readTables()).toEqual(before);
+  });
+
+  it("keeps a manual edit made during the run and reports that the restore point moved", async () => {
+    const point = await capture();
+    const corrupt = corruptApply();
+    const connection: Connection = {
+      query: async (sql, params) => {
+        if (sql === APPLY_BEGIN) await asOwner(ADD_COMPANY);
+        return corrupt.query(sql, params);
+      },
+    };
+
+    const evidence = await rehearse(point, { connection });
+
+    expect(evidence).toMatchObject({
+      outcome: "rolled_back",
+      restoreVerified: false,
+      restoreRefusal: {
+        code: "restore_point_stale",
+        names: ["companies", "crm_audit_events"],
+      },
+    });
+    const { rows } = await database.query("select name from public.companies");
+    expect(rows).toEqual([{ name: "Manual Company" }]);
+  });
+
+  it("does not import again when the applied batch disappears during a second run", async () => {
+    const point = await capture();
+    await rehearse(point);
+    const connection = connectionThat({
+      before: APPLY_BEGIN,
+      sql: "delete from public.crm_import_batches",
+    });
+
+    const refused = rehearse(point, { connection });
+
+    await expectRefusal(refused, "restore_point_stale");
+    const { rows } = await database.query(
+      "select id from public.crm_import_batches",
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it.each([
+    ["the preview", "begin transaction read only"],
+    ["the import transaction", APPLY_BEGIN],
+  ])(
+    "imports nothing when a marked fixture arrives before %s",
+    async (_, before) => {
+      await database.exec(ADD_FIXTURE_RUN);
+      const point = await capture();
+      const connection = connectionThat({ before, sql: ADD_FIXTURE });
+
+      const refused = rehearse(point, { connection });
+
+      await expectRefusal(refused, "dirty_fixtures");
+      const tables = await readTables();
+      expect(tables.get("public.crm_import_batches")).toEqual([]);
+      expect(tables.get("public.contacts")).toEqual([]);
+      expect(tables.get("public.tags")).toHaveLength(1);
+    },
+  );
+
+  it("replays a second run after a marked fixture arrives", async () => {
+    const point = await capture();
+    const { batchId } = await rehearse(point);
+    await database.exec(`${ADD_FIXTURE_RUN}; ${ADD_FIXTURE}`);
+
+    const second = await rehearse(point);
+
+    expect(second).toMatchObject({ outcome: "replayed", batchId });
+  });
+
+  it("needs a new restore point when the old one was captured with delivery on", async () => {
+    const point = await capture({ env: { SMTP_HOST: "localhost" } });
+    const refused = rehearse(point);
+    await expect(refused).rejects.toMatchObject({
+      code: "delivery_enabled",
+      names: [],
+    });
+
+    const evidence = await rehearse(await capture());
+
+    expect(evidence).toMatchObject({ outcome: "applied" });
+  });
+
+  it("rejects a write smuggled into the comparison and imports nothing", async () => {
+    const point = await capture();
+    const before = await readTables();
+    const connection = connectionThat({
+      before: "from public.crm_import_batch_rows trace",
+      sql: "insert into public.tags (name, color) values ('Smuggled', 'red')",
+    });
+
+    const refused = rehearse(point, { connection });
+
+    await expectRefusal(refused, "25006");
+    expect(await readTables()).toEqual(before);
+  });
+
+  it.each<[string, string, Env, string]>([
+    ["restore_point_stale", "a later edit", {}, ADD_COMPANY],
+    ["delivery_enabled", "a mail provider", { SMTP_HOST: "localhost" }, ""],
+  ])(
+    "stops with %s after %s, before the import",
+    async (code, _, env, edit) => {
+      const point = await capture();
+      await database.exec(edit);
+      const { statements, connection } = watchQueries();
+
+      const refused = rehearse(point, { env, connection });
+
+      await expectRefusal(refused, code);
+      expect(statements.join()).not.toContain(APPLY_CALL);
+    },
+  );
+});
+
 const CHECKS: [
   string,
   (overrides: Overrides, point: unknown) => Promise<unknown>,
@@ -722,6 +1016,10 @@ const CHECKS: [
   ["capture", (overrides) => capture(overrides)],
   ["verification", (overrides, point) => verify(point, overrides)],
   ["comparison", (overrides) => compare(overrides)],
+];
+const GUARDED: typeof CHECKS = [
+  ...CHECKS,
+  ["rehearsal", (overrides, point) => rehearse(point, overrides)],
 ];
 
 describe("reading without writing", () => {
@@ -838,7 +1136,7 @@ const NONLOCAL_VARIABLES = [
 describe("refusing a nonlocal target", () => {
   const expectNonlocal = async (overrides: Overrides, name: string) => {
     const { statements, connection } = watchQueries();
-    for (const [, check] of CHECKS) {
+    for (const [, check] of GUARDED) {
       const error = await catchError(check({ ...overrides, connection }, null));
       expect(error).toMatchObject({ code: "nonlocal_target", names: [name] });
       expect(error.message).toContain(name);
@@ -905,6 +1203,17 @@ describe("reporting without workbook values", () => {
 
     expect(VALUES).toContain("SYN-0001");
     expect(evidence).toContain('"ok":false');
+    expectSanitized(evidence);
+  });
+
+  it("keeps workbook values out of the rehearsal evidence", async () => {
+    const point = await capture();
+    const rolledBack = await rehearse(point, { connection: corruptApply() });
+    const applied = await rehearse(point);
+
+    const evidence = JSON.stringify([rolledBack, applied]);
+
+    expect(evidence).toContain('"outcome":"rolled_back"');
     expectSanitized(evidence);
   });
 
