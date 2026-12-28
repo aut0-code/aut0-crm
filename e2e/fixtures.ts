@@ -21,7 +21,7 @@ const TABLES = [
   "sales",
 ];
 
-async function resetDb() {
+export async function resetDb() {
   for (const table of TABLES) {
     // Supabase client delete need a where clause to get executed, so we use one that will match on all rows (id is not null)
     await adminSupabase.from(table).delete().not("id", "is", null);
