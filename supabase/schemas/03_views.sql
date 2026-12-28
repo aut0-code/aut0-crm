@@ -228,6 +228,20 @@ cross join lateral (
     crm_private.is_restricted_channel(channel.kind, channel.value) as channel_restricted
 ) as flags;
 
+create or replace view public.crm_outreach_approval_state with (security_invoker = on) as
+select
+  draft.id as draft_id,
+  draft.current_revision_id,
+  revision.content_hash as current_content_hash,
+  decision.id as decision_id,
+  decision.decision,
+  decision.decided_at,
+  decision.decider_user_id,
+  coalesce(decision.decision = 'approved', false) as is_approved
+from public.crm_outreach_drafts as draft
+join public.crm_outreach_draft_revisions as revision on revision.id = draft.current_revision_id
+left join public.crm_outreach_approval_decisions as decision on decision.revision_id = draft.current_revision_id;
+
 -- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
