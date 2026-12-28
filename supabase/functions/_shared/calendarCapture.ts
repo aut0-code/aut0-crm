@@ -249,12 +249,14 @@ const loadDirectory = async (
        select lower(btrim(secondary.email))
        from jsonb_array_elements_text(sale.secondary_emails) as secondary(email)
      ) as address(email)
-     where address.email = any($1::text[])`,
+     where address.email = any($1::text[])
+       and sale.fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
     [addresses],
   );
   const contacts = await query(
     `select email, contact_id from public.email_reply_matches
-     where email = any($1::text[])`,
+     where email = any($1::text[])
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
     [addresses],
   );
   const saleIds = new Map(
@@ -287,6 +289,7 @@ const loadStates = async (
      from public.crm_activity_events
      where source = $1 and split_part(source_event_id, '.', 1) = $2
        and contact_id is not null
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()
      order by contact_id, occurred_at desc, id desc`,
     [ACTIVITY_SOURCE, meetingKey],
   );
@@ -526,7 +529,9 @@ const captureMeeting = async (
   );
 
   if (unmatched.length === 0) {
-    await releaseReview(keys.meeting, closableAccounts, capture);
+    if (!meeting.attendeesOmitted) {
+      await releaseReview(keys.meeting, closableAccounts, capture);
+    }
     if (logged + closed > 0) return { outcome: "logged", interest };
     return { outcome: contacts.size > 0 ? "unchanged" : "unrelated", interest };
   }
@@ -600,8 +605,6 @@ const captureEvent = async (
   }
   const recorded = await recordCopy(keys, { status, version }, query);
   if (!recorded) return { outcome: "unchanged", interest: 0 };
-  if (status === "deferred") return { outcome: "other_copy", interest: 0 };
-
   const { copies, isNewVersion } = recorded;
   const openCopies = copies.filter((copy) => copy.status === "open");
   const newestOpenVersion = Math.max(
@@ -609,12 +612,15 @@ const captureEvent = async (
     ...openCopies.map((copy) => copy.version),
   );
   const isPrivate = copies.some(
-    (copy) =>
-      copy.status === "private" &&
+    ({ privateVersion }) =>
+      privateVersion !== null &&
       (openCopies.length === 0 ||
-        copy.version === 0 ||
-        copy.version >= newestOpenVersion),
+        privateVersion === 0 ||
+        privateVersion >= newestOpenVersion),
   );
+  if (status === "deferred" && !isPrivate) {
+    return { outcome: "other_copy", interest: 0 };
+  }
   if (isPrivate || openCopies.length === 0) {
     const accounts = copies.map(({ account }) => account);
     return {

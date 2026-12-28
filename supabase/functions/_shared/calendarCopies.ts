@@ -12,6 +12,11 @@ type MeetingCopy = {
   status: CopyStatus;
   /** Epoch milliseconds, or 0 when unknown. */
   version: number;
+  /**
+   * The version that made a private copy private, which a later cancellation does
+   * not move. Null for any other status.
+   */
+  privateVersion: number | null;
   undatedClosures: readonly CopyStatus[];
 };
 
@@ -28,7 +33,7 @@ const loadCopies = async (
   query: Query,
 ): Promise<MeetingCopy[]> => {
   const { rows } = await query(
-    `select account_key, status, version, undated_closures
+    `select account_key, status, version, private_version, undated_closures
      from public.crm_calendar_copies where meeting_key = $1
      order by account_key`,
     [meetingKey],
@@ -38,14 +43,18 @@ const loadCopies = async (
       account_key: string;
       status: CopyStatus;
       version: number | bigint;
+      private_version: number | bigint | null;
       undated_closures: CopyStatus[];
     }[]
-  ).map(({ account_key, status, version, undated_closures }) => ({
-    account: account_key,
-    status,
-    version: Number(version),
-    undatedClosures: undated_closures,
-  }));
+  ).map(
+    ({ account_key, status, version, private_version, undated_closures }) => ({
+      account: account_key,
+      status,
+      version: Number(version),
+      privateVersion: private_version === null ? null : Number(private_version),
+      undatedClosures: undated_closures,
+    }),
+  );
 };
 
 const isStale = (
@@ -66,11 +75,16 @@ const applyChange = (
   { status, version }: CopyChange,
 ): MeetingCopy => {
   const undatedClosures = known?.undatedClosures ?? [];
+  const newVersion = version ?? known?.version ?? 0;
   const staysPrivate = known?.status === "private" && status === "cancelled";
+  const isPrivate = staysPrivate || status === "private";
+  // The cancellation is the latest time at which an undated copy became private.
+  const privateSince = (staysPrivate && known.privateVersion) || newVersion;
   return {
     account,
-    status: staysPrivate ? "private" : status,
-    version: version ?? known?.version ?? 0,
+    status: isPrivate ? "private" : status,
+    version: newVersion,
+    privateVersion: isPrivate ? privateSince : null,
     undatedClosures:
       version === null ? [...undatedClosures, status] : undatedClosures,
   };
@@ -94,12 +108,20 @@ export const recordCopy = async (
   const copy = applyChange(known, account, change);
   await query(
     `insert into public.crm_calendar_copies
-       (meeting_key, account_key, status, version, undated_closures)
-     values ($1, $2, $3, $4, $5::text[])
+       (meeting_key, account_key, status, version, private_version, undated_closures)
+     values ($1, $2, $3, $4, $5, $6::text[])
      on conflict (meeting_key, account_key) do update
      set status = excluded.status, version = excluded.version,
+       private_version = excluded.private_version,
        undated_closures = excluded.undated_closures`,
-    [meeting, account, copy.status, copy.version, copy.undatedClosures],
+    [
+      meeting,
+      account,
+      copy.status,
+      copy.version,
+      copy.privateVersion,
+      copy.undatedClosures,
+    ],
   );
   return {
     copies: [...stored.filter((other) => other !== known), copy],
