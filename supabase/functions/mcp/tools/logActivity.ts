@@ -20,6 +20,7 @@ import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import { channelSchema, requestKey } from "./saveProspect.ts";
 
+const OPERATION = "log_activity";
 const SOURCE = "mcp";
 const MAX_TASK_TYPE_LENGTH = 63;
 const MAX_SOURCE_URL_LENGTH = 2048;
@@ -213,54 +214,45 @@ async function assertResolvedChannel(
   }
 }
 
-async function assertSameTargets(
-  query: SqlQuery,
-  eventId: number,
-  input: ActivityInput,
-) {
+async function assertVisibleEvent(query: SqlQuery, eventId: number) {
   const rows = await query(
-    `select id from public.crm_activity_events
-     where id = $1
-       and contact_id is not distinct from $2::bigint
-       and company_id is not distinct from $3::bigint
-       and deal_id is not distinct from $4::bigint`,
-    [
-      eventId,
-      input.provider_id ?? null,
-      input.organization_id ?? null,
-      input.deal_id ?? null,
-    ],
+    "select id from public.crm_activity_events where id = $1",
+    [eventId],
   );
-  if (rows.length === 0) throw new RefusedRequest(KEY_CONFLICT);
+  if (rows.length === 0) {
+    throw new RefusedRequest(
+      "This request_key was already used, but its activity was deleted or you cannot access it.",
+    );
+  }
 }
 
-async function scheduleFollowUp(
-  query: SqlQuery,
-  { request_key, provider_id, deal_id, follow_up }: ActivityInput,
-  isReplay: boolean,
-): Promise<number | null> {
-  const usedKeys = await query(
-    `select request_key from public.crm_request_keys
-     where operation = 'create_task' and request_key = $1`,
-    [request_key],
-  );
-  const isScheduled = usedKeys.length > 0;
-  if (isScheduled !== (isReplay && follow_up !== undefined)) {
-    throw new RefusedRequest(KEY_CONFLICT);
-  }
-  if (!follow_up) return null;
-  const { task_id } = await runTaskCommand(query, request_key, "create_task", {
+const followUpTask = ({ provider_id, deal_id, follow_up }: ActivityInput) =>
+  follow_up && {
     contact_id: provider_id,
     deal_id,
     sales_id: follow_up.owner_sales_id,
     text: follow_up.text,
     due_date: new Date(follow_up.due_date).toISOString(),
     type: follow_up.type,
-  });
-  return task_id;
-}
+  };
 
 const memberScopedEventId = (userId: string, key: string) => `${userId}:${key}`;
+
+async function recordEvent(
+  query: SqlQuery,
+  input: ActivityInput,
+  event: object,
+): Promise<number> {
+  await assertVisibleTargets(query, input);
+  await assertResolvedChannel(query, input);
+  await assertActiveOwner(query, input.follow_up?.owner_sales_id);
+  const [{ event_id, replayed }] = (await query(
+    "select event_id, replayed from public.log_crm_activity($1::jsonb)",
+    [JSON.stringify(event)],
+  )) as { event_id: number; replayed: boolean }[];
+  if (replayed) throw new RefusedRequest(KEY_CONFLICT);
+  return event_id;
+}
 
 async function logOnce(
   query: SqlQuery,
@@ -268,32 +260,51 @@ async function logOnce(
   { direction, occurred_at, summary, source_url }: SalesSummaryRecord,
   userId: string,
 ): Promise<LoggedActivity> {
-  await assertVisibleTargets(query, input);
-  const [{ event_id, replayed }] = (await query(
-    "select event_id, replayed from public.log_crm_activity($1::jsonb)",
-    [
-      JSON.stringify({
-        source: SOURCE,
-        source_event_id: memberScopedEventId(userId, input.request_key),
-        channel: input.channel,
-        direction,
-        occurred_at,
-        summary,
-        source_url: input.source_url === undefined ? null : source_url,
-        contact_id: input.provider_id,
-        company_id: input.organization_id,
-        deal_id: input.deal_id,
-      }),
-    ],
-  )) as { event_id: number; replayed: boolean }[];
+  const { request_key } = input;
+  const facts = {
+    channel: input.channel,
+    direction,
+    occurred_at,
+    contact_id: input.provider_id,
+    company_id: input.organization_id,
+    deal_id: input.deal_id,
+  };
+  const task = followUpTask(input);
+  const request = [
+    OPERATION,
+    request_key,
+    JSON.stringify({ ...facts, follow_up: task }),
+  ];
+  // Before the target checks, because a merge or a deletion can remove an original target.
+  const [{ replayed, result_entity_id }] = (await query(
+    `select replayed, result_entity_id
+     from crm_private.claim_request_key($1, $2, crm_private.request_payload_hash($3::jsonb))`,
+    request,
+  )) as { replayed: boolean; result_entity_id: number }[];
+
+  let event_id = result_entity_id;
   if (replayed) {
-    await assertSameTargets(query, event_id, input);
+    await assertVisibleEvent(query, event_id);
   } else {
-    await assertResolvedChannel(query, input);
-    await assertActiveOwner(query, input.follow_up?.owner_sales_id);
+    event_id = await recordEvent(query, input, {
+      ...facts,
+      source: SOURCE,
+      source_event_id: memberScopedEventId(userId, request_key),
+      summary,
+      source_url: input.source_url === undefined ? null : source_url,
+    });
+    await query(
+      `select crm_private.complete_request_key(
+         $1, $2, crm_private.request_payload_hash($3::jsonb), 'crm_activity_events', $4, gen_random_uuid()
+       )`,
+      [...request, event_id],
+    );
   }
-  const task_id = await scheduleFollowUp(query, input, replayed);
-  return { event_id, task_id, replayed };
+  if (!task) return { event_id, task_id: null, replayed };
+
+  const saved = await runTaskCommand(query, request_key, "create_task", task);
+  if (saved.replayed !== replayed) throw new RefusedRequest(KEY_CONFLICT);
+  return { event_id, task_id: saved.task_id, replayed };
 }
 
 export const logActivity: CrmTool<

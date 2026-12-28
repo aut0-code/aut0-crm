@@ -3,6 +3,7 @@ import { derivePrincipal, type Principal } from "../../_shared/principal.ts";
 import type { TaskResult } from "../crmCommands.ts";
 import {
   claimsForPrincipal,
+  createRlsPostgres,
   type RlsPostgres,
   type SqlPool,
 } from "../rlsPostgres.ts";
@@ -19,6 +20,7 @@ const COLLEAGUE = "00000000-0000-4000-8000-000000000002";
 const AGENT = "00000000-0000-4000-8000-000000000003";
 const OTHER_RUN_MEMBER = "00000000-0000-4000-8000-000000000004";
 const OUTSIDER = "00000000-0000-4000-8000-000000000005";
+const MOVED_MEMBER = "00000000-0000-4000-8000-000000000006";
 
 const PRACTICE = 901;
 const OTHER_PRACTICE = 902;
@@ -41,7 +43,8 @@ const FIXTURES = `
     ('${MEMBER}', 'member@example.invalid', false),
     ('${COLLEAGUE}', 'colleague@example.invalid', true),
     ('${AGENT}', 'agent@example.invalid', true),
-    ('${OTHER_RUN_MEMBER}', 'other@example.invalid', true);
+    ('${OTHER_RUN_MEMBER}', 'other@example.invalid', true),
+    ('${MOVED_MEMBER}', 'moved@example.invalid', true);
   insert into public.fixture_runs (run_id) values ('other-run');
   insert into public.companies (id, name, fixture_run_id) values
     (${PRACTICE}, 'Harbor Surgical', null),
@@ -184,6 +187,20 @@ const salesIdOf = async (userId: string) => {
   return id;
 };
 
+const addProvider = async (name: string) => {
+  const [{ id }] = await rowsOf<{ id: number }>(
+    "insert into public.contacts (first_name, company_id) values ($1, $2) returning id",
+    [name, PRACTICE],
+  );
+  return id;
+};
+
+const mergeProviders = (loserId: number, winnerId: number) =>
+  createRlsPostgres(poolOf(database), {
+    role: "authenticated",
+    sub: MEMBER,
+  }).query("select public.merge_contacts($1, $2)", [loserId, winnerId]);
+
 const counts = async () => ({
   events: (await storedEvents()).length,
   tasks: (await storedTasks()).length,
@@ -325,15 +342,97 @@ describe("log_activity", () => {
     expect([await storedEvents(), await storedTasks()]).toEqual(before);
   });
 
-  it("refuses a request_key that already created a task elsewhere", async () => {
+  it.each([
+    [
+      "a task",
+      { events: 0, tasks: 1 },
+      "delete from public.crm_activity_events; delete from public.crm_request_keys where operation = 'log_activity'",
+    ],
+    [
+      "an activity",
+      { events: 1, tasks: 0 },
+      "delete from public.tasks; delete from public.crm_request_keys",
+    ],
+  ])(
+    "refuses a request_key that already created %s elsewhere",
+    async (_label, remaining, leaveOnlyThat) => {
+      const input = touch({ follow_up: FOLLOW_UP });
+      await log(input);
+      await database.exec(leaveOnlyThat);
+
+      expect(await refuseLog(input)).toContain("already used with other input");
+      expect(await counts()).toEqual(remaining);
+    },
+  );
+
+  it("replays the original request after its provider was merged", async () => {
+    const loser = await addProvider("Synthetic duplicate");
+    const winner = await addProvider("Synthetic survivor");
+    const input = touch({ provider_id: loser, follow_up: FOLLOW_UP });
+    const first = await log(input);
+    await mergeProviders(loser, winner);
+
+    const replay = await log(input);
+
+    expect(replay).toEqual({ ...first, replayed: true });
+    expect(await storedEvents()).toMatchObject([
+      { id: first.event_id, contact_id: winner },
+    ]);
+    expect(await storedTasks()).toMatchObject([
+      { id: first.task_id, contact_id: winner },
+    ]);
+    for (const change of [
+      { provider_id: winner },
+      { organization_id: PRACTICE },
+      { direction: "inbound" },
+      { follow_up: later },
+      { follow_up: undefined },
+    ]) {
+      expect(await refuseLog({ ...input, ...change })).toContain(
+        "already used with other input",
+      );
+    }
+    expect(await counts()).toEqual({ events: 1, tasks: 1 });
+  });
+
+  it("replays the original request after its deal was deleted", async () => {
+    const [{ id: deal_id }] = await rowsOf<{ id: number }>(
+      "insert into public.deals (name, company_id, stage) values ('Synthetic short deal', $1, 'opportunity') returning id",
+      [PRACTICE],
+    );
+    const input = touch({ deal_id, follow_up: FOLLOW_UP });
+    const first = await log(input);
+    await database.query("delete from public.deals where id = $1", [deal_id]);
+
+    expect(await log(input)).toEqual({ ...first, replayed: true });
+    expect(await refuseLog({ ...input, deal_id: undefined })).toContain(
+      "already used with other input",
+    );
+    expect(await counts()).toEqual({ events: 1, tasks: 1 });
+  });
+
+  it("does not replay an activity that the caller can no longer see", async () => {
+    const input = touch({ follow_up: FOLLOW_UP });
+    const { event_id } = await log(input, MOVED_MEMBER);
+    await database.query(
+      "update public.sales set fixture_run_id = 'other-run' where user_id = $1",
+      [MOVED_MEMBER],
+    );
+
+    const message = await refuseLog(input, MOVED_MEMBER);
+
+    expect(message).toContain("cannot access");
+    expect(message).not.toContain(String(event_id));
+    expect(await counts()).toEqual({ events: 1, tasks: 1 });
+  });
+
+  it("does not log an activity again after it was deleted", async () => {
     const input = touch();
-    await log({ ...input, follow_up: FOLLOW_UP });
+    await log(input);
     await database.exec("delete from public.crm_activity_events");
 
-    expect(await refuseLog({ ...input, follow_up: FOLLOW_UP })).toContain(
-      "already used",
-    );
-    expect(await counts()).toEqual({ events: 0, tasks: 1 });
+    expect(await refuseLog(input)).toContain("already used");
+    expect(await counts()).toEqual({ events: 0, tasks: 0 });
   });
 
   it("replays after the matched channel became shared", async () => {
