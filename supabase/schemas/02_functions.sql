@@ -1741,11 +1741,19 @@ begin
     set contact_ids = array_remove(deal.contact_ids, p_contact_id), updated_at = now()
     where deal.id = v_from.id;
   else
+    if v_deal.onboarded_on <> v_from.onboarded_on or v_deal.first_used_on <> v_from.first_used_on then
+      raise exception using
+        errcode = '22023',
+        message = 'the deals record different onboarding or first-use dates',
+        hint = 'crm_deal_date_conflict';
+    end if;
     perform crm_private.move_deal_activity(v_from.id, v_deal.id, null);
     update public.deal_notes as note set deal_id = v_deal.id where note.deal_id = v_from.id;
     update public.deals as deal
     set amount = coalesce(deal.amount, v_from.amount),
       expected_closing_date = coalesce(deal.expected_closing_date, v_from.expected_closing_date),
+      onboarded_on = coalesce(deal.onboarded_on, v_from.onboarded_on),
+      first_used_on = coalesce(deal.first_used_on, v_from.first_used_on),
       categories = coalesce(nullif(deal.categories, '{}'), v_from.categories),
       description = nullif(concat_ws(E'\n\n', nullif(deal.description, ''), nullif(v_from.description, '')), '')
     where deal.id = v_deal.id;

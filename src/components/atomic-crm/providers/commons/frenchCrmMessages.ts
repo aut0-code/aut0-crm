@@ -262,6 +262,13 @@ export const frenchCrmMessages = {
       inputs: {
         linked_to: "Lié à",
       },
+      moved: {
+        error: "Erreur : affaire non déplacée",
+        needs_evidence:
+          "Affaire non déplacée : « Won » exige une date et une preuve de signature, « Lost » exige un motif",
+        not_allowed:
+          "Affaire non déplacée : une affaire ne peut pas revenir à une étape précédente ni être rouverte après sa clôture",
+      },
       unarchived: {
         action: "Renvoyer au tableau",
         error: "Erreur : affaire non désarchivée",

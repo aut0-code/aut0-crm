@@ -258,6 +258,13 @@ export const englishCrmMessages = {
       inputs: {
         linked_to: "Linked to",
       },
+      moved: {
+        error: "Error: deal not moved",
+        needs_evidence:
+          "Deal not moved: Won needs a signature date and evidence, and Lost needs a reason",
+        not_allowed:
+          "Deal not moved: a deal cannot return to an earlier stage or reopen after it closes",
+      },
       unarchived: {
         action: "Send back to the board",
         error: "Error: deal not unarchived",
