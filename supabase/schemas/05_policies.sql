@@ -20,6 +20,7 @@ alter table public.configuration enable row level security;
 alter table public.favicons_excluded_domains enable row level security;
 alter table public.user_invitations enable row level security;
 alter table public.fixture_runs enable row level security;
+alter table public.crm_audit_events enable row level security;
 
 -- Companies
 create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
@@ -34,7 +35,7 @@ create policy "Enable update for authenticated users only" on public.contacts fo
 create policy "Contact Delete Policy" on public.contacts for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Contact sources and identifiers
-create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 
 -- Contact company memberships
@@ -132,3 +133,5 @@ create policy "Enable update for admins" on public.configuration for update to a
 -- Favicons excluded domains
 create policy "Enable read access for authenticated users" on public.favicons_excluded_domains for select to authenticated using (true);
 create policy "Enable access for authenticated users only" on public.favicons_excluded_domains to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
+
+create policy "Active members read audit events" on public.crm_audit_events for select to authenticated using ((select crm_private.is_crm_member()));
