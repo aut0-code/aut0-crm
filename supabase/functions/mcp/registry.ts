@@ -34,7 +34,6 @@ function assertValidCatalog(names: string[]) {
   }
 }
 
-// The permission check covers `tool.name`, so a tool cannot register another.
 function registrarFor<Server extends ToolRegistrar>(
   server: Server,
   toolName: string,
@@ -48,7 +47,6 @@ function registrarFor<Server extends ToolRegistrar>(
   return { registerTool } as Pick<Server, "registerTool">;
 }
 
-/** Registers the tools the principal may use and returns their names. */
 export function registerCrmTools<Server extends ToolRegistrar, Context>(
   server: Server,
   tools: readonly CrmTool<Server, Context>[],

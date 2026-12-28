@@ -1,13 +1,4 @@
-// aut0 CRM MCP server.
-//
-// Exposes typed CRM tools to AI assistants over the Model Context Protocol. No
-// tool takes SQL. Each request passes three checks:
-//
-// 1. `withSupabase({ auth: "user" })` verifies the token against the project
-//    JWKS.
-// 2. `respondForMcpClaims` reads the caller's current membership and scopes, and
-//    registry.ts registers only the tools those permit.
-// 3. rlsPostgres.ts runs every statement as the caller, so RLS applies.
+// Exposes typed CRM tools to AI assistants. No tool may take SQL.
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
@@ -77,8 +68,6 @@ function getPool(): Promise<SqlPool> {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-// --- Tools ---
 
 interface ToolContext {
   postgres: RlsPostgres;
@@ -336,8 +325,7 @@ function createMcpServer(principal: Principal, postgres: RlsPostgres) {
 
 // withOAuthProtectedResource serves the RFC 9728 metadata and adds the
 // WWW-Authenticate challenge to 401s; withSupabase verifies the user's token
-// against the project JWKS; respondForMcpClaims refuses revoked members and
-// agents without crm:read; createRlsPostgres runs every query in a
+// against the project JWKS; createRlsPostgres runs every query in a
 // transaction scoped to the caller's claims and role (so RLS applies), with a
 // pinned search_path, a statement timeout, and read-only mode for reads.
 Deno.serve(
