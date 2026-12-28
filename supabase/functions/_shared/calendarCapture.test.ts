@@ -134,7 +134,8 @@ afterAll(() => database?.close());
 beforeEach(async () => {
   review = new Map();
   await database.exec(
-    "delete from public.crm_activity_events; delete from public.deals;",
+    `delete from public.crm_activity_events; delete from public.deals;
+     delete from public.crm_calendar_copies;`,
   );
 });
 
@@ -347,6 +348,176 @@ describe("captureCalendarPage meeting state", () => {
   });
 });
 
+describe("captureCalendarPage versions", () => {
+  const PENDING = `Meeting invitation pending: ${MARCH_5}${DETAILS}`;
+  const ACCEPTED = `Meeting accepted: ${MARCH_5}${DETAILS}`;
+  const CANCELLED = `Meeting cancelled: ${MARCH_5}${DETAILS}`;
+  const restored = () => accepted({ updated: "2026-01-08T09:00:00Z" });
+
+  it.each(["2026-01-07T09:00:00Z", undefined, "0000-12-29T00:00:00.000Z"])(
+    "keeps a restored meeting when the page is replayed and its cancellation is dated %s",
+    async (updated) => {
+      const page = [meeting(), cancelled({ updated }), restored()];
+
+      await capture(page);
+      const firstPass = await readTimeline();
+      await capture(page);
+      await captureEach(page);
+
+      expect(firstPass.map(({ summary }) => summary)).toEqual([
+        PENDING,
+        CANCELLED,
+        ACCEPTED,
+      ]);
+      expect(await readTimeline()).toEqual(firstPass);
+    },
+  );
+
+  it("still cancels a restored meeting on a newer cancellation", async () => {
+    await capture([meeting(), cancelled(), restored()]);
+
+    await capture([cancelled({ updated: "2026-01-09T09:00:00Z" })]);
+
+    expect((await readSummaries()).at(-1)).toBe(CANCELLED);
+  });
+
+  it("keeps a meeting cancelled without a date when its last version is replayed", async () => {
+    await captureEach([
+      accepted(),
+      cancelled({ updated: undefined }),
+      accepted(),
+    ]);
+
+    expect(await readSummaries()).toEqual([ACCEPTED, CANCELLED]);
+  });
+
+  it.each<[string, unknown]>([
+    ["private", moved({ visibility: "private" })],
+    ["cancelled", cancelled()],
+    ["unrelated", moved({ guests: { [STRANGER]: "accepted" } })],
+    ["unreadable", moved({ end: null })],
+  ])(
+    "ignores an acceptance older than a %s version that logged nothing",
+    async (_case, newer) => {
+      await captureEach([newer, accepted()]);
+
+      expect(await readTimeline()).toEqual([]);
+      expect(await readDeals()).toEqual([]);
+    },
+  );
+
+  it("captures an acceptance newer than a private version", async () => {
+    await captureEach([
+      moved({ visibility: "private" }),
+      moved({
+        guests: { [JANE]: "accepted" },
+        updated: "2026-01-06T10:00:00Z",
+      }),
+    ]);
+
+    expect(await readTimeline()).toHaveLength(1);
+    expect(await readDeals()).toHaveLength(1);
+  });
+
+  it("ignores an acceptance older than a version that changed nothing", async () => {
+    await captureEach([
+      meeting(),
+      meeting({ updated: "2026-01-06T10:00:00Z" }),
+      accepted(),
+    ]);
+
+    expect(await readSummaries()).toEqual([PENDING]);
+    expect(await readDeals()).toEqual([]);
+  });
+
+  it("closes its version records to every API role", async () => {
+    const { rows } = await database.query(
+      `select role from unnest(array['anon', 'authenticated', 'service_role']) as role
+       where has_table_privilege(role, 'public.crm_calendar_copies', 'select, insert, update, delete')`,
+    );
+
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("captureCalendarPage copies", () => {
+  const copy = (fields: Fields = {}) =>
+    meeting({
+      organizer: JANE,
+      guests: { [SALES]: "accepted", [FOUNDER]: "accepted" },
+      ...fields,
+    });
+  const OPEN = /^Meeting accepted/;
+  const CLOSED = /^Meeting cancelled/;
+  const WITHDRAWN = /^Meeting no longer tracked/;
+
+  it.each([
+    [SALES, FOUNDER],
+    [FOUNDER, SALES],
+  ])(
+    "stays open until every copy is cancelled when %s is read before %s",
+    async (first, second) => {
+      await capture([copy()], first);
+      await capture([copy()], second);
+
+      await capture([cancelled()], SALES);
+      await capture([copy()], FOUNDER);
+      const afterOne = await readSummaries();
+      await capture([cancelled()], FOUNDER);
+
+      expect(afterOne).toEqual([expect.stringMatching(OPEN)]);
+      expect(await readSummaries()).toEqual([
+        expect.stringMatching(OPEN),
+        expect.stringMatching(CLOSED),
+      ]);
+    },
+  );
+
+  it("is open again when another active copy is first read after a cancellation", async () => {
+    await captureEach([copy(), cancelled()], SALES);
+
+    await captureEach([copy(), copy()], FOUNDER);
+    await captureEach([copy(), cancelled()], SALES);
+
+    expect(await readSummaries()).toEqual([
+      expect.stringMatching(OPEN),
+      expect.stringMatching(CLOSED),
+      expect.stringMatching(OPEN),
+    ]);
+  });
+
+  it("ignores another account's older version", async () => {
+    await capture([copy({ updated: "2026-01-06T09:00:00Z" })], SALES);
+
+    await capture(
+      [copy({ start: { date: "2026-03-05" }, end: { date: "2026-03-06" } })],
+      FOUNDER,
+    );
+
+    expect(await readTimeline()).toHaveLength(1);
+  });
+
+  it("stays withdrawn while any copy is private", async () => {
+    await capture([copy()], FOUNDER);
+
+    await capture(
+      [copy({ visibility: "private", updated: "2026-01-06T09:00:00Z" })],
+      SALES,
+    );
+    await capture([copy()], FOUNDER);
+
+    expect(await readSummaries()).toEqual([
+      expect.stringMatching(OPEN),
+      expect.stringMatching(WITHDRAWN),
+    ]);
+
+    await capture([copy({ updated: "2026-01-07T10:00:00Z" })], FOUNDER);
+    await capture([copy({ updated: "2026-01-07T09:00:00Z" })], SALES);
+
+    expect((await readSummaries()).at(-1)).toMatch(OPEN);
+  });
+});
+
 describe("captureCalendarPage interest", () => {
   it("opens no deal for an invitation and one Initial deal for its acceptance", async () => {
     await capture([meeting()]);
@@ -363,7 +534,9 @@ describe("captureCalendarPage interest", () => {
 
   it("records a series' acceptance once, also after its deal is closed", async () => {
     await capture([accepted()]);
-    await database.exec("update public.deals set stage = 'lost'");
+    await database.exec(
+      "update public.deals set stage = 'lost', lost_reason = 'No budget'",
+    );
 
     await captureEach([
       moved(),
@@ -408,6 +581,32 @@ describe("captureCalendarPage interest", () => {
     expect(await readTimeline()).toHaveLength(1);
     expect(await countInterest()).toBe(0);
     expect(await readDeals()).toEqual([]);
+  });
+
+  it("treats a teammate's secondary address as internal", async () => {
+    await database.exec(`
+      insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000202');
+      insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000202', '${FOUNDER}');
+      update public.sales set secondary_emails = '["${OMAR}"]' where email = '${FOUNDER}';
+    `);
+    try {
+      const guests = { [JANE]: "needsAction", [OMAR]: "accepted" };
+
+      const report = await capture([meeting({ guests })]);
+      const dealsAfterTeammate = await readDeals();
+      await capture([
+        accepted({ guests: { [JANE]: "accepted", [OMAR]: "accepted" } }),
+      ]);
+
+      expect(report).toMatchObject({ logged: 1, interest: 0 });
+      expect(dealsAfterTeammate).toEqual([]);
+      expect(await readTimeline(OMAR_ID)).toEqual([]);
+      expect(await readDeals()).toMatchObject([{ contact_ids: [JANE_ID] }]);
+    } finally {
+      await database.exec(
+        `delete from public.sales where email = '${FOUNDER}'; delete from auth.users where email = '${FOUNDER}';`,
+      );
+    }
   });
 
   it("marks a meeting that a contact organizes as inbound", async () => {
@@ -468,6 +667,57 @@ describe("captureCalendarPage review", () => {
     await capture([cancelled()]);
 
     expect(afterOtherAccount).toBe(1);
+    expect(review.size).toBe(0);
+  });
+
+  it.each([SALES, FOUNDER])(
+    "keeps the newest held response when %s delivers an older one",
+    async (account) => {
+      const external = (fields: Fields) =>
+        meeting({
+          organizer: "partner@example.test",
+          guests: { [FRONT_DESK]: "needsAction" },
+          ...fields,
+        });
+      const invitation = external({});
+      const acceptance = external({
+        guests: { [FRONT_DESK]: "accepted" },
+        updated: "2026-01-05T11:00:00Z",
+      });
+      await captureEach([invitation, acceptance]);
+      const [held] = review.values();
+
+      await capture([invitation], account);
+
+      expect(held.summary).toMatch(/^Meeting accepted/);
+      expect([...review.values()]).toEqual([held]);
+    },
+  );
+
+  it("keeps a held acceptance as interest when its invitation is replayed", async () => {
+    const invitation = shared({ guests: { [FRONT_DESK]: "needsAction" } });
+
+    await captureEach([
+      invitation,
+      shared({ updated: "2026-01-05T11:00:00Z" }),
+      invitation,
+    ]);
+
+    expect([...review.values()]).toMatchObject([
+      { interest: "meeting_accepted" },
+    ]);
+  });
+
+  it("drops a held meeting when its last active copy is cancelled", async () => {
+    const copy = shared({ organizer: STRANGER });
+    await capture([copy], SALES);
+    await capture([copy], FOUNDER);
+
+    await capture([cancelled()], FOUNDER);
+    const afterOne = review.size;
+    await capture([cancelled()], SALES);
+
+    expect(afterOne).toBe(1);
     expect(review.size).toBe(0);
   });
 
