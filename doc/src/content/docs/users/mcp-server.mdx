@@ -3,7 +3,7 @@ title: MCP Server
 description: This document explains how to use MCP Server in Atomic CRM.
 ---
 
-You can work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
+You can find prospects and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
 
 The Atomic CRM MCP server is powered by Supabase Edge Functions and Supabase OAuth, and requires no installation. Your administrator must first enable the OAuth server on the Supabase instance (see [Enabling The OAuth Server](../../developers/supabase-configuration#enabling-the-oauth-server)).
 
@@ -121,9 +121,17 @@ Teammates can also complete tasks, either by checking them off in the widget or 
 
 - "Mark the task about sending the quote as done."
 
-Agent accounts need the `crm:read` scope to connect and list tasks, and the `crm:edit` scope as well to complete them. Without `crm:edit`, the widget is read-only.
+You can also ask it to find providers (contacts) and organizations (companies):
 
-The MCP server only gives access to tasks. To work with contacts, companies, deals or notes, or to create tasks, use the Atomic CRM web app.
+- "Who works at Harbor Surgical?"
+- "Which provider has the email ada@example.com?"
+- "Whose number is 555-010-1000?"
+
+It can search by business name, CRM ID, source ID or NPI, email, or phone number. For each match you get its linked accounts, its types of channel, whether it is contactable, and whether it is suppressed (do not contact). A shared practice number returns every provider at the practice you can access, and your assistant is told not to pick one of them.
+
+Agent accounts need the `crm:read` scope to connect, find prospects and list tasks, and the `crm:edit` scope as well to complete them. Without `crm:edit`, the widget is read-only.
+
+The MCP server only gives access to this search and to tasks. To edit contacts or companies, to work with deals or notes, or to create tasks, use the Atomic CRM web app.
 
 Finally, if you have other connectors set up, you can ask the AI assistant to combine your tasks with data from other sources. For example:
 

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(36);
+select plan(51);
 
 create function pg_temp.command_sql(p_request_key text, p_operation text, p_payload text)
 returns text
@@ -22,6 +22,7 @@ language plpgsql
 as $$
 declare
   v_result jsonb;
+  v_hint text;
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', p_role)::text, true);
   execute format('set local role %I', p_role);
@@ -30,7 +31,8 @@ begin
   perform set_config('request.jwt.claims', '', true);
   return v_result;
 exception when others then
-  return jsonb_build_object('error', sqlstate);
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return jsonb_strip_nulls(jsonb_build_object('error', sqlstate, 'hint', substring(v_hint from '^crm_[a-z_]+$')));
 end;
 $$;
 
@@ -414,6 +416,170 @@ select is(
     + (select count(*) from public.crm_request_keys where request_key = 'req-denied'),
   0::bigint,
   'a denied command writes no contact and no key'
+);
+
+create function pg_temp.crm_state()
+returns jsonb
+language sql
+volatile
+as $$
+  select jsonb_build_object(
+    'contacts', (select jsonb_agg(to_jsonb(contact) order by id) from public.contacts as contact),
+    'tasks', (select jsonb_agg(to_jsonb(task) order by id) from public.tasks as task),
+    'audit_events', (select jsonb_agg(to_jsonb(event) order by id) from public.crm_audit_events as event),
+    'request_keys', (
+      select jsonb_agg(to_jsonb(keys) order by principal_id, operation, request_key)
+      from public.crm_request_keys as keys
+    )
+  );
+$$;
+
+create function pg_temp.submit_as(
+  p_role text, p_uid uuid, p_actor_id text, p_request_key text, p_operation text, p_payload text
+)
+returns jsonb
+language plpgsql
+as $$
+declare
+  v_contact_id text := (
+    select result ->> 'result_entity_id' from submissions where operation = 'create_contact' and attempt = 1
+  );
+begin
+  perform set_config('crm.audit_actor_id', p_actor_id, true);
+  return pg_temp.result_or_error_as(
+    p_role, p_uid, pg_temp.command_sql(p_request_key, p_operation, replace(p_payload, '$contact', v_contact_id))
+  );
+end;
+$$;
+
+create function pg_temp.rejection_of(p_request_key text, p_operation text, p_payload text)
+returns jsonb
+language plpgsql
+as $$
+declare
+  v_before jsonb := pg_temp.crm_state();
+  v_outcome jsonb := pg_temp.submit_as(
+    'authenticated', '00000000-0000-4000-8000-000000000232', '', p_request_key, p_operation, p_payload
+  );
+begin
+  return v_outcome || jsonb_build_object('has_written', pg_temp.crm_state() is distinct from v_before);
+end;
+$$;
+
+select is(
+  pg_temp.rejection_of(request_key, operation, payload),
+  '{"error": "23505", "hint": "crm_request_key_conflict", "has_written": false}',
+  format('%s: a used key with different input is a conflict and writes nothing', operation)
+)
+from (values
+  ('req-contact', 'create_contact', '{"first_name":"Changed","last_name":"Example"}'),
+  ('req-task', 'create_task',
+    '{"contact_id":$contact,"text":"Changed","due_date":"2027-01-05T09:00:00Z","type":"call"}'),
+  ('req-update', 'update_contact', '{"contact_id":$contact,"title":"Changed","status":"warm"}')
+) as conflicts(request_key, operation, payload);
+
+select is(
+  pg_temp.rejection_of(request_key, operation, payload),
+  jsonb_build_object('error', expected_error, 'has_written', false),
+  format('%s: a failed write leaves no record, audit event or key', operation)
+)
+from (values
+  ('req-retry-task', 'create_task',
+    '{"contact_id":238000000,"text":"Retry","due_date":"2027-01-06T09:00:00Z"}', '23503'),
+  ('req-retry-update', 'update_contact', '{"contact_id":238000000,"title":"Manager"}', 'P0002')
+) as failures(request_key, operation, payload, expected_error);
+
+insert into public.contacts (id, first_name) values (238000000, 'Late');
+
+create temporary table paired_submissions as
+select behavior, operation, request_key, entity_type, attempt, pg_temp.submit_as(
+  role, user_id, actor_id, request_key, operation, payload
+) as result
+from (
+  select *
+  from (values
+    ('a failed key with corrected input', 'authenticated', '00000000-0000-4000-8000-000000000232'::uuid, '',
+      'req-retry-task', 'create_task', 'tasks',
+      '{"contact_id":$contact,"text":"Retry","due_date":"2027-01-06T09:00:00Z"}'),
+    ('a failed key with the same input', 'authenticated', '00000000-0000-4000-8000-000000000232', '',
+      'req-retry-update', 'update_contact', 'contacts', '{"contact_id":238000000,"title":"Manager"}'),
+    ('a shared key from member A', 'authenticated', '00000000-0000-4000-8000-000000000232', '',
+      'req-shared', 'create_contact', 'contacts', '{"first_name":"Shared"}'),
+    ('a shared key from member A for another operation', 'authenticated', '00000000-0000-4000-8000-000000000232', '',
+      'req-shared', 'create_task', 'tasks',
+      '{"contact_id":$contact,"text":"Shared task","due_date":"2027-01-07T09:00:00Z"}'),
+    ('a shared key from member B', 'authenticated', '00000000-0000-4000-8000-000000000233', '',
+      'req-shared', 'create_contact', 'contacts', '{"first_name":"Shared by B"}'),
+    ('a shared key from service actor importer-a', 'service_role', '00000000-0000-4000-8000-000000000232', 'importer-a',
+      'req-shared', 'create_contact', 'contacts', '{"first_name":"Shared"}'),
+    ('a shared key from service actor importer-b', 'service_role', '00000000-0000-4000-8000-000000000232', 'importer-b',
+      'req-shared', 'create_contact', 'contacts', '{"first_name":"Shared"}')
+  ) as commands(behavior, role, user_id, actor_id, request_key, operation, entity_type, payload)
+  cross join generate_series(1, 2) as attempt
+  order by attempt
+) as ordered_commands;
+
+select is(
+  jsonb_build_object(
+    'first_replayed', first.result -> 'replayed',
+    'second_replayed', second.result -> 'replayed',
+    'same_result', first.result - 'replayed' = second.result - 'replayed',
+    'entity_type', first.result -> 'result_entity_type'
+  ),
+  jsonb_build_object(
+    'first_replayed', false, 'second_replayed', true, 'same_result', true, 'entity_type', entity_type
+  ),
+  format('%s executes once, then replays its own result', behavior)
+)
+from paired_submissions as first
+join paired_submissions as second using (behavior, entity_type)
+where first.attempt = 1 and second.attempt = 2;
+
+select is(
+  (
+    select count(distinct result ->> 'result_entity_id') from paired_submissions
+    where request_key = 'req-shared' and operation = 'create_contact'
+  ),
+  4::bigint,
+  'four principals sharing a key and operation get four different contacts'
+);
+
+select is(
+  pg_temp.rejection_of(
+    'req-retry-task', 'create_task', '{"contact_id":238000000,"text":"Retry","due_date":"2027-01-06T09:00:00Z"}'
+  ),
+  '{"error": "23505", "hint": "crm_request_key_conflict", "has_written": false}',
+  'the input that failed is a conflict once a corrected retry has used the key'
+);
+
+select set_eq(
+  $$
+    select principal_id, operation, request_key,
+      case result_entity_type
+        when 'contacts' then (select concat_ws(', ', first_name, title) from public.contacts where id = result_entity_id)
+        when 'tasks' then (select text from public.tasks where id = result_entity_id)
+      end,
+      array(
+        select principal_id like '%:' || event.actor_id
+          and event.entity_type = result_entity_type
+          and event.entity_id = result_entity_id
+        from public.crm_audit_events as event
+        where event.correlation_id = keys.correlation_id
+      )
+    from public.crm_request_keys as keys
+    where request_key in ('req-retry-task', 'req-retry-update', 'req-shared')
+  $$,
+  $$
+    values
+      ('user:00000000-0000-4000-8000-000000000232', 'create_task', 'req-retry-task', 'Retry', array[true]),
+      ('user:00000000-0000-4000-8000-000000000232', 'update_contact', 'req-retry-update', 'Late, Manager', array[true]),
+      ('user:00000000-0000-4000-8000-000000000232', 'create_contact', 'req-shared', 'Shared', array[true]),
+      ('user:00000000-0000-4000-8000-000000000232', 'create_task', 'req-shared', 'Shared task', array[true]),
+      ('user:00000000-0000-4000-8000-000000000233', 'create_contact', 'req-shared', 'Shared by B', array[true]),
+      ('service:importer-a', 'create_contact', 'req-shared', 'Shared', array[true]),
+      ('service:importer-b', 'create_contact', 'req-shared', 'Shared', array[true])
+  $$,
+  'each retried or shared key names its own record and the one audit event its principal caused'
 );
 
 select * from finish();
