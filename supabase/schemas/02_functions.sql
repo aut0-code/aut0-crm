@@ -289,8 +289,8 @@ begin
 end;
 $$;
 
--- Gives the winner of a merge the practice links, channels and research edits of the loser. Both
--- merge paths call it before they update the winner and delete the loser.
+-- Gives the winner of a merge the practice links, channels, activity and research edits of the loser.
+-- Both merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
 language plpgsql
@@ -339,6 +339,8 @@ begin
   select p_winner_id, kind, value, created_at, retired_at, removed_from_record
   from public.contact_channels
   where contact_id = p_loser_id and retired_at is not null;
+
+  update public.crm_activity_events set contact_id = p_winner_id where contact_id = p_loser_id;
 
   -- Guarded because service_role cannot write edits but can merge contacts that have none.
   if exists (select 1 from public.contact_research_edits where contact_id = p_loser_id) then
@@ -1059,4 +1061,112 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
+$$;
+
+create or replace function crm_private.enforce_activity_scope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], new.fixture_run_id);
+  perform crm_private.assert_fixture_scope('public.companies', array[new.company_id], new.fixture_run_id);
+  perform crm_private.assert_fixture_scope('public.deals', array[new.deal_id], new.fixture_run_id);
+  return new;
+end;
+$$;
+
+-- SECURITY DEFINER: API roles have no insert grant, so the actor and fixture run cannot be forged.
+create or replace function public.log_crm_activity(p_event jsonb)
+returns table (event_id bigint, replayed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_principal constant text := crm_private.current_request_principal();
+  v_is_member constant boolean := v_principal like 'user:%';
+  v_required constant text[] := array['source', 'source_event_id', 'channel', 'direction', 'occurred_at', 'summary'];
+  v_links constant text[] := array['contact_id', 'company_id', 'deal_id'];
+  v_event public.crm_activity_events;
+  v_stored public.crm_activity_events;
+begin
+  if jsonb_typeof(p_event) is distinct from 'object'
+    or not p_event ?& v_required
+    or p_event ->> 'occurred_at' !~ '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$'
+    or exists (
+      select 1
+      from jsonb_each(case when jsonb_typeof(p_event) = 'object' then p_event else '{}' end) as field
+      where not case
+        when field.key = any (v_required) then jsonb_typeof(field.value) = 'string'
+        when field.key = any (v_links) then jsonb_typeof(field.value) in ('number', 'null')
+        when field.key = 'source_url' then jsonb_typeof(field.value) in ('string', 'null')
+        else false
+      end
+    )
+  then
+    raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';
+  end if;
+
+  -- Constraint and cast failures are raised again with a fixed message, because PostgreSQL's own
+  -- detail echoes the refused content.
+  begin
+    v_event := jsonb_populate_record(null::public.crm_activity_events, p_event);
+
+    if v_is_member then
+      v_event.actor_type := case
+        when auth.jwt() -> 'app_metadata' ->> 'actor_type' = 'agent' then 'agent' else 'human'
+      end;
+      v_event.actor_sales_id := (select id from public.sales where user_id = auth.uid());
+      v_event.fixture_run_id := crm_private.current_fixture_run_id();
+    else
+      v_event.actor_type := coalesce(nullif(current_setting('crm.audit_actor_type', true), ''), 'system');
+      if v_event.actor_type not in ('agent', 'system') then
+        raise exception using errcode = '22023', message = 'invalid crm.audit_actor_type';
+      end if;
+      v_event.fixture_run_id := coalesce(
+        (select fixture_run_id from public.contacts where id = v_event.contact_id),
+        (select fixture_run_id from public.companies where id = v_event.company_id)
+      );
+    end if;
+
+    insert into public.crm_activity_events (
+      source, source_event_id, channel, direction, occurred_at, summary, source_url,
+      contact_id, company_id, deal_id, actor_type, actor_id, actor_sales_id, fixture_run_id
+    ) values (
+      v_event.source, v_event.source_event_id, v_event.channel, v_event.direction, v_event.occurred_at,
+      btrim(v_event.summary, E' \t\r\n'), v_event.source_url,
+      v_event.contact_id, v_event.company_id, v_event.deal_id,
+      v_event.actor_type, substr(v_principal, strpos(v_principal, ':') + 1), v_event.actor_sales_id, v_event.fixture_run_id
+    )
+    on conflict do nothing
+    returning * into v_stored;
+  exception when check_violation or not_null_violation or data_exception then
+    raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';
+  end;
+
+  if v_stored.id is not null then
+    return query select v_stored.id, false;
+    return;
+  end if;
+
+  select * into strict v_stored
+  from public.crm_activity_events as stored
+  where stored.source = v_event.source
+    and stored.source_event_id = v_event.source_event_id
+    and stored.fixture_run_id is not distinct from v_event.fixture_run_id;
+
+  -- The summary and links are not compared: a retry can be reworded, and a merge moves the contact.
+  if (v_stored.channel, v_stored.direction, v_stored.occurred_at)
+    is distinct from (v_event.channel, v_event.direction, v_event.occurred_at)
+  then
+    raise exception using
+      errcode = '23505',
+      message = 'activity conflict: source event was logged with another channel, direction or time',
+      hint = 'crm_activity_conflict';
+  end if;
+
+  return query select v_stored.id, true;
+end;
 $$;

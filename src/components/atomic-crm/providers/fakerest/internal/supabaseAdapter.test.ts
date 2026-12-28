@@ -22,6 +22,19 @@ describe("getList", () => {
     });
   });
 
+  it("should transform '@ilike'", async () => {
+    const getList = vi.fn().mockResolvedValueOnce([{ id: 1 }]);
+    const { getList: getListAdapter } = withSupabaseFilterAdapter({
+      getList,
+    } as unknown as DataProvider);
+
+    await getListAdapter("resource", { filter: { "title@ilike": "cardio" } });
+
+    expect(getList).toHaveBeenCalledWith("resource", {
+      filter: { title_q: "cardio" },
+    });
+  });
+
   it("should transform '@neq'", async () => {
     const getList = vi.fn();
     const mockDataProvider = {

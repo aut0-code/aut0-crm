@@ -103,7 +103,11 @@ export type Contact = {
   phone_jsonb: PhoneNumberAndType[];
   nb_tasks?: number;
   company_name?: string;
+  /** Only on lists requested with `meta: { prospect: true }`. */
+  prospect?: { channel_status: ProspectChannelStatus };
 } & Pick<RaRecord, "id">;
+
+export type ProspectChannelStatus = "blocked" | "direct" | "shared" | "none";
 
 export type ContactNote = {
   contact_id: Identifier;

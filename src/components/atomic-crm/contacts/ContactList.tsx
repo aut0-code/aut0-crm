@@ -30,10 +30,18 @@ import {
   ContactListFilterSummary,
   ContactListFilter,
 } from "./ContactListFilter";
+import { ProspectCohortSwitch } from "./ProspectCohortSwitch";
 import { TopToolbar } from "../layout/TopToolbar";
 import { InfinitePagination } from "../misc/InfinitePagination";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
+
+const queryOptions = {
+  meta: { prospect: true },
+  onError: () => {
+    /* Disable error notification as the list layouts show the error */
+  },
+};
 
 export const ContactList = () => {
   const { identity } = useGetIdentity();
@@ -47,6 +55,7 @@ export const ContactList = () => {
       perPage={25}
       sort={{ field: "last_seen", order: "DESC" }}
       exporter={exporter}
+      queryOptions={queryOptions}
     >
       <ContactListLayoutDesktop />
     </List>
@@ -54,18 +63,19 @@ export const ContactList = () => {
 };
 
 const ContactListLayoutDesktop = () => {
-  const { data, isPending, filterValues } = useListContext();
+  const { data, error, isPending, filterValues } = useListContext();
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (isPending) return null;
-
-  if (!data?.length && !hasFilters) return <ContactEmpty />;
+  if (!isPending && !error && !data?.length && !hasFilters) {
+    return <ContactEmpty />;
+  }
 
   return (
     <div className="flex flex-row gap-8">
       <ContactListFilter />
       <div className="w-full flex flex-col gap-4">
+        <ProspectCohortSwitch />
         <Card className="py-0">
           <ContactListContent />
         </Card>
@@ -104,11 +114,7 @@ export const ContactListMobile = () => {
       perPage={25}
       sort={{ field: "last_seen", order: "DESC" }}
       exporter={exporter}
-      queryOptions={{
-        onError: () => {
-          /* Disable error notification as ContactListLayoutMobile handles it */
-        },
-      }}
+      queryOptions={queryOptions}
     >
       <ContactListLayoutMobile />
     </InfiniteListBase>
@@ -130,7 +136,9 @@ const ContactListLayoutMobile = () => {
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (!isPending && !data?.length && !hasFilters) return <ContactEmpty />;
+  if (!isPending && !error && !data?.length && !hasFilters) {
+    return <ContactEmpty />;
+  }
 
   return (
     <div>
@@ -144,6 +152,9 @@ const ContactListLayoutMobile = () => {
         </div>
       </MobileHeader>
       <MobileContent>
+        <div className="mb-4">
+          <ProspectCohortSwitch />
+        </div>
         <ContactListFilterSummary />
         <ContactListContentMobile />
         {!error && (
@@ -165,7 +176,7 @@ const exporter: Exporter<Contact> = async (records, fetchRelatedRecords) => {
   const sales = await fetchRelatedRecords<Sale>(records, "sales_id", "sales");
   const tags = await fetchRelatedRecords<Tag>(records, "tags", "tags");
 
-  const contacts = records.map((contact) => {
+  const contacts = records.map(({ prospect: _prospect, ...contact }) => {
     const exportedContact = {
       ...contact,
       company:
