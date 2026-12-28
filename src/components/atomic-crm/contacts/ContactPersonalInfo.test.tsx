@@ -1,0 +1,268 @@
+import { render } from "vitest-browser-react";
+import { page as browserPage } from "vitest/browser";
+
+import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
+import {
+  buildCompany,
+  buildContact,
+  createCrmDb,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
+import { getProspectOne } from "../providers/supabase/prospect-list";
+import type { Contact } from "../types";
+import { ContactShow } from "./ContactShow";
+
+const { mockIsMobile, readView, getSession } = vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://crm.invalid",
+    supabasePublishableKey: "test-key",
+  };
+  return {
+    mockIsMobile: vi.fn(),
+    readView: vi.fn<(view: string) => Response>(),
+    getSession: vi.fn(),
+  };
+});
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: mockIsMobile }));
+vi.mock("../providers/supabase/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://crm.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: {
+      fetch: async (input) =>
+        readView(new URL(String(input)).pathname.split("/").pop()!),
+    },
+  });
+  client.auth.getSession = getSession;
+  return { getSupabaseClient: () => client };
+});
+
+const EMAIL = "avery@example.invalid";
+const PHONE = "+1 555 010 0100";
+const OFFICE = "office@example.invalid";
+const HARBOR = 10;
+
+const VIEWPORTS = [
+  { surface: "desktop aside", width: 1280, height: 800 },
+  { surface: "mobile details", width: 390, height: 844 },
+];
+
+const directChannels = [
+  { scope: "direct", company_id: null, kind: "email", value: EMAIL },
+  { scope: "direct", company_id: null, kind: "phone", value: PHONE },
+].map((channel) => ({
+  ...channel,
+  contact_id: 1,
+  is_eligible: true,
+  denial: null as string | null,
+}));
+
+const officeChannel = {
+  ...directChannels[0],
+  scope: "shared",
+  company_id: HARBOR,
+  value: OFFICE,
+};
+
+const serveViews = (views: Record<string, object[]> = {}) => {
+  const rows: Record<string, object[]> = {
+    contact_outreach_eligibility: directChannels,
+    contact_restrictions: [],
+    email_reply_matches: [
+      { email: EMAIL, contact_id: 1 },
+      { email: OFFICE, contact_id: null },
+    ],
+    ...views,
+  };
+  readView.mockImplementation((view) => Response.json(rows[view]));
+};
+
+const signIn = (app_metadata: object) =>
+  getSession.mockResolvedValue({
+    data: { session: { user: { app_metadata } } },
+    error: null,
+  });
+
+const renderContact = async (
+  { width, height }: { width: number; height: number },
+  overrides: Partial<Contact> = {},
+) => {
+  await browserPage.viewport(width, height);
+  mockIsMobile.mockReturnValue(width < 768);
+  const contact = buildContact({
+    id: 1,
+    first_name: "Avery",
+    last_name: "Test",
+    company_id: HARBOR,
+    email_jsonb: [{ email: EMAIL, type: "Work" }],
+    phone_jsonb: [{ number: PHONE, type: "Work" }],
+    ...overrides,
+  });
+  const crm = createDataProvider({
+    db: createCrmDb({
+      contacts: [contact],
+      companies: [buildCompany({ id: HARBOR, name: "Harbor" })],
+    }),
+    silent: true,
+  });
+  const screen = await render(
+    <StoryWrapper
+      dataProvider={{
+        ...crm,
+        getOne: (resource, params) =>
+          resource === "contacts"
+            ? getProspectOne((rest) => crm.getOne(resource, rest), params)
+            : crm.getOne(resource, params),
+      }}
+      initialEntries={["/?tab=details"]}
+    >
+      <ContactShow resource="contacts" id={1} />
+    </StoryWrapper>,
+  );
+  const outreachHrefs = () =>
+    Array.from(
+      screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
+      (link) => link.getAttribute("href"),
+    );
+  return { screen, outreachHrefs };
+};
+
+describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
+  beforeEach(() => {
+    serveViews();
+    signIn({});
+    return () => vi.restoreAllMocks();
+  });
+
+  it("links the addresses of a reachable provider for a teammate", async () => {
+    const { screen, outreachHrefs } = await renderContact(viewport);
+
+    await expect
+      .poll(outreachHrefs)
+      .toEqual([`mailto:${EMAIL}`, "tel:+15550100100"]);
+    expect(screen.getByText(/do not contact/i).query()).toBeNull();
+  });
+
+  it("names the suppression reason and shows plain addresses", async () => {
+    serveViews({
+      contact_restrictions: [{ contact_id: 1, reason_code: "requested" }],
+      contact_outreach_eligibility: directChannels.map((channel) => ({
+        ...channel,
+        is_eligible: false,
+        denial: "contact_restricted",
+      })),
+    });
+
+    const { screen, outreachHrefs } = await renderContact(viewport);
+
+    await expect
+      .element(screen.getByText(/this person asked not to be contacted/))
+      .toBeVisible();
+    await expect.element(screen.getByText(EMAIL)).toBeVisible();
+    await expect.element(screen.getByText(PHONE)).toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("shows a practice inbox as unresolved plain text", async () => {
+    serveViews({ contact_outreach_eligibility: [officeChannel] });
+
+    const { screen, outreachHrefs } = await renderContact(viewport, {
+      email_jsonb: [],
+      phone_jsonb: [],
+    });
+
+    await expect.element(screen.getByText(OFFICE)).toBeVisible();
+    await expect
+      .element(screen.getByText(/unresolved shared address/i))
+      .toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("lists a practice inbox once when the record also has it", async () => {
+    serveViews({
+      contact_outreach_eligibility: [
+        { ...officeChannel, scope: "direct", company_id: null },
+        officeChannel,
+      ],
+    });
+
+    const { screen, outreachHrefs } = await renderContact(viewport, {
+      email_jsonb: [{ email: "Office@example.invalid", type: "Work" }],
+      phone_jsonb: [],
+    });
+
+    await expect
+      .element(screen.getByText(/unresolved shared address/i))
+      .toBeVisible();
+    expect(
+      screen.getByText(/^office@example\.invalid$/i).elements(),
+    ).toHaveLength(1);
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("withholds only the address that also reaches a restricted person", async () => {
+    serveViews({
+      contact_outreach_eligibility: directChannels.map((channel) =>
+        channel.kind === "phone"
+          ? { ...channel, is_eligible: false, denial: "channel_restricted" }
+          : channel,
+      ),
+    });
+
+    const { screen, outreachHrefs } = await renderContact(viewport);
+
+    await expect
+      .element(screen.getByText(/also reaches someone who must not/))
+      .toBeVisible();
+    await expect.poll(outreachHrefs).toEqual([`mailto:${EMAIL}`]);
+  });
+
+  it("offers no outreach to an agent session", async () => {
+    signIn({ actor_type: "agent", crm_role: "agent" });
+
+    const { screen, outreachHrefs } = await renderContact(viewport);
+
+    await expect
+      .element(screen.getByText(/agent sessions cannot contact people/i))
+      .toBeVisible();
+    await expect.element(screen.getByText(EMAIL)).toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("says when no address is on file", async () => {
+    serveViews({ contact_outreach_eligibility: [] });
+
+    const { screen } = await renderContact(viewport, {
+      email_jsonb: [],
+      phone_jsonb: [],
+    });
+
+    await expect
+      .element(screen.getByText("No email or phone number on file."))
+      .toBeVisible();
+  });
+
+  it("withholds the links when the check fails, until a retry succeeds", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    readView.mockImplementation((view) =>
+      view === "email_reply_matches"
+        ? Response.json({ message: "synthetic failure" }, { status: 400 })
+        : Response.json(
+            view === "contact_outreach_eligibility" ? directChannels : [],
+          ),
+    );
+    const { screen, outreachHrefs } = await renderContact(viewport);
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await expect.element(retry, { timeout: 12000 }).toBeVisible();
+    await expect.element(screen.getByText(EMAIL)).toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
+
+    serveViews();
+    await retry.click();
+
+    await expect
+      .poll(outreachHrefs)
+      .toEqual([`mailto:${EMAIL}`, "tel:+15550100100"]);
+    await expect.element(retry).not.toBeInTheDocument();
+  }, 20000);
+});

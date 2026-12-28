@@ -202,6 +202,37 @@ export const englishCrmMessages = {
         tags: "Tags",
         tasks: "Tasks",
       },
+      outreach: {
+        agent_session:
+          "Agent sessions cannot contact people. A teammate has to do it.",
+        checking: "Checking contact restrictions",
+        empty: "No email or phone number on file.",
+        load_error:
+          "Contact restrictions could not be loaded, so the contact links are off.",
+        practice_channels: "Shared by the practice",
+        reasons: {
+          requested: "Do not contact: this person asked not to be contacted.",
+          dispute: "Do not contact: there is a dispute with this person.",
+          legal: "Do not contact: there is a legal restriction.",
+          source_flag: "Do not contact: flagged in the imported source.",
+        },
+        channel: {
+          channel_restricted:
+            "Restricted: this address also reaches someone who must not be contacted.",
+          channel_unreachable: "Retired or not usable for outreach.",
+          unresolved_shared_address:
+            "Unresolved shared address: a reply cannot be matched to one person.",
+        },
+        draft_errors: {
+          invalid:
+            "Not saved: check each address, and remove patient or dispute details, quoted mail and attachments.",
+          stale_revision:
+            "Not saved: this draft has a newer version. Reload it before you edit it.",
+          unchanged: "Not saved: the draft already has exactly this content.",
+          not_found: "This draft no longer exists, or you cannot access it.",
+          unknown: "The draft could not be saved. Try again.",
+        },
+      },
       prospects: {
         all: "All",
         call: "Call",
