@@ -1174,7 +1174,8 @@ $$;
 -- Logs the event through log_crm_activity, then marks its interest once. An event that is already
 -- logged can be marked later, such as an invitation that is accepted.
 -- An event that names no deal gets a null deal_id when its person is unknown or has several open
--- deals. A replay returns the event as stored: it never adds a person or reopens a deleted deal.
+-- deals. When the event names a practice, only that practice's deals count. A replay returns the
+-- event as stored: it never adds a person or reopens a deleted deal.
 -- SECURITY DEFINER: API roles cannot write interest or deal_id on an event.
 create or replace function public.log_crm_interest(p_event jsonb)
 returns table (event_id bigint, deal_id bigint, replayed boolean)
@@ -1202,6 +1203,7 @@ begin
     return;
   end if;
 
+  v_event.company_id := coalesce(v_event.company_id, (p_event ->> 'company_id')::bigint);
   v_event.deal_id := coalesce(v_event.deal_id, (p_event ->> 'deal_id')::bigint);
   if v_event.deal_id is null and v_event.contact_id is not null then
     -- The lock makes a concurrent interest event from the same contact wait for this deal.
@@ -1211,6 +1213,7 @@ begin
       select deal.id
       from public.deals as deal
       where deal.contact_ids @> array[v_contact.id]
+        and (v_event.company_id is null or deal.company_id = v_event.company_id)
         and deal.archived_at is null
         and deal.stage not in ('won', 'lost')
     );
@@ -1236,7 +1239,7 @@ begin
   -- PostgreSQL's own detail would echo the event.
   begin
     update public.crm_activity_events as stored
-    set interest = v_interest, deal_id = v_event.deal_id
+    set interest = v_interest, company_id = v_event.company_id, deal_id = v_event.deal_id
     where stored.id = v_event.id;
   exception when check_violation then
     raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';

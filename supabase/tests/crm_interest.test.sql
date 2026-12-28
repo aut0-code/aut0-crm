@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(55);
+select plan(63);
 
 create function pg_temp.event(p_overrides jsonb default '{}')
 returns jsonb
@@ -206,21 +206,52 @@ select isnt(
   (select result -> 'deal_id' from opened where label = 'solo'),
   'interest after a lost deal opens a new one'
 );
-insert into public.deals (id, name, stage, contact_ids) values
-  (-41, 'Test Agreement A', 'initial', '{-4}'), (-42, 'Test Agreement B', 'initial', '{-4}');
+insert into public.deals (id, name, stage, company_id, contact_ids) values
+  (-41, 'Test Agreement A', 'initial', -1, '{-4}'), (-42, 'Test Agreement B', 'initial', -1, '{-4}');
 select is(
   pg_temp.as_member(pg_temp.interest_sql(event)) -> 'deal_id', deal_id, format('with two open deals, %s', label)
 )
 from (values
   ('interest that names one is linked to it', '{"source_event_id": "two-deals-1", "contact_id": -4, "deal_id": -42, "interest": "expressed"}'::jsonb, '-42'::jsonb),
-  ('interest that names none is not guessed', '{"source_event_id": "two-deals-2", "contact_id": -4, "interest": "expressed"}', 'null')
+  ('interest that names none is not guessed', '{"source_event_id": "two-deals-2", "contact_id": -4, "interest": "expressed"}', 'null'),
+  ('interest that names only their practice is not guessed', '{"source_event_id": "two-deals-3", "contact_id": -4, "company_id": -1, "interest": "expressed"}', 'null')
 ) as choice(label, event, deal_id);
 select is(
-  (select count(*) from public.deals where contact_ids = '{-4}'), 2::bigint, 'and neither opens a third deal'
+  (select count(*) from public.deals where contact_ids = '{-4}'), 2::bigint, 'and none opens a third deal'
 );
 select is(
   pg_temp.as_member(pg_temp.interest_sql('{"source_event_id": "reply-1", "channel": "email", "contact_id": -1, "deal_id": -42, "interest": "expressed"}')) -> 'deal_id',
   '-42', 'a reply already logged without a deal is linked to the deal its interest names'
+);
+
+insert into public.contact_company_memberships (contact_id, company_id, role) values (-1, -2, 'representative');
+create temporary table second_practice as
+select pg_temp.as_member(pg_temp.interest_sql(
+  '{"source_event_id": "practice-b", "contact_id": -1, "company_id": -2, "interest": "expressed", "summary": "Requested a separate agreement for the second office"}'
+)) as result;
+select results_eq(
+  $$select event.company_id, deal.company_id, deal.name, deal.stage, deal.contact_ids
+    from public.crm_activity_events event join public.deals deal on deal.id = event.deal_id
+    where event.source_event_id = 'practice-b'$$,
+  $$values (-2::bigint, -2::bigint, 'Test Second Office', 'initial', '{-1}'::bigint[])$$,
+  'interest for a second practice opens an Initial deal for that practice'
+);
+select is(
+  pg_temp.as_member(pg_temp.activity_sql('{"source_event_id": "reply-2", "channel": "email", "contact_id": -1, "summary": "Asked about the second office"}')) -> 'replayed',
+  'false', 'a reply is logged before its practice is known'
+);
+select is(
+  pg_temp.as_member(pg_temp.interest_sql(event)) -> 'deal_id', deal_id, format('with one open deal at each practice, %s', label)
+)
+from (values
+  ('interest for the second is linked to its deal', '{"source_event_id": "practice-b-2", "contact_id": -1, "company_id": -2, "interest": "meeting_accepted"}'::jsonb, (select result -> 'deal_id' from second_practice)),
+  ('interest for the first is linked to its deal', '{"source_event_id": "practice-a-2", "contact_id": -1, "company_id": -1, "interest": "expressed"}', (select result -> 'deal_id' from opened where label = 'expressed')),
+  ('a logged reply is linked to the practice its interest names', '{"source_event_id": "reply-2", "channel": "email", "contact_id": -1, "company_id": -2, "interest": "expressed"}', (select result -> 'deal_id' from second_practice)),
+  ('interest that names no practice is not guessed', '{"source_event_id": "practice-unknown", "contact_id": -1, "interest": "expressed"}', 'null')
+) as choice(label, event, deal_id);
+select is(
+  (select company_id from public.crm_activity_events where source_event_id = 'reply-2'), -2::bigint,
+  'the logged reply records the practice its interest names'
 );
 
 create temporary table deals_before_ambiguous as select * from public.deals;
