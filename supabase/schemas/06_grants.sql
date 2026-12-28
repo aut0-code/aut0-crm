@@ -59,6 +59,8 @@ revoke all on function crm_private.is_sales_summary(text) from public, anon, aut
 grant execute on function crm_private.is_sales_summary(text) to authenticated, service_role;
 
 revoke all on function crm_private.enforce_activity_scope() from public, anon, authenticated, service_role;
+revoke all on function crm_private.enforce_activity_participant_scope() from public, anon, authenticated, service_role;
+revoke all on function crm_private.add_held_participants() from public, anon, authenticated, service_role;
 
 revoke all on function public.log_crm_activity(jsonb) from public, anon;
 grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;
@@ -246,6 +248,9 @@ grant insert (contact_source_id, snapshot_key, captured_at, scores, sales_profil
   on public.contact_research_snapshots to service_role;
 grant insert, update, delete on public.contact_research_edits to authenticated;
 
+revoke all on table public.crm_activity_participants from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table public.crm_activity_participants to authenticated, service_role;
+
 revoke all on table public.crm_activity_events from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_activity_events_id_seq from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table public.crm_activity_events to authenticated, service_role;
@@ -315,6 +320,9 @@ revoke all on sequence public.crm_audit_events_id_seq from public, anon, authent
 grant select on table public.crm_audit_events to authenticated, service_role;
 
 revoke all on table crm_private.pending_audit_histories from public, anon, authenticated, service_role;
+revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
+revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;
@@ -370,3 +378,16 @@ alter default privileges for role postgres in schema public revoke all on functi
 
 revoke all on function public.overdue_tasks(text, timestamptz) from public, anon;
 grant execute on function public.overdue_tasks(text, timestamptz) to authenticated, service_role;
+
+revoke all on table public.crm_import_batches, public.crm_import_batch_rows from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_import_batches_id_seq from public, anon, authenticated, service_role;
+grant select, insert on table public.crm_import_batches, public.crm_import_batch_rows to service_role;
+
+revoke all on function crm_private.is_import_counts(jsonb) from public, anon, authenticated;
+grant execute on function crm_private.is_import_counts(jsonb) to service_role;
+
+revoke all on function crm_private.import_account_key(text, text, text, text) from public, anon, authenticated;
+grant execute on function crm_private.import_account_key(text, text, text, text) to service_role;
+
+revoke all on function public.apply_import_batch(jsonb) from public, anon, authenticated;
+grant execute on function public.apply_import_batch(jsonb) to service_role;

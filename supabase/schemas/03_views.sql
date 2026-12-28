@@ -228,20 +228,24 @@ cross join lateral (
     crm_private.is_restricted_channel(channel.kind, channel.value) as channel_restricted
 ) as flags;
 
+-- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
 create or replace view public.email_reply_matches with (security_invoker = on) as
 select
-  channel_key as email,
+  entry.channel_key as email,
   case
-    when count(company_id) = 0
-      and count(distinct contact_id) = 1
-      and bool_or(retired_at is null)
-    then min(contact_id)
-  end as contact_id
-from public.contact_channel_entries
-where kind = 'email'
-group by channel_key;
+    when count(entry.company_id) = 0
+      and count(distinct entry.contact_id) = 1
+      and bool_or(entry.retired_at is null)
+    then min(entry.contact_id)
+  end as contact_id,
+  coalesce(contact.fixture_run_id, company.fixture_run_id) as fixture_run_id
+from public.contact_channel_entries entry
+left join public.contacts contact on contact.id = entry.contact_id
+left join public.companies company on company.id = entry.company_id
+where entry.kind = 'email'
+group by entry.channel_key, coalesce(contact.fixture_run_id, company.fixture_run_id);
 
 -- anon reads this before login, but RLS hides sales from anon: the definer
 -- function exposes only whether a user exists.
