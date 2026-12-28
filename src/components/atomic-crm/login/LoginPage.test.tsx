@@ -17,7 +17,6 @@ import { config } from "../root/config";
 import { LoginPage } from "./LoginPage";
 import { StartPage } from "./StartPage";
 
-const LOOPBACK_URL = "http://127.0.0.1:54341";
 const initialSupabaseUrl = config.supabaseUrl;
 
 const renderLogin = (
@@ -176,9 +175,12 @@ describe("StartPage", () => {
     });
   });
 
-  describe("with a loopback Supabase URL", () => {
+  describe.each([
+    { host: "loopback IP", supabaseUrl: "http://127.0.0.1:54341" },
+    { host: "absolute localhost", supabaseUrl: "http://localhost.:54341" },
+  ])("with the $host as Supabase URL", ({ supabaseUrl }) => {
     beforeEach(() => {
-      config.supabaseUrl = LOOPBACK_URL;
+      config.supabaseUrl = supabaseUrl;
     });
 
     it("opens the first-run sign-up when the CRM is not initialized", async () => {
