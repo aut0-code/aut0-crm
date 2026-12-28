@@ -1,6 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
+import {
+  captureCalendarPage,
+  type HeldMeeting,
+  type UpdateReview,
+} from "./calendarCapture.ts";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
+import { toAccountId } from "./googleConsent.ts";
 
 const MEETING = "a".repeat(32);
 const OTHER_MEETING = "b".repeat(32);
@@ -41,7 +47,12 @@ beforeAll(async () => {
 
 afterAll(() => database?.close());
 
-beforeEach(() => database.exec("delete from public.crm_calendar_copies"));
+beforeEach(() =>
+  database.exec(
+    `delete from public.crm_activity_events; delete from public.deals;
+     delete from public.crm_calendar_copies;`,
+  ),
+);
 
 describe("crm_calendar_copies", () => {
   it("enables row level security without any policy", async () => {
@@ -233,5 +244,349 @@ describe("recordCopy", () => {
     expect(recorded?.copies).toHaveLength(2);
     expect(recorded?.copies).toEqual(expect.arrayContaining(expected));
     expect(await storedCopies()).toEqual(expected);
+  });
+});
+
+describe("captureCalendarPage", () => {
+  const SALES_EMAIL = "sales@example.test";
+  const FOUNDER_EMAIL = "founder@example.test";
+  const TEAMMATE_ALIAS = "alias@teammate.example.test";
+  const JANE = "jane@clinic.example.test";
+  const FRONT_DESK = "frontdesk@clinic.example.test";
+  const STRANGER = "stranger@elsewhere.example.test";
+  const MARKER = "SYNTH-SENSITIVE";
+  const JANE_ID = 101;
+  const DESIGNATED = [SALES_EMAIL, FOUNDER_EMAIL];
+  const PENDING = /^Meeting invitation pending: 2026-03-05/;
+  const ACCEPTED = /^Meeting accepted: 2026-03-05/;
+  const ACCEPTED_NEW_TIME = /^Meeting accepted: 2026-03-10/;
+  const CANCELLED = /^Meeting cancelled: 2026-03-05/;
+  const WITHDRAWN = /^Meeting no longer tracked/;
+
+  type Fields = Record<string, unknown> & {
+    organizer?: string;
+    guests?: Record<string, string>;
+  };
+
+  const meeting = ({
+    organizer = SALES_EMAIL,
+    guests = { [JANE]: "needsAction" },
+    day = "2026-03-05",
+    ...overrides
+  }: Fields = {}) => ({
+    id: "synthseries_1",
+    recurringEventId: "synthseries",
+    status: "confirmed",
+    updated: "2026-01-05T10:00:00Z",
+    htmlLink: "https://www.google.com/calendar/event?eid=c3ludGhldGlj",
+    summary: `${MARKER} claim`,
+    description: `${MARKER} notes`,
+    organizer: { email: organizer, displayName: MARKER },
+    start: { dateTime: `${day}T14:00:00Z`, timeZone: "UTC" },
+    end: { dateTime: `${day}T14:30:00Z`, timeZone: "UTC" },
+    attendees: Object.entries(guests).map(([email, responseStatus]) => ({
+      email,
+      responseStatus,
+      comment: MARKER,
+    })),
+    ...overrides,
+  });
+
+  const accepted = (fields: Fields = {}) =>
+    meeting({
+      guests: { [JANE]: "accepted" },
+      updated: "2026-01-05T11:00:00Z",
+      ...fields,
+    });
+
+  const cancelled = (updated?: string) => ({
+    id: "synthseries_1",
+    recurringEventId: "synthseries",
+    status: "cancelled",
+    updated,
+  });
+
+  const contactOrganizedCopy = (fields: Fields = {}) =>
+    meeting({
+      organizer: JANE,
+      guests: { [SALES_EMAIL]: "accepted", [FOUNDER_EMAIL]: "accepted" },
+      ...fields,
+    });
+
+  let review: Map<string, HeldMeeting>;
+
+  const updateReview: UpdateReview = async (change) => {
+    if ("held" in change) {
+      review.set(change.held.meeting_key, change.held);
+      return;
+    }
+    const { meeting_key, account_key } = change.released;
+    if (review.get(meeting_key)?.account_key === account_key) {
+      review.delete(meeting_key);
+    }
+  };
+
+  const capture = async (
+    payloads: unknown[],
+    accountEmail = SALES_EMAIL,
+    runQuery: typeof query = query,
+  ) =>
+    captureCalendarPage(
+      {
+        stream: {
+          accountEmail,
+          accountId: await toAccountId(accountEmail),
+          source: "calendar",
+        },
+        events: payloads.map((payload, index) => ({
+          eventKey: `key-${index}`,
+          providerItemId: `item-${index}`,
+          payload,
+        })),
+        designatedAccounts: DESIGNATED,
+      },
+      runQuery,
+      updateReview,
+    );
+
+  const readTimeline = async () =>
+    (
+      await database.query<{ summary: string; interest: string | null }>(
+        "select * from public.crm_activity_events order by occurred_at, id",
+      )
+    ).rows;
+
+  const readSummaries = async () =>
+    (await readTimeline()).map(({ summary }) => summary);
+
+  const readDeals = async () =>
+    (await database.query("select stage, contact_ids from public.deals")).rows;
+
+  const matching = (...patterns: RegExp[]) =>
+    patterns.map((pattern) => expect.stringMatching(pattern));
+
+  beforeAll(() =>
+    database.exec(`
+      insert into public.companies (id, name, logo) values (301, 'Synthetic Clinic', '{}');
+      insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
+        (${JANE_ID}, 'Jane', 'Synthetic', 301, '[{"email": "${JANE}", "type": "Work"}]'),
+        (102, 'Omar', 'Synthetic', 301, '[{"email": "${TEAMMATE_ALIAS}", "type": "Work"}]');
+      insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${FRONT_DESK}');
+      insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000201', '${SALES_EMAIL}');
+      update public.sales set secondary_emails = '["${TEAMMATE_ALIAS}"]' where email = '${SALES_EMAIL}';
+    `),
+  );
+
+  beforeEach(() => {
+    review = new Map();
+  });
+
+  it.each([
+    ["newer", "2026-01-06T09:00:00Z"],
+    ["equally old", "2026-01-05T11:00:00Z"],
+  ])(
+    "ignores the organizer's acceptance when a guest account's private copy is %s",
+    async (_label, updated) => {
+      const guests = { [JANE]: "accepted", [FOUNDER_EMAIL]: "accepted" };
+      const report = await capture(
+        [accepted({ guests, updated, visibility: "private" })],
+        FOUNDER_EMAIL,
+      );
+
+      await capture([accepted({ guests })]);
+
+      expect(report).toMatchObject({ private: 1, other_copy: 0 });
+      expect(await readTimeline()).toEqual([]);
+      expect(await readDeals()).toEqual([]);
+    },
+  );
+
+  it("saves the newest public time on the first pass after another account's older private copy", async () => {
+    const newest = contactOrganizedCopy({
+      day: "2026-03-10",
+      updated: "2026-01-07T10:00:00Z",
+    });
+    await capture([contactOrganizedCopy()], FOUNDER_EMAIL);
+    await capture([
+      contactOrganizedCopy({
+        visibility: "private",
+        updated: "2026-01-06T09:00:00Z",
+      }),
+    ]);
+
+    await capture([newest], FOUNDER_EMAIL);
+    const firstPass = await readTimeline();
+    await capture([contactOrganizedCopy({ updated: "2026-01-07T09:00:00Z" })]);
+    await capture([newest], FOUNDER_EMAIL);
+
+    expect(firstPass.map(({ summary }) => summary)).toEqual(
+      matching(ACCEPTED, WITHDRAWN, ACCEPTED_NEW_TIME),
+    );
+    expect(await readTimeline()).toEqual(firstPass);
+  });
+
+  it.each<[string, Fields]>([
+    ["complete", {}],
+    ["incomplete", { end: null }],
+  ])(
+    "keeps a public meeting when another account's %s private copy is older",
+    async (_label, fields) => {
+      await capture(
+        [contactOrganizedCopy({ updated: "2026-01-07T10:00:00Z" })],
+        FOUNDER_EMAIL,
+      );
+
+      const report = await capture([
+        contactOrganizedCopy({
+          visibility: "private",
+          updated: "2026-01-06T09:00:00Z",
+          ...fields,
+        }),
+      ]);
+
+      expect(report).toMatchObject({ unchanged: 1, private: 0 });
+      expect(await readSummaries()).toEqual(matching(ACCEPTED));
+    },
+  );
+
+  it("skips an acceptance older than a private version", async () => {
+    await capture([
+      meeting({ visibility: "private", updated: "2026-01-06T09:00:00Z" }),
+      accepted(),
+    ]);
+
+    expect(await readTimeline()).toEqual([]);
+    expect(await readDeals()).toEqual([]);
+  });
+
+  it("skips an acceptance older than a version that changed nothing", async () => {
+    await capture([
+      meeting(),
+      meeting({ updated: "2026-01-06T10:00:00Z" }),
+      accepted(),
+    ]);
+
+    expect(await readSummaries()).toEqual(matching(PENDING));
+    expect(await readDeals()).toEqual([]);
+  });
+
+  it.each(["2026-01-07T09:00:00Z", undefined])(
+    "keeps a restored meeting on replay when its cancellation is dated %s",
+    async (cancelledAt) => {
+      const page = [
+        meeting(),
+        cancelled(cancelledAt),
+        accepted({ updated: "2026-01-08T09:00:00Z" }),
+      ];
+      await capture(page);
+      const firstPass = await readTimeline();
+
+      await capture(page);
+
+      expect(firstPass.map(({ summary }) => summary)).toEqual(
+        matching(PENDING, CANCELLED, ACCEPTED),
+      );
+      expect(await readTimeline()).toEqual(firstPass);
+    },
+  );
+
+  it("cancels a meeting only when every account's copy is cancelled", async () => {
+    await capture([contactOrganizedCopy()]);
+    await capture([contactOrganizedCopy()], FOUNDER_EMAIL);
+
+    await capture([cancelled("2026-01-07T09:00:00Z")]);
+    const afterOne = await readSummaries();
+    await capture([cancelled("2026-01-07T09:00:00Z")], FOUNDER_EMAIL);
+
+    expect(afterOne).toEqual(matching(ACCEPTED));
+    expect(await readSummaries()).toEqual(matching(ACCEPTED, CANCELLED));
+  });
+
+  it("keeps a held acceptance on replay and drops it when the meeting is cancelled", async () => {
+    const invitation = meeting({ guests: { [FRONT_DESK]: "needsAction" } });
+    await capture([
+      invitation,
+      accepted({ guests: { [FRONT_DESK]: "accepted" } }),
+      invitation,
+    ]);
+    const held = [...review.values()];
+
+    await capture([cancelled("2026-01-07T09:00:00Z")]);
+
+    expect(held).toMatchObject([
+      {
+        interest: "meeting_accepted",
+        summary: expect.stringMatching(ACCEPTED),
+      },
+    ]);
+    expect(review.size).toBe(0);
+    expect(await readDeals()).toEqual([]);
+  });
+
+  it("opens no deal when a teammate's secondary address accepts", async () => {
+    const guests = { [JANE]: "needsAction", [TEAMMATE_ALIAS]: "accepted" };
+
+    const report = await capture([meeting({ guests })]);
+
+    expect(report).toMatchObject({ logged: 1, unrelated: 0, interest: 0 });
+    expect(await readDeals()).toEqual([]);
+  });
+
+  it("takes the capture lock before it reads or writes anything", async () => {
+    const statements: string[] = [];
+    await capture([meeting()], SALES_EMAIL, (text, params) => {
+      statements.push(text);
+      return query(text, params);
+    });
+
+    expect(statements[0]).toContain("pg_advisory_xact_lock");
+  });
+
+  it("records interest once for a series, and not for its invitation", async () => {
+    await capture([meeting()]);
+    const afterInvitation = await readDeals();
+
+    const report = await capture([
+      accepted(),
+      accepted({ id: "synthseries_2" }),
+    ]);
+
+    expect(afterInvitation).toEqual([]);
+    expect(report).toMatchObject({ logged: 2, interest: 1 });
+    expect(await readDeals()).toEqual([
+      { stage: "initial", contact_ids: [JANE_ID] },
+    ]);
+  });
+
+  it("stores no event content or address and never uses the network", async () => {
+    const network = vi.fn(() => Promise.reject(new Error("no network")));
+    vi.stubGlobal("fetch", network);
+    try {
+      const report = await capture([
+        accepted({ guests: { [JANE]: "accepted", [STRANGER]: "accepted" } }),
+        meeting({
+          id: "front-desk",
+          guests: { [FRONT_DESK]: "accepted", [STRANGER]: "declined" },
+        }),
+        { summary: MARKER },
+      ]);
+
+      expect(report).toMatchObject({ logged: 1, held: 1, invalid: 1 });
+      expect(
+        JSON.stringify([await readTimeline(), [...review.values()], report]),
+      ).not.toMatch(/SYNTH-SENSITIVE|claim|example\.test|synthseries|@/i);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hides the text of a failure", async () => {
+    const error = await capture([meeting()], SALES_EMAIL, () =>
+      Promise.reject(new Error(`${MARKER} ${JANE}`)),
+    ).catch((thrown: unknown) => thrown);
+
+    expect(error).toEqual(new Error("Calendar capture failed"));
+    expect((error as Error).cause).toBeUndefined();
   });
 });

@@ -1,0 +1,689 @@
+import { z } from "npm:zod@^4.3.6";
+import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
+import {
+  sha256Hex,
+  type GoogleSyncSink,
+  type SyncEvent,
+  type SyncStream,
+} from "./googleSync.ts";
+import {
+  MAX_FUTURE_SKEW_MS,
+  type ParticipantRef,
+  type SalesSummaryRecord,
+} from "./salesPrivacy.ts";
+
+const ACTIVITY_SOURCE = "google_calendar";
+const ACTIVITY_CHANNEL = "meeting";
+const EVENT_URL_PREFIX = "https://calendar.google.com/calendar/event?eid=";
+const EVENT_LINK_ID = /[?&]eid=([\w-]{1,1024}={0,2})(?:[&#]|$)/;
+const PRIVATE_VISIBILITIES = ["private", "confidential"];
+const KEY_LENGTH = 32;
+const MAX_LISTED_TEAMMATES = 20;
+
+const STATUS_LABELS = {
+  needsAction: "Meeting invitation pending",
+  tentative: "Meeting tentatively accepted",
+  accepted: "Meeting accepted",
+  declined: "Meeting declined",
+} as const;
+const CANCELLED_LABEL = "Meeting cancelled";
+const WITHDRAWN_SUMMARY =
+  "Meeting no longer tracked for this contact, because it became private or they left its guest list";
+const OPEN_SUMMARY = new RegExp(
+  `^(?:${Object.values(STATUS_LABELS).join("|")}): (.+)$`,
+);
+
+type ResponseStatus = keyof typeof STATUS_LABELS;
+
+const isTimeZone = (value: string): boolean => {
+  try {
+    return Boolean(new Intl.DateTimeFormat("en-CA", { timeZone: value }));
+  } catch {
+    return false;
+  }
+};
+
+const eventTimeSchema = z.union([
+  z.object({
+    dateTime: z.iso.datetime({ offset: true }),
+    timeZone: z.string().refine(isTimeZone).catch("UTC"),
+  }),
+  z.object({ date: z.iso.date() }),
+]);
+
+const personSchema = z.object({
+  email: z
+    .string()
+    .transform((email) => email.trim().toLowerCase())
+    .catch(""),
+  self: z.boolean().catch(false),
+  resource: z.boolean().catch(false),
+  responseStatus: z
+    .enum(["needsAction", "tentative", "accepted", "declined"])
+    .catch("needsAction"),
+});
+
+// Google can date a cancelled event in the year 0, which means that it has no date.
+const changedAtSchema = z.iso
+  .datetime({ offset: true })
+  .transform((value) => Date.parse(value))
+  .refine((time) => time > 0 && time <= Date.now() + MAX_FUTURE_SKEW_MS);
+
+// Google may send little more than the IDs of a cancelled event.
+const eventSchema = z.object({
+  id: z.string().min(1).max(1024),
+  recurringEventId: z.string().min(1).max(1024).nullish(),
+  status: z.string().nullish(),
+  visibility: z.string().nullish(),
+  updated: changedAtSchema.nullable().catch(null),
+  organizer: personSchema.nullable().catch(null),
+});
+
+const meetingSchema = z.object({
+  updated: changedAtSchema,
+  // Google sets a recurrence only on the unexpanded parent of a series.
+  recurrence: z.undefined().optional(),
+  htmlLink: z
+    .string()
+    .refine((link) => EVENT_LINK_ID.test(link))
+    .transform((link) => `${EVENT_URL_PREFIX}${EVENT_LINK_ID.exec(link)?.[1]}`),
+  start: eventTimeSchema,
+  end: eventTimeSchema,
+  organizer: personSchema,
+  attendees: z.array(personSchema).default([]),
+  attendeesOmitted: z.boolean().catch(false),
+});
+
+type EventTime = z.infer<typeof eventTimeSchema>;
+type Person = z.infer<typeof personSchema>;
+type Meeting = z.infer<typeof meetingSchema>;
+
+type Query = Parameters<GoogleSyncSink["processPage"]>[2];
+
+type MeetingKeys = { meeting: string; series: string; account: string };
+
+type Directory = {
+  internal: ReadonlySet<string>;
+  saleIds: ReadonlyMap<string, number>;
+  contactIds: ReadonlyMap<string, number | null>;
+};
+
+type StoredState = {
+  contactId: number;
+  series: string;
+  account: string;
+  changedAt: number;
+  summary: string;
+  source_url: string;
+  direction: SalesSummaryRecord["direction"];
+};
+
+type MeetingState = Pick<
+  SalesSummaryRecord,
+  "direction" | "occurred_at" | "source_url" | "summary"
+>;
+
+type MeetingView = {
+  keys: MeetingKeys;
+  isOurs: boolean;
+  toState: (response: ResponseStatus, latest?: StoredState) => MeetingState;
+};
+
+export type CalendarPage = {
+  stream: SyncStream;
+  events: readonly SyncEvent[];
+  designatedAccounts: readonly string[];
+};
+
+/** A meeting with a guest address that does not identify one person. */
+export type HeldMeeting = SalesSummaryRecord & {
+  meeting_key: string;
+  account_key: string;
+  source_event_id: string;
+  /** Set when that guest accepted our invitation. */
+  interest: "meeting_accepted" | null;
+};
+
+type ReviewKey = Pick<HeldMeeting, "meeting_key" | "account_key">;
+
+/**
+ * Must write through `query` and keep one item per `meeting_key`. A held meeting
+ * replaces the earlier item. A release drops the item only when its `account_key`
+ * also matches, because accounts can see different guest lists. Most released
+ * keys were never held.
+ */
+export type UpdateReview = (
+  change: { held: HeldMeeting } | { released: ReviewKey },
+  query: Query,
+) => Promise<void>;
+
+type Outcome =
+  | "logged"
+  | "unchanged"
+  | "held"
+  | "private"
+  | "unrelated"
+  | "other_copy"
+  | "invalid";
+
+/** Counts events, except `interest`, which counts recorded acceptances. */
+export type CalendarCaptureReport = Record<Outcome | "interest", number>;
+
+type EventResult = { outcome: Outcome; interest: number };
+
+type Closure = {
+  version: number | null;
+  toSummary: (details: string) => string;
+};
+
+type Capture = {
+  page: CalendarPage;
+  directory: Directory;
+  query: Query;
+  updateReview: UpdateReview;
+};
+
+const toKey = async (value: string): Promise<string> =>
+  (await sha256Hex(value)).slice(0, KEY_LENGTH);
+
+const toSourceEventId = async (
+  { meeting, series, account }: MeetingKeys,
+  contactId: number | null,
+  state: MeetingState,
+): Promise<string> => {
+  const digest = await toKey(
+    JSON.stringify([
+      contactId,
+      state.occurred_at,
+      state.direction,
+      state.summary,
+    ]),
+  );
+  return [meeting, series, account, digest].join(".");
+};
+
+const formatTime = (time: EventTime): string => {
+  if ("date" in time) return time.date;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: time.timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "longOffset",
+  })
+    .format(new Date(time.dateTime))
+    .replace(",", "");
+};
+
+const formatTimes = ({ start, end }: Meeting): string => {
+  const zone = "date" in start ? "all day, last date excluded" : start.timeZone;
+  return `${formatTime(start)} to ${formatTime(end)} (${zone})`;
+};
+
+const listAddresses = (events: readonly SyncEvent[]): string[] =>
+  events.flatMap(({ payload }) => {
+    const parsed = meetingSchema.safeParse(payload);
+    return parsed.success
+      ? [parsed.data.organizer, ...parsed.data.attendees].map(
+          ({ email }) => email,
+        )
+      : [];
+  });
+
+const lockCaptureAcrossAccounts = (query: Query) =>
+  query("select pg_advisory_xact_lock(hashtext('crm_calendar_capture'))", []);
+
+const loadDirectory = async (
+  { events, designatedAccounts }: CalendarPage,
+  query: Query,
+): Promise<Directory> => {
+  const addresses = [...new Set(listAddresses(events))].filter(Boolean);
+  const sales = await query(
+    `select address.email, sale.id from public.sales as sale
+     cross join lateral (
+       select lower(btrim(sale.email::text))
+       union
+       select lower(btrim(secondary.email))
+       from jsonb_array_elements_text(sale.secondary_emails) as secondary(email)
+     ) as address(email)
+     where address.email = any($1::text[])`,
+    [addresses],
+  );
+  const contacts = await query(
+    `select email, contact_id from public.email_reply_matches
+     where email = any($1::text[])`,
+    [addresses],
+  );
+  const saleIds = new Map(
+    (sales.rows as { email: string; id: number | bigint }[]).map(
+      ({ email, id }) => [email, Number(id)],
+    ),
+  );
+  return {
+    internal: new Set([...designatedAccounts, ...saleIds.keys()]),
+    saleIds,
+    contactIds: new Map(
+      (
+        contacts.rows as { email: string; contact_id: number | bigint | null }[]
+      ).map(({ email, contact_id }) => [
+        email,
+        contact_id === null ? null : Number(contact_id),
+      ]),
+    ),
+  };
+};
+
+const loadStates = async (
+  meetingKey: string,
+  query: Query,
+): Promise<StoredState[]> => {
+  const { rows } = await query(
+    `select distinct on (contact_id)
+       contact_id, source_event_id, summary, source_url, direction,
+       (extract(epoch from occurred_at) * 1000)::float8 as changed_at
+     from public.crm_activity_events
+     where source = $1 and split_part(source_event_id, '.', 1) = $2
+       and contact_id is not null
+     order by contact_id, occurred_at desc, id desc`,
+    [ACTIVITY_SOURCE, meetingKey],
+  );
+  return (
+    rows as (MeetingState & {
+      contact_id: number | bigint;
+      source_event_id: string;
+      changed_at: number;
+    })[]
+  ).map(
+    ({ contact_id, source_event_id, changed_at, ...state }): StoredState => {
+      const [, series, account] = source_event_id.split(".");
+      return {
+        ...state,
+        contactId: Number(contact_id),
+        series,
+        account,
+        changedAt: Number(changed_at),
+      };
+    },
+  );
+};
+
+const hasInterest = async (
+  seriesKey: string,
+  contactId: number,
+  query: Query,
+): Promise<boolean> => {
+  const { rows } = await query(
+    `select 1 from public.crm_activity_events
+     where source = $1 and split_part(source_event_id, '.', 2) = $2
+       and contact_id = $3 and interest is not null
+     limit 1`,
+    [ACTIVITY_SOURCE, seriesKey, contactId],
+  );
+  return rows.length > 0;
+};
+
+const toNonRegressingOccurredAt = (
+  version: number | null,
+  latest: StoredState | undefined,
+): string =>
+  new Date(Math.max(version ?? 0, latest?.changedAt ?? 0)).toISOString();
+
+const logState = async (
+  keys: MeetingKeys,
+  contactId: number,
+  state: MeetingState,
+  isInterest: boolean,
+  query: Query,
+): Promise<void> => {
+  const event = {
+    ...state,
+    source: ACTIVITY_SOURCE,
+    channel: ACTIVITY_CHANNEL,
+    source_event_id: await toSourceEventId(keys, contactId, state),
+    contact_id: contactId,
+  };
+  await query(
+    isInterest
+      ? "select * from public.log_crm_interest($1::text::jsonb)"
+      : "select * from public.log_crm_activity($1::text::jsonb)",
+    [
+      JSON.stringify(
+        isInterest ? { ...event, interest: "meeting_accepted" } : event,
+      ),
+    ],
+  );
+};
+
+const closeStates = async (
+  keys: MeetingKeys,
+  stored: StoredState[],
+  { version, toSummary }: Closure,
+  query: Query,
+): Promise<number> => {
+  let closed = 0;
+  for (const state of stored) {
+    const details = OPEN_SUMMARY.exec(state.summary)?.[1];
+    if (!details) continue;
+    await logState(
+      { ...keys, series: state.series },
+      state.contactId,
+      {
+        direction: state.direction,
+        occurred_at: toNonRegressingOccurredAt(version, state),
+        source_url: state.source_url,
+        summary: toSummary(details),
+      },
+      false,
+      query,
+    );
+    closed += 1;
+  }
+  return closed;
+};
+
+const releaseReview = async (
+  meetingKey: string,
+  accounts: readonly string[],
+  { query, updateReview }: Capture,
+): Promise<void> => {
+  for (const account of accounts) {
+    await updateReview(
+      { released: { meeting_key: meetingKey, account_key: account } },
+      query,
+    );
+  }
+};
+
+const pickResponse = (people: Person[]): ResponseStatus =>
+  people.find(({ responseStatus }) => responseStatus === "accepted")
+    ?.responseStatus ?? people[0].responseStatus;
+
+const listGuests = (
+  { organizer, attendees }: Meeting,
+  { internal }: Directory,
+): Person[] => {
+  const isListed = attendees.some(({ email }) => email === organizer.email);
+  const people: Person[] = isListed
+    ? attendees
+    : [...attendees, { ...organizer, responseStatus: "accepted" }];
+  return people.filter(
+    ({ email, resource }) => email && !resource && !internal.has(email),
+  );
+};
+
+const groupByContact = (
+  guests: Person[],
+  { contactIds }: Directory,
+): Map<number, Person[]> => {
+  const known = guests.flatMap((guest) => {
+    const contactId = contactIds.get(guest.email);
+    return contactId == null ? [] : [{ contactId, guest }];
+  });
+  return new Map(
+    known.map(({ contactId }) => [
+      contactId,
+      known
+        .filter((entry) => entry.contactId === contactId)
+        .map(({ guest }) => guest),
+    ]),
+  );
+};
+
+const listTeammates = (
+  { organizer, attendees }: Meeting,
+  { saleIds }: Directory,
+): number[] =>
+  [
+    ...new Set(
+      [organizer, ...attendees].flatMap(
+        ({ email }) => saleIds.get(email) ?? [],
+      ),
+    ),
+  ]
+    .sort((a, b) => a - b)
+    .slice(0, MAX_LISTED_TEAMMATES);
+
+const toRefs = (
+  kind: ParticipantRef["kind"],
+  ids: Iterable<number>,
+): ParticipantRef[] => Array.from(ids, (id) => ({ kind, id }));
+
+const logContactStates = async (
+  contacts: ReadonlyMap<number, Person[]>,
+  stored: StoredState[],
+  { keys, isOurs, toState }: MeetingView,
+  query: Query,
+): Promise<{ logged: number; interest: number }> => {
+  let logged = 0;
+  let interest = 0;
+  for (const [contactId, people] of contacts) {
+    const response = pickResponse(people);
+    const latest = stored.find((entry) => entry.contactId === contactId);
+    const state = toState(response, latest);
+    if (latest?.summary === state.summary) continue;
+    const isInterest =
+      isOurs &&
+      response === "accepted" &&
+      !(await hasInterest(keys.series, contactId, query));
+    await logState(keys, contactId, state, isInterest, query);
+    logged += 1;
+    interest += Number(isInterest);
+  }
+  return { logged, interest };
+};
+
+const captureMeeting = async (
+  meeting: Meeting,
+  keys: MeetingKeys,
+  closableAccounts: readonly string[],
+  isNewVersion: boolean,
+  capture: Capture,
+): Promise<EventResult> => {
+  const { directory, query, updateReview } = capture;
+  const { organizer, updated } = meeting;
+  const isOurs = organizer.self || directory.internal.has(organizer.email);
+  const guests = listGuests(meeting, directory);
+  const contacts = groupByContact(guests, directory);
+  const unmatched = guests.filter(
+    ({ email }) => directory.contactIds.get(email) === null,
+  );
+  const teammates = listTeammates(meeting, directory);
+  const teamDetails =
+    teammates.length > 0 ? `; team member IDs ${teammates.join(", ")}` : "";
+  const toState = (
+    response: ResponseStatus,
+    latest?: StoredState,
+  ): MeetingState => ({
+    direction: isOurs ? "outbound" : "inbound",
+    occurred_at: toNonRegressingOccurredAt(updated, latest),
+    source_url: meeting.htmlLink,
+    summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${teamDetails}`,
+  });
+
+  const stored = await loadStates(keys.meeting, query);
+  const { logged, interest } = await logContactStates(
+    contacts,
+    stored,
+    { keys, isOurs, toState },
+    query,
+  );
+  const canWithdraw =
+    isNewVersion && !meeting.attendeesOmitted && unmatched.length === 0;
+  const departed = stored.filter(
+    ({ contactId, account }) =>
+      canWithdraw &&
+      !contacts.has(contactId) &&
+      closableAccounts.includes(account),
+  );
+  const closed = await closeStates(
+    keys,
+    departed,
+    { version: updated, toSummary: () => WITHDRAWN_SUMMARY },
+    query,
+  );
+
+  if (unmatched.length === 0) {
+    await releaseReview(keys.meeting, closableAccounts, capture);
+    if (logged + closed > 0) return { outcome: "logged", interest };
+    return { outcome: contacts.size > 0 ? "unchanged" : "unrelated", interest };
+  }
+  const response = pickResponse(unmatched);
+  const state = toState(response);
+  const held: HeldMeeting = {
+    ...state,
+    meeting_key: keys.meeting,
+    account_key: keys.account,
+    source_event_id: await toSourceEventId(keys, null, state),
+    interest: isOurs && response === "accepted" ? "meeting_accepted" : null,
+    participant_ids: [
+      ...toRefs("contact", contacts.keys()),
+      ...toRefs("sale", teammates),
+    ],
+  };
+  await updateReview({ held }, query);
+  return { outcome: "held", interest };
+};
+
+const toCopyStatus = (
+  { status, visibility, organizer }: z.infer<typeof eventSchema>,
+  { stream, designatedAccounts }: CalendarPage,
+): CopyStatus => {
+  if (PRIVATE_VISIBILITIES.includes(visibility ?? "")) return "private";
+  if (status === "cancelled") return "cancelled";
+  const isOrganizerSyncedElsewhere =
+    organizer !== null &&
+    !organizer.self &&
+    organizer.email !== stream.accountEmail &&
+    designatedAccounts.includes(organizer.email);
+  return isOrganizerSyncedElsewhere ? "deferred" : "open";
+};
+
+const closeMeeting = async (
+  keys: MeetingKeys,
+  accounts: readonly string[],
+  isPrivate: boolean,
+  version: number | null,
+  capture: Capture,
+): Promise<Outcome> => {
+  const { query } = capture;
+  const stored = await loadStates(keys.meeting, query);
+  const toSummary = (details: string) =>
+    isPrivate ? WITHDRAWN_SUMMARY : `${CANCELLED_LABEL}: ${details}`;
+  const closed = await closeStates(keys, stored, { version, toSummary }, query);
+  await releaseReview(keys.meeting, accounts, capture);
+  if (closed > 0) return "logged";
+  if (isPrivate) return "private";
+  return stored.length > 0 ? "unchanged" : "unrelated";
+};
+
+const captureEvent = async (
+  payload: unknown,
+  capture: Capture,
+): Promise<EventResult> => {
+  const { page, query } = capture;
+  const event = eventSchema.safeParse(payload);
+  if (!event.success) return { outcome: "invalid", interest: 0 };
+  const { id, recurringEventId, organizer, updated: version } = event.data;
+  const keys: MeetingKeys = {
+    meeting: await toKey(id),
+    series: await toKey(recurringEventId ?? id),
+    account: page.stream.accountId.slice(0, KEY_LENGTH),
+  };
+
+  const status = toCopyStatus(event.data, page);
+  const isActive = status === "open" || status === "deferred";
+  if (isActive && (version === null || organizer === null)) {
+    return { outcome: "invalid", interest: 0 };
+  }
+  const recorded = await recordCopy(keys, { status, version }, query);
+  if (!recorded) return { outcome: "unchanged", interest: 0 };
+  if (status === "deferred") return { outcome: "other_copy", interest: 0 };
+
+  const { copies, isNewVersion } = recorded;
+  const openCopies = copies.filter((copy) => copy.status === "open");
+  const newestOpenVersion = Math.max(
+    0,
+    ...openCopies.map((copy) => copy.version),
+  );
+  const isPrivate = copies.some(
+    (copy) =>
+      copy.status === "private" &&
+      (openCopies.length === 0 ||
+        copy.version === 0 ||
+        copy.version >= newestOpenVersion),
+  );
+  if (isPrivate || openCopies.length === 0) {
+    const accounts = copies.map(({ account }) => account);
+    return {
+      outcome: await closeMeeting(keys, accounts, isPrivate, version, capture),
+      interest: 0,
+    };
+  }
+  const isSupersededByOpenCopy = status !== "open";
+  if (isSupersededByOpenCopy) return { outcome: "unchanged", interest: 0 };
+
+  const meeting = meetingSchema.safeParse(payload);
+  if (!meeting.success) return { outcome: "invalid", interest: 0 };
+  if (newestOpenVersion > meeting.data.updated) {
+    return { outcome: "unchanged", interest: 0 };
+  }
+  const closableAccounts = copies
+    .filter((copy) => copy.account === keys.account || copy.status !== "open")
+    .map(({ account }) => account);
+  return captureMeeting(
+    meeting.data,
+    keys,
+    closableAccounts,
+    isNewVersion,
+    capture,
+  );
+};
+
+const capturePage = async (
+  page: CalendarPage,
+  query: Query,
+  updateReview: UpdateReview,
+): Promise<CalendarCaptureReport> => {
+  if (page.stream.source !== "calendar") throw new Error("Not a calendar page");
+  await lockCaptureAcrossAccounts(query);
+  const directory = await loadDirectory(page, query);
+  const results: EventResult[] = [];
+  for (const { payload } of page.events) {
+    results.push(
+      await captureEvent(payload, { page, directory, query, updateReview }),
+    );
+  }
+  const countOf = (outcome: Outcome) =>
+    results.filter((result) => result.outcome === outcome).length;
+  return {
+    logged: countOf("logged"),
+    unchanged: countOf("unchanged"),
+    held: countOf("held"),
+    private: countOf("private"),
+    unrelated: countOf("unrelated"),
+    other_copy: countOf("other_copy"),
+    invalid: countOf("invalid"),
+    interest: results.reduce((total, { interest }) => total + interest, 0),
+  };
+};
+
+/**
+ * Adds one timeline activity for each change of a meeting with a known contact, so
+ * the latest one holds its current state. The reader must expand recurring events
+ * into instances. Run it in the sync sink's transaction, so a failure leaves no
+ * part of the page.
+ */
+export const captureCalendarPage = async (
+  page: CalendarPage,
+  query: Query,
+  updateReview: UpdateReview,
+): Promise<CalendarCaptureReport> => {
+  try {
+    return await capturePage(page, query, updateReview);
+  } catch {
+    throw new Error("Calendar capture failed");
+  }
+};
