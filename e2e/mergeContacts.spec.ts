@@ -66,4 +66,75 @@ test.describe("merge_contacts function", () => {
     const contacts = await supabase.from("contacts").select("id");
     expect(contacts.data).toEqual([{ id: winner.id }]);
   });
+
+  for (const { actorType, appMetadata } of [
+    { actorType: "agent", appMetadata: { actor_type: "agent" } },
+    { actorType: "human", appMetadata: {} },
+  ]) {
+    test(`attributes every merge write to the ${actorType} caller`, async ({
+      createSales,
+      createContact,
+    }) => {
+      const sales = await createSales({
+        first_name: "Merge",
+        last_name: "Caller",
+        email: "merge-caller@example.com",
+        password: "password",
+      });
+      const admin = createClient(SUPABASE_URL, process.env.SERVICE_ROLE_KEY!, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const stamp = await admin.auth.admin.updateUserById(sales.user_id, {
+        app_metadata: appMetadata,
+      });
+      expect(stamp.error).toBeNull();
+      const winner = await createContact({
+        first_name: "Ada",
+        last_name: "Winner",
+        sales_id: sales.id,
+      });
+      const loser = await createContact({
+        first_name: "Ada",
+        last_name: "Loser",
+        sales_id: sales.id,
+        notes: [{ text: "Met at the clinic" }],
+      });
+      const supabase = createClient(
+        SUPABASE_URL,
+        process.env.VITE_SB_PUBLISHABLE_KEY!,
+        { auth: { autoRefreshToken: false, persistSession: false } },
+      );
+      const signIn = await supabase.auth.signInWithPassword({
+        email: "merge-caller@example.com",
+        password: "password",
+      });
+      expect(signIn.error).toBeNull();
+
+      const merge = await supabase.functions.invoke("merge_contacts", {
+        method: "POST",
+        body: { loserId: loser.id, winnerId: winner.id },
+      });
+
+      expect(merge.error).toBeNull();
+      const deletion = await supabase
+        .from("crm_audit_events")
+        .select("correlation_id")
+        .eq("entity_type", "contacts")
+        .eq("entity_id", loser.id)
+        .eq("operation", "delete")
+        .single();
+      expect(deletion.error).toBeNull();
+      const events = await supabase
+        .from("crm_audit_events")
+        .select("entity_type, operation, actor_type, actor_user_id")
+        .eq("correlation_id", deletion.data!.correlation_id)
+        .order("id");
+      const actor = { actor_type: actorType, actor_user_id: sales.user_id };
+      expect(events.data).toEqual([
+        { entity_type: "contact_notes", operation: "update", ...actor },
+        { entity_type: "contacts", operation: "update", ...actor },
+        { entity_type: "contacts", operation: "delete", ...actor },
+      ]);
+    });
+  }
 });

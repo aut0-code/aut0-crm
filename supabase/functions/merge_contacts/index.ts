@@ -35,6 +35,16 @@ function mergeObjectArraysUnique<T>(
   return Array.from(map.values());
 }
 
+// A list can still name deleted contacts or tags, and the database rejects writing those back.
+function existingIds(table: "contacts" | "tags", ids: Array<number | bigint>) {
+  return sql<number[]>`array(
+    select listed.id
+    from unnest(${ids}::bigint[]) with ordinality as listed(id, position)
+    join ${sql.table(table)} as existing on existing.id = listed.id
+    order by listed.position
+  )`;
+}
+
 function mergeContactData(winner: Contact, loser: Contact) {
   // Merge emails
   const mergedEmails = mergeObjectArraysUnique(
@@ -73,24 +83,25 @@ function mergeContactData(winner: Contact, loser: Contact) {
           : loser.last_seen
         : (winner.last_seen ?? loser.last_seen),
     sales_id: winner.sales_id ?? loser.sales_id,
-    tags: mergeArraysUnique(winner.tags || [], loser.tags || []),
+    tags: existingIds(
+      "tags",
+      mergeArraysUnique(winner.tags || [], loser.tags || []),
+    ),
   };
 }
 
 async function mergeContacts(
   loserId: number,
   winnerId: number,
-  userId: string,
+  claims: Record<string, unknown>,
 ) {
   try {
     return await db.transaction().execute(async (trx) => {
       // Enable RLS by switching to authenticated role and setting user context
       await trx.executeQuery(CompiledQuery.raw("SET LOCAL ROLE authenticated"));
-      await trx.executeQuery(
-        CompiledQuery.raw(
-          `SELECT set_config('request.jwt.claim.sub', '${userId}', true)`,
-        ),
-      );
+      await sql`
+        select set_config('request.jwt.claims', ${JSON.stringify(claims)}, true)
+      `.execute(trx);
 
       // 1. Fetch both contacts
       const [winner, loser] = await Promise.all([
@@ -152,7 +163,7 @@ async function mergeContacts(
         );
         await trx
           .updateTable("deals")
-          .set({ contact_ids: newContactIds })
+          .set({ contact_ids: existingIds("contacts", newContactIds) })
           .where("id", "=", deal.id)
           .execute();
       }
@@ -178,8 +189,8 @@ async function mergeContacts(
 
 Deno.serve(async (req: Request) =>
   OptionsMiddleware(req, async (req) =>
-    AuthMiddleware(req, async (req) =>
-      UserMiddleware(req, async (req, user) => {
+    AuthMiddleware(req, async (req, claims) =>
+      UserMiddleware(req, async (req) => {
         // Handle POST request
         if (req.method === "POST") {
           try {
@@ -189,7 +200,7 @@ Deno.serve(async (req: Request) =>
               return createErrorResponse(400, "Missing loserId or winnerId");
             }
 
-            const result = await mergeContacts(loserId, winnerId, user.id);
+            const result = await mergeContacts(loserId, winnerId, claims);
 
             return new Response(JSON.stringify(result), {
               headers: { "Content-Type": "application/json", ...corsHeaders },

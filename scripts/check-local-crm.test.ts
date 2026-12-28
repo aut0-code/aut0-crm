@@ -26,6 +26,7 @@ const COMMITTED_FILES = [
   "scripts/factory-setup.sh",
   "scripts/factory-boot.sh",
   "scripts/factory-claim.sh",
+  "scripts/verify-task-persistence.sh",
   "scripts/renderRuntimeConfig.ts",
   "supabase/config.e2e.toml",
   "supabase/functions/.env",
@@ -91,6 +92,14 @@ if (command.startsWith("npm ci")) {
   process.kill(Number(readFileSync(pidFile, "utf8")));
   while (!(await isFree(apiPort()))) await new Promise((done) => setTimeout(done, 20));
   rmSync(pidFile);
+} else if (command.includes("playwright test")) {
+  const [status, message] = (env.TEST_LANE_SPEC ?? "expected").split("|");
+  const annotations = [{ type: "receipt", description: "api=" + env.VITE_SUPABASE_URL }];
+  const results = [{ errors: message ? [{ message }] : [] }];
+  const tests = [{ projectName: "chromium", status, annotations, results }];
+  const suites = [{ suites: [{ specs: [{ title: "synthetic case", tests }] }] }];
+  writeFileSync(env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify({ suites, errors: [] }));
+  process.exitCode = message ? 1 : 0;
 } else if (args[0] === "api") {
   serve(Number(args[1]), (url) => [url === "/auth/v1/health" ? (env.TEST_LANE_API ?? 200) : 404]);
 } else if (command.startsWith("npm run preview")) {
@@ -163,12 +172,13 @@ const stub = (name: string, body: string) => {
   chmodSync(file, 0o755);
 };
 
-const check = (env: Env = {}) => {
-  const { status, stdout, stderr } = spawnSync(
-    "sh",
-    ["scripts/check-local-crm.sh"],
-    { cwd: checkout, encoding: "utf8", env: laneEnv(env), timeout: 50_000 },
-  );
+const check = (env: Env = {}, script = "scripts/check-local-crm.sh") => {
+  const { status, stdout, stderr } = spawnSync("sh", [script], {
+    cwd: checkout,
+    encoding: "utf8",
+    env: laneEnv(env),
+    timeout: 50_000,
+  });
   const evidence: Env = Object.fromEntries(
     stdout
       .trim()
@@ -447,6 +457,45 @@ exec "${process.execPath}" -e '${asNode22}'"$code" "$@"`,
     expect(result.evidence.teardown).toBe("failed");
     expect(claimHolder(slotClaim(LANE))).toMatch(/^check-local-crm\./);
     expect(leftovers()).toHaveLength(3);
+  });
+
+  describe("verify-task-persistence.sh", () => {
+    const verify = (env: Env = {}) =>
+      check(env, "scripts/verify-task-persistence.sh");
+
+    it("adds each case to the evidence of the revision it ran on", () => {
+      const { status, evidence, output } = verify();
+
+      expect(evidence, output).toEqual({
+        ...passingEvidence(LANE),
+        proof: "task-persistence",
+        test_command:
+          "npx --no-install playwright test e2e/persistence.spec.ts --retries=0 --reporter=json",
+        case_1: "expected | chromium | synthetic case",
+        case_1_receipt: `api=${LANE.api}`,
+      });
+      expect(status).toBe(0);
+      expect(output).not.toContain(RAW_LOG);
+    });
+
+    it.each([
+      ["a failed case", "unexpected", "Error: no row"],
+      ["a skipped case", "skipped", undefined],
+      ["a flaky case", "flaky", undefined],
+    ])("fails on %s and frees the lane", (_case, outcome, error) => {
+      const result = verify({
+        TEST_LANE_SPEC: error ? `${outcome}|${error}\n${RAW_LOG}` : outcome,
+      });
+
+      expect(result).toMatchObject(failingEvidence(7, "command:failed"));
+      expect(result.evidence.case_1).toBe(
+        `${outcome} | chromium | synthetic case`,
+      );
+      expect(result.evidence.case_1_error).toBe(error);
+      expect(result.evidence.teardown).toBe("stopped");
+      expect(result.output).not.toContain(RAW_LOG);
+      expect(leftovers()).toEqual([]);
+    });
   });
 
   describe("negative controls", () => {
