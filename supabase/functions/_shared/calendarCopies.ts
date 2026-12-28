@@ -13,8 +13,8 @@ type MeetingCopy = {
   /** Epoch milliseconds, or 0 when unknown. */
   version: number;
   /**
-   * The version that made a private copy private, which a later cancellation does
-   * not move. Null for any other status.
+   * The version that made a private copy private, or 0 when unknown. A later
+   * cancellation moves only an unknown one. Null for any other status.
    */
   privateVersion: number | null;
   undatedClosures: readonly CopyStatus[];

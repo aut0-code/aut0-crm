@@ -266,6 +266,7 @@ describe("captureCalendarPage", () => {
   const TEAMMATE_ALIAS = "alias@teammate.example.test";
   const JANE = "jane@clinic.example.test";
   const FRONT_DESK = "frontdesk@clinic.example.test";
+  const SECOND_DESK = "second@clinic.example.test";
   const STRANGER = "stranger@elsewhere.example.test";
   const MARKER = "SYNTH-SENSITIVE";
   const JANE_ID = 101;
@@ -328,15 +329,10 @@ describe("captureCalendarPage", () => {
 
   let review: Map<string, HeldMeeting>;
 
-  const updateReview: UpdateReview = async (change) => {
-    if ("held" in change) {
-      review.set(change.held.meeting_key, change.held);
-      return;
-    }
-    const { meeting_key, account_key } = change.released;
-    if (review.get(meeting_key)?.account_key === account_key) {
-      review.delete(meeting_key);
-    }
+  const updateReview: UpdateReview = async (meetingKey, update) => {
+    const item = await update(review.get(meetingKey) ?? null);
+    if (item) review.set(meetingKey, item);
+    else review.delete(meetingKey);
   };
 
   const capture = async (
@@ -388,7 +384,8 @@ describe("captureCalendarPage", () => {
       insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
         (${JANE_ID}, 'Jane', 'Synthetic', 301, '[{"email": "${JANE}", "type": "Work"}]'),
         (102, 'Omar', 'Synthetic', 301, '[{"email": "${TEAMMATE_ALIAS}", "type": "Work"}]');
-      insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${FRONT_DESK}');
+      insert into public.contact_channels (company_id, kind, value) values
+        (301, 'email', '${FRONT_DESK}'), (301, 'email', '${SECOND_DESK}');
       insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000201', '${SALES_EMAIL}');
       update public.sales set secondary_emails = '["${TEAMMATE_ALIAS}"]' where email = '${SALES_EMAIL}';
     `),
@@ -612,6 +609,92 @@ describe("captureCalendarPage", () => {
       );
     },
   );
+
+  describe("when a newer guest list names a second shared address", () => {
+    const readInterests = () =>
+      [...review.values()].map(({ interest }) => interest);
+
+    const newerList = (guests: Record<string, string>, fields: Fields = {}) =>
+      meeting({
+        guests,
+        updated: "2026-01-06T10:00:00Z",
+        attendeesOmitted: true,
+        ...fields,
+      });
+
+    const firstList = (fields: Fields = {}) =>
+      meeting({
+        guests: { [FRONT_DESK]: "accepted", [SECOND_DESK]: "needsAction" },
+        ...fields,
+      });
+
+    beforeEach(() => capture([firstList()]));
+
+    it("keeps the held acceptance that an incomplete list leaves out", async () => {
+      const partial = newerList(
+        { [SECOND_DESK]: "needsAction" },
+        { day: "2026-03-10" },
+      );
+
+      const report = await capture([partial, partial]);
+
+      expect(report).toMatchObject({ held: 2 });
+      expect([...review.values()]).toMatchObject([
+        {
+          interest: "meeting_accepted",
+          summary: expect.stringMatching(ACCEPTED_NEW_TIME),
+        },
+      ]);
+    });
+
+    it("keeps it across accounts until the account that saw it sends a complete list", async () => {
+      const shared = { id: "shared", organizer: TEAMMATE_ALIAS };
+      review.clear();
+      await capture([firstList(shared)]);
+
+      await capture(
+        [newerList({ [SECOND_DESK]: "needsAction" }, shared)],
+        FOUNDER_EMAIL,
+      );
+      const afterPartial = readInterests();
+      await capture([meeting({ ...shared, updated: "2026-01-07T10:00:00Z" })]);
+
+      expect(afterPartial).toEqual(["meeting_accepted"]);
+      expect(review.size).toBe(0);
+    });
+
+    it("drops the held acceptance when an incomplete list shows that guest declined", async () => {
+      await capture([
+        newerList({ [FRONT_DESK]: "declined", [SECOND_DESK]: "needsAction" }),
+      ]);
+
+      expect(readInterests()).toEqual([null]);
+    });
+
+    it("drops the held acceptance when a complete list leaves it out", async () => {
+      await capture([
+        newerList({ [SECOND_DESK]: "needsAction" }),
+        newerList(
+          { [SECOND_DESK]: "needsAction" },
+          { updated: "2026-01-07T10:00:00Z", attendeesOmitted: false },
+        ),
+      ]);
+
+      expect(readInterests()).toEqual([null]);
+    });
+
+    it("keeps the first acceptance after the second guest accepts and then declines", async () => {
+      await capture([
+        newerList({ [SECOND_DESK]: "accepted" }),
+        newerList(
+          { [SECOND_DESK]: "declined" },
+          { updated: "2026-01-07T10:00:00Z" },
+        ),
+      ]);
+
+      expect(readInterests()).toEqual(["meeting_accepted"]);
+    });
+  });
 
   it("keeps a held acceptance on replay and drops it when the meeting is cancelled", async () => {
     const invitation = meeting({ guests: { [FRONT_DESK]: "needsAction" } });
