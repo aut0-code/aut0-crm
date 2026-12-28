@@ -32,6 +32,7 @@ const CONNECTIONS_QUERY_KEY = ["google-connections"];
 
 const PRIVATE_QUERY_OPTIONS = {
   staleTime: 0,
+  gcTime: 0,
   refetchOnMount: "always" as const,
   retry: false,
   meta: { persist: false },
@@ -55,20 +56,29 @@ const useTranslateGoogle = () => {
     translate(`crm.settings.google.${key}`, options);
 };
 
-const settlingReturns = new Map<string, Promise<string>>();
+const NOTHING_TO_REPORT = Promise.resolve(null);
+
+const consentOutcomes = new Map<string, Promise<string | null>>();
+
+const clearConsentReturn = () =>
+  window.history.replaceState(
+    window.history.state,
+    "",
+    stripGoogleConsentParams(window.location),
+  );
 
 /**
- * A consent code works once, but StrictMode runs effects twice: both runs share
- * one request.
+ * A consent code works once, but StrictMode runs effects twice and the browser's
+ * Back button can reopen the same return: all of them share one request.
  */
 const settleConsentReturn = (
   consentReturn: GoogleConsentReturn,
-): Promise<string> => {
+): Promise<string | null> => {
   const { state } = consentReturn;
-  const settling = settlingReturns.get(state);
-  if (settling) return settling;
+  const known = consentOutcomes.get(state);
+  if (known) return known;
 
-  const settled = (
+  const outcome = (
     consentReturn.kind === "code"
       ? completeGoogleConnection(consentReturn)
       : Promise.reject(
@@ -76,16 +86,9 @@ const settleConsentReturn = (
             code: consentReturn.error,
           }),
         )
-  ).finally(() => {
-    window.history.replaceState(
-      window.history.state,
-      "",
-      stripGoogleConsentParams(window.location),
-    );
-    settlingReturns.delete(state);
-  });
-  settlingReturns.set(state, settled);
-  return settled;
+  ).finally(clearConsentReturn);
+  consentOutcomes.set(state, outcome);
+  return outcome;
 };
 
 const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
@@ -98,20 +101,26 @@ const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
   useEffect(() => {
     if (!consentReturn) return;
     let isCurrent = true;
+    const markReported = () =>
+      consentOutcomes.set(consentReturn.state, NOTHING_TO_REPORT);
     settleConsentReturn(consentReturn)
       .then(
         (account) => {
-          if (!isCurrent) return;
+          markReported();
+          if (!isCurrent || account === null) return;
           notify("crm.settings.google.connect_success", {
             messageArgs: { account },
           });
         },
         (reason: unknown) => {
-          if (isCurrent) setError(reason);
+          if (!isCurrent) return;
+          markReported();
+          setError(reason);
         },
       )
       .finally(() => {
         if (!isCurrent) return;
+        clearConsentReturn();
         setConsentReturn(null);
         headingRef.current?.focus();
       });
@@ -128,7 +137,13 @@ const useGoogleConnections = (enabled: boolean) => {
   return useQuery({
     ...PRIVATE_QUERY_OPTIONS,
     queryKey: CONNECTIONS_QUERY_KEY,
-    queryFn: () => fetchGoogleConnections().catch(rejectExpiredSession),
+    queryFn: async () => {
+      const [connections, isApprover] = await Promise.all([
+        fetchGoogleConnections().catch(rejectExpiredSession),
+        fetchIsApprover(),
+      ]);
+      return { connections, isApprover };
+    },
     enabled,
   });
 };
@@ -142,17 +157,10 @@ const GoogleConnectionsCard = () => {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { isCompleting, error: consentError } = useConsentReturn(headingRef);
-  const {
-    data: connections,
-    error,
-    isPending,
-    refetch,
-  } = useGoogleConnections(!isCompleting);
-  const { data: isApprover = false } = useQuery({
-    ...PRIVATE_QUERY_OPTIONS,
-    queryKey: ["workspace-approver"],
-    queryFn: fetchIsApprover,
-  });
+  const { data, error, isPending, refetch } =
+    useGoogleConnections(!isCompleting);
+  // After a failed read, the last result may be out of date.
+  const { connections, isApprover } = (!error && data) || {};
   const focusHeading = () => headingRef.current?.focus();
 
   return (
@@ -206,8 +214,8 @@ const GoogleConnectionsCard = () => {
                 <ConnectionItem
                   key={connection.accountId}
                   connection={connection}
-                  isApprover={isApprover}
-                  onDisconnected={focusHeading}
+                  isApprover={isApprover === true}
+                  onControlsRemoved={focusHeading}
                 />
               ))}
             </ul>
@@ -221,11 +229,11 @@ const GoogleConnectionsCard = () => {
 const ConnectionItem = ({
   connection,
   isApprover,
-  onDisconnected,
+  onControlsRemoved,
 }: {
   connection: GoogleConnection;
   isApprover: boolean;
-  onDisconnected: () => void;
+  onControlsRemoved: () => void;
 }) => {
   const translate = useTranslateGoogle();
   const { accountEmail, status, scopes, reconnectReason, sync } = connection;
@@ -259,12 +267,11 @@ const ConnectionItem = ({
           <SyncState key={state.source} state={state} />
         ))}
       </dl>
-      {isApprover && (
-        <ConnectionActions
-          connection={connection}
-          onDisconnected={onDisconnected}
-        />
-      )}
+      <ConnectionActions
+        connection={connection}
+        isApprover={isApprover}
+        onControlsRemoved={onControlsRemoved}
+      />
     </li>
   );
 };
@@ -293,12 +300,17 @@ const SyncState = ({
   );
 };
 
+const isDenied = (error: unknown) =>
+  error instanceof HttpError && error.status === 403;
+
 const ConnectionActions = ({
   connection: { accountEmail, status },
-  onDisconnected,
+  isApprover,
+  onControlsRemoved,
 }: {
   connection: GoogleConnection;
-  onDisconnected: () => void;
+  isApprover: boolean;
+  onControlsRemoved: () => void;
 }) => {
   const translate = useTranslateGoogle();
   const notify = useNotify();
@@ -313,13 +325,17 @@ const ConnectionActions = ({
         accountEmail,
         `${window.location.origin}/#/settings`,
       ).catch(rejectExpiredSession),
-    onSuccess: (authorizationUrl) => window.location.assign(authorizationUrl),
+    onError: (error) => {
+      if (!isDenied(error)) return;
+      onControlsRemoved();
+      return refreshConnections();
+    },
   });
   const disconnect = useMutation({
     mutationFn: () =>
       disconnectGoogleConnection(accountEmail).catch(rejectExpiredSession),
     onSuccess: ({ isRevocationUnconfirmed }) => {
-      onDisconnected();
+      onControlsRemoved();
       notify(
         isRevocationUnconfirmed
           ? "crm.settings.google.disconnect_unconfirmed"
@@ -330,50 +346,70 @@ const ConnectionActions = ({
         },
       );
     },
+    onError: (error) => {
+      if (isDenied(error)) onControlsRemoved();
+    },
     onSettled: refreshConnections,
   });
+
+  const openConsent = () => {
+    const settingsUrl = window.location.href;
+    disconnect.reset();
+    // Unlike the options of useMutation, this callback is skipped after unmount.
+    start.mutate(undefined, {
+      onSuccess: (authorizationUrl) => {
+        // The address changes before Settings unmounts when a page loads slowly.
+        if (window.location.href === settingsUrl) {
+          window.location.assign(authorizationUrl);
+        }
+      },
+    });
+  };
 
   const isChanging = start.isPending || disconnect.isPending;
   const connectKey = status === "not_connected" ? "connect" : "reconnect";
   const hasGrant = status === "connected" || status === "reconnect_needed";
 
+  if (!isApprover && !start.error && !disconnect.error) return null;
+
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button
-        type="button"
-        variant={status === "connected" ? "outline" : "default"}
-        size="sm"
-        aria-label={translate(`${connectKey}_account`, {
-          account: accountEmail,
-        })}
-        disabled={isChanging}
-        focusableWhenDisabled
-        onClick={() => {
-          disconnect.reset();
-          start.mutate();
-        }}
-      >
-        {connectKey === "connect" ? <Link2 /> : <RefreshCw />}
-        {translate(connectKey)}
-      </Button>
-      {hasGrant && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label={translate("disconnect_account", {
-            account: accountEmail,
-          })}
-          disabled={isChanging}
-          focusableWhenDisabled
-          onClick={() => {
-            start.reset();
-            disconnect.mutate();
-          }}
-        >
-          <Unlink />
-          {translate("disconnect")}
-        </Button>
+      {isApprover && (
+        <>
+          <Button
+            type="button"
+            variant={status === "connected" ? "outline" : "default"}
+            size="sm"
+            aria-label={translate(`${connectKey}_account`, {
+              account: accountEmail,
+            })}
+            disabled={isChanging}
+            focusableWhenDisabled
+            onClick={openConsent}
+          >
+            {connectKey === "connect" ? <Link2 /> : <RefreshCw />}
+            {translate(connectKey)}
+          </Button>
+          {hasGrant && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={translate("disconnect_account", {
+                account: accountEmail,
+              })}
+              disabled={isChanging}
+              focusableWhenDisabled
+              onClick={() => {
+                start.reset();
+                disconnect.mutate();
+              }}
+            >
+              <Unlink />
+              {translate("disconnect")}
+            </Button>
+          )}
+        </>
       )}
       {start.error && <ChangeError error={start.error} fallbackKey="start" />}
       {disconnect.error && (

@@ -331,9 +331,11 @@ export const disconnectGoogleConnection = async (
   };
 };
 
+/** Asks the server, because the stored session keeps the role from sign-in. */
 export const fetchIsApprover = async (): Promise<boolean> => {
-  const { data } = await getSupabaseClient().auth.getSession();
-  const { actor_type, crm_role } = data.session?.user.app_metadata ?? {};
+  const { data, error } = await getSupabaseClient().auth.getUser();
+  if (error) throw error;
+  const { actor_type, crm_role } = data.user.app_metadata;
   return crm_role === "approver" && actor_type !== "agent";
 };
 

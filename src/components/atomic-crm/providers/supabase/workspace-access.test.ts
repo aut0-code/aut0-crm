@@ -460,6 +460,15 @@ describe("disconnectGoogleConnection", () => {
 });
 
 describe("fetchIsApprover", () => {
+  const stubUser = (reply: { data: unknown; error: unknown }) => {
+    const { auth } = getSupabaseClient();
+    vi.spyOn(auth, "getUser").mockResolvedValue(
+      reply as Awaited<ReturnType<typeof auth.getUser>>,
+    );
+  };
+
+  beforeEach(() => () => vi.restoreAllMocks());
+
   it.each([
     { app_metadata: { crm_role: "approver" }, isApprover: true },
     { app_metadata: {}, isApprover: false },
@@ -468,23 +477,21 @@ describe("fetchIsApprover", () => {
       app_metadata: { crm_role: "approver", actor_type: "agent" },
       isApprover: false,
     },
-    { app_metadata: undefined, isApprover: false },
   ])(
-    "is $isApprover for the session metadata $app_metadata",
+    "is $isApprover for the current metadata $app_metadata",
     async ({ app_metadata, isApprover }) => {
-      const session = app_metadata ? { user: { app_metadata } } : null;
-      const spy = vi
-        .spyOn(getSupabaseClient().auth, "getSession")
-        .mockResolvedValue({ data: { session }, error: null } as Awaited<
-          ReturnType<ReturnType<typeof getSupabaseClient>["auth"]["getSession"]>
-        >);
+      stubUser({ data: { user: { app_metadata } }, error: null });
 
-      const result = await fetchIsApprover();
-
-      spy.mockRestore();
-      expect(result).toBe(isApprover);
+      expect(await fetchIsApprover()).toBe(isApprover);
     },
   );
+
+  it("rejects when the current role cannot be read", async () => {
+    const error = new Error("Failed to fetch");
+    stubUser({ data: { user: null }, error });
+
+    await expect(fetchIsApprover()).rejects.toBe(error);
+  });
 });
 
 describe("parseGoogleConsentReturn", () => {

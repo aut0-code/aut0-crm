@@ -1,4 +1,5 @@
 import { StrictMode } from "react";
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import type { AuthProvider } from "ra-core";
 import { page } from "vitest/browser";
 import { render, type RenderResult } from "vitest-browser-react";
@@ -56,13 +57,22 @@ let cursors: Record<string, unknown>[];
 let refusals: Partial<Record<Action, Refusal>>;
 let usedStates: Set<string>;
 let providerRevocation: string;
-let listGate: Promise<void>;
+let gates: Partial<Record<Action, Promise<void>>>;
+let requests: Action[];
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+const holdRequest = (action: Action) => {
+  let release = () => {};
+  gates[action] = new Promise((resolve) => {
+    release = resolve;
+  });
+  return () => release();
+};
 
 const setStatus = (accountEmail: string, status: string) => {
   connections = connections.map((connection) =>
@@ -75,13 +85,14 @@ const setStatus = (accountEmail: string, status: string) => {
 
 const fakeGoogleConnect = async (init?: RequestInit) => {
   const body = init?.body ? JSON.parse(String(init.body)) : { action: "list" };
+  requests.push(body.action);
+  await gates[body.action as Action];
   const refusal = refusals[body.action as Action];
   if (refusal) {
     return reply(refusal.status, { ...refusal, message: "raw server text" });
   }
   switch (body.action) {
     case "list":
-      await listGate;
       return reply(200, { data: { connections } });
     case "start":
       return reply(200, {
@@ -127,22 +138,39 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
 };
 
-const signInAs = (app_metadata: Record<string, string>) =>
-  vi.spyOn(getSupabaseClient().auth, "getSession").mockResolvedValue({
-    data: { session: { access_token: "test-token", user: { app_metadata } } },
+/** The session keeps the role from sign-in. The server knows the current one. */
+const signInAs = (
+  sessionMetadata: Record<string, string>,
+  currentMetadata = sessionMetadata,
+) => {
+  const { auth } = getSupabaseClient();
+  vi.spyOn(auth, "getSession").mockResolvedValue({
+    data: {
+      session: {
+        access_token: "test-token",
+        user: { app_metadata: sessionMetadata },
+      },
+    },
     error: null,
-  } as unknown as Awaited<
-    ReturnType<ReturnType<typeof getSupabaseClient>["auth"]["getSession"]>
-  >);
+  } as unknown as Awaited<ReturnType<typeof auth.getSession>>);
+  return vi.spyOn(auth, "getUser").mockResolvedValue({
+    data: { user: { app_metadata: currentMetadata } },
+    error: null,
+  } as unknown as Awaited<ReturnType<typeof auth.getUser>>);
+};
 
 const logout = vi.fn(async () => undefined);
 
-const renderSettings = async ({ width, height }: typeof DESKTOP) => {
+const renderSettings = async (
+  { width, height }: typeof DESKTOP,
+  routing?: "hash",
+) => {
   await page.viewport(width, height);
   return render(
     <StrictMode>
       <StoryWrapper
         initialEntries={["/settings"]}
+        routing={routing}
         authProvider={{
           canAccess: async (params) => canAccess("user", params),
           checkError: (async ({ status }) => {
@@ -168,13 +196,25 @@ const button = (screen: RenderResult, name: string) =>
 
 const initialUrl = window.location.href;
 
-const returnFromConsent = (params: ConsentParams) => {
+const returnFromConsent = (params: Partial<ConsentParams>, hash = "") => {
   const url = new URL(initialUrl);
+  url.hash = hash;
   Object.entries(params).forEach(([name, value]) =>
     url.searchParams.set(name, value),
   );
   window.history.replaceState(window.history.state, "", url);
 };
+
+const openContacts = async (screen: RenderResult) => {
+  window.location.hash = "#/contacts";
+  await expect.element(googleSection(screen)).not.toBeInTheDocument();
+};
+
+/** Gives a late reply time to act, so a test can assert that nothing happened. */
+const settleRequests = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 200);
+  });
 
 beforeEach(() => {
   connections = [buildConnection(SALES), buildConnection(EVENTS)];
@@ -182,7 +222,8 @@ beforeEach(() => {
   refusals = {};
   usedStates = new Set();
   providerRevocation = "confirmed";
-  listGate = Promise.resolve();
+  gates = {};
+  requests = [];
   logout.mockClear();
   signInAs({ crm_role: "approver" });
   vi.stubGlobal("fetch", fakeFetch);
@@ -216,7 +257,11 @@ describe("as an approver", () => {
   it.each(SIZES)(
     "completes the consent return once and clears it from the address on $size",
     async (size) => {
-      returnFromConsent({ code: `simulated:${SALES}`, state: "s1", keep: "1" });
+      returnFromConsent({
+        code: `simulated:${SALES}`,
+        state: crypto.randomUUID(),
+        keep: "1",
+      });
 
       const screen = await renderSettings(size);
 
@@ -256,14 +301,14 @@ describe("as an approver", () => {
   it.each([
     {
       name: "an expired consent request",
-      params: { code: `simulated:${SALES}`, state: "s1" },
+      params: { code: `simulated:${SALES}`, state: crypto.randomUUID() },
       refusal: { status: 400, code: "state_expired" },
       message:
         "This consent request has expired or was already used. Start again.",
     },
     {
       name: "consent declined at Google",
-      params: { error: "access_denied", state: "s1" },
+      params: { error: "access_denied", state: crypto.randomUUID() },
       refusal: undefined,
       message: "Google access was not granted. Nothing was connected.",
     },
@@ -409,10 +454,7 @@ it("shows when each source last synced and what stopped it", async () => {
 });
 
 it("shows progress until the connections are loaded", async () => {
-  let openGate = () => {};
-  listGate = new Promise((resolve) => {
-    openGate = resolve;
-  });
+  const openGate = holdRequest("list");
   const screen = await renderSettings(DESKTOP);
   const status = screen.getByRole("status", {
     name: "Loading Google connections",
@@ -478,5 +520,225 @@ it("is never saved for offline use on mobile", async () => {
   await expect.poll(readCache).toContain("janedoe@atomic.dev");
 
   expect(readCache()).not.toContain(SALES);
-  expect(readCache()).not.toContain("workspace-approver");
+  expect(readCache()).not.toContain("google-connections");
+});
+
+describe("when the approver role changed after sign-in", () => {
+  it("shows no control to a former approver", async () => {
+    signInAs({ crm_role: "approver" }, {});
+    const screen = await renderSettings(DESKTOP);
+
+    await expect.element(accountRow(screen, SALES)).toBeVisible();
+    expect(googleSection(screen).getByRole("button").all()).toHaveLength(0);
+  });
+
+  it("shows the controls to a new approver", async () => {
+    signInAs({}, { crm_role: "approver" });
+    const screen = await renderSettings(DESKTOP);
+
+    await expect.element(button(screen, `Connect ${SALES}`)).toBeVisible();
+  });
+
+  it.each([
+    { action: "start", name: `Reconnect ${SALES}` },
+    { action: "disconnect", name: `Disconnect ${SALES}` },
+  ])(
+    "removes the controls and explains why once a $action is refused",
+    async ({ action, name }) => {
+      setStatus(SALES, "connected");
+      const screen = await renderSettings(DESKTOP);
+      await expect.element(button(screen, name)).toBeVisible();
+      signInAs({ crm_role: "approver" }, {});
+      refusals = { [action]: { status: 403, code: "approval_forbidden" } };
+
+      await button(screen, name).click();
+
+      await expect
+        .element(accountRow(screen, SALES).getByRole("alert"))
+        .toHaveTextContent("Only approvers can change Google connections.");
+      await expect
+        .poll(() => googleSection(screen).getByRole("button").all())
+        .toHaveLength(0);
+      await expect
+        .element(
+          googleSection(screen).getByRole("heading", {
+            name: "Google connections",
+          }),
+        )
+        .toHaveFocus();
+    },
+  );
+
+  it("shows no control when the role cannot be read, and recovers on retry", async () => {
+    signInAs({ crm_role: "approver" }).mockResolvedValue({
+      data: { user: null },
+      error: new AuthRetryableFetchError("Failed to fetch", 0),
+    });
+    const screen = await renderSettings(DESKTOP);
+    const alert = googleSection(screen).getByRole("alert");
+    await expect
+      .element(alert)
+      .toMatchTextContent("Google connections could not be loaded.");
+    expect(button(screen, `Connect ${SALES}`).all()).toHaveLength(0);
+
+    signInAs({ crm_role: "approver" });
+    await alert.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(button(screen, `Connect ${SALES}`)).toBeVisible();
+  });
+});
+
+describe("when a read fails after the connections were shown", () => {
+  it("does not show a disconnected account as connected", async () => {
+    setStatus(SALES, "connected");
+    const screen = await renderSettings(DESKTOP);
+    await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
+    refusals = { list: { status: 500 } };
+
+    await button(screen, `Disconnect ${SALES}`).click();
+
+    const alert = googleSection(screen).getByRole("alert");
+    await expect
+      .element(alert)
+      .toMatchTextContent("Google connections could not be loaded.");
+    expect(googleSection(screen).getByRole("listitem").all()).toHaveLength(0);
+
+    refusals = {};
+    await alert.getByRole("button", { name: "Retry" }).click();
+
+    await expect
+      .element(accountRow(screen, SALES).getByText("Disconnected"))
+      .toBeVisible();
+  });
+
+  it("does not bring back an earlier state on a later visit", async () => {
+    setStatus(SALES, "connected");
+    returnFromConsent({}, "#/settings");
+    const screen = await renderSettings(DESKTOP, "hash");
+    await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
+    await openContacts(screen);
+    setStatus(SALES, "disconnected");
+    const releaseList = holdRequest("list");
+
+    window.history.back();
+
+    await expect
+      .element(
+        screen.getByRole("status", { name: "Loading Google connections" }),
+      )
+      .toBeInTheDocument();
+    expect(googleSection(screen).getByRole("listitem").all()).toHaveLength(0);
+
+    releaseList();
+    await expect
+      .element(accountRow(screen, SALES).getByText("Disconnected"))
+      .toBeVisible();
+  });
+});
+
+describe("when the user leaves settings while a request is pending", () => {
+  const readParams = () => new URL(window.location.href).searchParams;
+
+  it("completes the consent return once and clears it on the way back", async () => {
+    const releaseCallback = holdRequest("callback");
+    returnFromConsent(
+      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
+      "#/settings",
+    );
+    const screen = await renderSettings(DESKTOP, "hash");
+    await expect.poll(() => requests).toContain("callback");
+    await openContacts(screen);
+    releaseCallback();
+    await expect.poll(() => readParams().has("state")).toBe(false);
+
+    window.history.back();
+
+    await expect
+      .element(
+        accountRow(screen, SALES).getByText("Connected", { exact: true }),
+      )
+      .toBeVisible();
+    expect(window.location.hash).toBe("#/settings");
+    expect(readParams().has("code") || readParams().has("state")).toBe(false);
+    expect(googleSection(screen).getByRole("alert").all()).toHaveLength(0);
+    expect(requests.filter((action) => action === "callback")).toHaveLength(1);
+  });
+
+  it("ignores a completed return that a later page still carries", async () => {
+    const releaseCallback = holdRequest("callback");
+    returnFromConsent(
+      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
+      "#/settings",
+    );
+    const screen = await renderSettings(DESKTOP, "hash");
+    await expect.poll(() => requests).toContain("callback");
+    await openContacts(screen);
+    window.history.back();
+    await expect.element(googleSection(screen)).toBeVisible();
+    releaseCallback();
+    await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
+    window.history.forward();
+    await expect.element(googleSection(screen)).not.toBeInTheDocument();
+    expect(readParams().has("state")).toBe(true);
+
+    window.location.hash = "#/settings";
+
+    await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
+    expect(readParams().has("state")).toBe(false);
+    expect(googleSection(screen).getByRole("alert").all()).toHaveLength(0);
+    expect(requests.filter((action) => action === "callback")).toHaveLength(1);
+  });
+
+  it("explains a consent return that was refused meanwhile", async () => {
+    const releaseCallback = holdRequest("callback");
+    refusals = { callback: { status: 403, code: "account_mismatch" } };
+    returnFromConsent(
+      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
+      "#/settings",
+    );
+    const screen = await renderSettings(DESKTOP, "hash");
+    await expect.poll(() => requests).toContain("callback");
+    await openContacts(screen);
+    releaseCallback();
+    await expect.poll(() => readParams().has("state")).toBe(false);
+
+    window.history.back();
+
+    await expect
+      .element(googleSection(screen).getByRole("alert"))
+      .toMatchTextContent(
+        "Consent came from a different or unverified Google account.",
+      );
+    expect(readParams().has("state")).toBe(false);
+    expect(requests.filter((action) => action === "callback")).toHaveLength(1);
+  });
+
+  it("stays on the page the user opened when the consent page is ready", async () => {
+    const releaseStart = holdRequest("start");
+    returnFromConsent({}, "#/settings");
+    const screen = await renderSettings(DESKTOP, "hash");
+    await button(screen, `Connect ${SALES}`).click();
+    await expect.poll(() => requests).toContain("start");
+    await openContacts(screen);
+
+    releaseStart();
+
+    await settleRequests();
+    expect(window.location.hash).toBe("#/contacts");
+  });
+
+  it("does not leave while the next page is still opening", async () => {
+    const releaseStart = holdRequest("start");
+    returnFromConsent({}, "#/settings");
+    const screen = await renderSettings(DESKTOP, "hash");
+    await button(screen, `Connect ${SALES}`).click();
+    await expect.poll(() => requests).toContain("start");
+    // The address changes first. Settings stays mounted until the page loads.
+    window.history.pushState(null, "", "#/deals");
+
+    releaseStart();
+
+    await expect.element(button(screen, `Connect ${SALES}`)).toBeEnabled();
+    expect(window.location.hash).toBe("#/deals");
+  });
 });

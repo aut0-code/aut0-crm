@@ -328,6 +328,71 @@ describe("selected and unselected identities", () => {
   });
 });
 
+describe("no designated account", () => {
+  beforeEach(() => {
+    env.GOOGLE_DESIGNATED_ACCOUNTS = "";
+  });
+
+  it.each(["", "test"])("lists no connection in mode %j", async (mode) => {
+    env = {
+      ...env,
+      GOOGLE_CONNECT_MODE: mode,
+      ...(mode === "test" && {
+        GOOGLE_ALLOWED_REDIRECT_URIS: "http://127.0.0.1:5175/#/settings",
+        GOOGLE_OAUTH_AUTH_URL: "http://127.0.0.1:54341/consent",
+      }),
+    };
+
+    const response = await send("approver");
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: { connections: [] } });
+  });
+
+  it("still lists a stored account as no longer designated", async () => {
+    env.GOOGLE_DESIGNATED_ACCOUNTS = ENV.GOOGLE_DESIGNATED_ACCOUNTS;
+    await connect();
+    env.GOOGLE_DESIGNATED_ACCOUNTS = "";
+
+    const { body } = await send("approver");
+
+    expect(body.data.connections).toEqual([
+      expect.objectContaining({ accountEmail: SALES, isDesignated: false }),
+    ]);
+  });
+
+  it.each([
+    ["GOOGLE_DESIGNATED_ACCOUNTS", "not-an-email"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", " "],
+    ["GOOGLE_OAUTH_CLIENT_ID", ""],
+    ["GOOGLE_OAUTH_AUTH_URL", "not a url"],
+    ["GOOGLE_CONNECT_MODE", "live"],
+    ["GOOGLE_CONNECT_MODE", "test"],
+  ])("fails a read closed when %s is %j", async (name, value) => {
+    env[name] = value;
+
+    const response = await send("approver");
+
+    expect(response.status).toBe(503);
+    expect(response.body.code).toBe("config_invalid");
+  });
+
+  it("refuses a callback and a guarded read", async () => {
+    env.GOOGLE_DESIGNATED_ACCOUNTS = ENV.GOOGLE_DESIGNATED_ACCOUNTS;
+    const { state } = await start();
+    env.GOOGLE_DESIGNATED_ACCOUNTS = "";
+
+    const responses = [await callback(state), await verifyRead()];
+
+    expect(responses.map(({ body }) => body.code)).toEqual([
+      "config_invalid",
+      "config_invalid",
+    ]);
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+  });
+});
+
 describe("caller authorization", () => {
   it.each(["admin", "agent"])("refuses every change by %s", async (user) => {
     const { state } = await start();
