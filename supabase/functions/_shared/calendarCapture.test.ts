@@ -366,6 +366,10 @@ describe("captureCalendarPage", () => {
       updateReview,
     );
 
+  const captureEach = async (payloads: unknown[]) => {
+    for (const payload of payloads) await capture([payload]);
+  };
+
   const readTimeline = async () =>
     (
       await database.query<{
@@ -413,14 +417,14 @@ describe("captureCalendarPage", () => {
   });
 
   it.each([
-    ["newer", "2026-01-06T09:00:00Z"],
-    ["equally old", "2026-01-05T11:00:00Z"],
+    ["newer and moved", moved],
+    ["equally old", accepted],
   ])(
     "ignores the organizer's acceptance when a guest account's private copy is %s",
-    async (_label, updated) => {
+    async (_label, toCopy) => {
       const guests = { [JANE]: "accepted", [FOUNDER_EMAIL]: "accepted" };
       const report = await capture(
-        [accepted({ guests, updated, visibility: "private" })],
+        [toCopy({ guests, visibility: "private" })],
         FOUNDER_EMAIL,
       );
 
@@ -520,17 +524,14 @@ describe("captureCalendarPage", () => {
   });
 
   it("skips an acceptance older than a private version", async () => {
-    await capture([
-      meeting({ visibility: "private", updated: "2026-01-06T09:00:00Z" }),
-      accepted(),
-    ]);
+    await captureEach([moved({ visibility: "private" }), accepted()]);
 
     expect(await readTimeline()).toEqual([]);
     expect(await readDeals()).toEqual([]);
   });
 
   it("skips an acceptance older than a version that changed nothing", async () => {
-    await capture([
+    await captureEach([
       meeting(),
       meeting({ updated: "2026-01-06T10:00:00Z" }),
       accepted(),
@@ -560,17 +561,24 @@ describe("captureCalendarPage", () => {
     },
   );
 
-  it("cancels a meeting only when every account's copy is cancelled", async () => {
-    await capture([contactOrganizedCopy()]);
-    await capture([contactOrganizedCopy()], FOUNDER_EMAIL);
+  it.each([
+    [SALES_EMAIL, FOUNDER_EMAIL],
+    [FOUNDER_EMAIL, SALES_EMAIL],
+  ])(
+    "cancels a meeting only when every account's copy is cancelled, reading %s before %s",
+    async (first, second) => {
+      await capture([contactOrganizedCopy()], first);
+      await capture([contactOrganizedCopy()], second);
 
-    await capture([cancelled("2026-01-07T09:00:00Z")]);
-    const afterOne = await readSummaries();
-    await capture([cancelled("2026-01-07T09:00:00Z")], FOUNDER_EMAIL);
+      await capture([cancelled("2026-01-07T09:00:00Z")]);
+      await capture([contactOrganizedCopy()], FOUNDER_EMAIL);
+      const afterOne = await readSummaries();
+      await capture([cancelled("2026-01-07T09:00:00Z")], FOUNDER_EMAIL);
 
-    expect(afterOne).toEqual(matching(ACCEPTED));
-    expect(await readSummaries()).toEqual(matching(ACCEPTED, CANCELLED));
-  });
+      expect(afterOne).toEqual(matching(ACCEPTED));
+      expect(await readSummaries()).toEqual(matching(ACCEPTED, CANCELLED));
+    },
+  );
 
   describe("when an account cancels its older private copy", () => {
     const privateCopy = contactOrganizedCopy({ visibility: "private" });
@@ -732,6 +740,23 @@ describe("captureCalendarPage", () => {
     ]);
     expect(review.size).toBe(0);
     expect(await readDeals()).toEqual([]);
+  });
+
+  it("keeps a held acceptance when another account delivers the older invitation", async () => {
+    const shared = {
+      organizer: TEAMMATE_ALIAS,
+      guests: { [FRONT_DESK]: "needsAction" },
+    };
+    await capture([
+      accepted({ ...shared, guests: { [FRONT_DESK]: "accepted" } }),
+    ]);
+    const held = [...review.values()];
+
+    const report = await capture([meeting(shared)], FOUNDER_EMAIL);
+
+    expect(report).toMatchObject({ unchanged: 1, held: 0 });
+    expect(held).toMatchObject([{ interest: "meeting_accepted" }]);
+    expect([...review.values()]).toEqual(held);
   });
 
   it("opens no deal when a teammate's secondary address accepts", async () => {
