@@ -86,6 +86,16 @@ grant execute on function
   public.revise_outreach_draft(bigint, bigint, jsonb)
 to authenticated, service_role;
 
+revoke all on function
+  crm_private.assert_outreach_decider(bigint),
+  crm_private.enforce_outreach_decision_insert(),
+  crm_private.reject_outreach_decision_mutation()
+from public, anon, authenticated, service_role;
+
+revoke all on function public.decide_outreach_draft(bigint, bigint, text, text, text)
+from public, anon, authenticated, service_role;
+grant execute on function public.decide_outreach_draft(bigint, bigint, text, text, text) to authenticated;
+
 revoke all on function crm_private.move_deal_activity(bigint, bigint, bigint)
   from public, anon, authenticated, service_role;
 
@@ -267,6 +277,12 @@ grant select on table
   public.crm_outreach_drafts,
   public.crm_outreach_draft_revisions,
   public.crm_outreach_draft_recipients
+to authenticated, service_role;
+
+revoke all on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
+from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_outreach_approval_decisions_id_seq from public, anon, authenticated, service_role;
+grant select on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
 to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;

@@ -192,6 +192,14 @@ create or replace trigger enforce_outreach_recipient_insert
   before insert on public.crm_outreach_draft_recipients
   for each row execute function crm_private.enforce_outreach_recipient_insert();
 
+create or replace trigger enforce_outreach_decision_insert
+  before insert on public.crm_outreach_approval_decisions
+  for each row execute function crm_private.enforce_outreach_decision_insert();
+
+create or replace trigger reject_outreach_decision_mutation
+  before update or delete or truncate on public.crm_outreach_approval_decisions
+  for each statement execute function crm_private.reject_outreach_decision_mutation();
+
 create or replace trigger crm_audit_companies
     after insert or update or delete on public.companies
     for each row execute function crm_private.record_crm_audit_event();
