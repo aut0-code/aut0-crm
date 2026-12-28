@@ -35,9 +35,6 @@ const SUPABASE_STUBS = `
     email text,
     is_sso_user boolean not null default false,
     raw_user_meta_data jsonb,
-    raw_app_meta_data jsonb,
-    banned_until timestamptz,
-    deleted_at timestamptz,
     created_at timestamptz
   );
   create function auth.jwt() returns jsonb language sql stable

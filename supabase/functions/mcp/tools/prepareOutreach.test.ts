@@ -25,6 +25,10 @@ const MISSING = 999_999;
 const OFFICE_EMAIL = "office@example.invalid";
 
 const FIXTURES = `
+  alter table auth.users
+    add column raw_app_meta_data jsonb,
+    add column banned_until timestamptz,
+    add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_app_meta_data) values
     ('${AGENT}', 'agent@example.invalid', false, '{"crm_role":"agent"}'),
     ('${COLLEAGUE}', 'colleague@example.invalid', true, '{}'),
@@ -442,6 +446,21 @@ describe("prepare_outreach and read_outreach_draft", () => {
     ["raw mail", "Subject: Synthetic\nhello", "raw mail"],
     ["an attachment", "See synthetic-file.pdf", "attachment"],
     ["a quoted thread", "> synthetic quote", "quoted mail"],
+    [
+      "a reply line with a nonbreaking space",
+      "Synthetic draft.\n\nOn Tue, Example\u00a0wrote:\nSynthetic prior note.",
+      "quoted mail",
+    ],
+    [
+      "a quote after a Unicode line separator",
+      "Synthetic draft.\u2028> synthetic quote",
+      "quoted mail",
+    ],
+    [
+      "a forwarded message",
+      "---------- Forwarded message ----------",
+      "quoted mail",
+    ],
     ["an expanded patient label", "pt acct: 7788", "patient or dispute"],
     ["invisible text only", "\u200b", "visible text"],
   ])("refuses %s without echoing it", async (_label, body, reason) => {
@@ -449,6 +468,26 @@ describe("prepare_outreach and read_outreach_draft", () => {
 
     expect(message).toContain(reason);
     expect(`${message}\n${logged.join("\n")}`).not.toContain(body);
+  });
+
+  it("refuses quoted mail in a subject and in a revision", async () => {
+    const quote = "On Tue, Example\u00a0wrote:";
+    const draft = await prepare(create([email(ADA)]));
+
+    const messages = [
+      await refuse(create([email(ADA, { subject: quote })])),
+      await refuse(revise(draft, [email(ADA, { body: quote })])),
+    ];
+
+    for (const message of messages) expect(message).toContain("quoted mail");
+  });
+
+  it("keeps unsubscribe wording in a draft", async () => {
+    const body = "On Tuesday I wrote to you. Reply STOP to unsubscribe.";
+
+    const { draft_id } = await prepare(create([email(ADA, { body })]));
+
+    expect((await read({ draft_id })).recipients).toMatchObject([{ body }]);
   });
 
   it.each([

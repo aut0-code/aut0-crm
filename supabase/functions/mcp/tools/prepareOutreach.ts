@@ -1,9 +1,9 @@
 import type { McpServer } from "npm:@modelcontextprotocol/server@2.3.1";
 import { z } from "npm:zod@^4.3.6";
 import {
+  BULK_MAIL_WORDING,
   findTextReasons,
   hasVisibleText,
-  type ReasonCode,
 } from "../../_shared/salesPrivacy.ts";
 import { RefusedRequest, refusalOf } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
@@ -186,9 +186,14 @@ const storedRecipient = ({
   company_id: organization_id,
 });
 
-const UNSUBSCRIBE_REASON: ReasonCode = "unrelated_content";
-const draftReasons = (text: string): ReasonCode[] =>
-  findTextReasons(text).filter((reason) => reason !== UNSUBSCRIBE_REASON);
+// A draft may offer to unsubscribe, so only quoted mail is unrelated content here.
+const draftReasons = (text: string): string[] =>
+  findTextReasons(text, (pattern) => pattern !== BULK_MAIL_WORDING).map(
+    (reason) =>
+      reason === "unrelated_content"
+        ? "quoted mail"
+        : reason.replaceAll("_", " "),
+  );
 
 function recipientProblem(
   channel: OutreachChannel,
@@ -213,9 +218,7 @@ function recipientProblem(
     return "subject and body must have visible text";
   }
   const reasons = [...new Set(texts.flatMap(draftReasons))];
-  return reasons.length > 0
-    ? `remove the ${reasons.join(", ").replaceAll("_", " ")}`
-    : undefined;
+  return reasons.length > 0 ? `remove the ${reasons.join(", ")}` : undefined;
 }
 
 function checkRecipients(
