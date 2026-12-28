@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { useRecordContext, useTranslate, WithRecord } from "ra-core";
+import {
+  RecordContextProvider,
+  useRecordContext,
+  useTranslate,
+  WithRecord,
+} from "ra-core";
 import { ArrayField } from "@/components/admin/array-field";
 import { SingleFieldList } from "@/components/admin/single-field-list";
 import { EmailField } from "@/components/admin/email-field";
@@ -12,21 +17,61 @@ import {
   translateContactGenderLabel,
   translatePersonalInfoTypeLabel,
 } from "./contactModel";
+import {
+  getChannelRestrictions,
+  isSameChannel,
+  type ChannelKind,
+  type ContactOutreach,
+  type OutreachChannel,
+} from "../providers/supabase/compose-draft";
 import type { Contact } from "../types";
-import { useContactProspect } from "./useContactProspect";
+import {
+  ChannelRestrictions,
+  ContactRestrictionStatus,
+} from "./ContactRestrictions";
+import { useContactOutreach } from "./useContactOutreach";
+
+const getUnlistedPracticeChannels = (
+  { channels }: ContactOutreach,
+  { email_jsonb, phone_jsonb }: Contact,
+): OutreachChannel[] => {
+  const listed = [
+    ...(email_jsonb ?? []).map(({ email }) => ({
+      kind: "email" as const,
+      value: email ?? "",
+    })),
+    ...(phone_jsonb ?? []).map(({ number }) => ({
+      kind: "phone" as const,
+      value: number ?? "",
+    })),
+  ];
+  return channels
+    .filter(({ scope }) => scope === "shared")
+    .filter(
+      (channel, index, shared) =>
+        shared.findIndex((other) => isSameChannel(other, channel)) === index &&
+        !listed.some((other) => isSameChannel(other, channel)),
+    );
+};
 
 export const ContactPersonalInfo = () => {
   const record = useRecordContext<Contact>();
   const translate = useTranslate();
-  const { canReachOut } = useContactProspect(record);
+  const status = useContactOutreach(record);
 
   if (!record) return null;
 
+  const { outreach, isAllowed } = status;
+  const practiceChannels = outreach
+    ? getUnlistedPracticeChannels(outreach, record)
+    : [];
+
   return (
     <div>
+      <ContactRestrictionStatus record={record} status={status} />
       <ArrayField source="email_jsonb">
         <SingleFieldList className="flex-col gap-y-0">
-          {canReachOut ? <EmailRow /> : <PlainRow source="email" />}
+          <ChannelRow kind="email" outreach={outreach} isAllowed={isAllowed} />
         </SingleFieldList>
       </ArrayField>
 
@@ -54,9 +99,32 @@ export const ContactPersonalInfo = () => {
       )}
       <ArrayField source="phone_jsonb">
         <SingleFieldList className="flex-col gap-y-0">
-          {canReachOut ? <PhoneRow /> : <PlainRow source="number" />}
+          <ChannelRow kind="phone" outreach={outreach} isAllowed={isAllowed} />
         </SingleFieldList>
       </ArrayField>
+      {practiceChannels.length > 0 && (
+        <div className="py-1">
+          <p className="text-xs text-muted-foreground">
+            {translate("resources.contacts.outreach.practice_channels")}
+          </p>
+          {practiceChannels.map(({ kind, value }) => (
+            <RecordContextProvider
+              key={`${kind}:${value}`}
+              value={
+                kind === "email"
+                  ? { email: value }
+                  : { number: value, type: "Other" }
+              }
+            >
+              <ChannelRow
+                kind={kind}
+                outreach={outreach}
+                isAllowed={isAllowed}
+              />
+            </RecordContextProvider>
+          ))}
+        </div>
+      )}
       {contactGender
         .map((genderOption) => {
           if (record.gender === genderOption.value) {
@@ -77,6 +145,36 @@ export const ContactPersonalInfo = () => {
           return null;
         })
         .filter(Boolean)}
+    </div>
+  );
+};
+
+const ChannelRow = ({
+  kind,
+  outreach,
+  isAllowed,
+}: {
+  kind: ChannelKind;
+  outreach: ContactOutreach | undefined;
+  isAllowed: boolean;
+}) => {
+  const row = useRecordContext<{ email?: string; number?: string }>();
+  const source = kind === "email" ? "email" : "number";
+  const value = row?.[source];
+  if (!value) return null;
+
+  const restrictions = outreach
+    ? getChannelRestrictions(outreach, { kind, value })
+    : [];
+  const LinkRow = kind === "email" ? EmailRow : PhoneRow;
+  return (
+    <div>
+      {isAllowed && restrictions.length === 0 ? (
+        <LinkRow />
+      ) : (
+        <PlainRow source={source} />
+      )}
+      <ChannelRestrictions restrictions={restrictions} />
     </div>
   );
 };
@@ -162,7 +260,7 @@ const PersonalInfoRow = ({
   return (
     <div className="flex flex-row items-center gap-x-2 py-1 min-h-6">
       {icon}
-      <div className="flex flex-wrap gap-x-2 gap-y-0 text-sm">
+      <div className="flex min-w-0 flex-wrap gap-x-2 gap-y-0 text-sm wrap-anywhere">
         {primary}
         {showType ? (
           <WithRecord
