@@ -1,7 +1,10 @@
 import type { Meta } from "@storybook/react-vite";
+import type { ReactNode } from "react";
+import { ResourceDefinitionContextProvider } from "ra-core";
 
 import { StoryWrapper } from "@/test/StoryWrapper";
 import { DataImportButton } from "./DataImportButton";
+import { DataImportProvider } from "./DataImportProvider";
 import type { ImportableResourceName } from "./useImportableResources";
 
 const meta = {
@@ -26,5 +29,22 @@ export const SingleResource = ({
 }) => (
   <StoryWrapper>
     <DataImportButton resource={resource} />
+  </StoryWrapper>
+);
+
+export const WithoutDealsResource = ({
+  children = <DataImportButton />,
+}: {
+  children?: ReactNode;
+}) => (
+  <StoryWrapper>
+    <ResourceDefinitionContextProvider
+      definitions={{
+        contacts: { name: "contacts" },
+        companies: { name: "companies" },
+      }}
+    >
+      <DataImportProvider>{children}</DataImportProvider>
+    </ResourceDefinitionContextProvider>
   </StoryWrapper>
 );

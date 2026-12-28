@@ -141,6 +141,9 @@ const DATE_HEADER_LINE = new RegExp(
 );
 const HEADER_RULES = new Set([MAIL_HEADER_LINE, DATE_HEADER_LINE]);
 
+export const BULK_MAIL_WORDING =
+  /unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification/i;
+
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
     reason: "patient_detail",
@@ -189,7 +192,7 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
       /^[ \t]*>/m,
       /(?<![a-z])On [\s\S]{1,200}?\swrote:/i,
       /--[ \t]*original message|forwarded message/i,
-      /unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification/i,
+      BULK_MAIL_WORDING,
     ],
   },
 ];

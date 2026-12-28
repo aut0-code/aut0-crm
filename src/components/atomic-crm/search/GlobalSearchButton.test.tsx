@@ -427,7 +427,7 @@ describe("GlobalSearchDialog on mobile", () => {
     await page.viewport(375, 667);
   });
 
-  it("omits deals, which have no page on the mobile layout", async () => {
+  it("omits deals from the mobile results", async () => {
     const screen = await render(<Dialog />);
 
     await screen.getByPlaceholder(PLACEHOLDER).fill("sourdough");

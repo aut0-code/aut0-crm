@@ -6,6 +6,7 @@ import {
   useListContext,
   useTranslate,
 } from "ra-core";
+import { useRef } from "react";
 import { matchPath, useLocation } from "react-router";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { AutocompleteInput } from "@/components/admin/autocomplete-input";
@@ -15,9 +16,14 @@ import { List } from "@/components/admin/list";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { FilterButton } from "@/components/admin/filter-form";
 import { SearchInput } from "@/components/admin/search-input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 
+import { LoadError } from "../companies/AccountLinks";
 import { DataImportButton } from "../dataImport/DataImportButton";
 import { useConfigurationContext } from "../root/ConfigurationContext";
+import { MobileContent } from "../layout/MobileContent";
+import MobileHeader from "../layout/MobileHeader";
 import { TopToolbar } from "../layout/TopToolbar";
 import { AccountManagerInput } from "../sales/AccountManagerInput";
 import { DealArchivedList } from "./DealArchivedList";
@@ -32,6 +38,7 @@ const DealList = () => {
   const { identity } = useGetIdentity();
   const { dealCategories } = useConfigurationContext();
   const translate = useTranslate();
+  const isMobile = useIsMobile();
   const { canAccess: canAccessSalesList, isPending } = useCanAccess({
     resource: "sales",
     action: "list",
@@ -78,7 +85,7 @@ const DealList = () => {
         ]),
   ];
 
-  return (
+  const list = (
     <List
       perPage={100}
       filter={{ "archived_at@is": null }}
@@ -91,41 +98,86 @@ const DealList = () => {
       <DealLayout />
     </List>
   );
+  if (!isMobile) return list;
+  return (
+    <>
+      <MobileHeader>
+        <h1 className="text-xl font-semibold">
+          {translate("resources.deals.name", { smart_count: 2 })}
+        </h1>
+      </MobileHeader>
+      <MobileContent>{list}</MobileContent>
+    </>
+  );
 };
 
 const DealLayout = () => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={containerRef} tabIndex={-1} className="w-full outline-none">
+      <DealLayoutContent
+        keepFocusOnPage={() => containerRef.current?.focus()}
+      />
+    </div>
+  );
+};
+
+const DealLayoutContent = ({
+  keepFocusOnPage,
+}: {
+  keepFocusOnPage: () => void;
+}) => {
+  const translate = useTranslate();
   const location = useLocation();
   const matchCreate = matchPath("/deals/create", location.pathname);
   const matchShow = matchPath("/deals/:id/show", location.pathname);
   const matchEdit = matchPath("/deals/:id", location.pathname);
 
-  const { data, isPending, filterValues } = useListContext();
+  const { data, error, isPending, filterValues, refetch } = useListContext();
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (isPending) return null;
+  if (isPending)
+    return (
+      <div
+        role="status"
+        aria-label={translate("crm.common.loading")}
+        className="flex gap-4"
+      >
+        <Skeleton className="h-40 flex-1" />
+        <Skeleton className="h-40 flex-1" />
+      </div>
+    );
+  if (error && !data)
+    return (
+      <LoadError
+        message={translate("resources.deals.load_error")}
+        onRetry={() => {
+          keepFocusOnPage();
+          refetch();
+        }}
+      />
+    );
   if (!data?.length && !hasFilters)
     return (
-      <>
-        <DealEmpty>
-          <DealShow open={!!matchShow} id={matchShow?.params.id} />
-          <DealArchivedList />
-        </DealEmpty>
-      </>
+      <DealEmpty>
+        <DealShow open={!!matchShow} id={matchShow?.params.id} />
+        <DealArchivedList />
+      </DealEmpty>
     );
 
   return (
-    <div className="w-full">
+    <>
       <DealListContent />
       <DealArchivedList />
       <DealCreate open={!!matchCreate} />
       <DealEdit open={!!matchEdit && !matchCreate} id={matchEdit?.params.id} />
       <DealShow open={!!matchShow} id={matchShow?.params.id} />
-    </div>
+    </>
   );
 };
 
 const DealActions = () => (
-  <TopToolbar>
+  <TopToolbar className="max-md:flex-wrap">
     <FilterButton />
     <DataImportButton resource="deals" />
     <ExportButton />

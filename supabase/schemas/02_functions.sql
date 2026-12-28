@@ -2145,6 +2145,103 @@ begin
 end;
 $$;
 
+create or replace function crm_private.guard_delivery_attempt()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_settled constant text[] := array['state', 'failure_code', 'settled_at'];
+begin
+  if tg_op = 'UPDATE' then
+    if old.state = 'claimed'
+      and new.state in ('sent', 'failed', 'reconciling')
+      and to_jsonb(new) - v_settled = to_jsonb(old) - v_settled
+    then
+      return new;
+    end if;
+  end if;
+
+  raise exception using
+    errcode = '42501',
+    message = 'a delivery attempt can only be settled once',
+    hint = 'crm_delivery_attempt_immutable';
+end;
+$$;
+
+create or replace function public.claim_delivery_attempt(
+  p_draft_id bigint,
+  p_revision_id bigint,
+  p_content_hash text
+)
+returns table (attempt_id bigint, state text, is_new boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_revision public.crm_outreach_draft_revisions;
+begin
+  -- Waits for a revision in progress, so the approval read below sees the draft it leaves.
+  perform 1 from public.crm_outreach_drafts where id = p_draft_id for share;
+
+  select revision.* into v_revision
+  from public.crm_outreach_approval_state as approval
+  join public.crm_outreach_draft_revisions as revision on revision.id = approval.current_revision_id
+  where approval.draft_id = p_draft_id
+    and approval.current_revision_id = p_revision_id
+    and approval.current_content_hash = p_content_hash
+    and approval.is_approved;
+  if not found then
+    raise exception using
+      errcode = '42501',
+      message = 'only the approved current draft revision can be delivered',
+      hint = 'crm_delivery_not_approved';
+  end if;
+
+  begin
+    return query
+    insert into public.crm_delivery_attempts as attempt (draft_id, revision_id, content_hash, state, fixture_run_id)
+    values (v_revision.draft_id, v_revision.id, v_revision.content_hash, 'claimed', v_revision.fixture_run_id)
+    returning attempt.id, attempt.state, true;
+  exception when unique_violation then
+    return query
+    select attempt.id, attempt.state, false
+    from public.crm_delivery_attempts as attempt
+    where attempt.revision_id = v_revision.id and attempt.state <> 'failed';
+    -- No live attempt is visible: it failed meanwhile, or this snapshot predates it.
+    if not found then
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+create or replace function public.settle_delivery_attempt(
+  p_attempt_id bigint,
+  p_state text,
+  p_failure_code text default null
+)
+returns public.crm_delivery_attempts
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_attempt public.crm_delivery_attempts;
+begin
+  update public.crm_delivery_attempts
+  set state = p_state, failure_code = p_failure_code, settled_at = now()
+  where id = p_attempt_id
+  returning * into v_attempt;
+  if not found then
+    raise exception using
+      errcode = 'P0002', message = 'delivery attempt not found', hint = 'crm_delivery_attempt_not_found';
+  end if;
+  return v_attempt;
+end;
+$$;
+
 create or replace function crm_private.move_deal_activity(p_from_deal_id bigint, p_to_deal_id bigint, p_contact_id bigint)
 returns void
 language sql

@@ -64,6 +64,7 @@ const accountRow = <Name extends string>(
 
 /** Every table that cleanup covers, children before their parents. */
 export const RUN_TABLES = [
+  marked("public.crm_delivery_attempts"),
   marked("public.crm_outreach_approval_decisions"),
   marked("public.crm_outreach_draft_recipients"),
   marked("public.crm_outreach_draft_revisions"),
