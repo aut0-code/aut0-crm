@@ -2,7 +2,7 @@ import type { GoogleSyncSink } from "./googleSync.ts";
 
 type Query = Parameters<GoogleSyncSink["processPage"]>[2];
 
-/** A deferred copy belongs to a guest whose organizer's own copy is synced, so it never counts. */
+/** A deferred copy belongs to a guest whose organizer's own copy is synced. */
 export type CopyStatus = "open" | "cancelled" | "private" | "deferred";
 
 type CopyKeys = { meeting: string; account: string };
@@ -78,7 +78,9 @@ const applyChange = (
 
 /**
  * Remembers the newest version of an account's copy and returns every copy of the
- * meeting, or null when this account already delivered something newer.
+ * meeting. Returns null and stores nothing when the change is older than the
+ * account's known copy, would reopen a closed copy of the same version, or repeats
+ * an undated closure.
  */
 export const recordCopy = async (
   { meeting, account }: CopyKeys,

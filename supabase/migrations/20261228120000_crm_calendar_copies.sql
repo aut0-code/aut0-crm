@@ -1,6 +1,5 @@
 -- The newest version seen of each account's copy of a meeting, also when it left
--- no activity, such as a private one. Keys are hashes and nothing else of the
--- event is stored. A version is epoch milliseconds, and 0 when it is not known.
+-- no activity. Keys are hashes. A version is epoch milliseconds, or 0 when unknown.
 create table if not exists public.crm_calendar_copies (
   meeting_key text not null
     constraint crm_calendar_copies_meeting_key_check
