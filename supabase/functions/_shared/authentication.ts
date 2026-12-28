@@ -41,17 +41,15 @@ function verifySupabaseJWT(jwt: string) {
  */
 export const AuthMiddleware = async (
   req: Request,
-  next: (req: Request) => Promise<Response>,
+  next: (req: Request, claims?: jose.JWTPayload) => Promise<Response>,
 ) => {
   if (req.method === "OPTIONS") return await next(req);
 
   try {
     const token = getAuthToken(req);
-    const isValidJWT = await verifySupabaseJWT(token);
+    const { payload } = await verifySupabaseJWT(token);
 
-    if (isValidJWT) return await next(req);
-
-    return createErrorResponse(401, "Invalid authentication");
+    return await next(req, payload);
   } catch (e) {
     return createErrorResponse(401, e?.toString() || "Unauthorized");
   }

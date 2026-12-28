@@ -494,6 +494,20 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
       ["allowed", "scope_denied", "approval_forbidden"],
     ],
     [
+      "active teammate with an expired ban",
+      sale,
+      {},
+      ["allowed", "allowed", "approval_forbidden"],
+      { banned_until: "2000-01-01T00:00:00Z" },
+    ],
+    [
+      "scoped agent with an expired ban",
+      sale,
+      agent,
+      ["allowed", "scope_denied", "approval_forbidden"],
+      { banned_until: "2000-01-01T00:00:00Z" },
+    ],
+    [
       "revoked member",
       { ...sale, disabled: true },
       { crm_role: "approver" },
@@ -519,9 +533,15 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     ],
   ] as const)(
     "checks read, edit and approve for %s",
-    async (_, row, metadata, decisions) => {
+    async (
+      _,
+      row,
+      metadata,
+      decisions,
+      authState?: Record<string, unknown>,
+    ) => {
       findSale.mockResolvedValue({ data: row, error: null });
-      setAuthUser(metadata);
+      setAuthUser(metadata, authState);
       for (const [i, action] of ACTIONS.entries()) {
         const execute = vi.fn(handle);
         const response = await respond(action, execute);
@@ -578,6 +598,32 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     "revokes read, edit and approve while the sale is enabled: %s",
     async (_, metadata, authState) => {
       setAuthUser(metadata, authState);
+      for (const action of ACTIONS) {
+        const execute = vi.fn(handle);
+        const response = await respond(action, execute);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          code: "membership_revoked",
+        });
+        expect(execute).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(
+    [true, null, undefined, "false", 0].flatMap((disabled) => [
+      [disabled, "no ban", {}] as const,
+      [
+        disabled,
+        "an expired ban",
+        { banned_until: "2000-01-01T00:00:00Z" },
+      ] as const,
+    ]),
+  )(
+    "revokes read, edit and approve when sales.disabled is %j with %s",
+    async (disabled, _, authState) => {
+      findSale.mockResolvedValue({ data: { ...sale, disabled }, error: null });
+      setAuthUser({ crm_role: "approver" }, authState);
       for (const action of ACTIONS) {
         const execute = vi.fn(handle);
         const response = await respond(action, execute);

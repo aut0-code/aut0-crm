@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(91);
+select plan(101);
 
 create function pg_temp.set_auth_jwt(p_uid uuid)
 returns void
@@ -361,6 +361,117 @@ select results_eq(
   format('each %s tag write, including the delete, appended one event', role)
 )
 from (values ('authenticated', 'human'), ('service_role', 'system')) as actors(role, actor_type);
+
+create function pg_temp.audited_insert_as(
+  p_role text, p_claims jsonb, p_audit_actor_type text default ''
+)
+returns setof public.crm_audit_events
+language plpgsql
+as $$
+declare
+  v_contact_id bigint;
+begin
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', p_claims::text, true);
+  perform set_config('crm.audit_actor_type', p_audit_actor_type, true);
+  execute format('set local role %I', p_role);
+  insert into public.contacts (first_name, avatar) values ('Attributed', '{}') returning id into v_contact_id;
+  reset role;
+  perform set_config('crm.audit_actor_type', '', true);
+  perform pg_temp.clear_jwt();
+  return query
+    select * from public.crm_audit_events where entity_type = 'contacts' and entity_id = v_contact_id;
+end;
+$$;
+
+select results_eq(
+  format(
+    'select actor_type, actor_user_id, actor_sales_id, actor_id from pg_temp.audited_insert_as(%L, %L, %L)',
+    role, claims, audit_actor_type
+  ),
+  format('values (%L::text, null::uuid, null::bigint, %L::text)', expected, 'system'),
+  label
+)
+from (values
+  ('service_role', '{"role":"service_role","sub":"00000000-0000-4000-8000-000000000002"}', '',
+   'system', 'a service_role write that carries a sub is a system event naming no user'),
+  ('service_role', '{"role":"service_role","sub":"00000000-0000-4000-8000-000000000002"}', 'agent',
+   'agent', 'a service_role write that carries a sub honors crm.audit_actor_type'),
+  ('service_role', '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002"}', '',
+   'system', 'a service_role write cannot claim a human through the role claim'),
+  ('service_role', '{"role":"service_role"}', '',
+   'system', 'a service_role write without a sub is a system event'),
+  ('service_role', '{"role":"service_role"}', 'agent',
+   'agent', 'a service_role write without a sub honors crm.audit_actor_type')
+) as writes(role, claims, audit_actor_type, expected, label);
+
+select results_eq(
+  format(
+    'select actor_type, actor_user_id, actor_id from pg_temp.audited_insert_as(%L, %L)',
+    'authenticated', claims
+  ),
+  format(
+    'values (%L::text, %L::uuid, %2$L::text)',
+    expected, '00000000-0000-4000-8000-000000000002'
+  ),
+  label
+)
+from (values
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002"}',
+   'human', 'an authenticated write is a human event'),
+  ('{"sub":"00000000-0000-4000-8000-000000000002"}',
+   'human', 'an authenticated write without a role claim is a human event'),
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}',
+   'agent', 'an authenticated agent JWT is an agent event')
+) as writes(claims, expected, label);
+
+create function pg_temp.merge_writes_as(p_claims jsonb)
+returns table (entity_type text, operation text, actor_type text, actor_user_id uuid)
+language plpgsql
+as $$
+declare
+  v_winner_id bigint;
+  v_loser_id bigint;
+  v_last_event_id bigint;
+begin
+  insert into public.contacts (first_name, avatar) values ('Winner', '{}') returning id into v_winner_id;
+  insert into public.contacts (first_name, avatar) values ('Loser', '{}') returning id into v_loser_id;
+  insert into public.tasks (contact_id, type, text, due_date) values (v_loser_id, 'call', 'Synthetic', now());
+  select max(id) into v_last_event_id from public.crm_audit_events;
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims', p_claims::text, true);
+  update public.tasks set contact_id = v_winner_id where contact_id = v_loser_id;
+  update public.contacts set title = 'Merged' where id = v_winner_id;
+  delete from public.contacts where id = v_loser_id;
+  reset role;
+  perform pg_temp.clear_jwt();
+
+  return query
+    select e.entity_type, e.operation, e.actor_type, e.actor_user_id
+    from public.crm_audit_events e
+    where e.id > v_last_event_id
+    order by e.id;
+end;
+$$;
+
+select results_eq(
+  format('select * from pg_temp.merge_writes_as(%L)', claims),
+  format(
+    $$
+      values
+        ('tasks', 'update', %1$L, %2$L::uuid),
+        ('contacts', 'update', %1$L, %2$L::uuid),
+        ('contacts', 'delete', %1$L, %2$L::uuid)
+    $$,
+    expected, '00000000-0000-4000-8000-000000000002'
+  ),
+  format('every contact merge write by the %s caller is a %1$s event', expected)
+)
+from (values
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}', 'agent'),
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{}}', 'human')
+) as merges(claims, expected);
 
 select * from finish();
 

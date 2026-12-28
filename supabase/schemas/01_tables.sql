@@ -107,6 +107,22 @@ as $$
   end;
 $$;
 
+-- Closed vocabulary: a pattern check could still let a person's name through.
+create or replace function crm_private.is_valid_audit_reason(p_reason text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(p_reason = any (array[
+    'record_created', 'record_updated', 'record_deleted',
+    'user_action', 'agent_action',
+    'deal_stage_change', 'contact_qualification', 'followup_scheduled',
+    'membership_change', 'contact_merge', 'import_sync',
+    'config_change', 'system_sync'
+  ]), false);
+$$;
+
 create table public.contact_company_memberships (
     contact_id bigint,
     company_id bigint,
@@ -221,6 +237,26 @@ create table public.user_invitations (
     user_id uuid primary key
 );
 
+-- Actor columns are snapshots without foreign keys, so history outlives the
+-- sales and auth.users rows it names.
+create table public.crm_audit_events (
+  id bigint generated always as identity primary key,
+  occurred_at timestamptz not null default now(),
+  actor_type text not null check (actor_type in ('human', 'agent', 'system')),
+  actor_user_id uuid,
+  actor_sales_id bigint,
+  actor_id text not null check (actor_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$'),
+  operation text not null check (operation in ('insert', 'update', 'delete')),
+  entity_type text not null check (entity_type in (
+    'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+    'tasks', 'tags', 'sales', 'configuration'
+  )),
+  entity_id bigint not null,
+  reason text not null check (crm_private.is_valid_audit_reason(reason)),
+  correlation_id uuid not null,
+  changed_fields text[] not null default '{}'
+);
+
 --
 -- Foreign keys
 --
@@ -310,3 +346,7 @@ create index deals_fixture_run_id_idx on public.deals using btree (fixture_run_i
 create index deal_notes_fixture_run_id_idx on public.deal_notes using btree (fixture_run_id) where fixture_run_id is not null;
 create index tasks_fixture_run_id_idx on public.tasks using btree (fixture_run_id) where fixture_run_id is not null;
 create index tags_fixture_run_id_idx on public.tags using btree (fixture_run_id) where fixture_run_id is not null;
+create index crm_audit_events_entity_idx
+  on public.crm_audit_events (entity_type, entity_id, occurred_at desc);
+create index crm_audit_events_correlation_id_idx
+  on public.crm_audit_events (correlation_id);
