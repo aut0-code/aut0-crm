@@ -21,14 +21,11 @@ const AUTH_AND_HTTP_STUBS = `
     add column role text,
     add column encrypted_password text,
     add column email_confirmed_at timestamptz,
-    add column raw_app_meta_data jsonb,
     add column updated_at timestamptz,
     add column confirmation_token text,
     add column recovery_token text,
     add column email_change_token_new text,
-    add column email_change text,
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
+    add column email_change text;
   create table auth.identities (
     id uuid primary key default gen_random_uuid(),
     provider_id text not null,
