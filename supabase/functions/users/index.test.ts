@@ -83,6 +83,14 @@ const { store, supabaseAdmin, createSalesRlsClient } = vi.hoisted(() => {
     ];
   };
 
+  const runOnAuthUserUpdatedTrigger = ({ id, email, user_metadata }: Row) => {
+    const { first_name = "Pending", last_name = "Pending" } =
+      user_metadata as Row;
+    store.sales = store.sales.map((sale) =>
+      sale.user_id === id ? { ...sale, first_name, last_name, email } : sale,
+    );
+  };
+
   const createSalesRlsClient = (
     _url: string,
     key: string,
@@ -124,8 +132,17 @@ const { store, supabaseAdmin, createSalesRlsClient } = vi.hoisted(() => {
       return { error: null };
     },
     updateUserById: async (id: string, attributes: Row) => {
-      const user = { ...store.authUsers[id], ...attributes };
+      const { user_metadata, ...changes } = JSON.parse(
+        JSON.stringify(attributes),
+      );
+      const previous = store.authUsers[id];
+      const user = {
+        ...previous,
+        ...changes,
+        user_metadata: { ...(previous.user_metadata as Row), ...user_metadata },
+      };
       store.authUsers = { ...store.authUsers, [id]: user };
+      runOnAuthUserUpdatedTrigger(user);
       return { data: { user }, error: null };
     },
   };
@@ -244,12 +261,13 @@ describe("users", () => {
     store.invitedEmails = [];
     store.lookedUpUserIds = [];
     store.authUsers = Object.fromEntries(
-      store.sales.map(({ user_id, email }) => [
+      store.sales.map(({ user_id, email, first_name, last_name }) => [
         user_id as string,
         {
           id: user_id,
           email,
           app_metadata: {},
+          user_metadata: { first_name, last_name },
           last_sign_in_at: "2026-12-01T00:00:00Z",
         },
       ]),
@@ -380,6 +398,38 @@ describe("users", () => {
       disabled: false,
     });
     expect(store.authUsers["user-12"].ban_duration).toBe("none");
+  });
+
+  it("changes only the access state when an administrator sends only disabled", async () => {
+    await send(ORDINARY_MEMBER, "PATCH", {
+      sales_id: ORDINARY_MEMBER.id,
+      first_name: "Updated",
+      last_name: "Name",
+      email: "updated@example.test",
+    });
+    await send(ORDINARY_OWNER, "PATCH", {
+      sales_id: ORDINARY_MEMBER.id,
+      administrator: true,
+      disabled: false,
+    });
+
+    const response = await send(ORDINARY_ADMIN, "PATCH", {
+      sales_id: ORDINARY_MEMBER.id,
+      disabled: true,
+    });
+
+    expect(response.status).toBe(200);
+    const revoked = {
+      ...ORDINARY_MEMBER,
+      first_name: "Updated",
+      last_name: "Name",
+      email: "updated@example.test",
+      administrator: true,
+      disabled: true,
+    };
+    expect((await response.json()).data).toEqual(revoked);
+    expect(findSale(12)).toEqual(revoked);
+    expect(store.authUsers["user-12"].ban_duration).toBe("87600h");
   });
 
   const setMetadata = (sale: Row, app_metadata: Row) => {
