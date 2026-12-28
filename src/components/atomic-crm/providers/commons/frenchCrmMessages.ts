@@ -633,6 +633,35 @@ export const frenchCrmMessages = {
       title: "Importer depuis JSON",
     },
     settings: {
+      access: {
+        active: "Actif",
+        admin: "Admin",
+        approver: "Approbateur",
+        description:
+          "Les personnes qui peuvent se connecter à cet espace de travail, et leurs droits.",
+        empty: "Aucun membre pour l'instant.",
+        errors: {
+          config_invalid:
+            "Les invitations ne sont pas configurées sur ce serveur. Demandez à un administrateur de vérifier sa configuration.",
+          human_required:
+            "Seules des personnes peuvent consulter les membres de l'espace de travail.",
+          invalid_input: "Saisissez une adresse e-mail valide.",
+          invite: "L'invitation a échoué. Réessayez.",
+          invite_domain_not_allowed:
+            "Seules les adresses example.invalid peuvent être invitées tant que l'envoi des invitations est désactivé.",
+          load: "Impossible de charger les membres de l'espace de travail.",
+          revoke: "L'accès n'a pas été révoqué. Réessayez.",
+        },
+        invite: "Inviter",
+        invite_success: "%{name} a été invité(e)",
+        invite_title: "Inviter un membre",
+        invited: "Invité",
+        loading: "Chargement des membres de l'espace de travail",
+        revoke: "Révoquer",
+        revoke_member: "Révoquer %{name}",
+        revoke_success: "Accès révoqué pour %{name}",
+        revoked: "Révoqué",
+      },
       about: "À propos",
       companies: {
         sectors: "Secteurs",
@@ -661,6 +690,7 @@ export const frenchCrmMessages = {
       title: "Paramètres",
       app_title: "Titre de l'application",
       sections: {
+        access: "Accès",
         branding: "Image de marque",
       },
       validation: {

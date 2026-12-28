@@ -6,25 +6,28 @@ import {
   EditBase,
   Form,
   useAuthenticated,
+  useCanAccess,
   useEditContext,
   useGetList,
   useInput,
   useNotify,
-  useRequireAccess,
   useStoreContext,
   useTranslate,
 } from "ra-core";
 import { useCallback, useMemo } from "react";
 import { useFormContext } from "react-hook-form";
+import { Navigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toSlug } from "@/lib/toSlug";
 import { ArrayInput } from "@/components/admin/array-input";
 import { AutocompleteInput } from "@/components/admin/autocomplete-input";
 import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 import { TextInput } from "@/components/admin/text-input";
 
+import { isSupabaseBackend } from "../companies/useAccountLinks";
 import ImageEditorField from "../misc/ImageEditorField";
 import {
   CONFIGURATION_STORE_KEY,
@@ -34,9 +37,15 @@ import {
 } from "../root/ConfigurationContext";
 import { defaultConfiguration } from "../root/defaultConfiguration";
 import { resolveConfiguration } from "../root/useConfigurationLoader";
+import { AccessSettings } from "./AccessSettings";
 import { SettingsTags } from "./SettingsTags";
 
-const SECTIONS = [
+const ACCESS_SECTION = {
+  id: "access",
+  label: "crm.settings.sections.access",
+};
+
+const CONFIGURATION_SECTIONS = [
   {
     id: "branding",
     label: "crm.settings.sections.branding",
@@ -146,16 +155,84 @@ const SETTINGS_QUERY_OPTIONS = {
 };
 
 export const SettingsPage = () => {
+  const translate = useTranslate();
+  const { isPending: isPendingAuthenticated } = useAuthenticated();
+  const { canAccess: canEditConfiguration, isPending: isPendingCanAccess } =
+    useCanAccess({
+      action: "edit",
+      resource: "configuration",
+      enabled: !isPendingAuthenticated,
+    });
+
+  if (isPendingAuthenticated || isPendingCanAccess) {
+    return (
+      <div
+        role="status"
+        aria-label={translate("crm.common.loading")}
+        className="mt-4 max-w-2xl space-y-6"
+      >
+        <Skeleton className="h-40" />
+        <Skeleton className="h-40" />
+      </div>
+    );
+  }
+  if (!canEditConfiguration && !isSupabaseBackend()) {
+    return <Navigate to="/access-denied" />;
+  }
+
+  return (
+    <div className="flex gap-8 mt-4 pb-20">
+      <SettingsNavigation
+        sections={[
+          ...(isSupabaseBackend() ? [ACCESS_SECTION] : []),
+          ...(canEditConfiguration ? CONFIGURATION_SECTIONS : []),
+        ]}
+      />
+      <div className="flex-1 min-w-0 max-w-2xl space-y-6">
+        <AccessSettings />
+        {canEditConfiguration && <ConfigurationSettings />}
+      </div>
+    </div>
+  );
+};
+
+SettingsPage.path = "/settings";
+
+const SettingsNavigation = ({
+  sections,
+}: {
+  sections: { id: string; label: string }[];
+}) => {
+  const translate = useTranslate();
+  return (
+    <nav className="hidden md:block w-48 shrink-0">
+      <div className="sticky top-4 space-y-1">
+        <h1 className="text-2xl font-semibold px-3 mb-2">
+          {translate("crm.settings.title")}
+        </h1>
+        {sections.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            onClick={() => {
+              document
+                .getElementById(section.id)
+                ?.scrollIntoView({ behavior: "smooth" });
+            }}
+            className="block w-full text-left px-3 py-1 text-sm rounded-md hover:text-foreground hover:bg-muted transition-colors"
+          >
+            {translate(section.label, { smart_count: 2 })}
+          </button>
+        ))}
+      </div>
+    </nav>
+  );
+};
+
+const ConfigurationSettings = () => {
   const updateConfiguration = useConfigurationUpdater();
   const notify = useNotify();
   const queryClient = useQueryClient();
-  const { isPending: isPendingAuthenticated } = useAuthenticated();
-  const { isPending: isPendingCanAccess } = useRequireAccess({
-    action: "edit",
-    resource: "configuration",
-    enabled: !isPendingAuthenticated,
-  });
-  const isAuthPending = isPendingAuthenticated || isPendingCanAccess;
 
   return (
     <EditBase
@@ -178,14 +255,12 @@ export const SettingsPage = () => {
         },
       }}
     >
-      <SettingsForm isAuthPending={isAuthPending} />
+      <SettingsForm />
     </EditBase>
   );
 };
 
-SettingsPage.path = "/settings";
-
-const SettingsForm = ({ isAuthPending }: { isAuthPending: boolean }) => {
+const SettingsForm = () => {
   const config = useConfigurationContext();
   const store = useStoreContext();
   const { record, isPending, isFetching, isPaused, error, save } =
@@ -195,12 +270,7 @@ const SettingsForm = ({ isAuthPending }: { isAuthPending: boolean }) => {
     }>();
 
   const isConfigReady =
-    !isAuthPending &&
-    !isPending &&
-    !isFetching &&
-    !isPaused &&
-    !error &&
-    Boolean(record);
+    !isPending && !isFetching && !isPaused && !error && Boolean(record);
 
   const effectiveConfig = useMemo(() => {
     if (!isConfigReady || !record) {
@@ -311,32 +381,8 @@ const SettingsFormFields = ({ isConfigReady }: { isConfigReady: boolean }) => {
   );
 
   return (
-    <div className="flex gap-8 mt-4 pb-20">
-      {/* Left navigation */}
-      <nav className="hidden md:block w-48 shrink-0">
-        <div className="sticky top-4 space-y-1">
-          <h1 className="text-2xl font-semibold px-3 mb-2">
-            {translate("crm.settings.title")}
-          </h1>
-          {SECTIONS.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              onClick={() => {
-                document
-                  .getElementById(section.id)
-                  ?.scrollIntoView({ behavior: "smooth" });
-              }}
-              className="block w-full text-left px-3 py-1 text-sm rounded-md hover:text-foreground hover:bg-muted transition-colors"
-            >
-              {translate(section.label, { smart_count: 2 })}
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      {/* Main content */}
-      <div className="flex-1 min-w-0 max-w-2xl space-y-6">
+    <>
+      <div className="space-y-6">
         {/* Branding */}
         <Card id="branding">
           <CardContent className="space-y-4">
@@ -575,7 +621,7 @@ const SettingsFormFields = ({ isConfigReady }: { isConfigReady: boolean }) => {
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 

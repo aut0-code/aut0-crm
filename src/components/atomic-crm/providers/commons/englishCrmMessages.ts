@@ -624,6 +624,34 @@ export const englishCrmMessages = {
       title: "Import from JSON",
     },
     settings: {
+      access: {
+        active: "Active",
+        admin: "Admin",
+        approver: "Approver",
+        description:
+          "People who can sign in to this workspace, and what they can do.",
+        empty: "No members yet.",
+        errors: {
+          config_invalid:
+            "Invitations are not set up on this server. Ask an administrator to check its configuration.",
+          human_required: "Only people can view workspace members.",
+          invalid_input: "Enter a valid email address.",
+          invite: "The invitation failed. Try again.",
+          invite_domain_not_allowed:
+            "Only example.invalid addresses can be invited while invitation delivery is off.",
+          load: "Workspace members could not be loaded.",
+          revoke: "Access was not revoked. Try again.",
+        },
+        invite: "Invite",
+        invite_success: "%{name} has been invited",
+        invite_title: "Invite a member",
+        invited: "Invited",
+        loading: "Loading workspace members",
+        revoke: "Revoke",
+        revoke_member: "Revoke %{name}",
+        revoke_success: "Access revoked for %{name}",
+        revoked: "Revoked",
+      },
       about: "About",
       companies: {
         sectors: "Sectors",
@@ -652,6 +680,7 @@ export const englishCrmMessages = {
       title: "Settings",
       app_title: "App Title",
       sections: {
+        access: "Access",
         branding: "Branding",
       },
       validation: {
