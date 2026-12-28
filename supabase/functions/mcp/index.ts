@@ -30,6 +30,7 @@ import {
 import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
 import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
 import { findProspects } from "./tools/findProspects.ts";
+import { saveProspect } from "./tools/saveProspect.ts";
 
 const CRM_BASE_URL = (Deno.env.get("CRM_BASE_URL") ?? "").replace(/\/$/, "");
 
@@ -266,6 +267,7 @@ const TOOLS: McpTool[] = [
   displayTaskList,
   completeTask,
   findProspects,
+  saveProspect,
 ];
 
 // --- MCP Server Factory ---

@@ -1,14 +1,16 @@
 import type { McpServer } from "npm:@modelcontextprotocol/server@2.3.1";
 import { z } from "npm:zod@^4.3.6";
+import { revisionsSql } from "../prospectRevision.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres } from "../rlsPostgres.ts";
 import { logToolError, toolError } from "../toolErrors.ts";
 
-type ProspectType = "organization" | "provider";
+export type ProspectType = "organization" | "provider";
 
 interface Prospect {
   type: ProspectType;
   id: number;
+  revision: string;
   name: string | null;
   matched_on: string[];
   accounts: { organization_id: number; name: string; role: string | null }[];
@@ -165,9 +167,15 @@ detailed as (
     false
   from page where type = 'organization'
 ),
+revisions as (${revisionsSql(
+  "array(select id from page where type = 'provider')",
+  "array(select id from page where type = 'organization')",
+)}),
 described as (
-  select detailed.*, coalesce(page_channels.channels, '[]') as channels
-  from detailed left join page_channels using (type, id)
+  select detailed.*, revisions.revision, coalesce(page_channels.channels, '[]') as channels
+  from detailed
+  join revisions using (type, id)
+  left join page_channels using (type, id)
 )
 select
   (
@@ -181,6 +189,7 @@ select
     select coalesce(jsonb_agg(jsonb_build_object(
       'type', type,
       'id', id,
+      'revision', revision,
       'name', name,
       'matched_on', matched_on,
       'accounts', accounts,
@@ -196,7 +205,17 @@ select
 const PHONE_DIGITS = { min: 7, max: 20 };
 const CURSOR = /^(organization|provider):(\d{1,15})$/;
 
-const recordId = z.number().int().positive();
+export const recordId = z.number().int().positive();
+
+export const emailAddress = z
+  .string()
+  .trim()
+  .regex(/^[^\s@]+@[^\s@]+$/, "Provide one email address");
+
+export const phoneNumber = z.string().refine((phone) => {
+  const digits = phone.replace(/\D/g, "").length;
+  return digits >= PHONE_DIGITS.min && digits <= PHONE_DIGITS.max;
+}, `Provide a phone number of ${PHONE_DIGITS.min} to ${PHONE_DIGITS.max} digits`);
 
 const inputSchema = z
   .object({
@@ -222,18 +241,10 @@ const inputSchema = z
       .describe(
         "Exact ID from a source system, such as the prospect ID of the workbook, or an NPI",
       ),
-    email: z
-      .string()
-      .trim()
-      .regex(/^[^\s@]+@[^\s@]+$/, "Provide one email address")
+    email: emailAddress
       .optional()
       .describe("Email address of a provider or a practice"),
-    phone: z
-      .string()
-      .refine((phone) => {
-        const digits = phone.replace(/\D/g, "").length;
-        return digits >= PHONE_DIGITS.min && digits <= PHONE_DIGITS.max;
-      }, `Provide a phone number of ${PHONE_DIGITS.min} to ${PHONE_DIGITS.max} digits`)
+    phone: phoneNumber
       .optional()
       .describe(
         "Phone number in any format, either a provider's own or a shared practice number",
@@ -292,7 +303,7 @@ export const findProspects: CrmTool<
         title: "Find Prospects",
         description: `Find the providers and organizations the user can access. Search by exactly one of ${SEARCH_FIELDS.join(", ")}.
 
-Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel exists. suppressed means do not contact, and always overrides contactable. A channel can also be suppressed on its own.
+Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel exists. suppressed means do not contact, and always overrides contactable. A channel can also be suppressed on its own. revision identifies the state you read: pass it to save_prospect to edit the record.
 
 When ambiguous is true, the search does not identify one provider: a shared practice number or a former channel never tells which provider it reached. Do not pick a candidate. Ask the user, or search by provider_id, external_id or a direct channel.
 

@@ -3,7 +3,7 @@ title: MCP Server
 description: This document explains how to use MCP Server in Atomic CRM.
 ---
 
-You can find prospects and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
+You can find and edit prospects and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
 
 The Atomic CRM MCP server is powered by Supabase Edge Functions and Supabase OAuth, and requires no installation. Your administrator must first enable the OAuth server on the Supabase instance (see [Enabling The OAuth Server](../../developers/supabase-configuration#enabling-the-oauth-server)).
 
@@ -129,9 +129,19 @@ You can also ask it to find providers (contacts) and organizations (companies):
 
 It can search by business name, CRM ID, source ID or NPI, email, or phone number. For each match you get its linked accounts, its types of channel, whether it is contactable, and whether it is suppressed (do not contact). A shared practice number returns every provider at the practice you can access, and your assistant is told not to pick one of them.
 
-Agent accounts need the `crm:read` scope to connect, find prospects and list tasks, and the `crm:edit` scope as well to complete them. Without `crm:edit`, the widget is read-only.
+Teammates can also create and update providers and organizations:
 
-The MCP server only gives access to this search and to tasks. To edit contacts or companies, to work with deals or notes, or to create tasks, use the Atomic CRM web app.
+- "Add Ada Able as a provider, and link them to Harbor Surgical as owner."
+- "Add the office number 555-010-1000 to Harbor Surgical."
+- "Note that Ada Able is not a known client."
+
+A save can set names and job titles, link a provider to organizations with a role, add emails and phone numbers, and edit the research on a provider (sales profile, working cohort and relationship flags). It changes only what you ask for. If someone else edits the record after your assistant read it, the save is refused and your assistant must read the record again. Retrying a save does not create a duplicate. Every save is recorded in the audit history under the account that made it.
+
+Your assistant cannot remove a link, a channel or a do-not-contact restriction, approve outreach, or change imported scores. Research must not contain patient or dispute details: the save is refused when they are detected.
+
+Agent accounts need the `crm:read` scope to connect, find prospects and list tasks, and the `crm:edit` scope as well to save prospects and complete tasks. Without `crm:edit`, the widget is read-only.
+
+The MCP server only gives access to prospects and tasks. To delete contacts or companies, to work with deals or notes, or to create tasks, use the Atomic CRM web app.
 
 Finally, if you have other connectors set up, you can ask the AI assistant to combine your tasks with data from other sources. For example:
 

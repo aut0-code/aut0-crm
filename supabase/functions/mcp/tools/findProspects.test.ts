@@ -1,6 +1,10 @@
 import type { PGlite } from "@electric-sql/pglite";
-import { createRlsPostgres, type SqlPool } from "../rlsPostgres.ts";
-import { createTestDatabase, poolOf } from "../testDatabase.ts";
+import type { SqlPool } from "../rlsPostgres.ts";
+import {
+  createTestDatabase,
+  openTool as openRegisteredTool,
+  poolOf,
+} from "../testDatabase.ts";
 import { findProspects, type ProspectPage } from "./findProspects.ts";
 
 const MEMBER = "00000000-0000-4000-8000-000000000001";
@@ -8,6 +12,7 @@ const OUTSIDER = "00000000-0000-4000-8000-000000000002";
 
 const OFFICE_PHONE = "555-010-1000";
 const HIDDEN_PHONE = "555-010-1999";
+const REVISION = /^[0-9a-f]{32}$/;
 
 // Records named Hidden belong to another fixture run, so RLS keeps them from MEMBER.
 const FIXTURES = `
@@ -51,12 +56,6 @@ const FIXTURES = `
     (14, 'manual', 'requested');
 `;
 
-type Handler = (input: unknown) => Promise<{
-  content: { type: "text"; text: string }[];
-  structuredContent?: ProspectPage;
-  isError?: boolean;
-}>;
-
 let database: PGlite;
 
 beforeAll(async () => {
@@ -67,23 +66,7 @@ beforeAll(async () => {
 afterAll(() => database?.close());
 
 function openTool(pool: SqlPool = poolOf(database), userId = MEMBER) {
-  let call: Handler | undefined;
-  const server = {
-    registerTool: (
-      _name: string,
-      config: { inputSchema: { parse: (args: unknown) => unknown } },
-      handler: Handler,
-    ) => {
-      call = async (args) => handler(config.inputSchema.parse(args));
-    },
-  };
-  const postgres = createRlsPostgres(pool, {
-    role: "authenticated",
-    sub: userId,
-  });
-  findProspects.register(server as never, { postgres, userId });
-  if (!call) throw new Error("find_prospects was not registered");
-  return call;
+  return openRegisteredTool<ProspectPage>(findProspects, pool, userId);
 }
 
 async function find(args: object, userId = MEMBER): Promise<ProspectPage> {
@@ -122,6 +105,7 @@ describe("find_prospects", () => {
         {
           type: "provider",
           id: 11,
+          revision: expect.stringMatching(REVISION),
           name: "Ada Able",
           matched_on: ["id"],
           accounts: [
@@ -163,6 +147,7 @@ describe("find_prospects", () => {
       {
         type: "organization",
         id: 1,
+        revision: expect.stringMatching(REVISION),
         name: "Harbor Surgical",
         matched_on: ["id"],
         accounts: [
