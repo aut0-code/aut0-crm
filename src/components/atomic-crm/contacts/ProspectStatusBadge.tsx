@@ -11,11 +11,15 @@ const STATUS_BADGES = {
   none: { Icon: CircleDashed, variant: "outline" },
 } as const;
 
-export const ProspectStatusBadge = ({ contact }: { contact: Contact }) => {
+export const ProspectStatusBadge = ({
+  prospect,
+}: {
+  prospect: Contact["prospect"];
+}) => {
   const translate = useTranslate();
-  if (!contact.prospect) return null;
+  if (!prospect) return null;
 
-  const status = contact.prospect.channel_status;
+  const status = prospect.channel_status;
   const { Icon, variant } = STATUS_BADGES[status];
   return (
     <Badge variant={variant}>

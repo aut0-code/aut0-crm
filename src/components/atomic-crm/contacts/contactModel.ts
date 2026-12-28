@@ -28,6 +28,13 @@ export const cleanupContactForCreate = (data: Contact) => {
 
 export const cleanupContactForEdit = cleanContactArrayFields;
 
+// tel: lets a phone offer to call or text the number. An extension
+// ("x123", "ext. 123") becomes a pause, which dialers send once connected.
+export const toTelHref = (number: string) =>
+  `tel:${number
+    .replace(/\s*(?:x|ext\.?)\s*(\d+)\s*$/i, ",$1")
+    .replace(/[^\d+,]/g, "")}`;
+
 type TranslateFn = (key: string, options?: { [key: string]: any }) => string;
 
 export const contactGenderDefaultLabels: Record<string, string> = {
