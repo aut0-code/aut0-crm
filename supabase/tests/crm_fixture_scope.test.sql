@@ -3,358 +3,304 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(41);
+select plan(362);
 
-insert into public.user_invitations (user_id) values
-  ('00000000-0000-4000-8000-000000000012'),
-  ('00000000-0000-4000-8000-000000000013');
-
-insert into auth.users (id, email, is_sso_user) values
-  ('00000000-0000-4000-8000-000000000011', 'bootstrap@example.invalid', false),
-  ('00000000-0000-4000-8000-000000000012', 'member@example.invalid', false),
-  ('00000000-0000-4000-8000-000000000013', 'fixture@example.invalid', false);
-
-insert into public.fixture_runs (run_id) values ('run-alpha');
-update public.sales set fixture_run_id = 'run-alpha'
-where user_id = '00000000-0000-4000-8000-000000000013';
-
-create function pg_temp.exec_as(p_uid uuid, p_sql text)
-returns void
+create function pg_temp.outcome_as(p_user text, p_sql text)
+returns text
 language plpgsql
 as $$
+declare
+  v_count bigint;
 begin
-  perform set_config('request.jwt.claim.sub', p_uid::text, true);
+  perform set_config('request.jwt.claim.sub', (
+    select id::text from auth.users where email = p_user || '@example.invalid'
+  ), true);
   set local role authenticated;
   execute p_sql;
+  get diagnostics v_count = row_count;
   reset role;
-  perform set_config('request.jwt.claim.sub', '', true);
+  return v_count || ' rows';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
 end;
 $$;
 
-create function pg_temp.as_member(p_sql text)
-returns text
-language sql
+create function pg_temp.rows_of(p_table text)
+returns setof jsonb
+language plpgsql
 as $$
-  select format('select pg_temp.exec_as(%L, %L)', '00000000-0000-4000-8000-000000000012', p_sql);
+begin
+  return query execute format('select to_jsonb(t) from public.%I t', p_table);
+end;
 $$;
 
-create function pg_temp.as_fixture(p_sql text)
-returns text
-language sql
-as $$
-  select format('select pg_temp.exec_as(%L, %L)', '00000000-0000-4000-8000-000000000013', p_sql);
+insert into public.user_invitations (user_id)
+select ('00000000-0000-4000-8000-00000000000' || n)::uuid from generate_series(2, 5) as n;
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000001', 'bootstrap@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000002', 'ordinary@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000003', 'alpha@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000004', 'beta@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000005', 'disabled-alpha@example.invalid', false);
+
+insert into public.fixture_runs (run_id) values ('run-alpha'), ('run-beta');
+update public.sales set id = -8 where email = 'ordinary@example.invalid';
+update public.sales set id = -18, fixture_run_id = 'run-alpha', administrator = true
+where email = 'alpha@example.invalid';
+update public.sales set id = -28, fixture_run_id = 'run-beta' where email = 'beta@example.invalid';
+update public.sales set fixture_run_id = 'run-alpha', disabled = true
+where email = 'disabled-alpha@example.invalid';
+
+-- Row ids are scope_base - id_offset. Offset 8 is the scope's sales row and offset 9 is free for new rows.
+create temporary table pipeline (id_offset int, name text, label text, insert_sql text);
+insert into pipeline values
+  (1, 'tags', 'name',
+   'insert into public.tags (id, fixture_run_id, name, color) values (%s, %L, ''Added'', ''#%s'')'),
+  (2, 'companies', 'name',
+   'insert into public.companies (id, fixture_run_id, sales_id, name, logo) values (%s, %L, %s - 8, ''Added'', ''{}'')'),
+  (3, 'contacts', 'first_name',
+   'insert into public.contacts (id, fixture_run_id, sales_id, company_id, tags, avatar) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 1], ''{}'')'),
+  (4, 'deals', 'name',
+   'insert into public.deals (id, fixture_run_id, sales_id, company_id, contact_ids, name, stage) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 3], ''Added'', ''opportunity'')'),
+  (5, 'contact_notes', 'text',
+   'insert into public.contact_notes (id, fixture_run_id, sales_id, contact_id, date) values (%s, %L, %3$s - 8, %3$s - 3, ''2099-01-01'')'),
+  (6, 'tasks', 'text',
+   'insert into public.tasks (id, fixture_run_id, sales_id, contact_id) values (%s, %L, %3$s - 8, %3$s - 3)'),
+  (7, 'deal_notes', 'text',
+   'insert into public.deal_notes (id, fixture_run_id, sales_id, deal_id) values (%s, %L, %3$s - 8, %3$s - 4)');
+
+do $$
+declare
+  v_sql text;
+begin
+  for v_sql in
+    select format(insert_sql, scope_base - id_offset, run, scope_base)
+    from pipeline, (values (null, 0), ('run-alpha', -10), ('run-beta', -20)) as scopes(run, scope_base)
+    order by id_offset
+  loop
+    execute v_sql;
+  end loop;
+end;
 $$;
+update public.contacts set last_seen = '2020-01-01';
+insert into public.configuration (id) values (1) on conflict do nothing;
+insert into public.favicons_excluded_domains (id, domain) values (-1, 'ordinary.example.invalid');
 
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.companies (id, name, logo, fixture_run_id) values (-1, 'Fixture Clinic', '{}', 'run-alpha');
-    insert into public.tags (id, name, color, fixture_run_id) values (-1, 'Fixture', '#1d4ed8', 'run-alpha');
-    insert into public.contacts (id, first_name, company_id, tags, avatar, fixture_run_id)
-    values (-1, 'Fixture', -1, '{-1}', '{}', 'run-alpha');
-    insert into public.contact_notes (contact_id, text, fixture_run_id) values (-1, 'Fixture note', 'run-alpha');
-    insert into public.tasks (contact_id, text, fixture_run_id) values (-1, 'Fixture task', 'run-alpha');
-    insert into public.deals (id, name, company_id, contact_ids, stage, fixture_run_id)
-    values (-1, 'Fixture deal', -1, '{-1}', 'opportunity', 'run-alpha');
-    insert into public.deal_notes (deal_id, text, fixture_run_id) values (-1, 'Fixture deal note', 'run-alpha')
-  $$),
-  'a fixture user can reference parents created earlier in the same run'
-);
+create temporary table seeded as
+select name, pg_temp.rows_of(name) as content from (table pipeline) as p
+union all
+select 'sales', pg_temp.rows_of('sales');
 
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.contacts (id, first_name, company_id, tags, avatar, fixture_run_id)
-    values (-2, 'No company', null, null, '{}', 'run-alpha')
-  $$),
-  'a fixture contact can omit its company and tags'
-);
+select is(
+  pg_temp.outcome_as(actor, format(statement, name, scope_base - id_offset, label)), '0 rows',
+  format('%s cannot %s %s row in %s', actor, verb, coalesce(run, 'ordinary'), name)
+)
+from pipeline,
+  (values
+    ('alpha', null, 0), ('alpha', 'run-beta', -20), ('ordinary', 'run-alpha', -10),
+    ('disabled-alpha', 'run-alpha', -10), ('disabled-alpha', null, 0)
+  ) as targets(actor, run, scope_base),
+  (values
+    (1, 'read', 'select 1 from public.%I where id = %s'),
+    (2, 'update', 'update public.%I set %3$I = ''changed'' where id = %2$s'),
+    (3, 'delete', 'delete from public.%I where id = %s')
+  ) as statements(step, verb, statement)
+order by step, id_offset desc;
 
-select lives_ok(
-  pg_temp.as_fixture($$
-    with new_contact as (
-      insert into public.contacts (first_name, avatar, fixture_run_id)
-      values ('Same statement', '{}', 'run-alpha') returning id
-    )
-    insert into public.contact_notes (contact_id, text, fixture_run_id)
-    select id, 'Same statement note', 'run-alpha' from new_contact
-  $$),
-  'a fixture note can reference a contact created in the same statement'
-);
+select is(
+  pg_temp.outcome_as(actor, format(insert_sql, scope_base - 9, run, scope_base)),
+  format('42501 new row violates row-level security policy for table "%s"', name),
+  format('%s cannot insert %s row in %s', actor, coalesce(run, 'ordinary'), name)
+)
+from pipeline,
+  (values
+    ('alpha', null, 0), ('alpha', 'run-beta', -20), ('ordinary', 'run-alpha', -10),
+    ('disabled-alpha', 'run-alpha', -10), ('disabled-alpha', null, 0)
+  ) as targets(actor, run, scope_base)
+order by id_offset;
 
-select throws_ok(
-  pg_temp.as_fixture(statement), '23503', 'Missing parent reference to ' || parent,
-  'reject ' || description
+select is(
+  pg_temp.outcome_as(actor, format('update public.%I set fixture_run_id = %L where id = %s', name, new_run, scope_base - id_offset)),
+  expected,
+  format('%s cannot re-tag %s row %s to %s', actor, name, scope_base - id_offset, coalesce(new_run, 'ordinary'))
+)
+from pipeline,
+  (values
+    ('alpha', -10, null, '42501 Cannot change fixture_run_id'),
+    ('alpha', -10, 'run-beta', '42501 Cannot change fixture_run_id'),
+    ('ordinary', 0, 'run-alpha', '42501 Cannot change fixture_run_id'),
+    ('alpha', 0, 'run-alpha', '0 rows'),
+    ('alpha', -20, 'run-alpha', '0 rows')
+  ) as targets(actor, scope_base, new_run, expected);
+
+select is(
+  pg_temp.outcome_as(actor, format(
+    'update public.%I set %I = ' || value || ' where id = %3$s', name, link, scope_base - id_offset, scope_base, foreign_base
+  )),
+  '42501 Cross-scope reference to public.' || parent,
+  format('%s cannot point %s.%s at scope %s', actor, name, link, foreign_base)
 )
 from (values
-  (
-    $$insert into public.contacts (first_name, company_id, avatar, fixture_run_id)
-      values ('Fixture', -99, '{}', 'run-alpha')$$,
-    'public.companies', 'a fixture contact naming a missing company'
-  ),
-  (
-    $$insert into public.contacts (first_name, tags, avatar, fixture_run_id)
-      values ('Fixture', '{-1,-99}', '{}', 'run-alpha')$$,
-    'public.tags', 'a fixture contact naming a missing tag'
-  ),
-  (
-    $$insert into public.contact_notes (contact_id, text, fixture_run_id)
-      values (-99, 'Fixture note', 'run-alpha')$$,
-    'public.contacts', 'a fixture note naming a missing contact'
-  ),
-  (
-    $$insert into public.tasks (contact_id, text, fixture_run_id)
-      values (-99, 'Fixture task', 'run-alpha')$$,
-    'public.contacts', 'a fixture task naming a missing contact'
-  ),
-  (
-    $$insert into public.deals (name, contact_ids, stage, fixture_run_id)
-      values ('Fixture deal', '{-1,-99}', 'opportunity', 'run-alpha')$$,
-    'public.contacts', 'a fixture deal naming a missing contact'
-  ),
-  (
-    $$insert into public.deal_notes (deal_id, text, fixture_run_id)
-      values (-99, 'Fixture deal note', 'run-alpha')$$,
-    'public.deals', 'a fixture deal note naming a missing deal'
-  ),
-  (
-    $$update public.deals set contact_ids = '{-1,-99}' where id = -1$$,
-    'public.contacts', 'a fixture deal update that adds a missing contact'
-  ),
-  (
-    $$update public.contact_notes set contact_id = -99 where contact_id = -1$$,
-    'public.contacts', 'a fixture note moved to a missing contact'
-  )
-) as missing(statement, parent, description);
+    ('contacts', 'company_id', 'companies', '%5$s - 2'),
+    ('contacts', 'tags', 'tags', 'array[%4$s - 1, %5$s - 1]'),
+    ('deals', 'company_id', 'companies', '%5$s - 2'),
+    ('deals', 'contact_ids', 'contacts', 'array[%4$s - 3, %5$s - 3]'),
+    ('contact_notes', 'contact_id', 'contacts', '%5$s - 3'),
+    ('tasks', 'contact_id', 'contacts', '%5$s - 3'),
+    ('deal_notes', 'deal_id', 'deals', '%5$s - 4'),
+    ('companies', 'sales_id', 'sales', '%5$s - 8'),
+    ('contacts', 'sales_id', 'sales', '%5$s - 8'),
+    ('deals', 'sales_id', 'sales', '%5$s - 8'),
+    ('contact_notes', 'sales_id', 'sales', '%5$s - 8'),
+    ('tasks', 'sales_id', 'sales', '%5$s - 8'),
+    ('deal_notes', 'sales_id', 'sales', '%5$s - 8')
+  ) as links(name, link, parent, value)
+  join pipeline using (name),
+  (values ('alpha', -10, 0), ('alpha', -10, -20), ('ordinary', 0, -10)) as targets(actor, scope_base, foreign_base);
+
+select is(
+  pg_temp.outcome_as(actor, format(statement, run, scope_base - 9, foreign_base)),
+  '42501 Cross-scope reference to public.' || parent,
+  format('%s cannot insert %s linked to scope %s', actor, name, foreign_base)
+)
+from (values
+    ('contact with company', 'companies', 'insert into public.contacts (fixture_run_id, id, avatar, company_id) values (%L, %s, ''{}'', %s - 2)'),
+    ('contact with tag', 'tags', 'insert into public.contacts (fixture_run_id, id, avatar, tags) values (%L, %s, ''{}'', array[%s - 1])'),
+    ('deal with company', 'companies', 'insert into public.deals (fixture_run_id, id, name, stage, company_id) values (%L, %s, ''Added'', ''won'', %s - 2)'),
+    ('deal with contact', 'contacts', 'insert into public.deals (fixture_run_id, id, name, stage, contact_ids) values (%L, %s, ''Added'', ''won'', array[%s - 3])'),
+    ('contact note', 'contacts', 'insert into public.contact_notes (fixture_run_id, id, date, contact_id) values (%L, %s, ''2099-01-01'', %s - 3)'),
+    ('task', 'contacts', 'insert into public.tasks (fixture_run_id, id, contact_id) values (%L, %s, %s - 3)'),
+    ('deal note', 'deals', 'insert into public.deal_notes (fixture_run_id, id, deal_id) values (%L, %s, %s - 4)'),
+    ('company with owner', 'sales', 'insert into public.companies (fixture_run_id, id, name, logo, sales_id) values (%L, %s, ''Added'', ''{}'', %s - 8)')
+  ) as links(name, parent, statement),
+  (values ('alpha', 'run-alpha', -10, 0), ('alpha', 'run-alpha', -10, -20), ('ordinary', null, 0, -10))
+    as targets(actor, run, scope_base, foreign_base);
+
+select is(pg_temp.outcome_as('alpha', statement), expected, 'run-alpha administrator is refused: ' || statement)
+from (values
+  ('select 1 from public.fixture_runs', '42501 permission denied for table fixture_runs'),
+  ('insert into public.fixture_runs (run_id) values (''run-gamma'')', '42501 permission denied for table fixture_runs'),
+  ('update public.fixture_runs set created_at = now()', '42501 permission denied for table fixture_runs'),
+  ('delete from public.fixture_runs', '42501 permission denied for table fixture_runs'),
+  ('insert into public.configuration (id) values (1)', '42501 new row violates row-level security policy for table "configuration"'),
+  ('update public.configuration set config = ''{"title": "changed"}''', '0 rows'),
+  ('insert into public.favicons_excluded_domains (domain) values (''alpha.example.invalid'')', '42501 new row violates row-level security policy for table "favicons_excluded_domains"'),
+  ('update public.favicons_excluded_domains set domain = ''changed''', '0 rows'),
+  ('delete from public.favicons_excluded_domains', '0 rows'),
+  ('insert into storage.objects (bucket_id, name) values (''attachments'', ''alpha.txt'')', '42501 new row violates row-level security policy for table "objects"'),
+  ('select 1 from public.sales where fixture_run_id is distinct from ''run-alpha''', '0 rows'),
+  ('update public.sales set first_name = ''changed''', '0 rows'),
+  ('update public.sales set fixture_run_id = null where id = -18', '0 rows'),
+  ('select 1 where public.is_active_sale() or public.is_admin()', '0 rows')
+) as statements(statement, expected);
 
 select throws_ok(
-  pg_temp.as_fixture($$
-    insert into public.contact_notes (contact_id, text, date, fixture_run_id)
-    values (-100, 'Early fixture note', '2099-01-01', 'run-alpha')
-  $$),
-  '23503', null, 'reject a fixture note written before its contact exists'
+  format('update public.%I set fixture_run_id = ''run-beta'' where id = %s', name, -10 - id_offset),
+  '42501', 'Cannot change fixture_run_id', 'table owner cannot re-tag ' || name
+)
+from pipeline;
+
+select throws_ok(statement, code, message, 'table owner is refused: ' || statement)
+from (values
+  ('insert into public.contact_notes (contact_id, date, fixture_run_id) values (-3, ''2099-01-01'', ''run-alpha'')',
+   '42501', 'Cross-scope reference to public.contacts'),
+  ('insert into public.fixture_runs (run_id) values (''Not A Run'')', '23514', null),
+  ('insert into public.tags (name, color, fixture_run_id) values (''Added'', ''#fff'', ''run-unregistered'')', '23503', null)
+) as statements(statement, code, message);
+
+select is(
+  (select last_seen from public.contacts where id = -3), '2020-01-01'::timestamptz,
+  'refused notes leave the ordinary contact last_seen unchanged'
+);
+select bag_eq(
+  format('select pg_temp.rows_of(%L)', name),
+  format('select content from seeded where name = %L', name),
+  'refused statements leave every row unchanged in ' || name
+)
+from (select name from pipeline union all select 'sales') as tables;
+
+select is(
+  array[
+    pg_temp.outcome_as(actor, format(insert_sql, scope_base - 9, run, scope_base)),
+    pg_temp.outcome_as(actor, format('select 1 from public.%I where id = %s', name, scope_base - 9)),
+    pg_temp.outcome_as(actor, format('update public.%I set %I = ''changed'' where id = %s', name, label, scope_base - 9)),
+    pg_temp.outcome_as(actor, format('delete from public.%I where id = %s', name, scope_base - 9))
+  ],
+  array['1 rows', '1 rows', '1 rows', '1 rows'],
+  format('%s inserts, reads, updates and deletes linked rows of its own scope in %s', actor, name)
+)
+from pipeline, (values ('alpha', 'run-alpha', -10), ('ordinary', null, 0)) as actors(actor, run, scope_base)
+order by id_offset;
+
+select is(
+  (select last_seen from public.contacts where id = -13), '2099-01-01'::timestamptz,
+  'a permitted note still moves last_seen on its own run contact'
 );
 
-select lives_ok(
-  pg_temp.as_member($$
-    insert into public.contacts (id, first_name, last_seen, avatar)
-    values (-100, 'Ordinary', '2020-01-01', '{}')
-  $$),
-  'a member can then create an ordinary contact with that id'
-);
+-- With no WHERE clause Postgres skips the SELECT policy, so only the UPDATE or DELETE policy limits these.
+select is(
+  pg_temp.outcome_as(actor, format(statement, name, label)), expected,
+  format('unfiltered %s by %s touches only its own scope in %s', verb, actor, name)
+)
+from pipeline,
+  (values (1, 'update', 'update public.%I set %I = ''swept'''), (2, 'delete', 'delete from public.%I'))
+    as statements(step, verb, statement),
+  (values ('alpha', '1 rows'), ('ordinary', '1 rows'), ('disabled-alpha', '0 rows')) as actors(actor, expected)
+order by step, id_offset desc;
 
-select results_eq(
-  $$select last_seen, (select count(*) from public.contact_notes where contact_id = -100)
-    from public.contacts where id = -100$$,
-  $$values ('2020-01-01'::timestamptz, 0::bigint)$$,
-  'the ordinary contact has no fixture note and keeps its last_seen'
-);
+select is(pg_temp.outcome_as(actor, statement), '1 rows', actor || ' is allowed: ' || statement)
+from (values
+  ('bootstrap', 'update public.configuration set config = ''{"title": "changed"}'''),
+  ('ordinary', 'insert into public.favicons_excluded_domains (domain) values (''added.example.invalid'')'),
+  ('ordinary', 'insert into storage.objects (bucket_id, name) values (''attachments'', ''ordinary.txt'')')
+) as statements(actor, statement);
 
-select throws_ok(
-  pg_temp.as_fixture($$
-    insert into public.contact_notes (contact_id, text, fixture_run_id)
-    values (-100, 'Fixture note', 'run-alpha')
-  $$),
-  '42501', 'Cross-scope reference to public.contacts',
-  'reject a fixture note on an ordinary contact'
-);
+select ok(
+  prosecdef and proowner = 'postgres'::regrole and proconfig = array['search_path=""'],
+  proname || ' runs as postgres with an empty search path'
+)
+from unnest(array[
+  'crm_private.current_fixture_run_id()',
+  'crm_private.assert_fixture_scope(regclass, bigint[], text)',
+  'crm_private.enforce_fixture_scope()'
+]::regprocedure[]) as f(id) join pg_proc on pg_proc.oid = f.id;
 
-select lives_ok(
-  pg_temp.as_member($$
-    insert into public.contacts (id, first_name, avatar) values (-700, 'Reused id', '{}');
-    insert into public.deals (id, name, contact_ids, stage) values
-      (-701, 'Stale contact', '{-700}', 'opportunity'),
-      (-702, 'No contact', '{}', 'opportunity');
-    delete from public.contacts where id = -700
-  $$),
-  'an ordinary deal still lists its deleted contact'
-);
+select ok(
+  not has_function_privilege(role, function, 'execute'), format('%s cannot execute %s', role, function)
+)
+from (values
+  ('public', 'crm_private.current_fixture_run_id()'),
+  ('anon', 'crm_private.current_fixture_run_id()'),
+  ('public', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('anon', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('authenticated', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('service_role', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('public', 'crm_private.enforce_fixture_scope()'),
+  ('anon', 'crm_private.enforce_fixture_scope()'),
+  ('authenticated', 'crm_private.enforce_fixture_scope()'),
+  ('service_role', 'crm_private.enforce_fixture_scope()')
+) as grants(role, function);
 
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.contacts (id, first_name, avatar, fixture_run_id)
-    values (-700, 'Fixture', '{}', 'run-alpha')
-  $$),
-  'a fixture user recreates the deleted contact id'
-);
+select ok(
+  not has_table_privilege(role, 'public.fixture_runs', 'select, insert, update, delete, truncate, references, trigger'),
+  role || ' holds no privilege on fixture_runs'
+)
+from (values ('anon'), ('authenticated')) as roles(role);
 
-select lives_ok(
-  pg_temp.as_member($$update public.deals set stage = 'won' where id = -701$$),
-  'a member can still change the stage of the ordinary deal'
-);
+select ok(
+  (select relrowsecurity from pg_class where oid = format('public.%I', name)::regclass),
+  'row level security is enabled on ' || name
+)
+from (select name from pipeline union all values ('sales'), ('fixture_runs')) as tables;
 
-select results_eq(
-  'select stage from public.deals where id = -701',
-  $$values ('won')$$,
-  'the new stage is saved'
-);
-
-select throws_ok(
-  pg_temp.as_member($$update public.deals set contact_ids = '{-700}' where id = -702$$),
-  '42501', 'Cross-scope reference to public.contacts',
-  'the reused id cannot be added to another ordinary deal'
-);
-
-select lives_ok(
-  pg_temp.as_fixture($$
-    update public.deals set contact_ids = '{-1,-2}' where id = -1;
-    delete from public.contacts where id = -2;
-    update public.deals set stage = 'won' where id = -1
-  $$),
-  'a fixture deal that lists a deleted contact can still change stage'
-);
-
-select throws_ok(
-  pg_temp.as_fixture($$update public.deals set contact_ids = '{-1,-2}', stage = 'lost' where id = -1$$),
-  '23503', 'Missing parent reference to public.contacts',
-  'reject a fixture deal update that sends back its list with a deleted contact'
-);
-
-select results_eq(
-  'select stage from public.deals where id = -1',
-  $$values ('won')$$,
-  'the rejected update leaves the stage unchanged'
-);
-
-select throws_ok(
-  pg_temp.as_fixture($$update public.deals set contact_ids = '{-2}' where id = -1$$),
-  '23503', 'Missing parent reference to public.contacts',
-  'reject a fixture deal list replaced with only its deleted contact'
-);
-
-select lives_ok(
-  pg_temp.as_fixture($$update public.deals set contact_ids = '{-1}' where id = -1$$),
-  'a fixture deal can drop its deleted contact'
-);
-
--- Rows written before the scope trigger rejected missing ids can still hold them.
-alter table public.contacts disable trigger user;
-update public.contacts set tags = '{-1,-99}' where id = -1;
-alter table public.contacts enable trigger user;
-
-select lives_ok(
-  pg_temp.as_fixture($$update public.contacts set title = 'Doctor' where id = -1$$),
-  'a fixture contact that lists a missing tag can still change title'
-);
-
-select throws_ok(
-  pg_temp.as_fixture($$update public.contacts set tags = '{-1,-99}' where id = -1$$),
-  '23503', 'Missing parent reference to public.tags',
-  'reject a fixture contact update that sends back its list with a missing tag'
-);
-
-select throws_ok(
-  pg_temp.as_fixture($$update public.contacts set tags = '{-99}' where id = -1$$),
-  '23503', 'Missing parent reference to public.tags',
-  'reject a fixture tag list replaced with only a missing tag'
-);
-
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.tags (id, name, color, fixture_run_id) values
-      (-2, 'Second', '#1d4ed8', 'run-alpha'),
-      (-3, 'Third', '#1d4ed8', 'run-alpha');
-    update public.contacts set tags = '{-1,-2,-3}' where id = -1;
-    delete from public.tags where id in (-2, -3)
-  $$),
-  'a fixture user can delete two tags of one contact in one statement'
-);
-
-select results_eq(
-  'select tags from public.contacts where id = -1',
-  $$values ('{-1}'::bigint[])$$,
-  'both deleted tags are removed from the contact'
-);
-
-select lives_ok(
-  pg_temp.as_member($$
-    insert into public.contacts (id, first_name, avatar) values (-703, 'Second contact', '{}');
-    update public.deals set contact_ids = '{-700,-703}' where id = -701
-  $$),
-  'a member can add a contact to an ordinary deal that lists a deleted contact'
-);
-
-select throws_ok(
-  pg_temp.as_member($$update public.deals set contact_ids = '{-99}' where id = -702$$),
-  '23503', 'Missing parent reference to public.contacts',
-  'reject an ordinary deal update that adds a missing contact'
-);
-
-insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000014');
-insert into auth.users (id, email, is_sso_user) values
-  ('00000000-0000-4000-8000-000000000014', 'former@example.invalid', false);
-update public.sales set id = -1, fixture_run_id = 'run-alpha'
-where user_id = '00000000-0000-4000-8000-000000000014';
-
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.tasks (id, contact_id, text, sales_id, fixture_run_id)
-    values (-1, -1, 'Reassigned task', -1, 'run-alpha')
-  $$),
-  'a fixture task can be assigned to a teammate in the same run'
-);
-
-delete from public.sales where id = -1;
-
-select lives_ok(
-  pg_temp.as_fixture($$update public.tasks set text = 'Renamed' where id = -1$$),
-  'a fixture task that names a deleted teammate can still change text'
-);
-
-select throws_ok(
-  pg_temp.as_fixture($$update public.tasks set sales_id = -1 where id = -1$$),
-  '23503', 'Missing parent reference to public.sales',
-  'reject a fixture task update that sends back its deleted teammate'
-);
-
-select lives_ok(
-  pg_temp.as_fixture($$
-    insert into public.contacts (id, first_name, tags, avatar, fixture_run_id) values
-      (-81, 'Deleted', null, '{}', 'run-alpha'),
-      (-82, 'Loser', '{-1}', '{}', 'run-alpha'),
-      (-83, 'Winner', null, '{}', 'run-alpha');
-    insert into public.deals (id, name, contact_ids, stage, fixture_run_id)
-    values (-84, 'Merged deal', '{-81,-82}', 'opportunity', 'run-alpha');
-    delete from public.contacts where id = -81
-  $$),
-  'a fixture deal lists a deleted contact and one about to be merged'
-);
-
-alter table public.contacts disable trigger user;
-update public.contacts set tags = '{-99}' where id = -83;
-alter table public.contacts enable trigger user;
-
-select lives_ok(
-  pg_temp.as_fixture('select public.merge_contacts(-82, -83)'),
-  'a fixture user can merge contacts when a list names a deleted contact or a missing tag'
-);
-
-select results_eq(
-  'select contact_ids from public.deals where id = -84',
-  $$values ('{-83}'::bigint[])$$,
-  'the merged deal lists only the remaining contact'
-);
-
-select results_eq(
-  'select id, tags from public.contacts where id in (-82, -83)',
-  $$values (-83::bigint, '{-1}'::bigint[])$$,
-  'the merge keeps the winner with the tags that exist'
-);
-
-select lives_ok(
-  pg_temp.as_member($$
-    insert into public.contacts (id, first_name, avatar) values
-      (-704, 'Third contact', '{}'),
-      (-705, 'Fourth contact', '{}');
-    update public.deals set contact_ids = '{-700,-703,-704}' where id = -701;
-    select public.merge_contacts(-703, -705)
-  $$),
-  'a member can merge contacts of an ordinary deal that lists a reused id'
-);
-
-select results_eq(
-  'select contact_ids from public.deals where id = -701',
-  $$values ('{-705,-704}'::bigint[])$$,
-  'the ordinary deal keeps its other contact and lists the winner'
-);
+select is(
+  (select tgenabled::text || ' ' || pg_get_triggerdef(oid) from pg_trigger
+   where tgrelid = format('public.%I', name)::regclass and tgname = 'zz_enforce_fixture_scope'),
+  format('O CREATE TRIGGER zz_enforce_fixture_scope BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION crm_private.enforce_fixture_scope()', name),
+  'the scope trigger guards every insert and update on ' || name
+)
+from pipeline;
 
 select * from finish();
 rollback;

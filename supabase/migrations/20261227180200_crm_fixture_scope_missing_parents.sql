@@ -145,11 +145,12 @@ BEGIN
   -- 2. Reassign contact notes from loser to winner
   UPDATE contact_notes SET contact_id = winner_id WHERE contact_id = loser_id;
 
-  -- 3. Move source IDs and identifiers so the winner keeps the loser's identity
+  -- 3. Move source IDs, identifiers, practice links and channels so the winner keeps the loser's identity
   UPDATE contact_sources SET contact_id = winner_id WHERE contact_id = loser_id;
   INSERT INTO contact_identifiers (contact_id, type, value)
   SELECT winner_id, type, value FROM contact_identifiers WHERE contact_id = loser_id
   ON CONFLICT DO NOTHING;
+  PERFORM crm_private.copy_contact_reach(loser_id, winner_id);
 
   -- 4. Update deals - replace loser with winner in contact_ids array, dropping deleted contacts
   FOR deal_record IN

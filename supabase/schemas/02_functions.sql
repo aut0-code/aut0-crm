@@ -18,6 +18,151 @@ CREATE OR REPLACE FUNCTION "crm_private"."is_crm_member"() RETURNS boolean
   );
 $$;
 
+create or replace function crm_private.enforce_account_link_scope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  same_scope boolean;
+begin
+  if tg_table_name = 'contact_company_memberships' then
+    select exists (
+      select 1
+      from public.contacts contact
+      join public.companies company on company.fixture_run_id is not distinct from contact.fixture_run_id
+      where contact.id = new.contact_id and company.id = new.company_id
+    ) into same_scope;
+  else
+    select exists (
+      select 1
+      from public.companies rcm
+      join public.companies practice on practice.fixture_run_id is not distinct from rcm.fixture_run_id
+      where rcm.id = new.rcm_company_id and practice.id = new.practice_company_id
+    ) into same_scope;
+  end if;
+
+  if not same_scope then
+    raise exception 'Cross-scope account link in %', tg_table_name using errcode = '42501';
+  end if;
+
+  return null;
+end;
+$$;
+
+-- Usable emails and numbers listed on a contact or company row.
+create or replace function crm_private.record_channels(record jsonb)
+returns table (kind text, value text, channel_key text)
+language sql
+immutable
+set search_path = ''
+as $$
+  select field.kind, field.value, crm_private.channel_key(field.kind, field.value)
+  from (
+    select 'email' as kind, email #>> '{}' as value
+    from jsonb_path_query(record, '$.email_jsonb[*]."email"') as email
+    union all
+    select 'phone', number #>> '{}'
+    from jsonb_path_query(record, '$.phone_jsonb[*]."number"') as number
+    union all
+    select 'phone', record ->> 'phone_number'
+  ) as field
+  where crm_private.channel_key(field.kind, field.value) is not null;
+$$;
+
+-- SECURITY DEFINER: members may set only retired_at on contact_channels.
+create or replace function crm_private.retire_removed_channels()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  owner_contact_id bigint := case tg_table_name when 'contacts' then new.id end;
+  owner_company_id bigint := case tg_table_name when 'companies' then new.id end;
+  removed record;
+begin
+  for removed in
+    select listed.kind, listed.channel_key, min(listed.value) as value
+    from crm_private.record_channels(to_jsonb(old)) as listed
+    where not exists (
+      select 1
+      from crm_private.record_channels(to_jsonb(new)) as kept
+      where kept.kind = listed.kind and kept.channel_key = listed.channel_key
+    )
+    group by listed.kind, listed.channel_key
+  loop
+    update public.contact_channels saved
+    set retired_at = coalesce(saved.retired_at, now()), removed_from_record = true
+    where (saved.contact_id = owner_contact_id or saved.company_id = owner_company_id)
+      and saved.kind = removed.kind
+      and crm_private.channel_key(saved.kind, saved.value) = removed.channel_key
+      and not saved.removed_from_record;
+
+    if not found then
+      insert into public.contact_channels (contact_id, company_id, kind, value, retired_at, removed_from_record)
+      values (owner_contact_id, owner_company_id, removed.kind, removed.value, now(), true);
+    end if;
+  end loop;
+
+  return null;
+end;
+$$;
+
+-- Gives the winner of a merge the practice links and channels of the loser. Both merge
+-- paths call it before they update the winner and delete the loser.
+create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  insert into public.contact_company_memberships (contact_id, company_id, role)
+  select p_winner_id, company_id, role
+  from public.contact_company_memberships
+  where contact_id = p_loser_id
+  on conflict (contact_id, company_id) do nothing;
+
+  -- The winner's record keeps its own company, so the loser's becomes a membership.
+  insert into public.contact_company_memberships (contact_id, company_id, role)
+  select winner.id, loser.company_id, case when loser.title ~ '[^[:space:]]' then loser.title else 'contact' end
+  from public.contacts loser
+  join public.contacts winner on winner.company_id <> loser.company_id
+  where loser.id = p_loser_id and winner.id = p_winner_id
+  on conflict (contact_id, company_id) do nothing;
+
+  insert into public.contact_channels (contact_id, kind, value, created_at)
+  select p_winner_id, kind, value, created_at
+  from public.contact_channels
+  where contact_id = p_loser_id and retired_at is null
+  on conflict do nothing;
+
+  -- A retired entry overrides the record, so a listed value that either contact can
+  -- still use needs a current entry before the retired ones meet on the winner.
+  insert into public.contact_channels (contact_id, kind, value)
+  select p_winner_id, entry.kind, entry.value
+  from public.contact_channel_entries entry
+  where entry.contact_id in (p_loser_id, p_winner_id)
+    and entry.retired_at is null
+    and exists (
+      select 1
+      from public.contact_channels retired
+      where retired.contact_id in (p_loser_id, p_winner_id)
+        and retired.kind = entry.kind
+        and crm_private.channel_key(retired.kind, retired.value) = entry.channel_key
+        and retired.retired_at is not null
+        and not retired.removed_from_record
+    )
+  on conflict do nothing;
+
+  insert into public.contact_channels (contact_id, kind, value, created_at, retired_at, removed_from_record)
+  select p_winner_id, kind, value, created_at, retired_at, removed_from_record
+  from public.contact_channels
+  where contact_id = p_loser_id and retired_at is not null;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "crm_private"."assert_fixture_scope"("parent_table" "regclass", "parent_ids" bigint[], "run_id" "text") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -486,11 +631,12 @@ BEGIN
   -- 2. Reassign contact notes from loser to winner
   UPDATE contact_notes SET contact_id = winner_id WHERE contact_id = loser_id;
 
-  -- 3. Move source IDs and identifiers so the winner keeps the loser's identity
+  -- 3. Move source IDs, identifiers, practice links and channels so the winner keeps the loser's identity
   UPDATE contact_sources SET contact_id = winner_id WHERE contact_id = loser_id;
   INSERT INTO contact_identifiers (contact_id, type, value)
   SELECT winner_id, type, value FROM contact_identifiers WHERE contact_id = loser_id
   ON CONFLICT DO NOTHING;
+  PERFORM crm_private.copy_contact_reach(loser_id, winner_id);
 
   -- 4. Update deals - replace loser with winner in contact_ids array, dropping deleted contacts
   FOR deal_record IN
