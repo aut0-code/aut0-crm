@@ -55,7 +55,9 @@ insert into refused values
   (U&'Patient\2019s ID MARKER'), ('patient_identifier=MARKER'), ('Patient identifiers: MARKER'),
   ('Patient account number MARKER'), ('Patient first name: MARKER'), ('Patient no. MARKER-1'), ('Pt ID: MARKER'),
   ('Patient ID MARKER'), ('Patient: MARKER'), ('MRN MARKER'), ('Birth date: MARKER'), ('Chart number MARKER'),
-  ('Social Security number MARKER'), ('Medical record identifier MARKER');
+  ('Social Security number MARKER'), ('Medical record identifier MARKER'),
+  ('Patient numbers: MARKER-1, MARKER-2'), ('Patient account numbers: MARKER'), ('Patient nos.: MARKER-1'),
+  ('Patient records: MARKER'), ('MRNs: MARKER'), ('Dates of birth: MARKER'), ('Medical record numbers: MARKER');
 
 create function pg_temp.refusal(p_sql text)
 returns text
@@ -94,7 +96,8 @@ select copy, pg_temp.refusal(format('select public.create_outreach_draft(%L)', j
 from unnest(array[
   'Patient volume: rising. Patients: 200 per week.', 'Less time on patient billing, more on patient care.',
   'Your patient no longer waits for a decision.', 'The number of patients you see keeps growing.',
-  'We help patients record their questions.', 'Patient numbers are up 5% this year.'
+  'We help patients record their questions.', 'Patient numbers are up 5% this year.',
+  'Patient records stay in your system.', 'Medical record numbers never leave your office.'
 ]) as copy;
 
 -- Live records named only in history stay free to change.
