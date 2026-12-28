@@ -34,7 +34,7 @@ create policy "Enable update for authenticated users only" on public.contacts fo
 create policy "Contact Delete Policy" on public.contacts for delete to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Contact sources and identifiers
-create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
+create policy "CRM members manage contact sources" on public.contact_sources for all to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())) with check ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 create policy "CRM members manage contact identifiers" on public.contact_identifiers for all to authenticated using ((select crm_private.is_crm_member())) with check ((select crm_private.is_crm_member()));
 
 -- Contact company memberships
