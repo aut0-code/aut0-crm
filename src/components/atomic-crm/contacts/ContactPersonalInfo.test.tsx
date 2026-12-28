@@ -19,7 +19,7 @@ const { mockIsMobile, readView, getSession } = vi.hoisted(() => {
   };
   return {
     mockIsMobile: vi.fn(),
-    readView: vi.fn<(view: string) => Response>(),
+    readView: vi.fn<(view: string, columns: string | null) => Response>(),
     getSession: vi.fn(),
   };
 });
@@ -29,8 +29,10 @@ vi.mock("../providers/supabase/supabase", async () => {
   const client = createClient("http://crm.invalid", "test-key", {
     auth: { persistSession: false },
     global: {
-      fetch: async (input) =>
-        readView(new URL(String(input)).pathname.split("/").pop()!),
+      fetch: async (input) => {
+        const { pathname, searchParams } = new URL(String(input));
+        return readView(pathname.split("/").pop()!, searchParams.get("select"));
+      },
     },
   });
   client.auth.getSession = getSession;
@@ -41,6 +43,7 @@ const EMAIL = "avery@example.invalid";
 const PHONE = "+1 555 010 0100";
 const OFFICE = "office@example.invalid";
 const HARBOR = 10;
+const READS_BEFORE_ERROR = 4;
 
 const VIEWPORTS = [
   { surface: "desktop aside", width: 1280, height: 800 },
@@ -265,4 +268,43 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
       .toEqual([`mailto:${EMAIL}`, "tel:+15550100100"]);
     await expect.element(retry).not.toBeInTheDocument();
   }, 20000);
+
+  // Both checks read contact_restrictions, each with its own column.
+  it.each([
+    { failing: "both checks", failingColumns: ["contact_id", "reason_code"] },
+    { failing: "only the prospect check", failingColumns: ["contact_id"] },
+  ])(
+    "restores the links on retry after $failing ran out of attempts",
+    async ({ failingColumns }) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const serve = readView.getMockImplementation()!;
+      let failedReads = 0;
+      readView.mockImplementation((view, columns) => {
+        if (
+          view !== "contact_restrictions" ||
+          !failingColumns.includes(columns!)
+        ) {
+          return serve(view, columns);
+        }
+        failedReads += 1;
+        return Response.json({ message: "synthetic failure" }, { status: 400 });
+      });
+      const { screen, outreachHrefs } = await renderContact(viewport);
+      await expect
+        .poll(() => failedReads, { timeout: 12000 })
+        .toBe(READS_BEFORE_ERROR * failingColumns.length);
+      const retry = screen.getByRole("button", { name: "Retry" });
+      await expect.element(retry).toBeVisible();
+      expect(outreachHrefs()).toEqual([]);
+
+      serveViews();
+      await retry.click();
+
+      await expect
+        .poll(outreachHrefs)
+        .toEqual([`mailto:${EMAIL}`, "tel:+15550100100"]);
+      await expect.element(retry).not.toBeInTheDocument();
+    },
+    20000,
+  );
 });

@@ -30,7 +30,6 @@ import {
   ContactRestrictionStatus,
 } from "./ContactRestrictions";
 import { useContactOutreach } from "./useContactOutreach";
-import { useContactProspect } from "./useContactProspect";
 
 const getUnlistedPracticeChannels = (
   { channels }: ContactOutreach,
@@ -58,15 +57,11 @@ const getUnlistedPracticeChannels = (
 export const ContactPersonalInfo = () => {
   const record = useRecordContext<Contact>();
   const translate = useTranslate();
-  const { canReachOut } = useContactProspect(record);
   const status = useContactOutreach(record);
 
   if (!record) return null;
 
-  const { outreach } = status;
-  const isAllowed =
-    canReachOut &&
-    (!status.isEnabled || (status.isTrusted && outreach?.actor === "human"));
+  const { outreach, isAllowed } = status;
   const practiceChannels = outreach
     ? getUnlistedPracticeChannels(outreach, record)
     : [];

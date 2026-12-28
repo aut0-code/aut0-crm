@@ -9,7 +9,7 @@ import type { useContactOutreach } from "./useContactOutreach";
 
 export const ContactRestrictionStatus = ({
   record,
-  status: { outreach, isChecking, isError, refetch },
+  status: { outreach, isChecking, isError, retry },
 }: {
   record: Contact;
   status: ReturnType<typeof useContactOutreach>;
@@ -29,7 +29,7 @@ export const ContactRestrictionStatus = ({
             onRetry={() => {
               // Retry disappears once used, which would lose the keyboard focus.
               containerRef.current?.focus();
-              refetch();
+              retry();
             }}
           />
         </div>

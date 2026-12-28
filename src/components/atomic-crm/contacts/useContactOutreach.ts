@@ -6,8 +6,14 @@ import {
 } from "../companies/useAccountLinks";
 import { fetchContactOutreach } from "../providers/supabase/compose-draft";
 import type { Contact } from "../types";
+import { useContactProspect } from "./useContactProspect";
 
+/**
+ * Outreach needs both the contact's prospect status and its channel restrictions,
+ * so the two reads fail, load and retry as one check.
+ */
 export const useContactOutreach = (contact?: Contact) => {
+  const prospect = useContactProspect(contact);
   const rejectExpiredSession = useRejectExpiredSession();
   const hasUnsavedEdit =
     useIsMutating({ mutationKey: ["contacts", "update"] }) > 0;
@@ -24,13 +30,18 @@ export const useContactOutreach = (contact?: Contact) => {
       fetchContactOutreach(contact!.id).catch(rejectExpiredSession),
     enabled: isEnabled && !hasUnsavedEdit,
   });
+  // Between two retries a cached answer may be out of date.
+  const isTrusted = data != null && !isError && failureCount === 0;
   return {
     outreach: data,
-    isEnabled,
-    isChecking: isEnabled && isPending,
-    isError,
-    // Between two retries a cached answer may be out of date.
-    isTrusted: data != null && !isError && failureCount === 0,
-    refetch,
+    isAllowed:
+      prospect.canReachOut &&
+      (!isEnabled || (isTrusted && data.actor === "human")),
+    isChecking: isEnabled && (isPending || prospect.isPending),
+    isError: isError || prospect.isError,
+    retry: () => {
+      prospect.refetch();
+      if (isEnabled) refetch();
+    },
   };
 };
