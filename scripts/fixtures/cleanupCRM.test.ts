@@ -730,6 +730,19 @@ describe("clearRun", () => {
     );
   });
 
+  // A session insert takes RowShareLock on auth.users, which only this mode and stronger ones block.
+  it("holds a lock that blocks new sessions until it commits", async () => {
+    await withPlanted("", async () => {
+      await clear(RUN, autocommitting());
+
+      expect(
+        await rowsOf(
+          "select mode from pg_locks where relation = 'auth.users'::regclass",
+        ),
+      ).toContainEqual({ mode: "ExclusiveLock" });
+    });
+  });
+
   it("clears a run while another run's account has a session", async () => {
     await withPlanted(
       `insert into auth.sessions values ('${STRAY_USER}', '${accountOf(OTHER_RUN)}')`,
