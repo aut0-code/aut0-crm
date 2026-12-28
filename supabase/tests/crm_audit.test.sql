@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(99);
+select plan(101);
 
 create function pg_temp.set_auth_jwt(p_uid uuid)
 returns void
@@ -424,6 +424,54 @@ from (values
   ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}',
    'agent', 'an authenticated agent JWT is an agent event')
 ) as writes(claims, expected, label);
+
+create function pg_temp.merge_writes_as(p_claims jsonb)
+returns table (entity_type text, operation text, actor_type text, actor_user_id uuid)
+language plpgsql
+as $$
+declare
+  v_winner_id bigint;
+  v_loser_id bigint;
+  v_last_event_id bigint;
+begin
+  insert into public.contacts (first_name, avatar) values ('Winner', '{}') returning id into v_winner_id;
+  insert into public.contacts (first_name, avatar) values ('Loser', '{}') returning id into v_loser_id;
+  insert into public.tasks (contact_id, type, text, due_date) values (v_loser_id, 'call', 'Synthetic', now());
+  select max(id) into v_last_event_id from public.crm_audit_events;
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims', p_claims::text, true);
+  update public.tasks set contact_id = v_winner_id where contact_id = v_loser_id;
+  update public.contacts set title = 'Merged' where id = v_winner_id;
+  delete from public.contacts where id = v_loser_id;
+  reset role;
+  perform pg_temp.clear_jwt();
+
+  return query
+    select e.entity_type, e.operation, e.actor_type, e.actor_user_id
+    from public.crm_audit_events e
+    where e.id > v_last_event_id
+    order by e.id;
+end;
+$$;
+
+select results_eq(
+  format('select * from pg_temp.merge_writes_as(%L)', claims),
+  format(
+    $$
+      values
+        ('tasks', 'update', %1$L, %2$L::uuid),
+        ('contacts', 'update', %1$L, %2$L::uuid),
+        ('contacts', 'delete', %1$L, %2$L::uuid)
+    $$,
+    expected, '00000000-0000-4000-8000-000000000002'
+  ),
+  format('every contact merge write by the %s caller is a %1$s event', expected)
+)
+from (values
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}', 'agent'),
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{}}', 'human')
+) as merges(claims, expected);
 
 select * from finish();
 
