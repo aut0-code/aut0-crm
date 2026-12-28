@@ -293,7 +293,10 @@ export const ContactListContentMobile = ({
     <div className="md:divide-y">
       {contacts.map((contact) => (
         <RecordContextProvider key={contact.id} value={contact}>
-          <ContactItemContentMobile contact={contact} />
+          <ContactItemContentMobile
+            contact={contact}
+            isOutreachChecked={!error}
+          />
         </RecordContextProvider>
       ))}
       {contacts.length === 0 && (
@@ -303,7 +306,14 @@ export const ContactListContentMobile = ({
   );
 };
 
-const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
+const ContactItemContentMobile = ({
+  contact,
+  isOutreachChecked,
+}: {
+  contact: Contact;
+  /** False when the last refresh failed: the cached outreach channel may be blocked by now. */
+  isOutreachChecked: boolean;
+}) => {
   const translate = useTranslate();
   return (
     <div className="flex items-center hover:bg-muted transition-colors">
@@ -351,7 +361,9 @@ const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
           </div>
         </div>
       </Link>
-      <ProspectOutreachLink prospect={contact.prospect} />
+      {isOutreachChecked && (
+        <ProspectOutreachLink prospect={contact.prospect} />
+      )}
     </div>
   );
 };
