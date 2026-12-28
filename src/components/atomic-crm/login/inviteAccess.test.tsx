@@ -1,4 +1,4 @@
-import { memoryStore } from "ra-core";
+import { HttpError, localStorageStore, type DataProvider } from "ra-core";
 import { toast } from "sonner";
 import { page } from "vitest/browser";
 import { cleanup, render, type RenderResult } from "vitest-browser-react";
@@ -26,6 +26,7 @@ vi.mock("../root/config", () => ({
   },
 }));
 
+const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
 const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
 const SAVE_INTERVAL = 1000;
 const ACCESS_DENIED =
@@ -37,6 +38,7 @@ const invited = {
   first_name: "Iris",
   last_name: "Invited",
   email: "invited@example.invalid",
+  avatar: undefined,
 };
 const teammate = {
   id: 2,
@@ -44,6 +46,7 @@ const teammate = {
   first_name: "Bram",
   last_name: "Teammate",
   email: "teammate@example.invalid",
+  avatar: undefined,
 };
 const revoked = {
   id: 3,
@@ -88,14 +91,31 @@ const createDb = () =>
 
 let server: ReturnType<typeof createFakeSupabaseServer>;
 
+const requireSession = <T extends DataProvider>(dataProvider: T): T =>
+  new Proxy(dataProvider, {
+    get: (target, method) => {
+      const call: unknown = Reflect.get(target, method);
+      const isAnonReadable = method === "isInitialized";
+      if (typeof call !== "function" || isAnonReadable) return call;
+      return async (...args: unknown[]) => {
+        if (getSessionKey() == null) {
+          throw new HttpError("permission denied for table", 401);
+        }
+        return call.apply(target, args);
+      };
+    },
+  });
+
 const openApp = (path: string) => {
   window.location.hash = path;
   return render(
     <CRM
       authProvider={getAuthProvider()}
-      dataProvider={createDataProvider({ db: createDb(), silent: true })}
+      dataProvider={requireSession(
+        createDataProvider({ db: createDb(), silent: true }),
+      )}
       i18nProvider={testI18nProvider}
-      store={memoryStore()}
+      store={localStorageStore()}
       disableTelemetry
     />,
   );
@@ -169,13 +189,37 @@ const watchForPrivateTexts = () => {
 };
 
 const getSessionKey = () =>
-  Object.keys(localStorage).find((key) => /^sb-.*-auth-token$/.test(key))!;
+  Object.keys(localStorage).find((key) => /^sb-.*-auth-token$/.test(key));
 
 const expireSession = () => {
-  const key = getSessionKey();
+  const key = getSessionKey()!;
   const session = JSON.parse(localStorage.getItem(key)!);
   localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
 };
+
+const openIdentity = async (
+  screen: RenderResult,
+  { first_name, email }: { first_name: string; email: string },
+) => {
+  if (window.innerWidth === MOBILE.width) {
+    window.location.hash = "/settings";
+    await expect.element(screen.getByText(email)).toBeVisible();
+    return screen.getByRole("main");
+  }
+  await screen
+    .getByRole("button", { name: first_name[0], exact: true })
+    .click();
+  return screen.getByRole("menu");
+};
+
+const logOut = async (screen: RenderResult, member: typeof invited) => {
+  await openIdentity(screen, member);
+  const role = window.innerWidth === MOBILE.width ? "button" : "menuitem";
+  await screen.getByRole(role, { name: /^Log ?out$/i }).click();
+};
+
+const readCachedUserId = () =>
+  JSON.parse(localStorage.getItem(CURRENT_SALE_KEY) ?? "null")?.user_id;
 
 const revokeInvited = () => server.revoke(invited);
 
@@ -240,6 +284,29 @@ describe("invite access", () => {
 
       expect(stopWatching()).toEqual([]);
       await expectSignedOut(reloaded);
+    },
+  );
+
+  it.each([DESKTOP, MOBILE])(
+    "opens the home page as the next user after a logout on $size",
+    async ({ width, height }) => {
+      await page.viewport(width, height);
+      const screen = await openRecordAsInvited();
+      await logOut(screen, invited);
+      await expectSignedOut(screen);
+      expect(getSessionKey()).toBeUndefined();
+      expect(readCachedUserId()).toBeUndefined();
+
+      await signIn(screen, teammate);
+
+      await expect.element(screen.getByText("Latest Activity")).toBeVisible();
+      await expectPath("/");
+      const identity = await openIdentity(screen, teammate);
+      await expect.element(identity).toMatchTextContent("Bram");
+      await expect.element(identity).toMatchTextContent("Teammate");
+      await expect.element(identity).not.toMatchTextContent(/Iris|Invited/);
+      expect(readCachedUserId()).toBe(teammate.user_id);
+      expect(document.querySelector("[data-sonner-toast]")).toBeNull();
     },
   );
 
