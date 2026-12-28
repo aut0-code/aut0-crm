@@ -41,7 +41,13 @@ export interface QueryOptions {
   readOnly?: boolean;
 }
 
+export type SqlQuery = (text: string, params?: unknown[]) => Promise<unknown[]>;
+
 export interface RlsPostgres {
+  transaction<Result>(
+    work: (query: SqlQuery) => Promise<Result>,
+    options?: QueryOptions,
+  ): Promise<Result>;
   query(
     text: string,
     params?: unknown[],
@@ -151,14 +157,13 @@ function resolveRole(claims: Record<string, unknown>): string {
   return requested;
 }
 
-async function runInTransaction(
+async function runInTransaction<Result>(
   client: SqlClient,
   claims: Record<string, unknown>,
   role: string,
-  text: string,
-  params: unknown[] | undefined,
+  work: (query: SqlQuery) => Promise<Result>,
   options: QueryOptions,
-): Promise<unknown[]> {
+): Promise<Result> {
   await client.query("begin");
   await client.query(`select set_config('request.jwt.claims', $1, true)`, [
     JSON.stringify(claims),
@@ -169,14 +174,17 @@ async function runInTransaction(
   if (options.readOnly) {
     await client.query("set transaction read only");
   }
-  // The extended query protocol runs the text as a single statement.
-  const result = await client.query({
-    text,
-    values: params,
-    queryMode: "extended",
+  const result = await work(async (text, params) => {
+    // The extended query protocol runs the text as a single statement.
+    const { rows } = await client.query({
+      text,
+      values: params,
+      queryMode: "extended",
+    });
+    return rows;
   });
   await client.query("commit");
-  return result.rows;
+  return result;
 }
 
 export function createRlsPostgres(
@@ -184,19 +192,14 @@ export function createRlsPostgres(
   claims: Record<string, unknown>,
 ): RlsPostgres {
   const role = resolveRole(claims);
-  return {
-    async query(text, params, options = {}) {
+  const postgres: RlsPostgres = {
+    query: (text, params, options) =>
+      postgres.transaction((query) => query(text, params), options),
+    async transaction(work, options = {}) {
       const client = await pool.connect();
       let poisoned = false;
       try {
-        return await runInTransaction(
-          client,
-          claims,
-          role,
-          text,
-          params,
-          options,
-        );
+        return await runInTransaction(client, claims, role, work, options);
       } catch (error) {
         try {
           await client.query("rollback");
@@ -227,4 +230,5 @@ export function createRlsPostgres(
       }
     },
   };
+  return postgres;
 }
