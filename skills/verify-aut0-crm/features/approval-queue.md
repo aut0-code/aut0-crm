@@ -1,0 +1,121 @@
+# Approval queue
+
+## Source paths
+
+- `src/components/atomic-crm/dashboard/ApprovalQueue.tsx`, `ApprovalDetail.tsx`
+- `src/components/atomic-crm/providers/supabase/approval-queue.ts`
+- `src/components/atomic-crm/root/CRM.tsx`
+- `public.create_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
+- `e2e/approval-queue.spec.ts`
+
+## How to get to it
+
+Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first. No menu links to the queue yet, so open the address.
+
+Run this seed from the checkout before each screen size. It makes a new fixture run with the approver `Avery Approver`, the preparer `Taylor Teammate` and no drafts. Members only see the drafts of their own run, so each seed starts from an empty queue. The extra `Bootstrap Member` keeps the app on the sign-in form.
+
+```sh
+mkdir -p test-results
+node --env-file=.env.e2e --input-type=module > test-results/approval-queue-seed.json <<'SEED'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+const marker = crypto.randomUUID().slice(0, 8);
+const password = "synthetic-password";
+const run_id = `approval-queue-${marker}`;
+const member = async (first_name, last_name, fixture_run_id, app_metadata) => {
+  const id = crypto.randomUUID();
+  const email = `${first_name.toLowerCase()}-${marker}@example.invalid`;
+  await run(db.from("user_invitations").insert({ user_id: id }));
+  await run(db.auth.admin.createUser({ id, email, password, email_confirm: true, user_metadata: { first_name, last_name }, app_metadata }));
+  return run(db.from("sales").update({ fixture_run_id }).eq("user_id", id).select("id, email").single());
+};
+await run(db.from("fixture_runs").insert({ run_id }));
+await member("Bootstrap", "Member", null);
+const taylor = await member("Taylor", "Teammate", run_id);
+const avery = await member("Avery", "Approver", run_id, { crm_role: "approver" });
+console.log(JSON.stringify({ marker, password, taylor, avery }, null, 2));
+SEED
+```
+
+Run steps 1 to 7 at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start.
+
+1. Open `http://127.0.0.1:<app_port>/#/approvals` and sign in as `avery` from the seed file. The page reads `No drafts are waiting for approval`, and there is no **Decided** section.
+2. Add the drafts through Taylor's own API session. The command prints the three drafts with the exact text of each recipient.
+
+   ```sh
+   node --env-file=.env.e2e --input-type=module > test-results/approval-queue-drafts.json <<'DRAFTS'
+   import { readFileSync } from "node:fs";
+   import { createClient } from "@supabase/supabase-js";
+   const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: key } = process.env;
+   if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+   const { marker, password, taylor } = JSON.parse(readFileSync("test-results/approval-queue-seed.json", "utf8"));
+   const api = createClient(url, key, { auth: { persistSession: false } });
+   const run = async (query) => {
+     const { data, error } = await query;
+     if (error) throw error;
+     return data;
+   };
+   await run(api.auth.signInWithPassword({ email: taylor.email, password }));
+   const sales_id = taylor.id;
+   const now = new Date().toISOString();
+   const company = await run(api.from("companies").insert({ name: `Approval Clinic ${marker}`, sales_id }).select("id").single());
+   const contact = (first_name) =>
+     run(api.from("contacts").insert({ first_name, last_name: `Prospect-${marker}`, company_id: company.id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb: [] }).select("id, first_name").single());
+   const [jordan, morgan] = [await contact("Jordan"), await contact("Morgan")];
+   const write = ({ id, first_name }, topic) => ({
+     contact_id: id,
+     recipient_address: `${first_name.toLowerCase()}-${marker}@example.invalid`,
+     subject: `${topic} for ${first_name}`,
+     body: `Hello ${first_name},\n\nThis is the full synthetic ${topic.toLowerCase()} text.\n\nLast line for ${first_name}.`,
+   });
+   const drafts = [];
+   for (const recipients of [[write(jordan, "Intro")], [write(morgan, "Follow-up")], [write(jordan, "Joint update"), write(morgan, "Joint update")]]) {
+     const draft = await run(api.rpc("create_outreach_draft", { p_draft: { channel: "email", recipients } }).single());
+     drafts.push({ ...draft, recipients });
+   }
+   console.log(JSON.stringify(drafts, null, 2));
+   DRAFTS
+   ```
+
+3. Reload. **Pending** lists three drafts: two read `1 recipient` and one reads `2 recipients`. Each reads `Version 1` and `Prepared by Taylor Teammate`.
+4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. It shows `Version 1`, `Prepared by Taylor Teammate` and, for every recipient, the address with the full subject and body from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. **Decision history** reads `No decisions recorded yet.` There is no button to approve or reject. Go back with the keyboard, using **Back to approvals** on desktop and **Back** on mobile.
+5. Approve the first draft through Avery's API session. The command then reads the saved row with the service role: one `approved` decision with the reason, on the first draft's `revision_id`, by Avery's id, and `deliveryAttempts: 0`.
+
+   ```sh
+   node --env-file=.env.e2e --input-type=module <<'DECIDE'
+   import { readFileSync } from "node:fs";
+   import { createClient } from "@supabase/supabase-js";
+   const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: publishableKey, SERVICE_ROLE_KEY: serviceKey } = process.env;
+   if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+   const read = (name) => JSON.parse(readFileSync(`test-results/approval-queue-${name}.json`, "utf8"));
+   const { avery, password } = read("seed");
+   const [{ draft_id, revision_id, content_hash }] = read("drafts");
+   const run = async (query) => {
+     const { data, error } = await query;
+     if (error) throw error;
+     return data;
+   };
+   const api = createClient(url, publishableKey, { auth: { persistSession: false } });
+   await run(api.auth.signInWithPassword({ email: avery.email, password }));
+   await run(api.rpc("decide_outreach_draft", { p_draft_id: draft_id, p_revision_id: revision_id, p_content_hash: content_hash, p_decision: "approved", p_reason: "Checked the synthetic copy and the recipient list" }));
+   const db = createClient(url, serviceKey, { auth: { persistSession: false } });
+   const decisions = await run(db.from("crm_outreach_approval_decisions").select("draft_id, revision_id, decision, reason, decider_sales_id").eq("draft_id", draft_id));
+   const attempts = await run(db.from("crm_delivery_attempts").select("id").eq("draft_id", draft_id));
+   console.log({ expected: { draft_id, revision_id, averyId: avery.id }, decisions, deliveryAttempts: attempts.length });
+   DECIDE
+   ```
+
+6. Open `/#/approvals` and reload. That draft is now under **Decided** with `Approved`, `Version 1`, `Decided by Avery Approver` and `Reason: Checked the synthetic copy and the recipient list`. **Pending** lists the other two. Open the decided draft: **Decision history** shows the same four facts.
+7. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
+8. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.
+
+## Teardown and evidence
+
+Keep sanitized desktop and mobile screenshots of the empty queue, the three pending drafts, the two-recipient draft, the Decided section after the reload, the decision history and the load error. Also keep the saved decision read, the request list, the fixture marker and the tested commit. Delete `test-results/approval-queue-seed.json` and `test-results/approval-queue-drafts.json`, then discard the lane: drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run `e2e/approval-queue.spec.ts` in a separate test instance from the observation session.
