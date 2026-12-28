@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testI18nProvider } from "../commons/i18nProvider";
 import {
   createOutreachDraft,
+  fetchContactDrafts,
   fetchContactOutreach,
   fetchOutreachDraft,
   getChannelRestrictions,
@@ -271,6 +272,10 @@ describe("fetchOutreachDraft", () => {
         { revision_id: 50, ...buildRecipient({ body: "Earlier body" }) },
         { revision_id: 51, ...buildRecipient() },
       ],
+      crm_outreach_draft_revisions: [
+        { id: 50, draft_id: 5, revision_number: 1 },
+        { id: 51, draft_id: 5, revision_number: 2 },
+      ],
       crm_outreach_approval_decisions: decisions.map((decision) => ({
         draft_id: 5,
         ...decision,
@@ -284,7 +289,10 @@ describe("fetchOutreachDraft", () => {
     const { recipients, approval } = await fetchOutreachDraft(5);
 
     expect(recipients.map(({ body }) => body)).toEqual(["Synthetic body"]);
-    expect(approval).toEqual({ state: "pending", invalidatedRevisionId: null });
+    expect(approval).toEqual({
+      state: "pending",
+      invalidatedRevisionNumber: null,
+    });
   });
 
   it("reports the approval that a newer revision invalidated", async () => {
@@ -292,7 +300,10 @@ describe("fetchOutreachDraft", () => {
 
     const { approval } = await fetchOutreachDraft(5);
 
-    expect(approval).toEqual({ state: "pending", invalidatedRevisionId: 50 });
+    expect(approval).toEqual({
+      state: "pending",
+      invalidatedRevisionNumber: 1,
+    });
   });
 
   it.each([
@@ -316,8 +327,29 @@ describe("fetchOutreachDraft", () => {
 
     expect(approval).toEqual({
       state: scenario.state,
-      invalidatedRevisionId: null,
+      invalidatedRevisionNumber: null,
     });
+  });
+
+  it("lists only the drafts whose current revision names the contact", async () => {
+    serveDraft([]);
+    tables = {
+      ...tables,
+      crm_outreach_drafts: [
+        ...tables.crm_outreach_drafts,
+        { id: 6, channel: "email", current_revision_id: 61 },
+      ],
+      crm_outreach_draft_recipients: [
+        ...tables.crm_outreach_draft_recipients,
+        { revision_id: 60, ...buildRecipient() },
+        { revision_id: 61, ...buildRecipient({ contact_id: BLAKE }) },
+      ],
+    };
+
+    const drafts = await fetchContactDrafts(String(AVERY));
+
+    expect(drafts.map(({ id }) => id)).toEqual([5]);
+    expect(await fetchContactDrafts(404)).toEqual([]);
   });
 
   it("explains that a draft does not exist", async () => {

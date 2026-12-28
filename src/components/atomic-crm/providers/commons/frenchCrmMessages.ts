@@ -230,6 +230,58 @@ export const frenchCrmMessages = {
           unresolved_shared_address:
             "Adresse partagée non résolue : une réponse ne peut pas être attribuée à une seule personne.",
         },
+        drafts: {
+          title: "Brouillons de prise de contact",
+          loading: "Chargement des brouillons",
+          load_error: "Impossible de charger les brouillons.",
+          empty: "Aucun brouillon pour le moment.",
+          no_address:
+            "Ajoutez une adresse email ou un numéro de téléphone pour rédiger un brouillon.",
+          agent_session:
+            "Les sessions agent peuvent préparer des brouillons, mais ni les approuver ni les envoyer.",
+          compose: "Rédiger un brouillon",
+          edit: "Modifier le brouillon",
+          edit_version: "Modifier le brouillon v%{version}",
+          version: "v%{version}",
+          state: {
+            pending: "En attente d’approbation",
+            approved: "Approuvé",
+            rejected: "Refusé",
+          },
+          to: "À",
+          scope: {
+            direct: "Directe",
+            shared: "Partagée par le cabinet",
+          },
+          subject: "Objet",
+          body: "Message",
+          other_recipients:
+            "%{smart_count} autre personne figure sur ce brouillon. |||| %{smart_count} autres personnes figurent sur ce brouillon.",
+          blocked_title: "Pourquoi l’envoi est bloqué",
+          blocks: {
+            unchecked: "Les restrictions de contact ne sont pas confirmées.",
+            pending:
+              "En attente d’approbation : un approbateur désigné doit décider.",
+            rejected:
+              "Refusé : modifiez le brouillon pour demander une nouvelle décision.",
+            invalidated:
+              "L’approbation de la v%{version} ne s’applique plus. Cette version demande une nouvelle décision.",
+            delivery_off:
+              "L’envoi est désactivé : les brouillons sont enregistrés, jamais envoyés.",
+          },
+          compose_help:
+            "Rédigez le brouillon, puis relisez-le avant de l’enregistrer.",
+          approved_help:
+            "La v%{version} est approuvée. Vos changements créent une nouvelle version qui demande une nouvelle décision.",
+          review: "Relire le brouillon",
+          review_title: "Relire le brouillon exact",
+          review_help:
+            "Vérifiez l’adresse et le texte. L’enregistrement n’envoie rien.",
+          back: "Revenir à la modification",
+          save: "Enregistrer le brouillon",
+          save_version: "Enregistrer en v%{version}",
+          saved: "Brouillon enregistré en v%{version}",
+        },
         draft_errors: {
           invalid:
             "Non enregistré : vérifiez chaque adresse et retirez les informations de patient ou de litige, les emails cités et les pièces jointes.",
