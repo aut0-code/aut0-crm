@@ -326,7 +326,7 @@ for (const viewport of VIEWPORTS) {
       } else {
         await page
           .getByPlaceholder("Search name, company...")
-          .fill("No such prospect");
+          .fill("UnmatchedQuery");
       }
       await expect(page.getByText("No contacts found")).toBeVisible();
       await expect(
