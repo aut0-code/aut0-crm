@@ -20,6 +20,7 @@ import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
+import { isSupabaseBackend } from "../companies/useAccountLinks";
 import { StatusSelector } from "../notes";
 import type { Sale, Contact } from "../types";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
@@ -28,6 +29,7 @@ import {
   translateContactGenderLabel,
   translatePersonalInfoTypeLabel,
 } from "./contactModel.ts";
+import { ProviderChannelInputs } from "./ProviderChannelInputs";
 
 export const ContactInputs = () => {
   const isMobile = useIsMobile();
@@ -113,6 +115,27 @@ const ContactPositionInputs = () => {
 
 const ContactPersonalInformationInputs = () => {
   const translate = useTranslate();
+  return (
+    <div className="flex flex-col gap-4">
+      <h6 className="text-lg font-semibold">
+        {translate("resources.contacts.field_categories.personal_info")}
+      </h6>
+      {isSupabaseBackend() ? (
+        <ProviderChannelInputs />
+      ) : (
+        <ContactEmailAndPhoneInputs />
+      )}
+      <TextInput
+        source="linkedin_url"
+        helperText={false}
+        validate={isLinkedinUrl}
+      />
+    </div>
+  );
+};
+
+const ContactEmailAndPhoneInputs = () => {
+  const translate = useTranslate();
   const { getValues, setValue } = useFormContext();
   const personalInfoTypes = [
     {
@@ -156,10 +179,7 @@ const ContactPersonalInformationInputs = () => {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.contacts.field_categories.personal_info")}
-      </h6>
+    <>
       <ArrayInput source="email_jsonb" helperText={false}>
         <SimpleFormIterator
           inline
@@ -213,12 +233,7 @@ const ContactPersonalInformationInputs = () => {
           />
         </SimpleFormIterator>
       </ArrayInput>
-      <TextInput
-        source="linkedin_url"
-        helperText={false}
-        validate={isLinkedinUrl}
-      />
-    </div>
+    </>
   );
 };
 

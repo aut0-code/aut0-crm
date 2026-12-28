@@ -8,6 +8,7 @@ import {
   defaultEmailJsonb,
   defaultPhoneJsonb,
 } from "./contactModel";
+import { useProviderSave } from "./useProviderForm";
 
 export const ContactCreate = ({
   mutationMode,
@@ -15,12 +16,14 @@ export const ContactCreate = ({
   mutationMode?: MutationMode;
 }) => {
   const { identity } = useGetIdentity();
+  const providerSave = useProviderSave();
 
   return (
     <CreateBase
       redirect="show"
       transform={cleanupContactForCreate}
       mutationMode={mutationMode}
+      {...providerSave}
     >
       <div className="mt-2 flex lg:mr-72">
         <div className="flex-1">

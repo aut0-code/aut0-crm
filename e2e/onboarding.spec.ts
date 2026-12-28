@@ -31,23 +31,21 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
   await page.getByLabel("Company").click();
   await page.getByPlaceholder("Search").fill("Smith Corp");
   await page.getByText("Create Smith Corp").click();
-  await page
-    .getByRole("group", { name: "Email addresses" })
-    .getByRole("textbox", { name: "Email" })
-    .fill("jane@smithcorp.com");
-  await page
-    .getByRole("group", { name: "Email addresses" })
-    .getByRole("button", { name: "Add" })
-    .click();
-
-  await page
-    .getByRole("group", { name: "Phone numbers" })
-    .getByRole("textbox", { name: "Phone number" })
-    .fill("+1234567890");
-  await page
-    .getByRole("group", { name: "Phone numbers" })
-    .getByRole("button", { name: "Add" })
-    .click();
+  const newChannels = page.getByRole("group", {
+    name: "New emails and phone numbers",
+  });
+  for (const [index, { kind, value }] of [
+    { kind: "Email", value: "jane@smithcorp.com" },
+    { kind: "Phone", value: "+1234567890" },
+  ].entries()) {
+    await newChannels
+      .getByRole("button", { name: "Add email or phone" })
+      .click();
+    const channel = newChannels.getByRole("listitem").nth(index);
+    await channel.getByRole("radio", { name: "Direct" }).click();
+    await channel.getByRole("radio", { name: kind }).click();
+    await channel.getByLabel("Email or phone number").fill(value);
+  }
 
   await page
     .getByLabel("LinkedIn URL")

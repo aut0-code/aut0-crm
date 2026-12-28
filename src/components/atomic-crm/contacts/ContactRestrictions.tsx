@@ -1,4 +1,4 @@
-import { Ban, Bot, CircleAlert } from "lucide-react";
+import { Ban, Bot, CircleAlert, CircleCheck, CircleOff } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef } from "react";
 
@@ -9,7 +9,7 @@ import type { useContactOutreach } from "./useContactOutreach";
 
 export const ContactRestrictionStatus = ({
   record,
-  status: { outreach, isChecking, isError, retry },
+  status: { prospect, outreach, isChecking, isError, retry },
 }: {
   record: Contact;
   status: ReturnType<typeof useContactOutreach>;
@@ -19,6 +19,10 @@ export const ContactRestrictionStatus = ({
   const hasChannel =
     Boolean(record.email_jsonb?.length || record.phone_jsonb?.length) ||
     Boolean(outreach?.channels.length);
+  const isContactable =
+    prospect?.channel_status === "direct" ||
+    prospect?.channel_status === "shared";
+  const ContactableIcon = isContactable ? CircleCheck : CircleOff;
 
   return (
     <div ref={containerRef} tabIndex={-1} className="text-sm outline-none">
@@ -37,6 +41,14 @@ export const ContactRestrictionStatus = ({
       {isChecking && !isError && (
         <p role="status" className="py-1 text-muted-foreground">
           {translate("resources.contacts.outreach.checking")}
+        </p>
+      )}
+      {prospect && !isChecking && !isError && (
+        <p className="flex gap-x-2 py-1">
+          <ContactableIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {translate(
+            `resources.contacts.filters.${isContactable ? "contactable" : "not_contactable"}`,
+          )}
         </p>
       )}
       {outreach?.restrictionCodes.map((code) => (

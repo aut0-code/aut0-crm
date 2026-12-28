@@ -6,6 +6,7 @@ import {
   defaultEmailJsonb,
   defaultPhoneJsonb,
 } from "./contactModel";
+import { useProviderSave } from "./useProviderForm";
 
 export interface ContactCreateSheetProps extends Pick<
   CreateSheetProps,
@@ -25,6 +26,7 @@ export const ContactCreateSheet = ({
 }: ContactCreateSheetProps) => {
   const { identity } = useGetIdentity();
   const translate = useTranslate();
+  const providerSave = useProviderSave();
   return (
     <CreateSheet
       resource="contacts"
@@ -38,7 +40,8 @@ export const ContactCreateSheet = ({
       transform={cleanupContactForCreate}
       open={open}
       onOpenChange={onOpenChange}
-      mutationOptions={mutationOptions}
+      {...providerSave}
+      mutationOptions={{ ...providerSave.mutationOptions, ...mutationOptions }}
       redirect={redirect}
     >
       <ContactInputs />
