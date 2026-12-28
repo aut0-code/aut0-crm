@@ -239,6 +239,11 @@ export const frenchCrmMessages = {
         amount: "Budget",
         expected_closing_date: "Date de clôture prévue",
         stage: "Étape",
+        signed_on: "Signée le",
+        signature_evidence: "Preuve de signature",
+        lost_reason: "Motif de la perte",
+        onboarded_on: "Intégration le",
+        first_used_on: "Première utilisation le",
       },
       action: {
         back_to_deal: "Retour à l'affaire",
@@ -265,7 +270,7 @@ export const frenchCrmMessages = {
       moved: {
         error: "Erreur : affaire non déplacée",
         needs_evidence:
-          "Affaire non déplacée : « Won » exige une date et une preuve de signature, « Lost » exige un motif",
+          "Affaire non déplacée : ouvrez l'affaire, puis utilisez « Marquer comme gagnée » avec une date et une preuve de signature, ou « Marquer comme perdue » avec un motif",
         not_allowed:
           "Affaire non déplacée : une affaire ne peut pas revenir à une étape précédente ni être rouverte après sa clôture",
       },
@@ -291,6 +296,28 @@ export const frenchCrmMessages = {
       truncated:
         "%{loaded} affaires affichées sur %{total}. Les nombres et montants par étape ne couvrent que les affaires affichées. Filtrez le tableau pour trouver les autres.",
       load_error: "Impossible de charger les affaires.",
+      not_yet: "Pas encore",
+      stage_actions: {
+        start_discussion: "Passer en discussion",
+        mark_won: "Marquer comme gagnée",
+        mark_lost: "Marquer comme perdue",
+        final: "Une affaire clôturée ne peut pas être rouverte.",
+        future_date: "La date de signature ne peut pas être dans le futur",
+        updated: "Étape mise à jour",
+        edit_help: "Changez l'étape depuis la page de l'affaire.",
+        errors: {
+          close_evidence:
+            "Non enregistré : la date ou le texte n'a pas été accepté. Indiquez une date de signature au plus tard aujourd'hui et un texte court, sans détails de patient, de dossier ou d'e-mail.",
+          stage_conflict:
+            "Non enregistré : l'étape vient de changer. Rechargez la page pour la voir.",
+          closed:
+            "Non enregistré : cette affaire est déjà clôturée. Rechargez la page pour voir son étape actuelle.",
+          stage_transition:
+            "Non enregistré : l'affaire ne peut pas passer à cette étape. Rechargez la page pour voir son étape actuelle.",
+          not_found: "Non enregistré : cette affaire n'existe plus.",
+          unknown: "L'étape n'a pas pu être enregistrée. Réessayez.",
+        },
+      },
       participants: {
         title: "Participants",
         count: "%{smart_count} participant |||| %{smart_count} participants",

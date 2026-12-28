@@ -1,10 +1,16 @@
 import type { Meta } from "@storybook/react-vite";
 import type { ReactNode } from "react";
-import { Form } from "ra-core";
+import { EditBase, Form } from "ra-core";
 import { Create } from "@/components/admin/create";
 import { SaveButton } from "@/components/admin/form";
 import { FormToolbar } from "@/components/admin/simple-form";
-import { StoryWrapper, buildContact } from "@/test/StoryWrapper";
+import {
+  StoryWrapper,
+  buildCompany,
+  buildContact,
+  buildDealWithRequiredFieldsOnly,
+} from "@/test/StoryWrapper";
+import type { Deal } from "../types";
 import { DealInputs } from "./DealInputs";
 
 const meta = {
@@ -45,5 +51,44 @@ export const CreateForm = ({
       </Form>
     </Create>
     {children}
+  </StoryWrapper>
+);
+
+export const EditForm = ({
+  stage = "won",
+  onSave,
+}: {
+  stage?: string;
+  onSave?: (deal: Deal) => void;
+}) => (
+  <StoryWrapper
+    data={{
+      ...defaultData,
+      companies: [buildCompany()],
+      deals: [
+        buildDealWithRequiredFieldsOnly({
+          stage,
+          company_id: 1,
+          contact_ids: [],
+          onboarded_on: null,
+          first_used_on: null,
+        }),
+      ],
+    }}
+  >
+    <EditBase
+      resource="deals"
+      id={1}
+      mutationMode="pessimistic"
+      redirect={false}
+      mutationOptions={{ onSuccess: onSave }}
+    >
+      <Form>
+        <DealInputs />
+        <FormToolbar>
+          <SaveButton />
+        </FormToolbar>
+      </Form>
+    </EditBase>
   </StoryWrapper>
 );

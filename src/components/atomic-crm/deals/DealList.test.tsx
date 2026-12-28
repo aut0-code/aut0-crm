@@ -265,8 +265,16 @@ describe("moving a card on the board", () => {
   ];
 
   it.each([
-    { name: "Lost", keys: "{ArrowRight}{ArrowRight}", why: /needs a reason/ },
-    { name: "Won", keys: "{ArrowRight}", why: /needs a signature date/ },
+    {
+      name: "Lost",
+      keys: "{ArrowRight}{ArrowRight}",
+      why: /use Mark won .* or Mark lost with a reason/,
+    },
+    {
+      name: "Won",
+      keys: "{ArrowRight}",
+      why: /use Mark won with a signature date/,
+    },
     { name: "Initial", keys: "{ArrowLeft}", why: /earlier stage/ },
   ])(
     "changes no deal and says why when a discussed deal is dropped on $name",

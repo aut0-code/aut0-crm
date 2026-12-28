@@ -33,6 +33,14 @@ export const getDealsByStage = (
 
 export const CLOSED_STAGES = ["won", "lost"];
 
+/** Mirrors crm_private.enforce_deal_stage, which has the final say. */
+export const getNextStages = (stage: string): string[] => {
+  if (CLOSED_STAGES.includes(stage)) return [];
+  return stage === "in-discussion"
+    ? ["won", "lost"]
+    : ["in-discussion", "lost"];
+};
+
 /**
  * Why the board cannot save a move, as a translation key. The board cannot
  * collect the evidence a close needs, and the database refuses to reopen a deal
