@@ -4,6 +4,88 @@ alter table public.crm_audit_events
 
 create index crm_audit_events_history_id_idx on public.crm_audit_events (history_id);
 
+-- The history of each row that took an id in this transaction and has no audit event for it yet.
+-- Audit triggers fire after the statement, so writes nested in it can reach the row first.
+create table crm_private.pending_audit_histories (
+  transaction_id xid8 not null default pg_current_xact_id(),
+  entity_type text not null,
+  entity_id bigint not null,
+  history_id uuid not null,
+  primary key (transaction_id, entity_id, entity_type)
+);
+
+alter table crm_private.pending_audit_histories enable row level security;
+revoke all on table crm_private.pending_audit_histories from public, anon, authenticated, service_role;
+
+-- The history of the row the calling audit trigger fired for, or null when it has none yet.
+create or replace function crm_private.current_audit_history(p_entity_type text, p_entity_id bigint, p_operation text)
+returns uuid
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_pending crm_private.pending_audit_histories;
+  v_history_id uuid;
+begin
+  select * into v_pending
+  from crm_private.pending_audit_histories
+  where transaction_id = pg_current_xact_id()
+    and entity_type = p_entity_type
+    and entity_id = p_entity_id;
+
+  -- A delete still queued when a new row takes the id belongs to the earlier row.
+  if v_pending.history_id is not null and p_operation <> 'DELETE' then
+    return v_pending.history_id;
+  end if;
+
+  select case when operation <> 'delete' then history_id end
+  into v_history_id
+  from public.crm_audit_events
+  where entity_type = p_entity_type
+    and entity_id = p_entity_id
+    and history_id is distinct from v_pending.history_id
+  order by id desc
+  limit 1;
+
+  return v_history_id;
+end;
+$$;
+
+-- SECURITY DEFINER: API roles have no access to the pending histories.
+create or replace function crm_private.reserve_audit_history()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_history_id uuid;
+  v_is_taken boolean;
+begin
+  if tg_op = 'UPDATE' then
+    if new.id = old.id then
+      return new;
+    end if;
+    v_history_id := crm_private.current_audit_history(tg_table_name, old.id, tg_op);
+  else
+    -- ON CONFLICT can keep the row that holds this id. The lock waits for one that is giving it up.
+    execute format('select true from %I.%I where id = $1 for key share', tg_table_schema, tg_table_name)
+    into v_is_taken
+    using new.id;
+    if v_is_taken then
+      return new;
+    end if;
+  end if;
+
+  insert into crm_private.pending_audit_histories (entity_type, entity_id, history_id)
+  values (tg_table_name, new.id, coalesce(v_history_id, gen_random_uuid()))
+  on conflict (transaction_id, entity_id, entity_type) do update
+  set history_id = excluded.history_id;
+
+  return new;
+end;
+$$;
+
 create or replace function crm_private.record_crm_audit_event()
 returns trigger
 language plpgsql
@@ -66,13 +148,14 @@ begin
     where field.value is distinct from to_jsonb(old) -> field.key;
   end if;
 
-  if tg_op <> 'INSERT' then
-    select case when operation <> 'delete' then history_id end
-    into v_history_id
-    from public.crm_audit_events
-    where entity_type = tg_table_name and entity_id = old.id
-    order by id desc
-    limit 1;
+  if tg_op = 'INSERT' or 'id' = any(v_changed_fields) then
+    delete from crm_private.pending_audit_histories
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = new.id
+    returning history_id into v_history_id;
+  else
+    v_history_id := crm_private.current_audit_history(tg_table_name, old.id, tg_op);
   end if;
 
   if 'fixture_run_id' = any(v_changed_fields) then
@@ -92,5 +175,26 @@ begin
   );
 
   return null;
+end;
+$$;
+
+revoke all on function crm_private.current_audit_history(text, bigint, text) from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.reserve_audit_history() from public, anon, authenticated, service_role;
+
+do $$
+declare
+  v_table text;
+begin
+  foreach v_table in array array[
+    'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+    'tasks', 'tags', 'sales', 'configuration'
+  ] loop
+    execute format(
+      'create or replace trigger zzz_reserve_audit_history before insert or update of id on public.%I '
+      'for each row execute function crm_private.reserve_audit_history()',
+      v_table
+    );
+  end loop;
 end;
 $$;

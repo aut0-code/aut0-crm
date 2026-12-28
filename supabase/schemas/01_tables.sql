@@ -260,6 +260,16 @@ create table public.crm_audit_events (
   history_id uuid
 );
 
+-- The history of each row that took an id in this transaction and has no audit event for it yet.
+-- Audit triggers fire after the statement, so writes nested in it can reach the row first.
+create table crm_private.pending_audit_histories (
+  transaction_id xid8 not null default pg_current_xact_id(),
+  entity_type text not null,
+  entity_id bigint not null,
+  history_id uuid not null,
+  primary key (transaction_id, entity_id, entity_type)
+);
+
 --
 -- Foreign keys
 --
