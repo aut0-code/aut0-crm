@@ -108,7 +108,7 @@ const createWorld = () => {
   const state = {
     env: ENABLED_ENV,
     snapshot: APPROVED,
-    transport: async (): Promise<void> => {},
+    transport: async (_signal: AbortSignal): Promise<void> => {},
   };
   const captured: DeliveryMessage[] = [];
   const claim = vi.fn(store.claim);
@@ -117,9 +117,9 @@ const createWorld = () => {
     releaseThroughOutbox(REQUEST, {
       getEnv: (name) => state.env[name],
       loadSnapshot: async () => structuredClone(state.snapshot),
-      transport: (message) => {
+      transport: (message, signal) => {
         captured.push(message);
-        return state.transport();
+        return state.transport(signal);
       },
       store: { claim, settle },
       timeoutMs,
@@ -242,6 +242,41 @@ describe("outbox release", () => {
     expect(retry.code).toBe("reconciliation_required");
     expect(world.captured).toHaveLength(1);
     expect(world.readRows()).toEqual([UNKNOWN]);
+  });
+
+  it("tells the transport not to start a send once the timeout passed", async () => {
+    const world = createWorld();
+    const preparing = createDeferred();
+    let mayStart: boolean | undefined;
+    world.state.transport = async (signal) => {
+      await preparing.promise;
+      mayStart = !signal.aborted;
+    };
+
+    const timedOut = failureOf(world.release());
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
+    const failure = await timedOut;
+    preparing.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(failure.code).toBe("delivery_unknown");
+    expect(mayStart).toBe(false);
+    expect(world.readRows()).toEqual([UNKNOWN]);
+  });
+
+  it("lets the transport send when it is ready just before the timeout", async () => {
+    const world = createWorld();
+    const preparing = createDeferred();
+    world.state.transport = async (signal) => {
+      await preparing.promise;
+      signal.throwIfAborted();
+    };
+
+    const release = world.release();
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    preparing.resolve();
+
+    expect(await release).toEqual({ attemptId: 1, state: "sent" });
   });
 
   it.each([

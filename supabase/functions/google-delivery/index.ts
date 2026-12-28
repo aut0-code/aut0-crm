@@ -319,10 +319,17 @@ const deliver = async (
   const { draftId, revisionId, contentHash, from } = decision.request;
   await readSendGrant(from, now());
 
-  const recheckGrant = async () => {
+  const recheckBeforeSend = async () => {
     try {
+      const grant = await readSendGrant(from, now());
+      // Reading the grant takes time, so the policy is decided after it.
+      const recheck = await decideDelivery(decision.request, {
+        getEnv,
+        loadSnapshot,
+      });
+      if (!recheck.allowed) throw new DeliveryPolicyError(recheck.reason);
       assertTestMode(getEnv);
-      return await readSendGrant(from, now());
+      return grant;
     } catch (error) {
       throw new TransportRejectedError(toRedactedError(error).code);
     }
@@ -333,8 +340,9 @@ const deliver = async (
     loadSnapshot,
     store: outboxStore,
     timeoutMs,
-    transport: async (message) => {
-      const grant = await recheckGrant();
+    transport: async (message, signal) => {
+      const grant = await recheckBeforeSend();
+      signal.throwIfAborted();
       const answer = await provider.sendTestMessage({
         message,
         grant,

@@ -12,6 +12,7 @@ const harness = vi.hoisted(() => ({
   statements: [] as string[],
   failOn: null as string | null,
   afterClaim: null as (() => Promise<unknown>) | null,
+  beforeCredentialRead: null as (() => Promise<unknown>) | null,
 }));
 
 vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
@@ -25,6 +26,9 @@ vi.mock("https://esm.sh/kysely@0.27.2", () => ({
       harness.statements.push(text.trim());
       if (harness.failOn && text.includes(harness.failOn)) {
         throw new Error(`permission denied near ${values.join(" ")}`);
+      }
+      if (String(values[0]).startsWith("crm_google_credential:")) {
+        await harness.beforeCredentialRead?.();
       }
       // The deployed Postgres driver decodes every bigint as a BigInt.
       const { rows } = await harness.database!.query(text, values, {
@@ -264,6 +268,24 @@ const restrict = (address: string) =>
     [CONTACT_IDS[address]],
   );
 
+const retireAddress = (address: string) =>
+  query(
+    "update public.contact_channels set retired_at = now() where contact_id = $1",
+    [CONTACT_IDS[address]],
+  );
+
+const duringFinalGrantRead = (change: () => Promise<unknown>) => {
+  harness.afterClaim = async () => {
+    harness.beforeCredentialRead = change;
+  };
+};
+
+// PGlite runs queries in order, so each one lets a late request take a step.
+const LATE_STEPS = 10;
+const finishLateWork = async () => {
+  for (let step = 0; step < LATE_STEPS; step += 1) await query("select 1");
+};
+
 const readVault = () =>
   query("select name, decrypted_secret from vault.secrets order by name");
 
@@ -366,6 +388,7 @@ beforeEach(async () => {
     delete from public.contact_restrictions;
     delete from vault.secrets;
     update public.contact_channels set retired_at = null;
+    update public.contact_channels set value = '${OUTSIDER}' where contact_id = ${CONTACT_IDS[OUTSIDER]};
     update public.sales set disabled = false, fixture_run_id =
       case when user_id = '${RUN_APPROVER}' then 'synthetic-run' end;
     update auth.users set banned_until = null, deleted_at = null,
@@ -382,6 +405,7 @@ beforeEach(async () => {
   harness.statements = [];
   harness.failOn = null;
   harness.afterClaim = null;
+  harness.beforeCredentialRead = null;
   fetchSpy.mockReset();
   sendTestMessage = vi.fn(async () => ({ messageId: MESSAGE_ID }));
   for (const method of ["log", "info", "warn", "error"] as const) {
@@ -798,11 +822,7 @@ describe("the delivery boundary", () => {
   it.each([
     [
       "the recipient's address was removed",
-      () =>
-        query(
-          "update public.contact_channels set retired_at = now() where contact_id = $1",
-          [CONTACT_IDS[EVENTS]],
-        ),
+      () => retireAddress(EVENTS),
       "409 recipient_address_changed",
     ],
     [
@@ -961,6 +981,93 @@ describe("the delivery boundary", () => {
       expectDenied(answer, denial);
       expect(await readAttempts()).toEqual([
         { state: "failed", failure_code: failureCode },
+      ]);
+    },
+  );
+
+  it.each([
+    [
+      "the recipient is suppressed",
+      () => restrict(EVENTS),
+      "recipient_suppressed",
+    ],
+    ["the draft is revised", revise, "approval_stale"],
+    [
+      "the recipient's address is removed",
+      () => retireAddress(EVENTS),
+      "recipient_address_changed",
+    ],
+    [
+      "the person who approved it is disabled",
+      () =>
+        query("update public.sales set disabled = true where user_id = $1", [
+          APPROVER,
+        ]),
+      "approval_revoked",
+    ],
+    [
+      "delivery is turned off",
+      async () => {
+        env = { ...env, OUTREACH_DELIVERY_ENABLED: undefined };
+      },
+      "delivery_disabled",
+    ],
+    [
+      "test mode ends",
+      async () => {
+        env = { ...env, GOOGLE_DELIVERY_MODE: undefined };
+      },
+      "test_mode_required",
+    ],
+  ])(
+    "does not send when %s during the final grant read",
+    async (_name, change, failureCode) => {
+      const draft = await approve([recipient(EVENTS)]);
+      duringFinalGrantRead(() => change(draft));
+
+      const answer = await post(toRequest(draft));
+
+      expectDenied(answer, "502 transport_failed");
+      expect(await readAttempts()).toEqual([
+        { state: "failed", failure_code: failureCode },
+      ]);
+    },
+  );
+
+  it("sends once when only another contact is suppressed during the final grant read", async () => {
+    const request = toRequest(await approve([recipient(EVENTS)]));
+    duringFinalGrantRead(() => restrict(OUTSIDER));
+
+    const answer = await post(request);
+
+    expect(answer.status).toBe(200);
+    expect(sendTestMessage).toHaveBeenCalledTimes(1);
+    expect(await readAttempts()).toEqual([
+      { state: "sent", failure_code: null },
+    ]);
+  });
+
+  it.each([
+    ["nothing else changed", async () => {}],
+    ["the recipient was suppressed meanwhile", () => restrict(EVENTS)],
+  ])(
+    "does not start a send after the timeout when %s",
+    async (_name, change) => {
+      const request = toRequest(await approve([recipient(EVENTS)]));
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      duringFinalGrantRead(() => held);
+
+      const answer = await post(request);
+      await change();
+      release();
+      await finishLateWork();
+
+      expectDenied(answer, "504 delivery_unknown");
+      expect(await readAttempts()).toEqual([
+        { state: "reconciling", failure_code: "acceptance_unknown" },
       ]);
     },
   );
