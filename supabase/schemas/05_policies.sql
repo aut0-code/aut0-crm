@@ -17,6 +17,7 @@ alter table public.crm_activity_events enable row level security;
 alter table public.crm_outreach_drafts enable row level security;
 alter table public.crm_outreach_draft_revisions enable row level security;
 alter table public.crm_outreach_draft_recipients enable row level security;
+alter table public.crm_outreach_approval_decisions enable row level security;
 alter table public.crm_import_batches enable row level security;
 alter table public.crm_import_batch_rows enable row level security;
 alter table public.contact_research_edits enable row level security;
@@ -195,6 +196,10 @@ create policy "CRM members read outreach draft revisions" on public.crm_outreach
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 create policy "CRM members read outreach draft recipients" on public.crm_outreach_draft_recipients
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read outreach decisions" on public.crm_outreach_approval_decisions
   for select to authenticated
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 

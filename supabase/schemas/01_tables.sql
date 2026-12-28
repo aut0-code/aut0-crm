@@ -432,6 +432,27 @@ create table public.crm_outreach_draft_recipients (
   constraint crm_outreach_draft_recipients_contact_key unique (revision_id, contact_id)
 );
 
+create table public.crm_outreach_approval_decisions (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null,
+  revision_id bigint not null,
+  content_hash text not null,
+  recipient_count integer not null,
+  decision text not null
+    constraint crm_outreach_approval_decisions_decision_check check (decision in ('approved', 'rejected')),
+  reason text
+    constraint crm_outreach_approval_decisions_reason_check
+    check (reason is null or (length(reason) <= 500 and crm_private.is_safe_outreach_text(reason))),
+  decided_at timestamptz not null,
+  decider_user_id uuid not null,
+  decider_sales_id bigint not null,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_approval_decisions_revision_key unique (revision_id),
+  constraint crm_outreach_approval_decisions_revision_fkey
+    foreign key (revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
 create or replace function crm_private.is_import_counts(p_counts jsonb)
 returns boolean
 language sql
@@ -733,3 +754,5 @@ create index crm_outreach_draft_recipients_contact_id_idx
 create index crm_outreach_draft_recipients_fixture_run_id_idx
   on public.crm_outreach_draft_recipients (fixture_run_id) where fixture_run_id is not null;
 create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
+create index crm_outreach_approval_decisions_fixture_run_id_idx
+  on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
