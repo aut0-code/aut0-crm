@@ -123,3 +123,21 @@ alter table public.deals alter column fixture_run_id set default crm_private.cur
 alter table public.deal_notes alter column fixture_run_id set default crm_private.current_fixture_run_id();
 alter table public.tasks alter column fixture_run_id set default crm_private.current_fixture_run_id();
 alter table public.tags alter column fixture_run_id set default crm_private.current_fixture_run_id();
+
+create or replace trigger retire_removed_channels
+    after update on public.contacts
+    for each row
+    when (old.email_jsonb is distinct from new.email_jsonb or old.phone_jsonb is distinct from new.phone_jsonb)
+    execute function crm_private.retire_removed_channels();
+
+create or replace trigger retire_removed_channels
+    after update on public.companies
+    for each row
+    when (old.phone_number is distinct from new.phone_number)
+    execute function crm_private.retire_removed_channels();
+
+-- PostgreSQL fires same-event triggers in name order: "zz_" runs after the foreign-key checks
+-- (RI_ConstraintTrigger_*), so a missing parent still reports 23503.
+create or replace trigger zz_enforce_account_link_scope
+    after insert or update on public.contact_company_memberships
+    for each row execute function crm_private.enforce_account_link_scope();

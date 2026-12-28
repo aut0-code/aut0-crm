@@ -16,6 +16,17 @@ grant usage on schema crm_private to authenticated, service_role;
 revoke all on function crm_private.is_crm_member() from public, anon;
 grant execute on function crm_private.is_crm_member() to authenticated, service_role;
 
+revoke all on function crm_private.channel_key(text, text) from public, anon;
+grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
+
+revoke all on function crm_private.record_channels(jsonb) from public, anon;
+grant execute on function crm_private.record_channels(jsonb) to authenticated, service_role;
+
+revoke all on function crm_private.retire_removed_channels() from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.copy_contact_reach(bigint, bigint) from public, anon;
+grant execute on function crm_private.copy_contact_reach(bigint, bigint) to authenticated, service_role;
+
 revoke all on function crm_private.current_fixture_run_id() from public, anon;
 grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
 
@@ -24,6 +35,8 @@ revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text
 revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.set_contact_source_scope() from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
@@ -137,6 +150,26 @@ grant select, insert, delete on public.contact_sources, public.contact_identifie
 grant update (contact_id) on public.contact_sources to authenticated, service_role;
 grant select on public.contact_identifier_conflicts to authenticated, service_role;
 
+revoke all on public.contact_company_memberships from public, anon, authenticated, service_role;
+grant select, insert, delete on public.contact_company_memberships to authenticated, service_role;
+grant update (role) on public.contact_company_memberships to authenticated, service_role;
+
+revoke all on
+  public.contact_channels,
+  public.contact_channel_entries,
+  public.contact_reachable_channels,
+  public.contact_reachability,
+  public.email_reply_matches
+from public, anon, authenticated, service_role;
+revoke all on sequence public.contact_channels_id_seq from public, anon, authenticated, service_role;
+grant select, insert, update (retired_at) on public.contact_channels to authenticated, service_role;
+grant select on
+  public.contact_channel_entries,
+  public.contact_reachable_channels,
+  public.contact_reachability,
+  public.email_reply_matches
+to authenticated, service_role;
+
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
 
@@ -160,6 +193,20 @@ grant all on table public.configuration to service_role;
 
 grant all on table public.favicons_excluded_domains to authenticated;
 grant all on table public.favicons_excluded_domains to service_role;
+
+-- TRUNCATE bypasses RLS and the row-level crm_audit_* triggers, so no API role
+-- may use it on an audited table.
+revoke truncate on table
+    public.companies,
+    public.contacts,
+    public.contact_notes,
+    public.deals,
+    public.deal_notes,
+    public.tasks,
+    public.tags,
+    public.sales,
+    public.configuration
+from authenticated, service_role;
 
 revoke all on table public.user_invitations from anon, authenticated;
 grant all on table public.user_invitations to service_role;
