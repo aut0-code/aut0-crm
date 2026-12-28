@@ -24,6 +24,7 @@ const ORDINARY_USER = "00000000-0000-4000-8000-000000000001";
 const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "public.crm_delivery_attempts": 0,
   "public.crm_outreach_approval_decisions": 0,
   "public.crm_outreach_draft_recipients": 1,
   "public.crm_outreach_draft_revisions": 1,
@@ -130,6 +131,12 @@ const addDecision = (salesId: string, userId: string) => `
     decider_user_id, decider_sales_id, fixture_run_id
   )
   select draft_id, id, content_hash, recipient_count, 'approved', now(), '${userId}', ${salesId}, '${RUN}'
+  from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
+`;
+
+const ADD_DELIVERY_ATTEMPT = `
+  insert into public.crm_delivery_attempts (draft_id, revision_id, content_hash, state, fixture_run_id)
+  select draft_id, id, content_hash, 'claimed', '${RUN}'
   from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
 `;
 
@@ -257,6 +264,7 @@ describe("previewCleanup", () => {
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
+      ${ADD_DELIVERY_ATTEMPT}
       `,
       () => previewUnchanged(RUN),
     );
@@ -264,6 +272,7 @@ describe("previewCleanup", () => {
     expect(refusals).toEqual([]);
     expect(counts).toEqual({
       ...EXPECTED_PREVIEW,
+      "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
       "public.contact_research_edits": 1,
