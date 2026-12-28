@@ -447,7 +447,7 @@ describe("comparing an applied batch", () => {
         priority: 4,
         profile: 4,
         suppression: 4,
-        eligibility: 2,
+        eligibility: 4,
         delivery: 5,
       },
       mismatches: [],
@@ -498,14 +498,17 @@ describe("comparing an applied batch", () => {
       "a restriction the workbook does not have",
       `insert into public.contact_restrictions (contact_id, source, reason_code)
        values (${contactOf("SYN-0001")}, 'import', 'source_flag')`,
-      [["suppression", 1]],
+      [
+        ["suppression", 1],
+        ["eligibility", 1],
+      ],
     ],
     [
       "a lost working row",
       "delete from public.crm_import_batch_rows where sheet = 'working' and source_id = 'SYN-0001'",
       [
         ["batch", null],
-        ["priority", 1],
+        ["batch", 1],
       ],
     ],
     [
@@ -518,11 +521,138 @@ describe("comparing an applied batch", () => {
       "update public.crm_import_batch_rows set source_id = 'SYN-0009' where source_id = 'SYN-0005'",
       [["batch", 4]],
     ],
+    [
+      "a suppressed contact that lost its practice, which frees the shared channels",
+      `delete from public.contact_company_memberships where contact_id = ${contactOf("SYN-0002")};
+       update public.contacts set company_id = null where id = ${contactOf("SYN-0002")}`,
+      [
+        ["eligibility", 1],
+        ["eligibility", 2],
+      ],
+    ],
+    [
+      "channels that were all removed",
+      `delete from public.contact_channels;
+       update public.contacts set email_jsonb = '[]', phone_jsonb = '[]'`,
+      [
+        ["eligibility", 1],
+        ["eligibility", 2],
+        ["eligibility", 3],
+      ],
+    ],
+    [
+      "one direct channel retired after the import",
+      `update public.contact_channels set retired_at = now() + interval '1 second'
+       where contact_id = ${contactOf("SYN-0001")} and kind = 'phone'`,
+      [["eligibility", 1]],
+    ],
+    [
+      "a working row and snapshot moved to a prospect outside the working sheet",
+      `update public.crm_import_batch_rows
+         set source_id = 'SYN-0003', contact_source_id = (select id from public.contact_sources where source_id = 'SYN-0003')
+         where sheet = 'working' and source_id = 'SYN-0002';
+       ${updateSnapshot("SYN-0002", `in_working_cohort = false, scores = '{"research": 82}'`)};
+       ${updateSnapshot("SYN-0003", "in_working_cohort = true")}`,
+      [
+        ["batch", 2],
+        ["priority", 2],
+        ["batch", 3],
+        ["priority", 3],
+      ],
+    ],
+    [
+      "a prospect replaced by one the workbook's shared NPI rejects",
+      `update public.contact_sources set source_id = 'SYN-0004' where source_id = 'SYN-0005';
+       update public.crm_import_batch_rows set source_id = 'SYN-0004' where source_id = 'SYN-0005';
+       ${updateSnapshot("SYN-0004", `scores = '{"research": 69}', sales_profile = 'Small practice'`)};
+       insert into public.contact_restrictions (contact_id, source, reason_code)
+       values (${contactOf("SYN-0004")}, 'import', 'source_flag')`,
+      [["batch", 4]],
+    ],
   ])("flags %s by check and position", async (_, crmEdit, mismatches) => {
     await apply();
     await database.exec(crmEdit);
 
     expect(await listMismatches()).toEqual(mismatches);
+  });
+
+  it("flags a working row the workbook rejects as conflicting", async () => {
+    writeSheet("working", [
+      ...WORKBOOK.working,
+      ["SYN-0003", "5"],
+      ["SYN-0003", "9"],
+    ]);
+    await apply();
+    await expect(compare()).resolves.toMatchObject({ ok: true });
+    await database.exec(`
+      update public.crm_import_batch_rows
+        set source_id = 'SYN-0003', contact_source_id = (select id from public.contact_sources where source_id = 'SYN-0003')
+        where sheet = 'working' and source_id = 'SYN-0002';
+      ${updateSnapshot("SYN-0002", `in_working_cohort = false, scores = '{"research": 82}'`)};
+      ${updateSnapshot("SYN-0003", `in_working_cohort = true, scores = '{"research": 74, "working_priority": 9}'`)}`);
+
+    const mismatches = await listMismatches();
+
+    expect(mismatches).toEqual([
+      ["batch", 2],
+      ["priority", 2],
+      ["batch", 3],
+      ["priority", 3],
+    ]);
+  });
+
+  const KNOWN_CONTACT = `
+    insert into public.contacts (id, first_name, last_name, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags)
+    overriding system value values (901, 'Known', 'Contact', '{}', '[]', '[]', now(), now(), '{}');`;
+  const KNOWN_ALDER = `${KNOWN_CONTACT}
+    insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101');`;
+
+  it.each([
+    [
+      "a channel retired before the import",
+      `${KNOWN_ALDER}
+       insert into public.contact_channels (contact_id, kind, value, retired_at)
+       values (901, 'phone', '5550101', now() - interval '1 day')`,
+    ],
+    [
+      "a restriction sales placed on an imported contact",
+      `${KNOWN_ALDER}
+       insert into public.contact_restrictions (contact_id, source, reason_code) values (901, 'manual', 'requested')`,
+    ],
+    [
+      "a channel shared with a restricted contact outside the batch",
+      `${KNOWN_CONTACT}
+       insert into public.contact_channels (contact_id, kind, value) values (901, 'email', 'alder@example.com');
+       insert into public.contact_restrictions (contact_id, source, reason_code) values (901, 'manual', 'requested')`,
+    ],
+  ])("accepts %s", async (_, crmState) => {
+    await database.exec(crmState);
+    await apply();
+
+    expect(await listMismatches()).toEqual([]);
+  });
+
+  it("accepts practices that only a known company tells apart", async () => {
+    const column = (name: string) => WORKBOOK.master[0].indexOf(name);
+    writeSheet(
+      "master",
+      WORKBOOK.master.map((row) => {
+        if (row[0] === "SYN-0001") return row.with(column("Practice Zip"), "");
+        return row[0] === "SYN-0002"
+          ? row
+              .with(column("Practice City"), "")
+              .with(column("Practice State"), "")
+          : row;
+      }),
+    );
+    await database.exec(`
+      insert into public.companies (name, city, state_abbr, zipcode, logo)
+      values ('Fixture Surgical Group', 'Testville', 'MA', '00101', '{}')`);
+    await apply();
+
+    const report = await compare();
+
+    expect(report).toMatchObject({ ok: true, checked: { eligibility: 4 } });
   });
 
   it("flags a prospect whose contact was deleted", async () => {

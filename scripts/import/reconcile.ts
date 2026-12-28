@@ -3,12 +3,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { z } from "zod";
 import { digestExports } from "./apply.ts";
+import { type AppliedRow, findEligibilityMismatches } from "./eligibility.ts";
 import { parseExports } from "./parse.ts";
 import {
   type Connection,
   hasOpenTransaction,
+  KNOWN_RECORDS,
   type RecordScope,
 } from "./preview.ts";
+import { type KnownRecords, resolveImport } from "./resolve.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -444,7 +447,6 @@ type AppliedProspect = {
   isCohortEdited: boolean;
   isRelationshipEdited: boolean;
   isSuppressed: boolean;
-  isEligible: boolean;
   hasDraft: boolean;
 };
 
@@ -469,10 +471,6 @@ const APPLIED_PROSPECTS = `
         and restriction.source = 'import' and restriction.reason_code = 'source_flag'
     ) as "isSuppressed",
     exists (
-      select 1 from public.contact_outreach_eligibility channel
-      where channel.contact_id = origin.contact_id and channel.is_eligible
-    ) as "isEligible",
-    exists (
       select 1 from public.crm_outreach_draft_recipients recipient
       where recipient.contact_id = origin.contact_id
     ) as "hasDraft"
@@ -486,21 +484,56 @@ const APPLIED_PROSPECTS = `
   where trace.batch_id = $1::bigint and trace.sheet = 'master'
   order by trace.source_id collate "C"`;
 
-const indexWorkbook = ({
-  master,
-  working,
-}: ReturnType<typeof parseExports>) => ({
-  prospects: new Map(master.map(({ values }) => [values.sourceId, values])),
-  priorities: new Map(working.map(({ values }) => [values.sourceId, values])),
-});
+type ExpectedProspect = AppliedRow & {
+  isWorking: boolean;
+  workingPriority: number | null;
+};
+
+/**
+ * Decides from the exports which prospects the batch may hold and which of them are in the working cohort.
+ * Companies are read back because they can settle which practice a row means. Contacts are left out, because
+ * after the import they hold its own bindings.
+ */
+const readExpectedProspects = async (
+  connection: Connection,
+  staged: ReturnType<typeof parseExports>,
+  { source, fixtureRunId }: RecordScope,
+) => {
+  const { rows } = await connection.query(KNOWN_RECORDS, [
+    source,
+    fixtureRunId,
+  ]);
+  const { companies } = rows[0].known as KnownRecords;
+  const { accepted, working } = resolveImport(staged, {
+    contacts: [],
+    companies,
+  });
+  const valuesByRow = new Map(
+    staged.master.map(({ row, values }) => [row, values]),
+  );
+  const priorities = new Map(
+    working.map(({ sourceId, workingPriority }) => [sourceId, workingPriority]),
+  );
+  return new Map(
+    accepted.map(({ row, sourceId, practice }): [string, ExpectedProspect] => [
+      sourceId,
+      {
+        sourceId,
+        practice,
+        values: valuesByRow.get(row)!,
+        isWorking: priorities.has(sourceId),
+        workingPriority: priorities.get(sourceId) ?? null,
+      },
+    ]),
+  );
+};
 
 const compareProspect = (
   applied: AppliedProspect,
   position: number,
-  { prospects, priorities }: ReturnType<typeof indexWorkbook>,
+  expected: ExpectedProspect | undefined,
+  hasExpectedEligibility: boolean,
 ): Outcome[] => {
-  const expected = prospects.get(applied.sourceId);
-  const working = priorities.get(applied.sourceId);
   const toOutcome = (check: Check, isMatch: boolean): Outcome => ({
     check,
     position,
@@ -508,29 +541,28 @@ const compareProspect = (
   });
   if (!expected) return [toOutcome("batch", false)];
 
-  const { scores, isWorking } = applied;
-  const workingPriority = isWorking ? (working?.workingPriority ?? null) : null;
-  const isSuppressed = expected.doNotContact === true;
+  const { scores } = applied;
+  const { values, isWorking, workingPriority } = expected;
   return [
-    toOutcome(
-      "batch",
-      applied.isBound && (!isWorking || working !== undefined),
-    ),
+    toOutcome("batch", applied.isBound && applied.isWorking === isWorking),
     toOutcome(
       "priority",
-      (scores?.research ?? null) === expected.researchScore &&
+      (scores?.research ?? null) === values.researchScore &&
         (scores?.working_priority ?? null) === workingPriority &&
         (applied.isCohortEdited || applied.inWorkingCohort === isWorking),
     ),
     toOutcome(
       "profile",
       (applied.isProfileEdited ||
-        applied.salesProfile === expected.salesProfile) &&
+        applied.salesProfile === values.salesProfile) &&
         (applied.isRelationshipEdited ||
-          applied.knownRelationship === expected.knownRelationship),
+          applied.knownRelationship === values.knownRelationship),
     ),
-    toOutcome("suppression", applied.isSuppressed === isSuppressed),
-    ...(isSuppressed ? [toOutcome("eligibility", !applied.isEligible)] : []),
+    toOutcome(
+      "suppression",
+      applied.isSuppressed === (values.doNotContact === true),
+    ),
+    toOutcome("eligibility", hasExpectedEligibility),
     toOutcome("delivery", !applied.hasDraft),
   ];
 };
@@ -568,11 +600,19 @@ export const compareAppliedBatch = async ({
     const applied = rows as AppliedProspect[];
     const { isOn } = await readDelivery(connection, scope, env);
 
-    const workbook = indexWorkbook(staged);
+    const expected = await readExpectedProspects(connection, staged, scope);
+    const matched = applied.flatMap(
+      ({ sourceId }) => expected.get(sourceId) ?? [],
+    );
+    const misreported = await findEligibilityMismatches(
+      connection,
+      batch.id,
+      matched,
+    );
     const { counts, workingRows } = batch;
     const isComplete =
       applied.length === counts.master_accepted &&
-      applied.filter(({ isWorking }) => isWorking).length ===
+      matched.filter(({ isWorking }) => isWorking).length ===
         counts.working_accepted &&
       workingRows === counts.working_accepted &&
       staged.master.length ===
@@ -583,7 +623,12 @@ export const compareAppliedBatch = async ({
       { check: "batch", position: null, isMatch: isComplete },
       { check: "delivery", position: null, isMatch: !isOn },
       ...applied.flatMap((prospect, index) =>
-        compareProspect(prospect, index + 1, workbook),
+        compareProspect(
+          prospect,
+          index + 1,
+          expected.get(prospect.sourceId),
+          !misreported.has(prospect.sourceId),
+        ),
       ),
     ];
     const mismatches = outcomes
