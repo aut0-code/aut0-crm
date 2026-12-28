@@ -167,7 +167,7 @@ test.describe("MCP tools", () => {
     const { result } = await send(request, token, INITIALIZE);
 
     expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.2.0" });
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.3.0" });
   });
 
   test("gives a teammate the read and edit tools", async ({ request }) => {
@@ -178,6 +178,8 @@ test.describe("MCP tools", () => {
       "display_task_list",
       "find_prospects",
       "list_tasks",
+      "log_activity",
+      "read_timeline",
       "save_prospect",
     ]);
 
@@ -211,6 +213,7 @@ test.describe("MCP tools", () => {
       "display_task_list",
       "find_prospects",
       "list_tasks",
+      "read_timeline",
     ]);
     expect(
       await send(request, token, callOf("complete_task", { id: taskId })),
@@ -250,6 +253,58 @@ test.describe("MCP tools", () => {
     expect(found.result.structuredContent.candidates).toEqual([
       expect.objectContaining({ type: "provider", id, revision, name: "Nia" }),
     ]);
+  });
+
+  test("logs an agent's touch and follow-up once and completes it", async ({
+    request,
+  }) => {
+    const token = await signInAgent(["crm:read", "crm:edit"]);
+    const { data: contact } = await adminSupabase
+      .from("contacts")
+      .select("id")
+      .single()
+      .throwOnError();
+    const input = {
+      request_key: "synthetic-touch-1",
+      channel: "call",
+      direction: "inbound",
+      occurred_at: "2026-01-02T09:00:00Z",
+      summary: "Asked for a synthetic quote",
+      provider_id: contact.id,
+      follow_up: { text: "Call back", due_date: "2030-01-03T00:00:00Z" },
+    };
+
+    const logged = await send(request, token, callOf("log_activity", input));
+    const replayed = await send(request, token, callOf("log_activity", input));
+    const { event_id, task_id } = logged.result.structuredContent;
+    await send(request, token, callOf("complete_task", { id: task_id }));
+    const read = await send(
+      request,
+      token,
+      callOf("read_timeline", { provider_id: contact.id }),
+    );
+
+    expect(replayed.result.structuredContent).toEqual({
+      event_id,
+      task_id,
+      replayed: true,
+    });
+    expect(read.result.structuredContent.entries).toEqual([
+      expect.objectContaining({
+        id: event_id,
+        actor_type: "agent",
+        actor_id: john.user_id,
+        source: "mcp",
+        direction: "inbound",
+        occurred_at: "2026-01-02T09:00:00.000000Z",
+      }),
+    ]);
+    const { data: tasks } = await adminSupabase
+      .from("tasks")
+      .select("id, done_date")
+      .eq("text", "Call back")
+      .throwOnError();
+    expect(tasks).toEqual([{ id: task_id, done_date: expect.any(String) }]);
   });
 
   for (const [label, canComplete, getToken] of [
