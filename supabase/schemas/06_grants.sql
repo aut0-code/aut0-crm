@@ -34,6 +34,8 @@ revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text
 
 revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.enforce_assigned_fixture_parents() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.set_contact_source_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
