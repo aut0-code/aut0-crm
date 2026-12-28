@@ -37,18 +37,22 @@ const primaryLookupMiss = {
 };
 
 // A lookup that matches at most one row.
-const rows = (single: { maybeSingle: () => PromiseLike<unknown> }) => ({
-  ...single,
-  order: async () => {
+const rows = (single: { maybeSingle: () => PromiseLike<unknown> }) => {
+  const order = async () => {
     const { data, error } = (await single.maybeSingle()) as {
       data: unknown;
       error: unknown;
     };
     return { data: data ? [data] : [], error };
-  },
-});
+  };
+  return { ...single, order, is: () => ({ order }) };
+};
 
-const orderedRows = (matches: { id: number }[]) => ({
+type ContactRow = { id: number; fixture_run_id?: string | null };
+
+const orderedRows = (matches: ContactRow[]) => ({
+  is: (column: "fixture_run_id", value: null) =>
+    orderedRows(matches.filter((row) => (row[column] ?? null) === value)),
   order: (column: string, { ascending }: { ascending: boolean }) => {
     expect(column).toBe("id");
     const data = [...matches].sort((a, b) =>
@@ -742,6 +746,63 @@ describe("addNoteToContact", () => {
         "Could not add note to contact alice@acme.com, sales sales@company.com",
       );
       expect(mockFrom).toHaveBeenCalledTimes(2);
+    });
+
+    describe("when a fixture contact has the sender's address", () => {
+      const fixtureContact = { id: 5, fixture_run_id: "run-alpha" };
+
+      const receiveMail = async (contacts: ContactRow[]) => {
+        const insertNote = vi.fn((note: { contact_id: number }) =>
+          Promise.resolve({
+            error: contacts.some(
+              ({ id, fixture_run_id }) =>
+                id === note.contact_id && fixture_run_id,
+            )
+              ? { message: "Cross-scope reference to public.contacts" }
+              : null,
+          }),
+        );
+        const tables: Record<string, unknown> = {
+          companies: companyLookup([{ id: 90, name: "Acme" }]),
+          contacts: {
+            select: () => ({ contains: () => orderedRows(contacts) }),
+            insert: (contact: object) => ({
+              select: () =>
+                Promise.resolve({
+                  data: [{ ...contact, id: 30 }],
+                  error: null,
+                }),
+            }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          },
+          contact_notes: { insert: insertNote },
+        };
+        mockFrom.mockImplementation((table: string) => tables[table]);
+
+        const response = await addNoteToContact(baseParams);
+
+        return { response, insertNote };
+      };
+
+      it.each([
+        {
+          name: "logs the mail on the ordinary contact with that address",
+          contacts: [fixtureContact, { id: 12, fixture_run_id: null }],
+          contactId: 12,
+        },
+        {
+          name: "logs the mail on a new contact when only the fixture matches",
+          contacts: [fixtureContact],
+          contactId: 30,
+        },
+      ])("$name", async ({ contacts, contactId }) => {
+        const { response, insertNote } = await receiveMail(contacts);
+
+        expect(response).toBeUndefined();
+        expect(insertNote).toHaveBeenCalledWith(
+          expect.objectContaining({ contact_id: contactId, text: "A note" }),
+        );
+      });
     });
 
     it("returns 500 when getOrCreateContactFromEmailInfo throws", async () => {
