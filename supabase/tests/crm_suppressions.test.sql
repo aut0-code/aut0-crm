@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(76);
+select plan(88);
 
 insert into public.user_invitations (user_id)
 values ('00000000-0000-4000-8000-000000000009');
@@ -229,6 +229,8 @@ select is(
   1::bigint, 'a member flags provider A'
 );
 
+create temporary table flagged_a as select * from public.contact_restrictions where contact_id = -10;
+
 insert into public.contact_restrictions (contact_id, source, reason_code) values (-8, 'import', 'source_flag');
 
 select set_eq(
@@ -282,6 +284,96 @@ select set_eq(
 select is_empty(
   $$select pg_temp.read_as_member('select contact_id from public.contact_outreach_eligibility where contact_id = -8 union all select contact_id from public.contact_restrictions where contact_id = -8')$$,
   'the member cannot see the contact or restriction behind that denial'
+);
+
+insert into public.companies (id, name, logo, phone_number) values
+  (-13, 'Test Linked Practice', '{}', '555-010-0013'),
+  (-14, 'Test Inbox Practice', '{}', '555-010-0014');
+insert into public.contacts (id, first_name, last_name, company_id, phone_jsonb)
+values (-15, 'Test', 'Contact F', -14, '[{"number": "555-010-0150"}, {"number": "555.010.0102"}]');
+insert into public.contact_channels (company_id, kind, value) values
+  (-13, 'email', 'frontdesk@example.invalid'),
+  (-14, 'email', 'FrontDesk@Example.invalid');
+
+select set_eq(
+  'select pg_temp.eligibility_of(-15)',
+  array[
+    '(direct,555-010-0150,t,)', '(direct,555.010.0102,t,)',
+    '(shared,555-010-0014,t,)', '(shared,FrontDesk@Example.invalid,t,)'
+  ],
+  'before provider A changes, every channel of contact F is eligible'
+);
+
+select is(
+  pg_temp.run_as('authenticated', $$update public.contacts set phone_jsonb = '[{"number": "555-010-0102"}]' where id = -10$$),
+  1::bigint, format('changing provider A''s number, attempt %s of 2, succeeds', attempt)
+)
+from generate_series(1, 2) as attempt;
+
+select set_eq(
+  'select pg_temp.eligibility_of(-10)',
+  array[
+    '(direct,555-010-0102,f,contact_restricted)', '(direct,provider-a@example.invalid,f,contact_restricted)',
+    '(shared,555-010-0010,f,channel_restricted)', '(shared,555-010-0012,f,channel_restricted)'
+  ],
+  'after the number change, provider A''s new number and other channels are denied'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-12)',
+  array[
+    '(direct,"+1 (555) 010-0100",f,channel_restricted)', '(direct,555.010.0101,f,channel_restricted)',
+    '(direct,"555 010 0019",f,channel_restricted)', '(direct,555-010-0120,t,)'
+  ],
+  'after the number change, provider A''s old number stays denied on contact C'
+);
+
+select is(
+  pg_temp.run_as('authenticated', $$insert into public.contact_company_memberships (contact_id, company_id, role) values (-10, -13, 'provider')$$),
+  1::bigint, 'a member links provider A to another practice'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-10)',
+  array[
+    '(direct,555-010-0102,f,contact_restricted)', '(direct,provider-a@example.invalid,f,contact_restricted)',
+    '(shared,555-010-0010,f,channel_restricted)', '(shared,555-010-0012,f,channel_restricted)',
+    '(shared,555-010-0013,f,channel_restricted)', '(shared,frontdesk@example.invalid,f,channel_restricted)'
+  ],
+  'the newly linked practice''s shared channels are denied'
+);
+
+select is(
+  pg_temp.run_as('authenticated', $$insert into public.contact_restrictions (contact_id, source, reason_code) values (-10, 'manual', 'requested') on conflict do nothing$$),
+  0::bigint, 'replaying provider A''s flag adds no row'
+);
+
+select results_eq(
+  'select * from public.contact_restrictions where contact_id = -10', 'select * from flagged_a',
+  'after the changes and replays, provider A has one restriction with its original time'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-15)',
+  array[
+    '(direct,555-010-0150,t,)', '(direct,555.010.0102,f,channel_restricted)',
+    '(shared,555-010-0014,t,)', '(shared,FrontDesk@Example.invalid,f,channel_restricted)'
+  ],
+  'contact F, at a practice not linked to provider A, loses only the shared inbox and provider A''s new number'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-11)',
+  array[
+    '(direct,555-010-0110,t,)',
+    '(shared,555-010-0010,f,channel_restricted)', '(shared,555-010-0012,f,channel_restricted)'
+  ],
+  'after the changes, colleague B keeps a direct channel'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-13)', array['(direct,555-010-0130,t,)', '(shared,555-010-0011,t,)'],
+  'after the changes, provider D at an unrelated practice stays eligible on every channel'
 );
 
 select table_privs_are('public', 'contact_outreach_eligibility', api_role, privileges, api_role || ' has the expected access to eligibility')

@@ -247,3 +247,36 @@ group by channel_key;
 -- function exposes only whether a user exists.
 create or replace view public.init_state with (security_invoker = on) as
 select public.is_initialized()::integer::bigint as is_initialized;
+
+-- One row for each source that has a snapshot, from its latest one with the manual edits applied.
+-- A contact with manual edits and no snapshot has one row with a null source.
+create or replace view public.contact_research with (security_invoker = on) as
+select
+  co.id as contact_id,
+  imported.source,
+  imported.source_id,
+  imported.snapshot_key,
+  imported.captured_at,
+  imported.scores::jsonb as scores,
+  nullif(coalesce(edited.sales_profile, imported.sales_profile), '') as sales_profile,
+  coalesce(edited.in_working_cohort, imported.in_working_cohort) as in_working_cohort,
+  coalesce(imported.relationship_flags, '{}')::jsonb || coalesce(edited.relationship_flags, '{}')::jsonb as relationship_flags,
+  array_remove(array[
+    case when edited.sales_profile is not null then 'sales_profile' end,
+    case when edited.in_working_cohort is not null then 'in_working_cohort' end,
+    case when edited.relationship_flags <> '{}' then 'relationship_flags' end
+  ], null) as edited_fields,
+  (
+    select coalesce(jsonb_agg(jsonb_build_object('company_id', link.company_id, 'role', link.role) order by link.company_id), '[]')
+    from public.contact_company_memberships link
+    where link.contact_id = co.id
+  ) as firm_links
+from public.contacts co
+left join (
+  select distinct on (snapshot.contact_source_id) origin.contact_id, origin.source, origin.source_id, snapshot.*
+  from public.contact_research_snapshots snapshot
+  join public.contact_sources origin on origin.id = snapshot.contact_source_id
+  order by snapshot.contact_source_id, snapshot.captured_at desc, snapshot.id desc
+) as imported on imported.contact_id = co.id
+left join public.contact_research_edits edited on edited.contact_id = co.id
+where imported.contact_id is not null or edited.contact_id is not null;

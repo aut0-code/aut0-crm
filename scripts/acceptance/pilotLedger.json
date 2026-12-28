@@ -1,0 +1,118 @@
+{
+  "name": "synthetic-pilot",
+  "release": {
+    "revision": "cccccccccccccccccccccccccccccccccccccccc",
+    "deployment": null
+  },
+  "setupWork": [
+    {
+      "what": "configure-qa-lane",
+      "minutes": 90
+    }
+  ],
+  "outcomes": [
+    {
+      "id": "P1",
+      "disposition": "active",
+      "tickets": [
+        {
+          "id": 9001,
+          "kind": "issue",
+          "parent": null,
+          "superseded": false,
+          "attempts": [
+            {
+              "number": 1,
+              "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base": "0000000000000000000000000000000000000000",
+              "builder": "claude-bot",
+              "reviewer": "codex-bot",
+              "verdict": "REVISE",
+              "queuedAt": "2026-01-05T09:00:00Z",
+              "startedAt": "2026-01-05T09:20:00Z",
+              "finishedAt": "2026-01-05T10:05:00Z",
+              "spendUsd": null
+            },
+            {
+              "number": 2,
+              "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base": "0000000000000000000000000000000000000000",
+              "builder": "claude-bot",
+              "reviewer": "codex-bot",
+              "verdict": "APPROVE",
+              "queuedAt": "2026-01-05T10:15:00Z",
+              "startedAt": "2026-01-05T10:45:00Z",
+              "finishedAt": "2026-01-05T11:00:00Z",
+              "spendUsd": null
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "qa",
+          "result": "PASS",
+          "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "recordedBy": "qa-lane",
+          "recordedAt": "2026-01-05T12:30:00Z",
+          "reference": "qa-run-1"
+        }
+      ],
+      "interventions": [
+        {
+          "what": "requeue-review",
+          "minutes": null
+        }
+      ],
+      "outsideWork": [
+        {
+          "what": "repair-qa-lane",
+          "minutes": 45
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "disposition": "active",
+      "tickets": [
+        {
+          "id": 9002,
+          "kind": "issue",
+          "parent": null,
+          "superseded": true,
+          "attempts": []
+        },
+        {
+          "id": 9003,
+          "kind": "split",
+          "parent": 9002,
+          "superseded": false,
+          "attempts": [
+            {
+              "number": 1,
+              "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "base": "0000000000000000000000000000000000000000",
+              "builder": "claude-bot",
+              "reviewer": "codex-bot",
+              "verdict": "APPROVE",
+              "queuedAt": "2026-01-05T13:00:00Z",
+              "startedAt": "2026-01-05T13:05:00Z",
+              "finishedAt": "2026-01-05T13:35:00Z",
+              "spendUsd": 1.25
+            }
+          ]
+        },
+        {
+          "id": 9004,
+          "kind": "split",
+          "parent": 9002,
+          "superseded": false,
+          "attempts": []
+        }
+      ],
+      "evidence": [],
+      "interventions": [],
+      "outsideWork": []
+    }
+  ]
+}
