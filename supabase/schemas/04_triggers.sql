@@ -162,6 +162,26 @@ create or replace trigger zz_enforce_activity_scope
   before insert or update on public.crm_activity_events
   for each row execute function crm_private.enforce_activity_scope();
 
+create or replace trigger reject_outreach_revision_mutation
+  before update or delete on public.crm_outreach_draft_revisions
+  for each row execute function crm_private.reject_outreach_draft_mutation();
+
+create or replace trigger reject_outreach_recipient_mutation
+  before update or delete on public.crm_outreach_draft_recipients
+  for each row execute function crm_private.reject_outreach_draft_mutation();
+
+create or replace trigger guard_outreach_draft_head
+  before update or delete on public.crm_outreach_drafts
+  for each row execute function crm_private.guard_outreach_draft_head();
+
+create or replace trigger enforce_outreach_revision_insert
+  before insert on public.crm_outreach_draft_revisions
+  for each row execute function crm_private.enforce_outreach_revision_insert();
+
+create or replace trigger enforce_outreach_recipient_insert
+  before insert on public.crm_outreach_draft_recipients
+  for each row execute function crm_private.enforce_outreach_recipient_insert();
+
 create or replace trigger crm_audit_companies
     after insert or update or delete on public.companies
     for each row execute function crm_private.record_crm_audit_event();
