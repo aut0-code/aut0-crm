@@ -10,11 +10,12 @@ import {
   vi,
 } from "vitest";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
-import { main, previewCleanup, type RunTable } from "./cleanupCRM.ts";
+import { clearRun, main, previewCleanup, type RunTable } from "./cleanupCRM.ts";
 import {
   type Connection,
   EXPECTED_COUNTS,
   identitiesOf,
+  readCounts,
   seedCRM,
 } from "./seedCRM.ts";
 
@@ -22,6 +23,7 @@ const RUN = "synthetic-alpha";
 const OTHER_RUN = "synthetic-beta";
 const ORDINARY_USER = "00000000-0000-4000-8000-000000000001";
 const STRAY_USER = "00000000-0000-4000-8000-000000000002";
+const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_outreach_approval_decisions": 0,
@@ -133,6 +135,8 @@ const addDecision = (salesId: string, userId: string) => `
   from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
 `;
 
+const ADD_RUN_TASK = `insert into public.tasks (contact_id, text, fixture_run_id) values (${contactOf(RUN)}, 'Late', '${RUN}')`;
+
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
   insert into public.sales (email, administrator, user_id, fixture_run_id)
@@ -168,11 +172,32 @@ const previewUnchanged = async (runId: string) => {
   return preview;
 };
 
+const autocommitting = (): Connection => ({
+  query: async (sql) => {
+    await database.exec("savepoint statement");
+    try {
+      return await connection.query(sql);
+    } catch (error) {
+      await database.exec("rollback to savepoint statement");
+      throw error;
+    }
+  },
+});
+
+const isDelete = (sql: string) => sql.includes("do $cleanup$");
+
+const refusalOf = (clearing: Promise<unknown>) =>
+  clearing.then(
+    () => "cleared",
+    (error) => error.refusals ?? error,
+  );
+
 // Replica mode skips the scope triggers and foreign keys, as drifted or legacy rows would have.
 const withPlanted = async <T>(sql: string, run: () => Promise<T>) => {
   await database.exec("begin; set local session_replication_role = replica");
   try {
     await database.exec(sql);
+    await database.exec("set local session_replication_role = origin");
     return await run();
   } finally {
     await database.exec("rollback");
@@ -278,10 +303,7 @@ describe("previewCleanup", () => {
 
   it("keeps the digest stable on repeat and changes it when a run row is added", async () => {
     const { digest } = await previewUnchanged(RUN);
-    const grown = await withPlanted(
-      `insert into public.tasks (contact_id, text, fixture_run_id) values (${contactOf(RUN)}, 'Added', '${RUN}')`,
-      () => previewUnchanged(RUN),
-    );
+    const grown = await withPlanted(ADD_RUN_TASK, () => previewUnchanged(RUN));
 
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect((await previewUnchanged(RUN)).digest).toBe(digest);
@@ -496,14 +518,218 @@ describe("refusals", () => {
       refusals: [crossRun("public.contact_restrictions")],
     },
   ])("refuses $name", async ({ plant, refusals }) => {
-    const preview = await withPlanted(plant, () => previewUnchanged(RUN));
+    await withPlanted(plant, async () => {
+      const preview = await previewUnchanged(RUN);
+      const before = await snapshot();
+      const refused = await refusalOf(
+        clearRun(autocommitting(), RUN, {
+          digest: preview.digest,
+          correlationId: CORRELATION_ID,
+        }),
+      );
 
-    expect(preview.status).toBe("present");
-    expect(preview.refusals).toEqual(refusals);
+      expect(preview.status).toBe("present");
+      expect(preview.refusals).toEqual(refusals);
+      expect(refused).toEqual(refusals);
+      expect(await snapshot()).toEqual(before);
+    });
   });
 });
 
-describe("the preview command", () => {
+describe("clearRun", () => {
+  const LOGS = [
+    "public.crm_audit_events",
+    "crm_private.pending_audit_histories",
+  ];
+
+  const records = async () =>
+    (await snapshot()).filter(
+      ({ name }) => !LOGS.includes(String(name)) && !/_seq$/.test(String(name)),
+    );
+
+  const auditOutside = (runId: string) =>
+    rowsOf(`
+      select * from public.crm_audit_events where fixture_run_id is distinct from '${runId}' order by id
+    `);
+
+  const clear = async (runId: string, through = connection) => {
+    const { digest } = await previewCleanup(connection, runId);
+    return clearRun(through, runId, { digest, correlationId: CORRELATION_ID });
+  };
+
+  it("clears only the named run", async () => {
+    const run = "synthetic-gamma";
+    const recordsBefore = await records();
+    const auditBefore = await auditOutside(run);
+    await seedCRM(connection, run);
+    const { digest } = await previewCleanup(connection, run);
+    expect(await records()).not.toEqual(recordsBefore);
+
+    const receipt = await clearRun(connection, run, {
+      digest,
+      correlationId: CORRELATION_ID,
+    });
+
+    expect(receipt).toEqual({
+      runId: run,
+      status: "cleared",
+      digest,
+      correlationId: CORRELATION_ID,
+      deleted: EXPECTED_PREVIEW,
+      remaining: 0,
+    });
+    expect(await records()).toEqual(recordsBefore);
+    expect(await auditOutside(run)).toEqual(auditBefore);
+    expect(await previewUnchanged(run)).toMatchObject({
+      status: "already_clear",
+      refusals: [],
+    });
+    expect(await readCounts(connection, OTHER_RUN)).toEqual(EXPECTED_COUNTS);
+  });
+
+  it("audits every deleted record under the receipt's correlation id", async () => {
+    await withPlanted("", async () => {
+      const { deleted } = await clear(RUN, autocommitting());
+
+      const audited = await rowsOf(`
+        select entity_type, actor_type, actor_id, operation, fixture_run_id, count(*)::int as total
+        from public.crm_audit_events where correlation_id = '${CORRELATION_ID}'
+          and fixture_run_id = '${RUN}'
+        group by 1, 2, 3, 4, 5 order by 1
+      `);
+      expect(audited).toEqual(
+        ["companies", "contacts", "deals", "sales", "tasks"].map((name) => ({
+          entity_type: name,
+          actor_type: "system",
+          actor_id: "fixture-cleanup",
+          operation: "delete",
+          fixture_run_id: RUN,
+          total: deleted[`public.${name}` as RunTable],
+        })),
+      );
+    });
+  });
+
+  it("clears a run after a decision and a second revision", async () => {
+    const triggers = () =>
+      rowsOf(
+        "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
+      );
+    const before = await triggers();
+    await withPlanted(
+      `
+      ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
+      insert into public.crm_outreach_draft_revisions (
+        draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
+      )
+      select draft_id, 2, id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
+      from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
+      update public.crm_outreach_drafts draft
+      set current_revision_id = revision.id, current_revision_number = 2
+      from public.crm_outreach_draft_revisions revision
+      where revision.draft_id = draft.id and revision.revision_number = 2 and draft.fixture_run_id = '${RUN}';
+      `,
+      async () => {
+        const { status, deleted } = await clear(RUN, autocommitting());
+
+        expect(status).toBe("cleared");
+        expect(deleted).toMatchObject({
+          "public.crm_outreach_approval_decisions": 1,
+          "public.crm_outreach_draft_revisions": 2,
+          "public.crm_outreach_drafts": 1,
+        });
+        expect(await triggers()).toEqual(before);
+      },
+    );
+  });
+
+  it.each([
+    {
+      name: "an ordinary task is added to a run contact",
+      change: `insert into public.tasks (contact_id, text) values (${contactOf(RUN)}, 'Late')`,
+      refusal: { code: "missing_marker", table: "public.tasks", count: 1 },
+    },
+    {
+      name: "a table that references contacts is created",
+      change:
+        "create table public.contact_scores (contact_id bigint references public.contacts(id) on delete cascade)",
+      refusal: {
+        code: "uncertain_ownership",
+        table: "database schema",
+        count: 1,
+      },
+    },
+    {
+      name: "a run task is added",
+      change: ADD_RUN_TASK,
+      refusal: { code: "unexpected_count", table: "whole run", count: 44 },
+    },
+  ])("refuses when $name just before the delete", async (race) => {
+    await withPlanted("", async () => {
+      let changed: unknown;
+      const racing: Connection = {
+        query: async (sql) => {
+          if (isDelete(sql)) {
+            await database.exec("set local session_replication_role = replica");
+            await database.exec(race.change);
+            await database.exec("set local session_replication_role = origin");
+            changed = await snapshot();
+          }
+          return autocommitting().query(sql);
+        },
+      };
+
+      expect(await refusalOf(clear(RUN, racing))).toEqual([race.refusal]);
+      expect(await snapshot()).toEqual(changed);
+    });
+  });
+
+  it("undoes every delete when one table keeps rows it should lose", async () => {
+    await withPlanted(
+      `
+      create function public.keep_row() returns trigger language plpgsql as 'begin return null; end';
+      create trigger keep_row before delete on public.companies for each row execute function public.keep_row();
+      `,
+      async () => {
+        const before = [await records(), await auditOutside("")];
+
+        expect(await refusalOf(clear(RUN, autocommitting()))).toEqual([
+          { code: "unexpected_count", table: "public.companies", count: 3 },
+        ]);
+        expect([await records(), await auditOutside("")]).toEqual(before);
+      },
+    );
+  });
+
+  it("fails when the rows are still there on read back", async () => {
+    const ineffective: Connection = {
+      query: async (sql) =>
+        isDelete(sql) ? { rows: [] } : connection.query(sql),
+    };
+
+    await expect(clear(RUN, ineffective)).rejects.toThrow(
+      /not clear: 43 deleted rows remain/,
+    );
+  });
+
+  it("changes nothing when a cleanup is repeated", async () => {
+    await withPlanted("", async () => {
+      const { digest } = await clear(RUN, autocommitting());
+      const before = await snapshot();
+
+      const repeated = await clearRun(autocommitting(), RUN, {
+        digest,
+        correlationId: CORRELATION_ID,
+      });
+
+      expect(repeated.status).toBe("already_clear");
+      expect(new Set(Object.values(repeated.deleted))).toEqual(new Set([0]));
+      expect(await snapshot()).toEqual(before);
+    });
+  });
+});
+
+describe("the command", () => {
   let stdout: string[];
   let stderr: string[];
 
@@ -574,7 +800,70 @@ describe("the preview command", () => {
     expect(stderr).toEqual(["missing_marker: auth.users (1)"]);
   });
 
+  it("clears a run and prints a safe receipt", async () => {
+    const { digest, owned } = await previewCleanup(connection, RUN);
+
+    const exitCode = await withPlanted("", () =>
+      main([RUN, "--confirm", digest], autocommitting),
+    );
+
+    const lines = stdout.join("").trimEnd().split("\n");
+    expect(exitCode).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "cleanup_result=PASS",
+        "cleanup_mode=apply",
+        `cleanup_run_id=${RUN}`,
+        "cleanup_status=cleared",
+        `cleanup_digest=${digest}`,
+        "cleanup_deleted_contacts=6",
+        "cleanup_deleted_auth_users=3",
+        "cleanup_remaining_total=0",
+      ]),
+    );
+    for (const line of lines)
+      expect(line).toMatch(/^cleanup_[a-z_]+=[A-Za-z0-9._-]*$/);
+    for (const userId of owned["auth.users"])
+      expect(lines.join("\n")).not.toContain(userId);
+  });
+
+  it("exits 3 when the run has grown since the confirmed preview", async () => {
+    const { digest } = await previewCleanup(connection, RUN);
+
+    const { exitCode, lines } = await withPlanted(ADD_RUN_TASK, () =>
+      runCommand([RUN, "--confirm", digest]),
+    );
+
+    expect(exitCode).toBe(3);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "cleanup_result=REFUSED",
+        "cleanup_mode=apply",
+        "cleanup_refusal_unexpected_count=44",
+      ]),
+    );
+    expect(stderr).toEqual(["unexpected_count: whole run (44)"]);
+  });
+
+  it("exits 4 when it refuses to clear an unsafe run", async () => {
+    const { exitCode, lines } = await withPlanted(
+      `insert into auth.users (id, email) values ('${STRAY_USER}', 'stray@${RUN}.example.invalid')`,
+      () => runCommand([RUN, "--confirm", "0".repeat(64)]),
+    );
+
+    expect(exitCode).toBe(4);
+    expect(lines).toContain("cleanup_result=REFUSED");
+    expect(stderr).toEqual(["missing_marker: auth.users (1)"]);
+  });
+
   it.each([
+    { name: "a missing digest", args: [RUN, "--confirm"], url: undefined },
+    {
+      name: "a malformed digest",
+      args: [RUN, "--confirm", "abc'"],
+      url: undefined,
+    },
     { name: "a bad run id", args: ["Not_A_Run"], url: undefined },
     { name: "a missing run id", args: [], url: undefined },
     { name: "an extra argument", args: [RUN, "--force"], url: undefined },

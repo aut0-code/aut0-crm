@@ -1,19 +1,26 @@
-// Previews the cleanup of one named fixture run in a local Supabase stack and
-// refuses a run whose rows cannot be told apart from other records. Writes nothing.
+// Previews the cleanup of one named fixture run in a local Supabase stack, or
+// clears it, and refuses a run whose rows cannot be told apart from other records.
 //
 //   node scripts/fixtures/cleanupCRM.ts <run-id>
+//   node scripts/fixtures/cleanupCRM.ts <run-id> --confirm <digest>
 //   sh scripts/check-local-crm.sh node scripts/fixtures/cleanupCRM.ts <run-id>
+//
+// The first form writes nothing and prints the digest. The second deletes exactly
+// the rows behind that digest in one transaction and reads them back. The
+// crm_audit_events rows stay, and the correlation id finds the ones it added.
 //
 // VITE_SUPABASE_URL picks the stack by its API URL (default: lane slot 0). Only a
 // loopback URL is accepted.
 //
 // Prints KEY=value evidence. Exit codes:
-//   0  the run can be cleaned up, or is already clear
-//   1  the database refused the preview or is unreachable
-//   2  bad usage: run id or API URL
+//   0  the run can be cleaned up, was cleared, or is already clear
+//   1  the database refused a statement or is unreachable, or rows were left behind
+//   2  bad usage: run id, digest or API URL
+//   3  refused: the run no longer holds the rows behind the digest
 //   4  refused: the evidence counts the unsafe rows, stderr names their tables
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { type Connection, identitiesOf, localDatabaseUrl } from "./seedCRM.ts";
 
@@ -151,6 +158,7 @@ const REFUSAL_CODES = [
   "missing_marker",
   "uncertain_ownership",
   "cross_run_reference",
+  "unexpected_count",
 ] as const;
 type RefusalCode = (typeof REFUSAL_CODES)[number];
 
@@ -160,6 +168,9 @@ interface Refusal {
   count: number;
 }
 
+const describeRefusal = ({ code, table, count }: Refusal) =>
+  `${code}: ${table} (${count})`;
+
 export interface Preview {
   runId: string;
   status: "present" | "already_clear";
@@ -167,6 +178,15 @@ export interface Preview {
   counts: Record<RunTable, number>;
   owned: Record<RunTable, string[]>;
   refusals: Refusal[];
+}
+
+export interface Receipt {
+  runId: string;
+  status: "cleared" | "already_clear";
+  digest: string;
+  correlationId: string;
+  deleted: Record<RunTable, number>;
+  remaining: number;
 }
 
 interface ForeignKey {
@@ -190,10 +210,32 @@ interface Edge {
 
 class UsageError extends Error {}
 
+export class CleanupRefused extends Error {
+  readonly refusals: Refusal[];
+
+  constructor(refusals: Refusal[]) {
+    super(refusals.map(describeRefusal).join("\n"));
+    this.refusals = refusals;
+  }
+}
+
 const DEFAULT_API_URL = "http://127.0.0.1:54341";
 const REPOSITORY = path.resolve(import.meta.dirname, "../..");
 const RUN_ID = /^(?=.{3,40}$)[a-z0-9]+(-[a-z0-9]+)*$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const EXIT_UNEXPECTED_COUNT = 3;
 const EXIT_REFUSED = 4;
+
+const AUDIT_ACTOR_ID = "fixture-cleanup";
+const REFUSED_PREFIX = "cleanup_refused";
+
+const DELETE_BLOCKING_TRIGGERS = {
+  "public.crm_outreach_approval_decisions": "reject_outreach_decision_mutation",
+  "public.crm_outreach_draft_recipients": "reject_outreach_recipient_mutation",
+  "public.crm_outreach_draft_revisions": "reject_outreach_revision_mutation",
+  "public.crm_outreach_drafts": "guard_outreach_draft_head",
+};
 
 const APPEND_ONLY_AUDIT_TABLE = "public.crm_audit_events";
 
@@ -256,7 +298,7 @@ select jsonb_build_object(
         join pg_catalog.pg_attribute parent_column
           on parent_column.attrelid = key.confrelid and parent_column.attnum = pair.parent_number
       )
-    )), '[]')
+    ) order by key.oid), '[]')
     from pg_catalog.pg_constraint key
     join pg_catalog.pg_class child on child.oid = key.conrelid
     join pg_catalog.pg_namespace child_schema on child_schema.oid = child.relnamespace
@@ -265,7 +307,7 @@ select jsonb_build_object(
     where key.contype = 'f'
   ),
   'markedTables', (
-    select coalesce(jsonb_agg(format('%I.%I', schema.nspname, marked.relname)), '[]')
+    select coalesce(jsonb_agg(format('%I.%I', schema.nspname, marked.relname) order by marked.oid), '[]')
     from pg_catalog.pg_attribute marker
     join pg_catalog.pg_class marked on marked.oid = marker.attrelid
     join pg_catalog.pg_namespace schema on schema.oid = marked.relnamespace
@@ -405,11 +447,10 @@ select jsonb_build_object(
   )
 ) as preview`;
 
-/** Lists what cleaning up the run would remove, and every reason to refuse it. */
-export const previewCleanup = async (
+const inspectRun = async (
   connection: Connection,
   runId: string,
-): Promise<Preview> => {
+): Promise<{ preview: Preview; catalog: Catalog }> => {
   if (!RUN_ID.test(runId))
     throw new UsageError(
       "Run id must be 3 to 40 lowercase letters, digits and single hyphens.",
@@ -428,13 +469,158 @@ export const previewCleanup = async (
   const isClear =
     !refusals.length && Object.values(counts).every((count) => count === 0);
   return {
-    runId,
-    status: isClear ? "already_clear" : "present",
-    digest: preview.digest,
-    counts,
-    owned: preview.owned,
-    refusals,
+    catalog,
+    preview: {
+      runId,
+      status: isClear ? "already_clear" : "present",
+      digest: preview.digest,
+      counts,
+      owned: preview.owned,
+      refusals,
+    },
   };
+};
+
+/** Lists what cleaning up the run would remove, and every reason to refuse it. */
+export const previewCleanup = async (
+  connection: Connection,
+  runId: string,
+): Promise<Preview> => (await inspectRun(connection, runId)).preview;
+
+const toLiteral = (value: unknown) =>
+  `'${JSON.stringify(value).replaceAll("'", "''")}'`;
+
+const hasKeyIn = (keySql: string, keysSql: string) =>
+  `${keySql} = any (array(select jsonb_array_elements_text(${keysSql})))`;
+
+const sumOf = (counts: Record<string, number>) =>
+  Object.values(counts).reduce((total, count) => total + count, 0);
+
+const refuseSql = (refusalsSql: string) =>
+  `raise exception using message = '${REFUSED_PREFIX} ' || (${refusalsSql})::text;`;
+
+const refusalSql = (code: RefusalCode, table: string, countSql: string) =>
+  refuseSql(
+    `jsonb_build_array(jsonb_build_object('code', '${code}', 'table', '${table}', 'count', ${countSql}))`,
+  );
+
+const setTriggers = (state: "disable" | "enable") =>
+  Object.entries(DELETE_BLOCKING_TRIGGERS)
+    .map(
+      ([table, trigger]) => `alter table ${table} ${state} trigger ${trigger};`,
+    )
+    .join("\n  ");
+
+// Deletes by captured key: once the sales rows are gone, no predicate can tell
+// which accounts belonged to the run.
+const deleteCapturedSql = ({ table, keySql }: PlannedTable) => {
+  const keys = `v_preview -> 'owned' -> '${table}'`;
+  const kept = `jsonb_array_length(${keys}) - v_deleted`;
+  return `
+  delete from ${table} where ${hasKeyIn(keySql, keys)};
+  get diagnostics v_deleted = row_count;
+  if ${kept} <> 0 then
+    ${refusalSql("unexpected_count", table, kept)}
+  end if;`;
+};
+
+const clearStatement = (
+  { runId, digest }: Preview,
+  catalog: Catalog,
+  correlationId: string,
+) => `
+do $cleanup$
+declare
+  v_preview jsonb;
+  v_deleted bigint;
+begin
+  lock table ${RUN_TABLES.map(({ table }) => table).join(", ")} in share row exclusive mode;
+
+  if (${CATALOG_STATEMENT}) is distinct from ${toLiteral(catalog)}::jsonb then
+    ${refusalSql("uncertain_ownership", "database schema", "1")}
+  end if;
+  v_preview := (${previewStatement(runId, catalog)});
+  if v_preview -> 'refusals' is distinct from '[]' then
+    ${refuseSql("v_preview -> 'refusals'")}
+  end if;
+  if v_preview ->> 'digest' is distinct from '${digest}' then
+    ${refusalSql(
+      "unexpected_count",
+      "whole run",
+      "(select sum(jsonb_array_length(value)) from jsonb_each(v_preview -> 'owned'))",
+    )}
+  end if;
+
+  perform set_config('crm.audit_actor_type', 'system', true),
+    set_config('crm.audit_actor_id', '${AUDIT_ACTOR_ID}', true),
+    set_config('crm.audit_correlation_id', '${correlationId}', true);
+
+  ${setTriggers("disable")}
+  update public.crm_outreach_drafts set current_revision_id = null, current_revision_number = 0
+  where ${hasKeyIn("id::text", "v_preview -> 'owned' -> 'public.crm_outreach_drafts'")};
+  ${RUN_TABLES.map(deleteCapturedSql).join("\n")}
+
+  ${setTriggers("enable")}
+end;
+$cleanup$`;
+
+const sendClear = async (connection: Connection, statement: string) => {
+  try {
+    await connection.query(statement);
+  } catch (error) {
+    const raised = new RegExp(`${REFUSED_PREFIX} (\\[.*\\])`).exec(
+      (error as Error).message,
+    );
+    throw raised ? new CleanupRefused(JSON.parse(raised[1])) : error;
+  }
+};
+
+const countRemaining = async (
+  connection: Connection,
+  owned: Preview["owned"],
+) => {
+  const counts = RUN_TABLES.map(
+    ({ table, keySql }) =>
+      `(select count(*) from ${table} where ${hasKeyIn(keySql, `${toLiteral(owned[table])}::jsonb`)})`,
+  );
+  const [{ remaining }] = (
+    await connection.query(`select (${counts.join(" + ")})::int as remaining`)
+  ).rows as [{ remaining: number }];
+  return remaining;
+};
+
+/** Deletes exactly the rows behind a preview's digest in one transaction, then reads them back. */
+export const clearRun = async (
+  connection: Connection,
+  runId: string,
+  { digest, correlationId }: { digest: string; correlationId: string },
+): Promise<Receipt> => {
+  if (!DIGEST.test(digest))
+    throw new UsageError("The digest must be the 64 hex digits of a preview.");
+  if (!UUID.test(correlationId))
+    throw new UsageError("The correlation id must be a lowercase uuid.");
+
+  const { preview, catalog } = await inspectRun(connection, runId);
+  const receipt = { runId, digest, correlationId, deleted: preview.counts };
+  if (preview.status === "already_clear")
+    return { ...receipt, status: "already_clear", remaining: 0 };
+  if (preview.refusals.length) throw new CleanupRefused(preview.refusals);
+  if (preview.digest !== digest)
+    throw new CleanupRefused([
+      {
+        code: "unexpected_count",
+        table: "whole run",
+        count: sumOf(preview.counts),
+      },
+    ]);
+
+  await sendClear(connection, clearStatement(preview, catalog, correlationId));
+
+  const remaining = await countRemaining(connection, preview.owned);
+  const { status } = await previewCleanup(connection, runId);
+  if (remaining || status !== "already_clear")
+    throw new Error(`The run is not clear: ${remaining} deleted rows remain.`);
+  return { ...receipt, status: "cleared", remaining };
 };
 
 // The CLI reports a refused statement as JSON on stdout.
@@ -480,7 +666,10 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
 
 const connectWithSupabaseCli = (databaseUrl: string): Connection => ({
   query: async (sql) => {
-    const result = JSON.parse(runSupabaseQuery(databaseUrl, sql));
+    const output = runSupabaseQuery(databaseUrl, sql);
+    // A statement without a result set prints its command tag instead of JSON.
+    if (!/^\s*[[{]/.test(output)) return { rows: [] };
+    const result = JSON.parse(output);
     return { rows: Array.isArray(result) ? result : result.rows };
   },
 });
@@ -506,43 +695,100 @@ const print = (evidence: Record<string, unknown>) =>
       .join(""),
   );
 
-const toEvidence = ({ runId, status, digest, counts, refusals }: Preview) => ({
-  result: refusals.length ? "REFUSED" : "PREVIEW",
-  mode: "preview",
-  run_id: runId,
-  revision: readRevision(),
-  status,
-  digest,
-  ...Object.fromEntries(
+const tableEvidence = (prefix: string, counts: Record<string, number>) =>
+  Object.fromEntries(
     Object.entries(counts).map(([table, count]) => [
-      `count_${table.replace("public.", "").replace(".", "_")}`,
+      `${prefix}_${table.replace("public.", "").replace(".", "_")}`,
       count,
     ]),
-  ),
-  ...Object.fromEntries(
+  );
+
+const refusalEvidence = (refusals: Refusal[]) =>
+  Object.fromEntries(
     REFUSAL_CODES.map((code) => [
       `refusal_${code}`,
       refusals
         .filter((refusal) => refusal.code === code)
         .reduce((total, { count }) => total + count, 0),
     ]),
-  ),
-});
+  );
+
+const reportRefusals = (refusals: Refusal[]) => {
+  for (const refusal of refusals) console.error(describeRefusal(refusal));
+  return refusals.some(({ code }) => code === "unexpected_count")
+    ? EXIT_UNEXPECTED_COUNT
+    : EXIT_REFUSED;
+};
+
+const runPreview = async (connection: Connection, runId: string) => {
+  const { status, digest, counts, refusals } = await previewCleanup(
+    connection,
+    runId,
+  );
+  print({
+    result: refusals.length ? "REFUSED" : "PREVIEW",
+    mode: "preview",
+    run_id: runId,
+    revision: readRevision(),
+    status,
+    digest,
+    ...tableEvidence("count", counts),
+    ...refusalEvidence(refusals),
+  });
+  return refusals.length ? reportRefusals(refusals) : 0;
+};
+
+const runClear = async (
+  connection: Connection,
+  runId: string,
+  digest: string,
+) => {
+  const correlationId = randomUUID();
+  const evidence = {
+    mode: "apply",
+    run_id: runId,
+    revision: readRevision(),
+    digest,
+    correlation_id: correlationId,
+  };
+  try {
+    const { status, deleted, remaining } = await clearRun(connection, runId, {
+      digest,
+      correlationId,
+    });
+    print({
+      result: "PASS",
+      ...evidence,
+      status,
+      ...tableEvidence("deleted", deleted),
+      remaining_total: remaining,
+    });
+    return 0;
+  } catch (error) {
+    if (!(error instanceof CleanupRefused)) throw error;
+    print({
+      result: "REFUSED",
+      ...evidence,
+      ...refusalEvidence(error.refusals),
+    });
+    return reportRefusals(error.refusals);
+  }
+};
 
 export const main = async (
-  [runId, ...rest]: string[],
+  [runId, flag, digest, ...rest]: string[],
   connect: (databaseUrl: string) => Connection = connectWithSupabaseCli,
 ): Promise<number> => {
   try {
-    if (!runId || rest.length)
+    const isClear = flag === "--confirm" && digest !== undefined;
+    if (!runId || rest.length || (flag !== undefined && !isClear))
       throw new UsageError(
-        "Usage: node scripts/fixtures/cleanupCRM.ts <run-id>",
+        "Usage: node scripts/fixtures/cleanupCRM.ts <run-id> [--confirm <digest>]",
       );
-    const preview = await previewCleanup(connect(readDatabaseUrl()), runId);
-    print(toEvidence(preview));
-    for (const { code, table, count } of preview.refusals)
-      console.error(`${code}: ${table} (${count})`);
-    return preview.refusals.length ? EXIT_REFUSED : 0;
+    const connection = connect(readDatabaseUrl());
+    return isClear
+      ? await runClear(connection, runId, digest)
+      : await runPreview(connection, runId);
   } catch (error) {
     print({ result: "FAIL" });
     console.error(error instanceof Error ? error.message : error);
