@@ -1,9 +1,10 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
+create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(99);
+select plan(109);
 
 insert into public.user_invitations (user_id) values
   ('00000000-0000-4000-8000-000000000002'),
@@ -98,7 +99,27 @@ as $$
   where (account_id, source) <> (pg_temp.account(p_letter), p_source);
 $$;
 
--- now() is fixed inside this transaction, so time passes by backdating a row.
+create function pg_temp.minutes_from_now(p_time timestamptz)
+returns numeric
+language sql
+as $$ select round(extract(epoch from p_time - clock_timestamp()) / 60) $$;
+
+-- Times are in whole minutes from now, because the clock moves between a call and its check.
+create function pg_temp.timed_stream(p_letter text, p_source text)
+returns jsonb
+language sql
+as $$
+  select to_jsonb(cursors) || jsonb_build_object(
+    'next_attempt_at', pg_temp.minutes_from_now(next_attempt_at),
+    'lease_expires_at', pg_temp.minutes_from_now(lease_expires_at),
+    'last_synced_at', pg_temp.minutes_from_now(last_synced_at),
+    'updated_at', pg_temp.minutes_from_now(updated_at)
+  )
+  from public.crm_google_sync_cursors as cursors
+  where account_id = pg_temp.account(p_letter) and source = p_source;
+$$;
+
+-- Long waits are skipped by backdating a row.
 create function pg_temp.let_time_pass(p_letter text, p_source text, p_elapsed interval)
 returns void
 language sql
@@ -157,11 +178,11 @@ select is(
   '"done"', 'a live lease advances its stream by one page'
 );
 select is(
-  pg_temp.stream('a', 'gmail') - array['account_id', 'source', 'last_error_code'],
+  pg_temp.timed_stream('a', 'gmail') - array['account_id', 'source', 'last_error_code'],
   jsonb_build_object(
     'checkpoint', null, 'page_token', 'page-2', 'status', 'running', 'failure_count', 0, 'next_attempt_at', null,
-    'lease_id', pg_temp.saved('first lease'), 'lease_expires_at', now() + interval '300 seconds',
-    'last_synced_at', null, 'updated_at', now()
+    'lease_id', pg_temp.saved('first lease'), 'lease_expires_at', 5,
+    'last_synced_at', null, 'updated_at', 0
   ),
   'a page moves only the page token and renews the lease for its original length'
 );
@@ -172,10 +193,10 @@ select is(
   '"done"', 'a live lease completes its run'
 );
 select is(
-  pg_temp.stream('a', 'gmail') - array['account_id', 'source', 'last_error_code'],
+  pg_temp.timed_stream('a', 'gmail') - array['account_id', 'source', 'last_error_code'],
   jsonb_build_object(
     'checkpoint', 'history-100', 'page_token', null, 'status', 'idle', 'failure_count', 0, 'next_attempt_at', null,
-    'lease_id', null, 'lease_expires_at', null, 'last_synced_at', now(), 'updated_at', now()
+    'lease_id', null, 'lease_expires_at', null, 'last_synced_at', 0, 'updated_at', 0
   ),
   'completing a run commits the checkpoint and releases the lease'
 );
@@ -249,17 +270,17 @@ select is(
   pg_temp.fail('a', 'gmail', pg_temp.lease_of('a', 'gmail'), 'rate_limited', 120), '"done"', 'a live lease records a failure'
 );
 select is(
-  pg_temp.stream('a', 'gmail') - array['account_id', 'source', 'last_synced_at'],
+  pg_temp.timed_stream('a', 'gmail') - array['account_id', 'source', 'last_synced_at'],
   jsonb_build_object(
     'checkpoint', 'history-100', 'page_token', 'page-3', 'status', 'backoff', 'failure_count', 1,
-    'next_attempt_at', now() + interval '120 seconds', 'last_error_code', 'rate_limited',
-    'lease_id', null, 'lease_expires_at', null, 'updated_at', now()
+    'next_attempt_at', 2, 'last_error_code', 'rate_limited',
+    'lease_id', null, 'lease_expires_at', null, 'updated_at', 0
   ),
   'a failure keeps the cursor, sets the backoff and releases the lease'
 );
-select pg_temp.let_time_pass('a', 'gmail', interval '119 seconds');
+select pg_temp.let_time_pass('a', 'gmail', interval '110 seconds');
 select is(pg_temp.claim('a', 'gmail'), null, 'a claim before next_attempt_at returns no lease');
-select pg_temp.let_time_pass('a', 'gmail', interval '1 second');
+select pg_temp.let_time_pass('a', 'gmail', interval '10 seconds');
 select is(
   pg_temp.claim('a', 'gmail') - 'lease_id', '{"checkpoint": "history-100", "page_token": "page-3"}',
   'a claim at next_attempt_at resumes at the failed page'
@@ -326,7 +347,8 @@ as $$
 begin
   perform pg_temp.let_time_pass('a', 'gmail', interval '1 day');
   perform pg_temp.fail('a', 'gmail', pg_temp.claim('a', 'gmail') ->> 'lease_id', 'rate_limited', p_retry_after_seconds);
-  return (pg_temp.stream('a', 'gmail') ->> 'next_attempt_at')::timestamptz - now();
+  return (select next_attempt_at - updated_at from public.crm_google_sync_cursors
+    where account_id = pg_temp.account('a') and source = 'gmail');
 end;
 $$;
 
@@ -343,7 +365,8 @@ as $$
 begin
   perform pg_temp.let_time_pass('a', 'gmail', interval '1 day');
   perform pg_temp.claim('a', 'gmail', p_lease_seconds);
-  return (pg_temp.stream('a', 'gmail') ->> 'lease_expires_at')::timestamptz - now();
+  return (select lease_expires_at - updated_at from public.crm_google_sync_cursors
+    where account_id = pg_temp.account('a') and source = 'gmail');
 end;
 $$;
 
@@ -442,6 +465,102 @@ cross join (values
   ('advance_google_sync_cursor', array['text', 'text', 'uuid', 'text', 'text', 'boolean']),
   ('fail_google_sync_stream', array['text', 'text', 'uuid', 'text', 'integer', 'boolean'])
 ) as functions (function_name, arguments);
+
+-- now() stays at the start of this transaction, so these deadlines pass only on the real clock.
+select pg_temp.save('late claim', pg_temp.claim('c', 'gmail', 30));
+select pg_temp.let_time_pass('c', 'gmail', interval '28 seconds');
+select is(pg_temp.claim('c', 'gmail'), null, 'a lease with two seconds left blocks a takeover');
+select pg_sleep(2.1);
+select is(
+  pg_temp.advance('c', 'gmail', pg_temp.saved('late claim') ->> 'lease_id', null, 'history-late', true),
+  '{"error": "42501", "hint": "crm_sync_lease_lost"}', 'advance is rejected once the lease runs out mid-transaction'
+);
+select is(
+  pg_temp.fail('c', 'gmail', pg_temp.saved('late claim') ->> 'lease_id', 'rate_limited'),
+  '{"error": "42501", "hint": "crm_sync_lease_lost"}', 'fail is rejected once the lease runs out mid-transaction'
+);
+select isnt(pg_temp.claim('c', 'gmail', 30), null, 'a lease that runs out mid-transaction can be taken over');
+select is(
+  pg_temp.fail('c', 'gmail', pg_temp.lease_of('c', 'gmail'), 'rate_limited', 2), '"done"', 'the takeover records a two-second backoff'
+);
+select cmp_ok(
+  (pg_temp.stream('c', 'gmail') ->> 'next_attempt_at')::timestamptz, '>', clock_timestamp(),
+  'a backoff recorded late in a transaction has not already run out'
+);
+select pg_sleep(2.1);
+select isnt(pg_temp.claim('c', 'gmail', 30), null, 'a backoff that runs out mid-transaction allows a claim');
+
+-- dblink refuses a server that asks for no password, unless the caller is a superuser.
+select dblink_connect(
+  session_name,
+  format(
+    'host=%s port=%s dbname=%s user=%s password=postgres',
+    coalesce(host(inet_server_addr()), '127.0.0.1'), current_setting('port'), current_database(), current_user
+  )
+)
+from unnest(array['holder', 'worker']) as session_name;
+
+-- "worker" waits for a row that "holder" locks until the lease has run out. Only a committed row
+-- can make another session wait, so the stream is removed before and after.
+create function pg_temp.outcome_after_lock_wait(p_call text)
+returns text
+language plpgsql
+as $$
+declare
+  v_remove constant text := format('delete from public.crm_google_sync_cursors where account_id = %L', pg_temp.account('d'));
+  v_worker_pid integer;
+  v_lease_id uuid;
+  v_outcome text;
+begin
+  perform dblink_exec('holder', v_remove);
+  select pid into v_worker_pid from dblink('worker', 'select pg_backend_pid()') as session(pid integer);
+  select lease_id into v_lease_id from dblink('worker', format(
+    'select lease_id from crm_private.claim_google_sync_stream(%L, %L, 30)', pg_temp.account('d'), 'gmail'
+  )) as claimed(lease_id uuid);
+  perform dblink_exec('holder', format(
+    'update public.crm_google_sync_cursors set lease_expires_at = clock_timestamp() + interval %L where account_id = %L',
+    '2 seconds', pg_temp.account('d')
+  ));
+  perform dblink_exec('holder', 'begin');
+  perform * from dblink('holder', format(
+    'select 1 from public.crm_google_sync_cursors where account_id = %L for update', pg_temp.account('d')
+  )) as locked(is_locked integer);
+
+  perform dblink_send_query('worker', format(p_call, pg_temp.account('d'), v_lease_id));
+  for attempt in 1..30 loop
+    exit when cardinality(pg_blocking_pids(v_worker_pid)) > 0;
+    perform pg_sleep(0.05);
+  end loop;
+  if cardinality(pg_blocking_pids(v_worker_pid)) = 0 then
+    v_outcome := 'the call never waited';
+  end if;
+  perform pg_sleep(2.1);
+  perform dblink_exec('holder', 'rollback');
+
+  select coalesce(v_outcome, outcome) into v_outcome from dblink_get_result('worker', false) as answer(outcome text);
+  v_outcome := coalesce(v_outcome, substring(dblink_error_message('worker') from 'crm_[a-z_]+'), 'no lease');
+  perform * from dblink_get_result('worker', false) as answer(outcome text);
+  perform dblink_exec('holder', v_remove);
+  return v_outcome;
+end;
+$$;
+
+select is(pg_temp.outcome_after_lock_wait(call), outcome, label)
+from (values
+  (
+    $$select 'accepted' from crm_private.advance_google_sync_cursor(%1$L, 'gmail', %2$L, null, 'history-late', true)$$,
+    'crm_sync_lease_lost', 'advance is rejected when its lease runs out while it waits for the row'
+  ),
+  (
+    $$select 'accepted' from crm_private.fail_google_sync_stream(%1$L, 'gmail', %2$L, 'rate_limited', 60, false)$$,
+    'crm_sync_lease_lost', 'fail is rejected when its lease runs out while it waits for the row'
+  ),
+  (
+    $$select 'taken over' from crm_private.claim_google_sync_stream(%1$L, 'gmail', 30)$$,
+    'taken over', 'claim takes over a lease that runs out while it waits for the row'
+  )
+) as waits (call, outcome, label);
+select dblink_disconnect(session_name) from unnest(array['holder', 'worker']) as session_name;
 
 select * from finish();
 rollback;

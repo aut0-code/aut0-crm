@@ -51,6 +51,8 @@ create policy "Active members read sync status"
   to authenticated
   using ((select crm_private.is_crm_member()));
 
+-- Each function locks the stream before it reads the clock. now() stays at the
+-- start of the transaction, and a deadline can pass while waiting for the lock.
 create or replace function crm_private.claim_google_sync_stream(
   p_account_id text,
   p_source text,
@@ -61,6 +63,8 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_now timestamptz;
 begin
   if (p_account_id ~ '^[0-9a-f]{64}$' and p_source in ('gmail', 'calendar')) is not true then
     raise exception using errcode = '22023', message = 'invalid sync stream';
@@ -70,16 +74,21 @@ begin
   values (p_account_id, p_source)
   on conflict do nothing;
 
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
+
   return query
   update public.crm_google_sync_cursors as cursors set
     status = 'running',
     lease_id = gen_random_uuid(),
-    lease_expires_at = now() + make_interval(secs => least(greatest(p_lease_seconds, 30), 900)),
-    updated_at = now()
+    lease_expires_at = v_now + make_interval(secs => least(greatest(p_lease_seconds, 30), 900)),
+    updated_at = v_now
   where cursors.account_id = p_account_id
     and cursors.source = p_source
-    and (cursors.lease_id is null or cursors.lease_expires_at <= now())
-    and (cursors.next_attempt_at is null or cursors.next_attempt_at <= now())
+    and (cursors.lease_id is null or cursors.lease_expires_at <= v_now)
+    and (cursors.next_attempt_at is null or cursors.next_attempt_at <= v_now)
   returning cursors.lease_id, cursors.checkpoint, cursors.page_token;
 end;
 $$;
@@ -100,6 +109,8 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_now timestamptz;
 begin
   if p_is_run_complete is null
     or (p_is_run_complete and p_checkpoint is null)
@@ -107,6 +118,11 @@ begin
   then
     raise exception using errcode = '22023', message = 'invalid sync cursor';
   end if;
+
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
 
   -- A leased row's updated_at is when the lease was last granted.
   update public.crm_google_sync_cursors as cursors set
@@ -119,14 +135,14 @@ begin
     lease_id = case when p_is_run_complete then null else cursors.lease_id end,
     lease_expires_at = case
       when p_is_run_complete then null
-      else now() + (cursors.lease_expires_at - cursors.updated_at)
+      else v_now + (cursors.lease_expires_at - cursors.updated_at)
     end,
-    last_synced_at = case when p_is_run_complete then now() else cursors.last_synced_at end,
-    updated_at = now()
+    last_synced_at = case when p_is_run_complete then v_now else cursors.last_synced_at end,
+    updated_at = v_now
   where cursors.account_id = p_account_id
     and cursors.source = p_source
     and cursors.lease_id = p_lease_id
-    and cursors.lease_expires_at > now();
+    and cursors.lease_expires_at > v_now;
 
   if not found then
     raise exception using
@@ -159,27 +175,33 @@ declare
     when p_error_code = 'cursor_expired' then 'resync_required'
     when p_error_code in ('access_revoked', 'disconnected') then 'reconnect_required'
   end;
+  v_now timestamptz;
 begin
   if v_status is null then
     raise exception using errcode = '22023', message = 'invalid sync error code';
   end if;
+
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
 
   update public.crm_google_sync_cursors as cursors set
     checkpoint = case when p_should_reset_cursor then null else cursors.checkpoint end,
     page_token = case when p_should_reset_cursor then null else cursors.page_token end,
     status = v_status,
     failure_count = cursors.failure_count + 1,
-    next_attempt_at = now() + make_interval(
+    next_attempt_at = v_now + make_interval(
       secs => least(greatest(coalesce(p_retry_after_seconds, 60), 1), 3600)
     ),
     last_error_code = p_error_code,
     lease_id = null,
     lease_expires_at = null,
-    updated_at = now()
+    updated_at = v_now
   where cursors.account_id = p_account_id
     and cursors.source = p_source
     and cursors.lease_id = p_lease_id
-    and cursors.lease_expires_at > now();
+    and cursors.lease_expires_at > v_now;
 
   if not found then
     raise exception using
