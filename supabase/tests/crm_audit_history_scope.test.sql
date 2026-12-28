@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(60);
+select plan(74);
 
 create function pg_temp.sign_up_users(
   p_is_dated boolean,
@@ -178,6 +178,59 @@ as $$
     'insert into public.tags (id, name, color) values (%1$s, ''Gone'', ''#000''); delete from public.tags where id = %1$s',
     p_id
   );
+$$;
+
+create function pg_temp.sign_up_run_members()
+returns void
+language sql
+as $$
+  select pg_temp.sign_up_users(false, array[
+    'bootstrap', 'ordinary', 'alpha', 'beta', 'gone-alpha', 'moved-alpha', 'joins-alpha', 'leaves-alpha'
+  ]);
+  select pg_temp.move_users();
+  update public.sales set id = -48, fixture_run_id = 'run-alpha' where email = 'gone-alpha@example.invalid';
+  update public.sales set id = -58, fixture_run_id = 'run-alpha' where email = 'moved-alpha@example.invalid';
+  update public.sales set id = -68 where email = 'joins-alpha@example.invalid';
+  update public.sales set id = -78, fixture_run_id = 'run-alpha' where email = 'leaves-alpha@example.invalid';
+$$;
+
+create function pg_temp.write_as_run_members()
+returns void
+language sql
+as $$
+  select pg_temp.write_as('alpha', $sql$insert into public.tags (id, name, color) values (701, 'Gone', '#000')$sql$),
+    pg_temp.write_as('service_role', 'delete from public.tags where id = 701');
+
+  select pg_temp.write_as('gone-alpha', $sql$insert into public.tags (id, name, color) values (702, 'Kept', '#000')$sql$);
+  delete from public.sales where id = -48;
+  insert into public.sales (id, user_id, email, administrator)
+  select -48, id, email, false from auth.users where email = 'gone-alpha@example.invalid';
+  select pg_temp.write_as('gone-alpha', pg_temp.add_and_delete_tag(703));
+
+  select pg_temp.write_as('moved-alpha', $sql$insert into public.tags (id, name, color) values (704, 'Kept', '#000')$sql$);
+  update public.sales set id = -59 where id = -58;
+  delete from public.sales where id = -59;
+
+  select pg_temp.write_as('joins-alpha', pg_temp.add_and_delete_tag(705));
+  update public.sales set fixture_run_id = 'run-alpha' where id = -68;
+
+  select pg_temp.write_as('leaves-alpha', $sql$insert into public.tags (id, name, color) values (706, 'Kept', '#000')$sql$),
+    pg_temp.write_as('leaves-alpha', pg_temp.add_and_delete_tag(707));
+  update public.sales set fixture_run_id = 'run-beta' where id = -78;
+$$;
+
+create function pg_temp.run_member_reads()
+returns jsonb
+language sql
+as $$
+  select jsonb_object_agg(entity_type || ' ' || entity_id, array[
+    pg_temp.operations_read_by('ordinary', entity_type, entity_id)::text,
+    pg_temp.operations_read_by('alpha', entity_type, entity_id)::text,
+    pg_temp.operations_read_by('beta', entity_type, entity_id)::text
+  ])
+  from (values
+    ('tags', 701), ('sales', -48), ('tags', 703), ('sales', -59), ('tags', 705), ('tags', 707), ('sales', -78)
+  ) as histories(entity_type, entity_id);
 $$;
 
 alter table public.crm_audit_events alter column history_id drop not null;
@@ -393,6 +446,34 @@ select pg_temp.readers_of_sales_insert(:ordinary_id) as not_signed_in_ordinary_r
   pg_temp.readers_of_sales_insert(:beta_id) as not_signed_in_beta_readers \gset
 rollback to savepoint before_scenario;
 
+select pg_temp.sign_up_run_members() \g /dev/null
+select pg_temp.write_as_run_members(), pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.run_member_reads() as logged_member_reads \gset
+rollback to savepoint before_scenario;
+
+-- An empty log stands for members who signed up before audit capture was enabled.
+select pg_temp.sign_up_run_members() \g /dev/null
+delete from public.crm_audit_events;
+select pg_temp.write_as_run_members(), pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.run_member_reads() as unlogged_member_reads \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -536,6 +617,25 @@ select is(
 from (values
   ('ordinary', '{}'::text[]), ('alpha', '{insert,update,update,update}'), ('beta', '{}')
 ) as reads(reader, expected);
+
+select is(
+  reads -> history, to_jsonb(expected),
+  format('when members sign up %s audit capture, ordinary, alpha and beta read %s of %s', timing, expected, label)
+)
+from (values
+  ('after', :'logged_member_reads'::jsonb), ('before', :'unlogged_member_reads'::jsonb)
+) as paths(timing, reads)
+cross join lateral (values
+  ('tags 701', 'a tag a run member added and service_role deleted', array['{}', '{insert,delete}', '{}']),
+  ('sales -48', 'a deleted run member''s sales id that a production row reused',
+    array['{insert}', case timing when 'after' then '{update,delete}' else '{delete}' end, '{}']),
+  ('tags 703', 'a production tag deleted by the user of the reused id', array['{insert,delete}', '{}', '{}']),
+  ('sales -59', 'a run member''s sales row that moved and was then deleted', array['{}', '{update,delete}', '{}']),
+  ('tags 705', 'a production tag deleted by a member who later joined the run', array['{insert,delete}', '{}', '{}']),
+  ('tags 707', 'a tag deleted by a member who later moved to another run', array['{}', '{insert,delete}', '{}']),
+  ('sales -78', 'the sales row of that member',
+    array['{}', '{}', case timing when 'after' then '{update,update}' else '{update}' end])
+) as histories(history, label, expected);
 
 select * from finish();
 
