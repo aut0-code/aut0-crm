@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(56);
+select plan(75);
 
 create function pg_temp.event(p_overrides jsonb default '{}')
 returns jsonb
@@ -43,18 +43,28 @@ as $$
   select pg_temp.run_as('authenticated', '00000000-0000-4000-8000-000000000191', p_sql);
 $$;
 
+create function pg_temp.interest_sql(p_overrides jsonb)
+returns text
+language sql
+as $$
+  select format('select to_jsonb(logged) from public.log_crm_interest(%L) as logged', pg_temp.event(p_overrides));
+$$;
+
 create function pg_temp.log_interest(p_overrides jsonb)
 returns jsonb
 language sql
 as $$
-  select pg_temp.as_member(format('select to_jsonb(logged) from public.log_crm_interest(%L) as logged', pg_temp.event(p_overrides)));
+  select pg_temp.as_member(pg_temp.interest_sql(p_overrides));
 $$;
 
-create function pg_temp.link_sql(p_deal_id bigint, p_contact_id bigint, p_from_deal_id bigint default null)
+create function pg_temp.link_sql(p_request_key text, p_deal_id bigint, p_contact_id bigint, p_from_deal_id bigint default null)
 returns text
 language sql
 as $$
-  select format('select to_jsonb(linked) from public.link_deal_participant(%L, %L, %L) as linked', p_deal_id, p_contact_id, p_from_deal_id);
+  select format(
+    'select to_jsonb(linked) from public.link_deal_participant(%L, %L, %L, %L) as linked',
+    p_request_key, p_deal_id, p_contact_id, p_from_deal_id
+  );
 $$;
 
 create function pg_temp.split_sql(p_request_key text, p_deal_id bigint, p_contact_id bigint)
@@ -121,7 +131,7 @@ $$;
 insert into named_deals
 select 'group', (pg_temp.log_interest('{"source_event_id": "group-1", "contact_id": -1, "interest": "expressed"}') ->> 'deal_id')::bigint;
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('group'), -2)),
+  pg_temp.as_member(pg_temp.link_sql('link-1', pg_temp.deal('group'), -2)),
   jsonb_build_object('deal_id', pg_temp.deal('group'), 'replayed', false),
   'a second doctor is linked to the group agreement'
 );
@@ -148,11 +158,64 @@ select is(
 
 create temporary table deals_before_retry as select * from public.deals;
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('group'), -2)),
+  pg_temp.as_member(pg_temp.link_sql('link-1', pg_temp.deal('group'), -2)),
   jsonb_build_object('deal_id', pg_temp.deal('group'), 'replayed', true),
   'a retried link is reported as a replay'
 );
-select set_eq('select * from public.deals', 'select * from deals_before_retry', 'a retried link changes no deal');
+select is(
+  pg_temp.as_member(pg_temp.link_sql('link-again', pg_temp.deal('group'), -2)) -> 'replayed',
+  'true', 'a new request to link a doctor who is already there has nothing to do'
+);
+select set_eq('select * from public.deals', 'select * from deals_before_retry', 'retried and repeated links change no deal');
+
+select is(
+  pg_temp.as_member(pg_temp.link_sql('move-1', pg_temp.deal('independent'), -2, pg_temp.deal('group'))) -> 'replayed',
+  'false', 'the second doctor moves to the independent deal'
+);
+create temporary table deals_after_move as select * from public.deals;
+select is(
+  pg_temp.as_member(pg_temp.link_sql(request_key, pg_temp.deal('group'), -2)),
+  jsonb_build_object('deal_id', pg_temp.deal('group'), 'replayed', true),
+  format('after the doctor moved, a late retry is a replay: %s', request_key)
+)
+from unnest(array['link-1', 'link-again']) as request_key;
+select set_eq('select * from public.deals', 'select * from deals_after_move', 'late retries of a link do not undo the move');
+select is(
+  pg_temp.as_member(pg_temp.link_sql('move-2', pg_temp.deal('group'), -2, pg_temp.deal('independent'))) -> 'replayed',
+  'false', 'the second doctor moves back to the group agreement'
+);
+select is(
+  pg_temp.as_member(pg_temp.link_sql('move-1', pg_temp.deal('independent'), -2, pg_temp.deal('group'))),
+  jsonb_build_object('deal_id', pg_temp.deal('independent'), 'replayed', true),
+  'a late retry of the first move is a replay although both deals are still open'
+);
+select is(
+  pg_temp.company_deals(-1),
+  jsonb_build_object(
+    pg_temp.deal('group'), '{"participants": [-1, -2], "evidence": ["group-1", "group-2"]}'::jsonb,
+    pg_temp.deal('independent'), '{"participants": [-3], "evidence": ["alone-1"]}'::jsonb
+  ),
+  'the late retry leaves the doctor and their evidence where the later move put them'
+);
+select is(
+  pg_temp.as_member(pg_temp.link_sql(request_key, pg_temp.deal('independent'), -2, from_deal_id)) ->> 'hint', hint, label
+)
+from (values
+  ('move-1', null::bigint, 'crm_request_key_conflict', 'a reused key with another deal to move from is refused'),
+  (null, pg_temp.deal('group'), '', 'a move without a request key is refused')
+) as refused(request_key, from_deal_id, hint, label);
+select is(
+  pg_temp.as_member(pg_temp.link_sql('move-3', pg_temp.deal('independent'), -2, pg_temp.deal('group'))) -> 'replayed',
+  'false', 'the same move under a new key is a new decision'
+);
+select is(
+  pg_temp.company_deals(-1),
+  jsonb_build_object(
+    pg_temp.deal('group'), '{"participants": [-1], "evidence": ["group-1"]}'::jsonb,
+    pg_temp.deal('independent'), '{"participants": [-2, -3], "evidence": ["alone-1", "group-2"]}'::jsonb
+  ),
+  'the new decision moves the doctor and their evidence again'
+);
 
 insert into named_deals
 select label, (pg_temp.log_interest(event) ->> 'deal_id')::bigint
@@ -160,12 +223,18 @@ from (values
   ('kept', '{"source_event_id": "kept-1", "contact_id": -4, "interest": "expressed"}'::jsonb),
   ('duplicate', '{"source_event_id": "duplicate-1", "contact_id": -5, "interest": "expressed"}')
 ) as opened(label, event);
+create temporary table practice_interest as
+select event, pg_temp.log_interest(event) as logged
+from jsonb_build_object(
+  'source_event_id', 'duplicate-2', 'company_id', -2, 'deal_id', pg_temp.deal('duplicate'), 'interest', 'expressed'
+) as event;
 select is(
-  pg_temp.log_interest(jsonb_build_object(
-    'source_event_id', 'duplicate-2', 'company_id', -2, 'deal_id', pg_temp.deal('duplicate'), 'interest', 'expressed'
-  )) -> 'deal_id',
-  to_jsonb(pg_temp.deal('duplicate')), 'the practice adds evidence that names no person'
-);
+  logged - 'event_id', jsonb_build_object('deal_id', pg_temp.deal('duplicate'), 'replayed', false),
+  'the practice adds evidence that names no person'
+) from practice_interest;
+select is(
+  pg_temp.log_interest(event), logged || '{"replayed": true}', 'that evidence repeated is a replay'
+) from practice_interest;
 update public.deals set amount = 500, description = 'Kept terms' where id = pg_temp.deal('kept');
 update public.deals set amount = 900, description = 'Duplicate terms', categories = '{annual}', expected_closing_date = '2026-06-01'
 where id = pg_temp.deal('duplicate');
@@ -178,12 +247,12 @@ create temporary table evidence_before as select * from pg_temp.evidence;
 create temporary table report_before as select * from crm_private.report_totals(null);
 
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('kept'), -5)) ->> 'hint',
+  pg_temp.as_member(pg_temp.link_sql('merge-1', pg_temp.deal('kept'), -5)) ->> 'hint',
   'crm_deal_move_required',
   'linking a doctor who has an open deal at the practice must name it'
 );
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))),
+  pg_temp.as_member(pg_temp.link_sql('merge-1', pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))),
   jsonb_build_object('deal_id', pg_temp.deal('kept'), 'replayed', false),
   'naming the deal moves the doctor'
 );
@@ -209,10 +278,33 @@ select results_eq(
   'the remaining deal keeps its own terms, fills its blanks and takes the note and follow-up'
 );
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))),
+  pg_temp.as_member(pg_temp.link_sql('merge-1', pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))),
   jsonb_build_object('deal_id', pg_temp.deal('kept'), 'replayed', true),
   'a retried move is a replay although the duplicate is gone'
 );
+select is(
+  pg_temp.run_as(role_name, uid, pg_temp.interest_sql(event)),
+  jsonb_build_object('event_id', logged -> 'event_id', 'deal_id', pg_temp.deal('kept'), 'replayed', true),
+  format('evidence that names the merged deal is still a replay for %s', caller)
+)
+from practice_interest, (values
+  ('a member', 'authenticated', '00000000-0000-4000-8000-000000000191'::uuid),
+  ('a service', 'service_role', null)
+) as retry(caller, role_name, uid);
+select is(
+  pg_temp.as_member(format('select to_jsonb(logged) from public.log_crm_activity(%L) as logged', pg_temp.event(event - 'interest'))),
+  jsonb_build_object('event_id', logged -> 'event_id', 'replayed', true),
+  'the same evidence repeated as plain activity is a replay too'
+) from practice_interest;
+select is(
+  pg_temp.run_as('authenticated', uid, pg_temp.interest_sql(event || overrides)) - 'hint',
+  jsonb_build_object('error', error), format('naming the merged deal is refused for %s', label)
+)
+from practice_interest, (values
+  ('a repeat with another direction', '00000000-0000-4000-8000-000000000191'::uuid, '{"direction": "outbound"}'::jsonb, '23505'),
+  ('a new event', '00000000-0000-4000-8000-000000000191', '{"source_event_id": "new-1"}', '23503'),
+  ('a member of a fixture run that never logged it', '00000000-0000-4000-8000-000000000192', '{"company_id": -9}', '23503')
+) as refused(label, uid, overrides, error);
 
 insert into named_deals
 select 'split', (pg_temp.as_member(pg_temp.split_sql('split-1', pg_temp.deal('kept'), -5)) ->> 'deal_id')::bigint;
@@ -246,17 +338,16 @@ from (values
   ('split-3', -4, 'crm_deal_split_needs_others', 'the only participant cannot be split off')
 ) as refused(request_key, contact_id, hint, label);
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))) ->> 'hint',
-  'crm_deal_participant_not_found',
-  'a late retry of the earlier move does not undo the split'
+  pg_temp.as_member(pg_temp.link_sql('merge-1', pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))) -> 'replayed',
+  'true', 'a late retry of the earlier move is a replay'
 );
-select set_eq('select * from public.deals', 'select * from deals_after_split', 'retried and refused splits change no deal');
+select set_eq('select * from public.deals', 'select * from deals_after_split', 'retries and refused splits after the split change no deal');
 
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('split'), -6)) -> 'replayed', 'false', 'another doctor joins the split deal'
+  pg_temp.as_member(pg_temp.link_sql('link-2', pg_temp.deal('split'), -6)) -> 'replayed', 'false', 'another doctor joins the split deal'
 );
 select is(
-  pg_temp.as_member(pg_temp.link_sql(pg_temp.deal('kept'), -5, pg_temp.deal('split'))) -> 'replayed',
+  pg_temp.as_member(pg_temp.link_sql('relink-1', pg_temp.deal('kept'), -5, pg_temp.deal('split'))) -> 'replayed',
   'false', 'the first doctor is relinked to the group agreement'
 );
 select is(
@@ -281,7 +372,7 @@ insert into public.deals (id, name, stage, company_id, contact_ids, archived_at,
 create temporary table deals_before_refusal as select * from public.deals;
 
 select is(
-  pg_temp.as_member(pg_temp.link_sql(deal_id, contact_id, from_deal_id)) ->> 'hint', hint, format('refused: %s', label)
+  pg_temp.as_member(pg_temp.link_sql('refused', deal_id, contact_id, from_deal_id)) ->> 'hint', hint, format('refused: %s', label)
 )
 from (values
   ('a won deal', -1, -7, null::bigint, 'crm_deal_not_open'),
@@ -313,7 +404,7 @@ from (values
   ('a signed-in stranger', 'authenticated', '00000000-0000-4000-8000-000000000199')
 ) as denied(caller, role_name, uid)
 cross join (values
-  ('link a doctor', pg_temp.link_sql(pg_temp.deal('group'), -3, pg_temp.deal('independent'))),
+  ('link a doctor', pg_temp.link_sql('denied', pg_temp.deal('group'), -3, pg_temp.deal('independent'))),
   ('split a deal', pg_temp.split_sql('denied', pg_temp.deal('group'), -2))
 ) as attempt(label, command);
 select is(pg_temp.as_member(command) ->> 'error', '42501', format('a member cannot %s', label))
@@ -322,13 +413,13 @@ from (values
   ('call the private move', 'select to_jsonb(crm_private.move_deal_activity(-1, -2, null)::text)')
 ) as denied(label, command);
 select is(
-  pg_temp.run_as('service_role', null, pg_temp.link_sql(-4, -9)) ->> 'hint',
+  pg_temp.run_as('service_role', null, pg_temp.link_sql('refused', -4, -9)) ->> 'hint',
   'crm_contact_not_found', 'a service cannot link across a fixture run'
 );
 select set_eq('select * from public.deals', 'select * from deals_before_refusal', 'refused and denied calls change no deal');
 
 select is(
-  pg_temp.run_as(role_name, uid, pg_temp.link_sql(-9, -10)) -> 'replayed', replayed, label
+  pg_temp.run_as(role_name, uid, pg_temp.link_sql('fixture-link', -9, -10)) -> 'replayed', replayed, label
 )
 from (values
   ('a fixture member links a doctor inside the fixture run', 'authenticated', '00000000-0000-4000-8000-000000000192'::uuid, 'false'::jsonb),
@@ -400,14 +491,14 @@ from unnest(array['first', 'second']) as session_name;
 select is(pg_temp.race(first_call, second_call), outcome, label)
 from (values
   ('a concurrent retry of a link adds the doctor once',
-    pg_temp.link_sql(-190, -192), pg_temp.link_sql(-190, -192),
+    pg_temp.link_sql('race', -190, -192), pg_temp.link_sql('race', -190, -192),
     '{"second_replayed": true, "deals": [[-190, -191, -192]]}'::jsonb),
   ('a concurrent retry of a split opens one deal',
     pg_temp.split_sql('race', -190, -191), pg_temp.split_sql('race', -190, -191),
     '{"second_replayed": true, "deals": [[-190], [-191]]}'),
   ('interest logged while its doctor is being linked opens no second deal',
-    pg_temp.link_sql(-190, -192),
-    format('select to_jsonb(logged) from public.log_crm_interest(%L) as logged', pg_temp.event('{"source": "race", "contact_id": -192, "interest": "expressed"}')),
+    pg_temp.link_sql('race', -190, -192),
+    pg_temp.interest_sql('{"source": "race", "contact_id": -192, "interest": "expressed"}'),
     '{"second_replayed": false, "deals": [[-190, -191, -192]]}')
 ) as race(label, first_call, second_call, outcome);
 

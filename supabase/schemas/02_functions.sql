@@ -1133,6 +1133,17 @@ begin
       );
     end if;
 
+    -- A repeated event stores nothing, and the deal it names may have been merged into another.
+    if exists (
+      select 1
+      from public.crm_activity_events as stored
+      where stored.source = v_event.source
+        and stored.source_event_id = v_event.source_event_id
+        and stored.fixture_run_id is not distinct from v_event.fixture_run_id
+    ) then
+      v_event.deal_id := null;
+    end if;
+
     insert into public.crm_activity_events (
       source, source_event_id, channel, direction, occurred_at, summary, source_url,
       contact_id, company_id, deal_id, actor_type, actor_id, actor_sales_id, fixture_run_id
@@ -1627,9 +1638,10 @@ $$;
 -- leave: their events and follow-ups move with them, and a deal left without participants is merged
 -- into p_deal_id and deleted, because reports count every deal, archived ones included.
 -- A contact with another open deal for the same practice must name it, or one agreement would count
--- twice. A retry finds the contact already linked and changes nothing.
+-- twice. The request key makes a retry a replay, so it never undoes a later move.
 -- SECURITY DEFINER: API roles cannot write deal_id on an event.
 create or replace function public.link_deal_participant(
+  p_request_key text,
   p_deal_id bigint,
   p_contact_id bigint,
   p_from_deal_id bigint default null
@@ -1640,10 +1652,21 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_operation constant text := 'link_deal_participant';
   v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
+  v_request_hash constant text := crm_private.request_payload_hash(
+    jsonb_build_object('deal_id', p_deal_id, 'contact_id', p_contact_id, 'from_deal_id', p_from_deal_id)
+  );
+  v_claim record;
   v_deal public.deals;
   v_from public.deals;
 begin
+  select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
+  if v_claim.replayed then
+    return query select v_claim.result_entity_id, true;
+    return;
+  end if;
+
   -- Same lock as log_crm_interest, so interest from this contact cannot open or pick a deal meanwhile.
   perform from public.contacts where id = p_contact_id for no key update;
   perform from public.deals where id in (p_deal_id, p_from_deal_id) order by id for update;
@@ -1668,6 +1691,10 @@ begin
     and deal.contact_ids @> array[p_contact_id];
 
   if v_from.id is null and v_deal.contact_ids @> array[p_contact_id] then
+    -- Nothing is written, so there is no audit event to correlate with.
+    perform crm_private.complete_request_key(
+      v_operation, p_request_key, v_request_hash, 'deals', v_deal.id, gen_random_uuid()
+    );
     return query select v_deal.id, true;
     return;
   end if;
@@ -1696,6 +1723,12 @@ begin
   update public.deals as deal
   set contact_ids = array_append(array_remove(deal.contact_ids, p_contact_id), p_contact_id), updated_at = now()
   where deal.id = v_deal.id;
+
+  -- The audit trigger set the correlation id when the deal was updated.
+  perform crm_private.complete_request_key(
+    v_operation, p_request_key, v_request_hash, 'deals', v_deal.id,
+    current_setting('crm.audit_correlation_id')::uuid
+  );
 
   if v_from.id is null then
     return query select v_deal.id, false;
