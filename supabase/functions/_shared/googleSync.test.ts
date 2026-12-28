@@ -4,9 +4,11 @@ import { createTestDatabase } from "../mcp/testDatabase.ts";
 import { toAccountId, type GoogleConsentConfig } from "./googleConsent.ts";
 import {
   createSqlSyncCursorStore,
+  GOOGLE_SYNC_SOURCES,
   runGoogleSync,
   type GoogleConnectionStatus,
   type GoogleSyncOptions,
+  type GoogleSyncSink,
   type GoogleSyncSource,
   type ReadPageRequest,
   type ReadPageResult,
@@ -18,6 +20,7 @@ const SALES = "sales@example.test";
 const FOUNDER = "founder@example.test";
 const MARKER = "SYNTHETIC-PAYLOAD-MARKER";
 const LAST_PAGE = 3;
+const SELECTION_KEY_LENGTH = 64;
 const STREAMS: [string, GoogleSyncSource][] = [
   [SALES, "gmail"],
   [SALES, "calendar"],
@@ -54,7 +57,13 @@ afterAll(() => database?.close());
 beforeEach(() => database.exec("delete from public.crm_google_sync_cursors"));
 
 const createStore = () =>
-  createSqlSyncCursorStore((text, params) => database.query(text, params));
+  createSqlSyncCursorStore(
+    (text, params) => database.query(text, params),
+    (run) =>
+      database.transaction((transaction) =>
+        run((text, params) => transaction.query(text, params)),
+      ),
+  );
 
 const checkpointOf = (email: string, source: string) =>
   `cp-${email.split("@")[0]}-${source}`;
@@ -90,7 +99,12 @@ function createWorld() {
           request: ReadPageRequest,
         ) => ReadPageResult | void | Promise<ReadPageResult | void>)
       | undefined,
-    onProcess: undefined as ((events: SyncEvent[]) => void) | undefined,
+    onProcess: undefined as
+      | ((
+          events: SyncEvent[],
+          query: Parameters<GoogleSyncSink["processPage"]>[2],
+        ) => void | Promise<void>)
+      | undefined,
     cursors: createStore(),
     run: (options = OPTIONS) =>
       runGoogleSync(options, {
@@ -105,9 +119,9 @@ function createWorld() {
           connectionStatus: async (email) => statuses.get(email) ?? "connected",
         },
         sink: {
-          processPage: async (_stream, events) => {
+          processPage: async (_stream, events, query) => {
             deliveries.push(...events);
-            world.onProcess?.(events);
+            await world.onProcess?.(events, query);
             for (const { eventKey, payload } of events) {
               stored.set(eventKey, payload);
             }
@@ -137,7 +151,8 @@ const pagesRead = (
 
 async function cursorOf(email: string, source: GoogleSyncSource) {
   const { rows } = await database.query<Record<string, unknown>>(
-    `select status, checkpoint, page_token, failure_count, last_error_code, lease_id,
+    `select status, substr(checkpoint, ${SELECTION_KEY_LENGTH + 2}) as checkpoint,
+       substr(page_token, ${SELECTION_KEY_LENGTH + 2}) as page_token, failure_count, last_error_code, lease_id,
        extract(epoch from next_attempt_at - updated_at)::int as retry_seconds
      from public.crm_google_sync_cursors where account_id = $1 and source = $2`,
     [await toAccountId(email), source],
@@ -224,7 +239,7 @@ describe("runGoogleSync progress", () => {
     world.cursors = {
       ...cursors,
       advance: async (stream, leaseId, position) => {
-        if (shouldCrash && position.nextPageToken === "p3") {
+        if (shouldCrash && position.nextPageToken?.endsWith(".p3")) {
           shouldCrash = false;
           throw new Error("connection reset");
         }
@@ -266,13 +281,70 @@ describe("runGoogleSync progress", () => {
     const [report] = await world.run(SALES_ONLY);
 
     expect(report).toMatchObject({ outcome: "lease_lost", pages: 1 });
-    expect(takeover).toMatchObject({ pageToken: "p2" });
+    expect(takeover!.pageToken).toMatch(/\.p2$/);
     expect(await cursorOf(SALES, "gmail")).toMatchObject({
       status: "running",
       page_token: "p2",
       lease_id: takeover!.leaseId,
     });
     expect(pagesRead(world.requests, SALES, "gmail")).toHaveLength(2);
+  });
+
+  it.each(["completed", "still running"])(
+    "a late page cannot replace newer data from a takeover that is %s",
+    async (takeoverState) => {
+      const world = createWorld();
+      const isTakeoverRunning = takeoverState === "still running";
+      const meetingAt = (version: string): ReadPageResult => {
+        const items = [{ providerItemId: "meeting", payload: version }];
+        return isTakeoverRunning && version === "v2"
+          ? { ok: true, items, nextPageToken: "p2", checkpoint: null }
+          : { ok: true, items, nextPageToken: null, checkpoint: version };
+      };
+      const unchanged = (): ReadPageResult => ({
+        ok: true,
+        items: [],
+        nextPageToken: null,
+        checkpoint: "v2",
+      });
+      let calendarReads = 0;
+      world.onRead = async ({ stream }) => {
+        if (stream.source !== "calendar") return unchanged();
+        calendarReads += 1;
+        if (calendarReads === 2) return meetingAt("v2");
+        if (calendarReads > 2) return unchanged();
+        await expireLeases();
+        await world.run({ ...SALES_ONLY, maxPagesPerRun: 1 });
+        return meetingAt("v1");
+      };
+
+      const [, late] = await world.run(SALES_ONLY);
+      await expireLeases();
+      await world.run(SALES_ONLY);
+
+      expect(late).toMatchObject({ outcome: "lease_lost", pages: 0 });
+      expect((await cursorOf(SALES, "calendar")).checkpoint).toBe("v2");
+      expect([...world.stored.values()]).toEqual(["v2"]);
+    },
+  );
+
+  it("rolls back what the sink wrote when a page fails part-way", async () => {
+    const world = createWorld();
+    await database.exec(
+      "create temp table synthetic_events (event_key text primary key)",
+    );
+    world.onProcess = async ([first, second], query) => {
+      const insert = "insert into synthetic_events values ($1)";
+      await query(insert, [first.eventKey]);
+      if (first.providerItemId === "item-2a") throw new Error("sink is down");
+      await query(insert, [second.eventKey]);
+    };
+
+    const [gmail] = await world.run(SALES_ONLY);
+
+    const { rows } = await database.query("select * from synthetic_events");
+    expect(gmail).toMatchObject({ errorCode: "processing_failed", items: 2 });
+    expect(rows).toHaveLength(2 + 2);
   });
 
   it("does not record a failure over the new owner's lease", async () => {
@@ -477,6 +549,118 @@ describe("runGoogleSync recovery", () => {
   });
 });
 
+describe("runGoogleSync selection changes", () => {
+  const withLabels = (...labelIds: string[]) => ({
+    ...SALES_ONLY,
+    selection: { ...SELECTION, gmail: { ...SELECTION.gmail, labelIds } },
+  });
+
+  it("restarts at page 1 when the label changes after a disconnect mid-run", async () => {
+    const world = createWorld();
+    world.onRead = ({ stream, selection, pageToken }) => {
+      if (stream.source !== "gmail") return;
+      const [label] = selection.gmail.labelIds;
+      if (label === "A") world.statuses.set(SALES, "disconnected");
+      const items = [
+        { providerItemId: `${label}-${pageToken ?? "p1"}`, payload: label },
+      ];
+      return pageToken
+        ? { ok: true, items, nextPageToken: null, checkpoint: `cp-${label}` }
+        : { ok: true, items, nextPageToken: "p2", checkpoint: null };
+    };
+    await world.run(withLabels("A"));
+    world.statuses.set(SALES, "connected");
+    await elapseBackoff();
+
+    const [report] = await world.run(withLabels("B"));
+
+    expect(report).toMatchObject({ outcome: "completed", pages: 2 });
+    expect(
+      world.deliveries
+        .map(({ providerItemId }) => providerItemId)
+        .filter((id) => !id.startsWith("item-")),
+    ).toEqual(["A-p1", "B-p1", "B-p2"]);
+  });
+
+  it.each([
+    ["label", "gmail", { gmail: { ...SELECTION.gmail, labelIds: ["B"] } }],
+    ["query", "gmail", { gmail: { ...SELECTION.gmail, query: "is:unread" } }],
+    ["calendar", "calendar", { calendar: { calendarId: "other-calendar" } }],
+  ] as const)(
+    "a changed %s resyncs only the %s stream, which is then incremental again",
+    async (_field, changedSource, change) => {
+      const world = createWorld();
+      const changed = {
+        ...SALES_ONLY,
+        selection: { ...SELECTION, ...change },
+      };
+      const firstReads = () =>
+        Object.fromEntries(
+          GOOGLE_SYNC_SOURCES.map((source) => [
+            source,
+            pagesRead(world.requests, SALES, source)[0].checkpoint,
+          ]),
+        );
+      const saved = {
+        gmail: checkpointOf(SALES, "gmail"),
+        calendar: checkpointOf(SALES, "calendar"),
+      };
+      await world.run(SALES_ONLY);
+      world.requests.length = 0;
+
+      await world.run(changed);
+      const afterChange = firstReads();
+      world.requests.length = 0;
+      await world.run(changed);
+
+      expect(afterChange).toEqual({ ...saved, [changedSource]: null });
+      expect(firstReads()).toEqual(saved);
+    },
+  );
+
+  it("never pairs one selection's page token with another's checkpoint", async () => {
+    const world = createWorld();
+    const onePage = { maxPagesPerRun: 1 };
+    await world.run(withLabels("A"));
+    world.requests.length = 0;
+
+    await world.run({ ...withLabels("B"), ...onePage });
+    await expireLeases();
+    await world.run({ ...withLabels("B"), ...onePage });
+    await expireLeases();
+    await world.run({ ...withLabels("A"), ...onePage });
+
+    expect(pagesRead(world.requests, SALES, "gmail")).toEqual([
+      { checkpoint: null, pageToken: null },
+      { checkpoint: null, pageToken: "p2" },
+      { checkpoint: checkpointOf(SALES, "gmail"), pageToken: null },
+    ]);
+  });
+
+  it.each([
+    { nextPageToken: "", checkpoint: null },
+    { nextPageToken: null, checkpoint: "" },
+  ])("refuses to store an empty token: %j", async (position) => {
+    const world = createWorld();
+    world.onRead = () => ({ ok: true, items: [], ...position });
+
+    await expect(world.run(SALES_ONLY)).rejects.toMatchObject({
+      errors: [{ code: "22023" }, { code: "22023" }],
+    });
+  });
+
+  it("keeps the cursor when the same labels are listed in another order", async () => {
+    const world = createWorld();
+    await world.run({ ...withLabels("A", "B"), maxPagesPerRun: 1 });
+    await expireLeases();
+    world.requests.length = 0;
+
+    await world.run(withLabels("B", "A"));
+
+    expect(world.requests[0].pageToken).toBe("p2");
+  });
+});
+
 describe("runGoogleSync boundaries", () => {
   it("never reads undesignated accounts or unselected mail", async () => {
     const world = createWorld();
@@ -598,7 +782,7 @@ describe("createSqlSyncCursorStore", () => {
       throw Object.assign(new Error("sync lease lost"), {
         fields: { code: "42501", hint: "crm_sync_lease_lost" },
       });
-    });
+    }, vi.fn());
 
     expect(await store.advance(stream, "lease", position)).toBe("lease_lost");
   });

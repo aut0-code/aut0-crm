@@ -69,12 +69,27 @@ export type GoogleSyncAccess = {
   connectionStatus(accountEmail: string): Promise<GoogleConnectionStatus>;
 };
 
+type SqlQuery = (
+  text: string,
+  params: unknown[],
+) => Promise<{ rows: unknown[] }>;
+
+/** Commits when `run` resolves and rolls back when it rejects. */
+type SqlTransaction = (
+  run: (query: SqlQuery) => Promise<void>,
+) => Promise<void>;
+
 /**
- * Resolves only after every event is stored durably. Pages can be delivered
+ * Writes only through `query`: its transaction holds the stream's lease, so a
+ * worker that lost the lease cannot overwrite newer events. Pages can be delivered
  * again, so an `eventKey` seen before may update its result but never add one.
  */
 export type GoogleSyncSink = {
-  processPage(stream: SyncStream, events: SyncEvent[]): Promise<void>;
+  processPage(
+    stream: SyncStream,
+    events: SyncEvent[],
+    query: SqlQuery,
+  ): Promise<void>;
 };
 
 type LeaseResult = "ok" | "lease_lost";
@@ -90,6 +105,12 @@ export type SyncCursorStore = {
     pageToken: string | null;
     failureCount: number;
   } | null>;
+  /** Runs `write` only under a live lease, and blocks a new claim until it commits. */
+  writeUnderLease(
+    stream: SyncStream,
+    leaseId: string,
+    write: (query: SqlQuery) => Promise<void>,
+  ): Promise<LeaseResult>;
   /**
    * Clears the failure count. A page with a next token renews the lease; the
    * last page stores its checkpoint and releases the lease.
@@ -140,11 +161,6 @@ export type GoogleSyncDeps = {
   cursors: SyncCursorStore;
 };
 
-type SqlQuery = (
-  text: string,
-  params: unknown[],
-) => Promise<{ rows: unknown[] }>;
-
 const isLeaseLost = (error: unknown): boolean => {
   // deno-postgres nests the server's error fields under `fields`; PGlite does not.
   const { hint, fields } = (error ?? {}) as {
@@ -154,8 +170,11 @@ const isLeaseLost = (error: unknown): boolean => {
   return (hint ?? fields?.hint) === LEASE_LOST_HINT;
 };
 
-/** `query` must run as the owner of `crm_google_sync_cursors`; `service_role` cannot read `failure_count`. */
-export const createSqlSyncCursorStore = (query: SqlQuery): SyncCursorStore => {
+/** Both must run as the owner of `crm_google_sync_cursors`; `service_role` cannot read or lock its rows. */
+export const createSqlSyncCursorStore = (
+  query: SqlQuery,
+  transaction: SqlTransaction,
+): SyncCursorStore => {
   const runFenced = async (
     text: string,
     params: unknown[],
@@ -193,6 +212,22 @@ export const createSqlSyncCursorStore = (query: SqlQuery): SyncCursorStore => {
         failureCount: failure_count,
       };
     },
+    writeUnderLease: async ({ accountId, source }, leaseId, write) => {
+      let result: LeaseResult = "lease_lost";
+      await transaction(async (transactionQuery) => {
+        const lease = await transactionQuery(
+          `select 1 from public.crm_google_sync_cursors
+           where account_id = $1 and source = $2
+             and lease_id = $3 and lease_expires_at > clock_timestamp()
+           for update`,
+          [accountId, source, leaseId],
+        );
+        if (lease.rows.length === 0) return;
+        await write(transactionQuery);
+        result = "ok";
+      });
+      return result;
+    },
     advance: ({ accountId, source }, leaseId, { nextPageToken, checkpoint }) =>
       runFenced(
         "select crm_private.advance_google_sync_cursor($1, $2, $3, $4, $5, $6)",
@@ -224,18 +259,56 @@ export const createSqlSyncCursorStore = (query: SqlQuery): SyncCursorStore => {
   };
 };
 
-const toEventKey = async (
-  { accountId, source }: SyncStream,
-  providerItemId: string,
-): Promise<string> => {
+const sha256Hex = async (value: string): Promise<string> => {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(`${accountId}:${source}:${providerItemId}`),
+    new TextEncoder().encode(value),
   );
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
 };
+
+const toEventKey = (
+  { accountId, source }: SyncStream,
+  providerItemId: string,
+): Promise<string> => sha256Hex(`${accountId}:${source}:${providerItemId}`);
+
+const toSelectionKey = (
+  source: GoogleSyncSource,
+  { gmail, calendar }: SyncSelection,
+): Promise<string> =>
+  sha256Hex(
+    JSON.stringify(
+      source === "gmail"
+        ? [[...new Set(gmail.labelIds)].sort(), gmail.query ?? ""]
+        : [calendar.calendarId],
+    ),
+  );
+
+// Google's tokens are valid only for the selection they were issued for, so each
+// is stored with its selection's key. An empty token stays empty for the store to refuse.
+const bindToken = (selectionKey: string, token: string): string =>
+  token && `${selectionKey}.${token}`;
+
+const unbindToken = (
+  selectionKey: string,
+  stored: string | null,
+): string | null =>
+  stored?.startsWith(`${selectionKey}.`)
+    ? stored.slice(selectionKey.length + 1)
+    : null;
+
+const bindPosition = (
+  selectionKey: string,
+  { nextPageToken, checkpoint }: SyncPosition,
+): SyncPosition =>
+  nextPageToken === null
+    ? { nextPageToken, checkpoint: bindToken(selectionKey, checkpoint) }
+    : {
+        nextPageToken: bindToken(selectionKey, nextPageToken),
+        checkpoint: null,
+      };
 
 const toRetrySeconds = (
   { reason, retryAfterSeconds = 0 }: SyncFailure<SyncErrorCode>,
@@ -254,8 +327,9 @@ const toRetrySeconds = (
 // Thrown reader and sink errors can quote mail, so only a fixed code leaves here.
 const processNextPage = async (
   request: ReadPageRequest,
-  { access, reader, sink }: GoogleSyncDeps,
-): Promise<SyncPage | SyncFailure<SyncErrorCode>> => {
+  leaseId: string,
+  { access, cursors, reader, sink }: GoogleSyncDeps,
+): Promise<SyncPage | SyncFailure<SyncErrorCode> | "lease_lost"> => {
   const { stream } = request;
   let page: ReadPageResult;
   try {
@@ -278,7 +352,10 @@ const processNextPage = async (
         payload,
       })),
     );
-    await sink.processPage(stream, events);
+    const written = await cursors.writeUnderLease(stream, leaseId, (query) =>
+      sink.processPage(stream, events, query),
+    );
+    if (written === "lease_lost") return written;
   } catch {
     return { ok: false, reason: "processing_failed" };
   }
@@ -307,14 +384,19 @@ const syncStream = async (
 
   const claim = await cursors.claim(stream, leaseSeconds);
   if (!claim) return report("skipped");
-  const { leaseId, checkpoint } = claim;
-  let { pageToken, failureCount } = claim;
+  const { leaseId } = claim;
+  const selectionKey = await toSelectionKey(stream.source, selection);
+  const checkpoint = unbindToken(selectionKey, claim.checkpoint);
+  let pageToken = unbindToken(selectionKey, claim.pageToken);
+  let { failureCount } = claim;
 
   while (pages < maxPagesPerRun) {
     const page = await processNextPage(
       { stream, selection, checkpoint, pageToken },
+      leaseId,
       deps,
     );
+    if (page === "lease_lost") return report("lease_lost");
     if (!page.ok) {
       const errorCode = page.reason;
       const recorded = await cursors.fail(stream, leaseId, {
@@ -327,7 +409,11 @@ const syncStream = async (
         : report("lease_lost");
     }
 
-    const advanced = await cursors.advance(stream, leaseId, page);
+    const advanced = await cursors.advance(
+      stream,
+      leaseId,
+      bindPosition(selectionKey, page),
+    );
     if (advanced === "lease_lost") return report("lease_lost");
     pages += 1;
     items += page.items.length;
