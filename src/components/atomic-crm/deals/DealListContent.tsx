@@ -4,6 +4,7 @@ import {
   useDataProvider,
   useListContext,
   useNotify,
+  useTranslate,
   type DataProvider,
 } from "ra-core";
 import { useEffect, useState } from "react";
@@ -16,12 +17,18 @@ import { getDealsByStage, getMoveRefusal } from "./stages";
 
 export const DealListContent = () => {
   const { dealStages } = useConfigurationContext();
-  const { data: unorderedDeals, isPending, refetch } = useListContext<Deal>();
+  const {
+    data: unorderedDeals,
+    total,
+    isPending,
+    refetch,
+  } = useListContext<Deal>();
+  const translate = useTranslate();
   const dataProvider = useDataProvider();
   const notify = useNotify();
 
-  const [dealsByStage, setDealsByStage] = useState<DealsByStage>(
-    getDealsByStage([], dealStages),
+  const [dealsByStage, setDealsByStage] = useState<DealsByStage>(() =>
+    getDealsByStage(unorderedDeals ?? [], dealStages),
   );
   // Restores the board after a refused move, when a refetch returns the same deals
   const [refusedMoves, setRefusedMoves] = useState(0);
@@ -37,6 +44,9 @@ export const DealListContent = () => {
   }, [unorderedDeals, refusedMoves]);
 
   if (isPending) return null;
+
+  const loadedCount = unorderedDeals?.length ?? 0;
+  const isTruncated = total != null && loadedCount < total;
 
   const onDragEnd: OnDragEndResponder = (result) => {
     const { destination, source } = result;
@@ -92,11 +102,20 @@ export const DealListContent = () => {
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
+      {isTruncated && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          {translate("resources.deals.truncated", {
+            loaded: loadedCount,
+            total,
+          })}
+        </p>
+      )}
       <div className="flex gap-4 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4">
         {dealStages.map((stage) => (
           <DealColumn
             stage={stage.value}
             deals={dealsByStage[stage.value]}
+            isPartial={isTruncated}
             key={stage.value}
           />
         ))}

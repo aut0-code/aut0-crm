@@ -60,7 +60,8 @@ Run every step at 1280×800 and 390×844. On mobile, the navigation has no Deals
    console.log((await db.from("deals").select("id, name, stage, contact_ids").order("id")).data);'
    ```
 
-9. Block requests to `/rest/v1/deals` in the browser and reload. The page shows `Deals could not be loaded.` and **Retry**, not the empty board. Unblock them and press **Retry**: both cards come back.
+9. Log out, from the user menu on desktop and from `/#/settings` on mobile. This empties the records that the mobile app saves for offline use. Block requests to `/rest/v1/deals` in the browser, sign in again as the same operator and open `/#/deals`. The page shows `Deals could not be loaded.` and **Retry**, not the empty board. Unblock them and press **Retry**: both cards come back.
+10. On mobile only, wait two seconds for the app to save the loaded board, then block `/rest/v1/deals` again and reload. Both cards stay on the board, from the saved records, and **Retry** does not appear. On desktop nothing is saved, so the same reload shows the error from step 9. Unblock the requests.
 
 ## Teardown and evidence
 

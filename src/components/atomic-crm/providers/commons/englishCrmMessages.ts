@@ -282,6 +282,10 @@ export const englishCrmMessages = {
       invalid_date: "Invalid date",
       no_closing_date: "No closing date",
       deal_count: "%{smart_count} deal |||| %{smart_count} deals",
+      partial_deal_count:
+        "%{smart_count} deal shown |||| %{smart_count} deals shown",
+      truncated:
+        "Showing %{loaded} of %{total} deals. Stage counts and amounts cover only the deals shown. Filter the board to find the others.",
       load_error: "Deals could not be loaded.",
       participants: {
         title: "Participants",

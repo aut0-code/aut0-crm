@@ -78,6 +78,72 @@ describe("DealList", () => {
       .toBeVisible();
   });
 
+  it("never presents a partial stage count as the total when the board is truncated", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          companies: [buildCompany()],
+          deals: [
+            buildDeal({ id: 1, stage: "won", index: 0 }),
+            ...Array.from({ length: 100 }, (_, i) =>
+              buildDeal({ id: i + 2, stage: "initial", index: i + 1 }),
+            ),
+          ],
+        }}
+        initialEntries={["/deals"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    const initial = screen.getByRole("region", { name: "Initial" });
+    const won = screen.getByRole("region", { name: "Won" });
+    await expect.element(initial.getByText(/^100 deals/)).toBeVisible();
+    await expect
+      .element(won.getByText("0 deals", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(won.getByText("0 deals shown")).toBeVisible();
+    await expect.element(initial.getByText("100 deals shown")).toBeVisible();
+    await expect
+      .element(screen.getByText(/^Showing 100 of 101 deals/))
+      .toBeVisible();
+  });
+
+  it("shows plain stage counts when every deal fits on the board", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          companies: [buildCompany()],
+          deals: [
+            buildDeal({ id: 1, stage: "won", index: 0 }),
+            ...Array.from({ length: 99 }, (_, i) =>
+              buildDeal({ id: i + 2, stage: "initial", index: i + 1 }),
+            ),
+          ],
+        }}
+        initialEntries={["/deals"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Initial" })
+          .getByText("99 deals", { exact: true }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Won" })
+          .getByText("1 deal", { exact: true }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText(/^Showing/)).not.toBeInTheDocument();
+  });
+
   it("offers Retry instead of the empty board when the deals do not load", async () => {
     const dataProvider = createDataProvider({
       db: createCrmDb({ companies: [buildCompany()], deals: [buildDeal()] }),

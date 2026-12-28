@@ -10,9 +10,11 @@ import { DealCard } from "./DealCard";
 export const DealColumn = ({
   stage,
   deals,
+  isPartial,
 }: {
   stage: string;
   deals: Deal[];
+  isPartial: boolean;
 }) => {
   const totalAmount = deals.reduce((sum, deal) => sum + deal.amount, 0);
   const { dealStages, currency } = useConfigurationContext();
@@ -28,9 +30,12 @@ export const DealColumn = ({
           {findDealLabel(dealStages, stage)}
         </h3>
         <p className="text-sm text-muted-foreground">
-          {translate("resources.deals.deal_count", {
-            smart_count: deals.length,
-          })}
+          {translate(
+            isPartial
+              ? "resources.deals.partial_deal_count"
+              : "resources.deals.deal_count",
+            { smart_count: deals.length },
+          )}
         </p>
         <p className="text-sm text-muted-foreground">
           {totalAmount.toLocaleString("en-US", {

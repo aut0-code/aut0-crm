@@ -286,6 +286,10 @@ export const frenchCrmMessages = {
       invalid_date: "Date invalide",
       no_closing_date: "Aucune date de clôture",
       deal_count: "%{smart_count} affaire |||| %{smart_count} affaires",
+      partial_deal_count:
+        "%{smart_count} affaire affichée |||| %{smart_count} affaires affichées",
+      truncated:
+        "%{loaded} affaires affichées sur %{total}. Les nombres et montants par étape ne couvrent que les affaires affichées. Filtrez le tableau pour trouver les autres.",
       load_error: "Impossible de charger les affaires.",
       participants: {
         title: "Participants",
