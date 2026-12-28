@@ -84,6 +84,18 @@ grant execute on function
   public.revise_outreach_draft(bigint, bigint, jsonb)
 to authenticated, service_role;
 
+revoke all on function crm_private.move_deal_activity(bigint, bigint, bigint)
+  from public, anon, authenticated, service_role;
+
+revoke all on function
+  public.link_deal_participant(text, bigint, bigint, bigint),
+  public.split_deal_participant(text, bigint, bigint)
+from public, anon;
+grant execute on function
+  public.link_deal_participant(text, bigint, bigint, bigint),
+  public.split_deal_participant(text, bigint, bigint)
+to authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
