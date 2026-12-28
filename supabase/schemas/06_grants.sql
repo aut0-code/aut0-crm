@@ -110,6 +110,9 @@ grant execute on function
   public.split_deal_participant(text, bigint, bigint)
 to authenticated, service_role;
 
+revoke all on function public.move_deal_stage(bigint, text, text, date, text, text) from public, anon;
+grant execute on function public.move_deal_stage(bigint, text, text, date, text, text) to authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
