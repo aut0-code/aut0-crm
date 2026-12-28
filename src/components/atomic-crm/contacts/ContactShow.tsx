@@ -28,6 +28,7 @@ import { ContactStatusSelector } from "./ContactInputs";
 import { ContactPersonalInfo } from "./ContactPersonalInfo";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { ContactTasksList } from "./ContactTasksList";
+import { OutreachDraft } from "./OutreachDraft";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
@@ -243,6 +244,7 @@ const ContactShowContentMobile = () => {
                   <ContactPersonalInfo />
                 </div>
               </div>
+              <OutreachDraft />
               <div>
                 <h3 className="text-lg font-semibold">
                   {translate(

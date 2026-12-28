@@ -1,12 +1,13 @@
 # Compose draft
 
-This journey covers the contact restrictions that a draft must respect, as the record page shows them. No page composes a draft yet: the unit tests cover saving, revising and approval invalidation in `compose-draft.ts`.
+This journey composes, reviews, saves and revises an outreach draft on the record page, and checks the contact restrictions that a draft must respect. Nothing is ever delivered.
 
 ## Source paths
 
-- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactAside.tsx`, `ContactPersonalInfo.tsx`, `ContactRestrictions.tsx`, `useContactOutreach.ts`
+- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactAside.tsx`, `ContactPersonalInfo.tsx`, `ContactRestrictions.tsx`, `useContactOutreach.ts`, `OutreachDraft.tsx`, `OutreachDraftEditor.tsx`, `OutreachDraftPreview.tsx`, `useOutreachDrafts.ts`
 - `src/components/atomic-crm/providers/supabase/compose-draft.ts`
-- `supabase/schemas/03_views.sql` (`contact_outreach_eligibility`, `email_reply_matches`)
+- `supabase/schemas/02_functions.sql` (`create_outreach_draft`, `revise_outreach_draft`, `decide_outreach_draft`)
+- `supabase/schemas/03_views.sql` (`contact_outreach_eligibility`, `crm_outreach_approval_state`, `email_reply_matches`)
 
 ## How to get to it
 
@@ -37,31 +38,40 @@ const listed = (name, number) => [
 const harbor = await practice("Harbor");
 const northside = await practice("Northside");
 const eastgate = await practice("Eastgate");
+const westfield = await practice("Westfield");
 await provider("Avery", harbor.id);
 await provider("Blake", harbor.id);
 const casey = await provider("Casey", northside.id, ...listed("casey", "+1 555 010 0199"));
 await provider("Devon", eastgate.id, ...listed("devon", "+1 555 010 0142"));
+await provider("Emery", westfield.id, ...listed("emery", "+1 555 010 0143"));
 await add("contact_channels", { company_id: harbor.id, kind: "email", value: `office-${marker}@example.invalid` });
 await run(db.from("contact_restrictions").insert({ contact_id: casey.id, source: "manual", reason_code: "requested" }));
 
-const agent = { email: `agent-${marker}@example.invalid`, password: `synthetic-${marker}` };
-const id = crypto.randomUUID();
-await run(db.from("user_invitations").insert({ user_id: id }));
-const { error } = await db.auth.admin.createUser({
-  id,
-  ...agent,
-  email_confirm: true,
-  user_metadata: { first_name: "Synthetic", last_name: "Agent" },
-  app_metadata: { actor_type: "agent", crm_role: "agent" },
-});
-if (error) throw error;
-console.log({ marker, agent, contacts: await run(db.from("contacts").select("id, first_name").like("last_name", `%${marker}`)) });
+const member = async (role, app_metadata) => {
+  const account = { email: `${role}-${marker}@example.invalid`, password: `synthetic-${marker}` };
+  const id = crypto.randomUUID();
+  await run(db.from("user_invitations").insert({ user_id: id }));
+  const { error } = await db.auth.admin.createUser({
+    id,
+    ...account,
+    email_confirm: true,
+    user_metadata: { first_name: "Synthetic", last_name: role },
+    app_metadata,
+  });
+  if (error) throw error;
+  return account;
+};
+const agent = await member("agent", { actor_type: "agent", crm_role: "agent" });
+const approver = await member("approver", { crm_role: "approver" });
+console.log({ marker, agent, approver, contacts: await run(db.from("contacts").select("id, first_name").like("last_name", `%${marker}`)) });
 SEED
 ```
 
-Avery and Blake are two doctors who share the Harbor inbox. Casey asked not to be contacted and works in a separate practice, because a restriction also blocks the channels of the contact's practice. Devon is the reachable control. The empty `avatar` keeps the database from looking one up on a remote host.
+Avery and Blake are two doctors who share the Harbor inbox. Casey asked not to be contacted and works in a separate practice, because a restriction also blocks the channels of the contact's practice. Devon and Emery are reachable, each in their own practice. The empty `avatar` keeps the database from looking one up on a remote host.
 
-Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, in **Personal info** beside the record, and at 390×844, in the **Details** tab.
+Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. Both show **Personal info**, then **Outreach drafts**. Seed again for the second size, so that each run starts without drafts.
+
+### Restrictions
 
 1. As the operator, open Devon. The email is a `mailto:` link and the phone number a `tel:` link. There is no restriction.
 2. Open Casey. The page says `Do not contact: this person asked not to be contacted.` The email and phone number are plain text, and the page has no `mailto:` or `tel:` link.
@@ -69,8 +79,66 @@ Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the
 4. Block requests to `/rest/v1/email_reply_matches` in the browser and reload Devon. After a few automatic retries, the page says that the contact restrictions could not be loaded and offers **Retry**. The email and phone number are plain text. Unblock the requests and press **Retry** with the keyboard: both links come back.
 5. Sign out, then sign in with the agent account that the seed printed. Open Devon, Casey and Avery. Each page says `Agent sessions cannot contact people. A teammate has to do it.` and has no `mailto:` or `tel:` link.
 
+### Drafts
+
+6. Sign in as the operator and open Devon. **Outreach drafts** says `No outreach draft yet.` Press **Compose draft**, keep the email address, and write a subject and a message for Devon. **Review draft** shows the exact address, subject and message. Press **Save draft**.
+7. Do the same for Emery with other text. Reload both records. Each shows `v1` and `Pending approval` with its own address, subject and message. **Why delivery is blocked** lists the pending approval and `Delivery is off`.
+8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction from steps 2 and 3.
+9. Approve Devon's draft as the separate approver with the script below, then reload Devon. The draft is `v1` and `Approved`, and delivery is still off.
+10. Press **Edit draft**, change the message and review it. The review says that the approval of v1 no longer applies. Press **Save as v2** and reload: the draft is `v2` and `Pending approval`, and still says that the approval of v1 no longer applies.
+11. Sign in with the agent account and open Devon. The section says that agent sessions cannot approve or send drafts. Look at the page, the edit step and the review step: no button sends or approves a draft. No step as the operator had one either.
+
+For step 9, take the id of the contact and the approver account from the seed output:
+
+```sh
+CONTACT_ID=<id> APPROVER_EMAIL=<email> APPROVER_PASSWORD=<password> node --env-file=.env.e2e --input-type=module <<'APPROVE'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: key, CONTACT_ID, APPROVER_EMAIL: email, APPROVER_PASSWORD: password } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+await run(db.auth.signInWithPassword({ email, password }));
+const { revision_id } = await run(
+  db.from("crm_outreach_draft_recipients").select("revision_id").eq("contact_id", CONTACT_ID).order("id", { ascending: false }).limit(1).single(),
+);
+const state = await run(db.from("crm_outreach_approval_state").select().eq("current_revision_id", revision_id).single());
+const decision = await run(
+  db.rpc("decide_outreach_draft", {
+    p_draft_id: state.draft_id,
+    p_revision_id: revision_id,
+    p_content_hash: state.current_content_hash,
+    p_decision: "approved",
+  }),
+);
+console.log({ draft_id: decision.draft_id, revision_id: decision.revision_id, decision: decision.decision });
+APPROVE
+```
+
+After steps 7 and 10, read the saved state independently. `attempts` must be 0:
+
+```sh
+node --env-file=.env.e2e --input-type=module <<'READ'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+console.log(await run(db.from("crm_outreach_draft_recipients").select("revision_id, contact_id, recipient_address, subject, body").order("id")));
+console.log(await run(db.from("crm_outreach_approval_state").select("draft_id, current_revision_id, is_approved").order("draft_id")));
+console.log({ attempts: (await run(db.from("crm_delivery_attempts").select("id"))).length });
+READ
+```
+
 To count the links on a page, run `document.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]').length` in the browser console. Do not activate a link.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of Personal info for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Keep the link count for each page, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted.
+Keep sanitized desktop and mobile screenshots of Personal info for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted.
