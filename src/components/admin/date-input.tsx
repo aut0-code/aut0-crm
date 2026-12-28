@@ -152,8 +152,8 @@ export const DateInput = (props: DateInputProps) => {
 
       // Some browsers will return null for an invalid date
       // so we only change react-hook-form value if it's not null.
-      // The input reset is handled in the onBlur event handler
-      if (newValue !== "" && newValue != null && isNewValueValid) {
+      // A cleared date is stored at once, as Enter submits the form without a blur.
+      if (newValue != null && isNewValueValid) {
         field.onChange(newValue);
         // Track the fact that the next react-hook-form state change was triggered by the input itself
         wasLastChangedByInput.current = true;

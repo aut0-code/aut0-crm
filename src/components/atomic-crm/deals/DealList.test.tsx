@@ -403,4 +403,89 @@ describe("moving a card on the board", () => {
     ]);
     expect(readBoard()).toMatchObject({ "in-discussion": [2, 1] });
   });
+
+  // A deal keeps its position when its stage changes outside the board, so it
+  // can tie with a card of its new column or leave a gap there.
+  it.each([
+    {
+      name: "reorders a card upwards past tied cards",
+      deals: [
+        buildDeal({ id: 1, stage: "lost", index: 0 }),
+        buildDeal({ id: 2, stage: "lost", index: 1 }),
+        buildDeal({ id: 3, stage: "lost", index: 0 }),
+      ],
+      before: { lost: [1, 3, 2] },
+      move: { id: 2, keys: "{ArrowUp}" },
+      after: { lost: [1, 2, 3] },
+    },
+    {
+      name: "reorders a card downwards past tied cards",
+      deals: [
+        buildDeal({ id: 1, stage: "lost", index: 0 }),
+        buildDeal({ id: 2, stage: "lost", index: 0 }),
+        buildDeal({ id: 3, stage: "lost", index: 0 }),
+      ],
+      before: { lost: [1, 2, 3] },
+      move: { id: 1, keys: "{ArrowDown}" },
+      after: { lost: [2, 1, 3] },
+    },
+    {
+      name: "reorders cards that never had a position",
+      deals: [1, 2, 3].map((id) => ({
+        ...buildDeal({ id, stage: "initial" }),
+        index: null as unknown as number,
+      })),
+      before: { initial: [1, 2, 3] },
+      move: { id: 3, keys: "{ArrowUp}" },
+      after: { initial: [1, 3, 2] },
+    },
+    {
+      name: "moves a card between columns that both have tied cards",
+      deals: [
+        buildDeal({ id: 1, stage: "initial", index: 1 }),
+        buildDeal({ id: 2, stage: "initial", index: 2 }),
+        buildDeal({ id: 3, stage: "initial", index: 1 }),
+        buildDeal({ id: 4, stage: "in-discussion", index: 0 }),
+        buildDeal({ id: 5, stage: "in-discussion", index: 0 }),
+      ],
+      before: { initial: [1, 3, 2], "in-discussion": [4, 5] },
+      move: { id: 1, keys: "{ArrowRight}{ArrowDown}" },
+      after: { initial: [3, 2], "in-discussion": [4, 1, 5] },
+    },
+    {
+      name: "drops a card last in a column that has a gap",
+      deals: [
+        buildDeal({ id: 1, stage: "initial", index: 0 }),
+        buildDeal({ id: 2, stage: "in-discussion", index: 0 }),
+        buildDeal({ id: 3, stage: "in-discussion", index: 12 }),
+      ],
+      before: { initial: [1], "in-discussion": [2, 3] },
+      move: { id: 1, keys: "{ArrowRight}{ArrowDown}{ArrowDown}" },
+      after: { initial: [], "in-discussion": [2, 3, 1] },
+    },
+  ])("$name", async ({ deals, before, move, after }) => {
+    const { readBoard, readStoredDeals, drag } = await renderBoard(deals);
+    expect(readBoard()).toMatchObject(before);
+    const readStoredOrder = async () => {
+      const stored = await readStoredDeals();
+      return Object.fromEntries(
+        Object.keys(after).map((stage) => [
+          stage,
+          stored
+            .filter((deal) => deal[1] === stage)
+            .sort((a, b) => Number(a[2]) - Number(b[2]))
+            .map(([id]) => id),
+        ]),
+      );
+    };
+
+    await drag(move.id, move.keys);
+
+    await expect.poll(readStoredOrder).toEqual(after);
+    await expect.poll(readBoard).toMatchObject(after);
+    const positions = (await readStoredDeals()).map(
+      ([, stage, index]) => `${stage} ${index}`,
+    );
+    expect(new Set(positions).size).toBe(positions.length);
+  });
 });

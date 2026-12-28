@@ -1,4 +1,5 @@
 import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
 
 import {
   StoryWrapper,
@@ -55,10 +56,15 @@ const openCloseForm = async (screen: Screen, action: string) => {
 
 const fillWin = async (screen: Screen, signedOn: string) => {
   const dialog = await openCloseForm(screen, "Mark won");
-  await dialog.getByLabelText(/signed on/i).fill(signedOn);
   await dialog
     .getByLabelText(/signature evidence/i)
     .fill("Countersigned agreement on file");
+  await dialog.getByLabelText(/signed on/i).fill(signedOn);
+  return dialog;
+};
+
+const submitWin = async (screen: Screen, signedOn: string) => {
+  const dialog = await fillWin(screen, signedOn);
   await dialog.getByRole("button", { name: "Save" }).click();
   return dialog;
 };
@@ -117,7 +123,7 @@ describe("deal stage actions", () => {
   it("records a win with its signature date and evidence", async () => {
     const screen = await renderDeal();
 
-    const dialog = await fillWin(screen, "2026-01-15");
+    const dialog = await submitWin(screen, "2026-01-15");
 
     await expect.element(dialog).not.toBeInTheDocument();
     expect(moveRequests).toEqual([
@@ -160,10 +166,41 @@ describe("deal stage actions", () => {
     expect(moveRequests).toEqual([]);
   });
 
+  it.each([
+    { name: "Enter in the date", isEnter: true },
+    { name: "Save", isEnter: false },
+  ])(
+    "refuses a win with $name after its signature date is cleared",
+    async ({ isEnter }) => {
+      const screen = await renderDeal();
+      const dialog = await fillWin(screen, "2026-01-15");
+
+      await userEvent.keyboard("{Delete}");
+      await expect.element(dialog.getByLabelText(/signed on/i)).toHaveValue("");
+      if (isEnter) await userEvent.keyboard("{Enter}");
+      else await dialog.getByRole("button", { name: "Save" }).click();
+
+      await expect.element(dialog.getByText("Required")).toBeVisible();
+      expect(moveRequests).toEqual([]);
+    },
+  );
+
+  it("submits with Enter the date completed after one part was cleared", async () => {
+    const screen = await renderDeal();
+    const dialog = await fillWin(screen, "2026-01-15");
+
+    await userEvent.keyboard("{Delete}02{Enter}");
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(moveRequests).toMatchObject([
+      { p_stage: "won", p_signed_on: "2026-02-15" },
+    ]);
+  });
+
   it("refuses a signature date in the future", async () => {
     const screen = await renderDeal();
 
-    const dialog = await fillWin(screen, "2900-01-01");
+    const dialog = await submitWin(screen, "2900-01-01");
 
     await expect
       .element(dialog.getByText("The signature date cannot be in the future"))
@@ -180,7 +217,7 @@ describe("deal stage actions", () => {
     refusal = hint;
     const screen = await renderDeal();
 
-    const dialog = await fillWin(screen, "2026-01-15");
+    const dialog = await submitWin(screen, "2026-01-15");
 
     await expect
       .element(dialog.getByRole("alert").filter({ hasText: message }))
