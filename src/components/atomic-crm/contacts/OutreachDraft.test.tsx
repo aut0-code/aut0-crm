@@ -1,0 +1,710 @@
+import { focusManager } from "@tanstack/react-query";
+import { render } from "vitest-browser-react";
+import { page as browserPage, userEvent } from "vitest/browser";
+
+import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
+import { buildContact, createCrmDb, StoryWrapper } from "@/test/StoryWrapper";
+import type {
+  DraftDecision,
+  DraftRecipient,
+} from "../providers/supabase/compose-draft";
+import { ContactShow } from "./ContactShow";
+
+type Row = Record<string, unknown>;
+
+const { mockIsMobile, serve, getSession } = vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://crm.invalid",
+    supabasePublishableKey: "test-key",
+  };
+  return {
+    mockIsMobile: vi.fn(),
+    serve: vi.fn<(path: string, body: string) => Promise<Response>>(),
+    getSession: vi.fn(),
+  };
+});
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: mockIsMobile }));
+vi.mock("../providers/supabase/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://crm.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: {
+      fetch: (input, init) =>
+        serve(
+          new URL(String(input)).pathname.replace("/rest/v1/", ""),
+          String(init?.body ?? ""),
+        ),
+    },
+  });
+  client.auth.getSession = getSession;
+  return { getSupabaseClient: () => client };
+});
+
+const AVERY = 1;
+const BLAKE = 2;
+const HARBOR = 10;
+const EMAIL = "avery@example.invalid";
+const PHONE = "+1 555 010 0100";
+const OFFICE = "office@example.invalid";
+const SUBJECT = "Hello Dr. Test";
+const BODY = "First line\n\nSecond line";
+
+const VIEWPORTS = [
+  { surface: "desktop aside", width: 1280, height: 800 },
+  { surface: "mobile details", width: 390, height: 844 },
+];
+
+const directEmail = {
+  contact_id: AVERY,
+  scope: "direct",
+  company_id: null as number | null,
+  kind: "email",
+  value: EMAIL,
+  is_eligible: true,
+  denial: null as string | null,
+};
+const directPhone = { ...directEmail, kind: "phone", value: PHONE };
+const officeEmail = {
+  ...directEmail,
+  scope: "shared",
+  company_id: HARBOR,
+  value: OFFICE,
+};
+
+const buildRecipient = (
+  overrides: Partial<DraftRecipient> = {},
+): DraftRecipient => ({
+  contact_id: AVERY,
+  channel_scope: "direct",
+  company_id: null,
+  recipient_address: EMAIL,
+  subject: SUBJECT,
+  body: BODY,
+  deal_id: null,
+  ...overrides,
+});
+
+let views: Record<string, Row[]>;
+let revisions: DraftRecipient[][];
+let decisions: Pick<DraftDecision, "revision_id" | "decision">[];
+let writes: string[];
+let refusalHint: string | null;
+
+const saveRevision = (path: string, body: string) => {
+  writes = [...writes, path];
+  if (refusalHint) {
+    return Response.json(
+      { message: "raw error", hint: refusalHint },
+      { status: 400 },
+    );
+  }
+  const args = JSON.parse(body);
+  revisions = [...revisions, args.p_recipients ?? args.p_draft.recipients];
+  return Response.json([{ revision_number: revisions.length }]);
+};
+
+const servePostgrest = async (path: string, body: string) => {
+  if (path.startsWith("rpc/")) return saveRevision(path, body);
+  const current = revisions.at(-1) ?? [];
+  const tables: Record<string, Row[]> = {
+    ...views,
+    crm_outreach_drafts: revisions.length
+      ? [
+          {
+            id: 5,
+            channel: current[0].subject === null ? "text" : "email",
+            current_revision_id: revisions.length,
+            current_revision_number: revisions.length,
+          },
+        ]
+      : [],
+    crm_outreach_draft_recipients: current.map((recipient) => ({
+      revision_id: revisions.length,
+      ...recipient,
+    })),
+    crm_outreach_draft_revisions: revisions.map((_, index) => ({
+      id: index + 1,
+      revision_number: index + 1,
+    })),
+    crm_outreach_approval_decisions: decisions,
+  };
+  return Response.json(tables[path] ?? []);
+};
+
+const signIn = (app_metadata: Row) =>
+  getSession.mockResolvedValue({
+    data: { session: { user: { app_metadata } } },
+    error: null,
+  });
+
+const restrictAvery = () => {
+  views = {
+    ...views,
+    contact_restrictions: [{ contact_id: AVERY, reason_code: "requested" }],
+    contact_outreach_eligibility: [
+      { ...directEmail, is_eligible: false, denial: "contact_restricted" },
+    ],
+  };
+};
+
+const refetchOnFocus = () => {
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+};
+
+const holdFirstSave = () => {
+  let release = () => {};
+  const isReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  serve.mockImplementation(async (path, body) => {
+    if (path === "rpc/create_outreach_draft" && writes.length === 0) {
+      const response = saveRevision(path, body);
+      await isReleased;
+      return response;
+    }
+    return servePostgrest(path, body);
+  });
+  return () => release();
+};
+
+const openContact = async ({
+  width,
+  height,
+}: {
+  width: number;
+  height: number;
+}) => {
+  await browserPage.viewport(width, height);
+  mockIsMobile.mockReturnValue(width < 768);
+  const contact = buildContact({
+    id: AVERY,
+    first_name: "Avery",
+    last_name: "Test",
+    email_jsonb: [],
+    phone_jsonb: [],
+  });
+  const screen = await render(
+    <StoryWrapper
+      dataProvider={createDataProvider({
+        db: createCrmDb({ contacts: [contact] }),
+        silent: true,
+      })}
+      initialEntries={["/?tab=details"]}
+    >
+      <ContactShow resource="contacts" id={AVERY} />
+    </StoryWrapper>,
+  );
+  const dialog = screen.getByRole("dialog");
+  return {
+    screen,
+    dialog,
+    card: (version: number) =>
+      screen.getByRole("article", { name: `v${version}` }),
+    compose: screen.getByRole("button", { name: "Compose draft" }),
+    review: dialog.getByRole("button", { name: "Review draft" }),
+    save: dialog.getByRole("button", { name: /^save/i }),
+  };
+};
+
+const expectNoSendOrApprove = async () => {
+  const names = Array.from(
+    document.querySelectorAll("button, a, [role=button]"),
+    (action) => action.getAttribute("aria-label") ?? action.textContent,
+  );
+  expect(names).not.toEqual([]);
+  expect(names.filter((name) => /send|approve|deliver/i.test(name!))).toEqual(
+    [],
+  );
+};
+
+beforeEach(() => {
+  views = {
+    contact_restrictions: [],
+    contact_outreach_eligibility: [directEmail],
+    email_reply_matches: [
+      { email: EMAIL, contact_id: AVERY },
+      { email: OFFICE, contact_id: null },
+    ],
+  };
+  revisions = [];
+  decisions = [];
+  writes = [];
+  refusalHint = null;
+  serve.mockImplementation(servePostgrest);
+  signIn({});
+  return () => {
+    focusManager.setFocused(undefined);
+    vi.restoreAllMocks();
+  };
+});
+
+describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
+  it("composes, reviews and saves a draft that is there after a reload", async () => {
+    const first = await openContact(viewport);
+    await expect
+      .element(first.screen.getByText("No outreach draft yet."))
+      .toBeVisible();
+
+    await first.compose.click();
+    await first.dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await first.dialog.getByLabelText(/Message/).fill(BODY);
+    await first.review.click();
+
+    await expect
+      .element(first.dialog.getByText("Review exact draft"))
+      .toHaveFocus();
+    await expect
+      .element(first.dialog.getByText(EMAIL, { exact: true }))
+      .toBeVisible();
+    await expect.element(first.dialog.getByText(SUBJECT)).toBeVisible();
+    await expect
+      .element(first.dialog.getByText(/First line\s+Second line/))
+      .toBeVisible();
+    expect(writes).toEqual([]);
+
+    await first.save.click();
+
+    await expect.element(first.card(1)).toBeVisible();
+    await expect.element(first.dialog).not.toBeInTheDocument();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(revisions).toEqual([[buildRecipient()]]);
+
+    await first.screen.unmount();
+    const { card } = await openContact(viewport);
+
+    await expect.element(card(1)).toMatchTextContent(EMAIL);
+    await expect.element(card(1)).toMatchTextContent(SUBJECT);
+    await expect.element(card(1).getByText(/First line/)).toBeVisible();
+    await expect.element(card(1)).toMatchTextContent(/Pending approval: a/);
+    await expect.element(card(1)).toMatchTextContent(/Delivery is off/);
+    await expectNoSendOrApprove();
+  });
+
+  it.each(["Spring visit", "Spring  visit"])(
+    "shows the subject %j exactly as it is saved",
+    async (subject) => {
+      const { compose, dialog, review, save, card } =
+        await openContact(viewport);
+      const readText = (text: Element) => (text as HTMLElement).innerText;
+      await compose.click();
+      await dialog.getByLabelText(/Subject/).fill(subject);
+      await dialog.getByLabelText(/Message/).fill(BODY);
+
+      await review.click();
+
+      await expect.element(save).toBeVisible();
+      expect(readText(dialog.getByText(/^Spring\s+visit$/).element())).toBe(
+        subject,
+      );
+      await save.click();
+      await expect.element(card(1)).toBeVisible();
+      expect(
+        readText(
+          card(1)
+            .getByText(/^Spring\s+visit$/)
+            .element(),
+        ),
+      ).toBe(subject);
+      expect(revisions).toEqual([[buildRecipient({ subject })]]);
+    },
+  );
+
+  it("names the suppression reason on the draft and while composing", async () => {
+    restrictAvery();
+    revisions = [[buildRecipient()]];
+    const { card, compose, dialog, review } = await openContact(viewport);
+    const reason = /this person asked not to be contacted/;
+
+    await expect.element(card(1)).toMatchTextContent(reason);
+
+    await compose.click();
+
+    await expect.element(dialog.getByText(reason)).toBeVisible();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await review.click();
+    await expect.element(dialog.getByText("Review exact draft")).toBeVisible();
+    await expect.element(dialog.getByText(reason)).toBeVisible();
+  });
+
+  it("names an unresolved shared address on the draft and while composing", async () => {
+    views = { ...views, contact_outreach_eligibility: [officeEmail] };
+    revisions = [
+      [
+        buildRecipient({
+          channel_scope: "shared",
+          company_id: HARBOR,
+          recipient_address: OFFICE,
+        }),
+      ],
+    ];
+    const { card, compose, dialog } = await openContact(viewport);
+
+    await expect
+      .element(card(1))
+      .toMatchTextContent(/Unresolved shared address/);
+    await expect.element(card(1)).toMatchTextContent("Shared by the practice");
+
+    await compose.click();
+
+    await expect
+      .element(dialog.getByText(/Unresolved shared address/))
+      .toBeVisible();
+  });
+
+  it("saves an edit of approved copy as a version that needs a new decision", async () => {
+    revisions = [[buildRecipient()]];
+    decisions = [{ revision_id: 1, decision: "approved" }];
+    const first = await openContact(viewport);
+    await expect.element(first.card(1)).toMatchTextContent("Approved");
+    await expect
+      .element(first.card(1))
+      .not.toMatchTextContent(/Pending approval/);
+
+    await first.screen.getByRole("button", { name: "Edit draft v1" }).click();
+    await expect
+      .element(first.dialog.getByText(/v1 is approved/))
+      .toBeVisible();
+    await first.dialog.getByLabelText(/Message/).fill("Edited text");
+    await first.review.click();
+    await expect
+      .element(first.dialog.getByText(/approval of v1 no longer applies/))
+      .toBeVisible();
+    await first.save.click();
+    await expect.element(first.card(2)).toBeVisible();
+    await first.screen.unmount();
+    const { card } = await openContact(viewport);
+
+    await expect.element(card(2)).toMatchTextContent("Edited text");
+    await expect.element(card(2)).toMatchTextContent(/Pending approval: a/);
+    await expect
+      .element(card(2))
+      .toMatchTextContent(/approval of v1 no longer applies/);
+    await expectNoSendOrApprove();
+  });
+
+  it("lets an agent session prepare a draft, but not send or approve one", async () => {
+    signIn({ actor_type: "agent", crm_role: "agent" });
+    revisions = [[buildRecipient()]];
+    const { screen, card, review, save } = await openContact(viewport);
+
+    await expect
+      .element(screen.getByText(/cannot approve or send them/))
+      .toBeVisible();
+    await expect.element(card(1)).toBeVisible();
+    await expectNoSendOrApprove();
+
+    await screen.getByRole("button", { name: "Edit draft v1" }).click();
+    await expect.element(review).toBeVisible();
+    await expectNoSendOrApprove();
+    await review.click();
+    await expect.element(save).toBeVisible();
+    await expectNoSendOrApprove();
+  });
+});
+
+describe("OutreachDraft", () => {
+  const desktop = VIEWPORTS[0];
+
+  it("says that drafts are loading", async () => {
+    serve.mockImplementation((path, body) =>
+      path === "crm_outreach_draft_recipients"
+        ? new Promise(() => {})
+        : servePostgrest(path, body),
+    );
+
+    const { screen, compose } = await openContact(desktop);
+
+    await expect
+      .element(screen.getByRole("status", { name: "Loading outreach drafts" }))
+      .toBeVisible();
+    await expect.element(compose).not.toBeInTheDocument();
+  });
+
+  it("asks for an address when the contact has none", async () => {
+    views = { ...views, contact_outreach_eligibility: [] };
+
+    const { screen, compose } = await openContact(desktop);
+
+    await expect
+      .element(screen.getByText(/Add an email address or phone number/))
+      .toBeVisible();
+    await expect.element(compose).not.toBeInTheDocument();
+  });
+
+  it("shows the draft on retry after it could not be loaded", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    revisions = [[buildRecipient()]];
+    serve.mockImplementation(async (path, body) =>
+      path === "crm_outreach_draft_recipients"
+        ? Response.json({ message: "synthetic failure" }, { status: 400 })
+        : servePostgrest(path, body),
+    );
+    const { screen, card } = await openContact(desktop);
+    await expect
+      .element(screen.getByText(/drafts could not be loaded/), {
+        timeout: 12000,
+      })
+      .toBeVisible();
+
+    serve.mockImplementation(servePostgrest);
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(card(1)).toMatchTextContent(SUBJECT);
+  }, 20000);
+
+  it("does not present restrictions as cleared when they could not be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    revisions = [[buildRecipient()]];
+    serve.mockImplementation(async (path, body) =>
+      path === "contact_outreach_eligibility"
+        ? Response.json({ message: "synthetic failure" }, { status: 400 })
+        : servePostgrest(path, body),
+    );
+
+    const { card, compose } = await openContact(desktop);
+
+    await expect
+      .element(card(1))
+      .toMatchTextContent(/restrictions are not confirmed/);
+    await expect.element(compose).toBeDisabled();
+  });
+
+  it.each([
+    ["crm_draft_invalid", /check each address/],
+    ["crm_draft_stale_revision", /newer version/],
+    ["crm_draft_unchanged", /exactly this content/],
+  ])(
+    "keeps the text when the server refuses with %s",
+    async (hint, message) => {
+      refusalHint = hint;
+      revisions = [[buildRecipient()]];
+      const { screen, dialog, review, save } = await openContact(desktop);
+      await screen.getByRole("button", { name: "Edit draft v1" }).click();
+      await dialog.getByLabelText(/Message/).fill("Refused text");
+      await review.click();
+
+      await save.click();
+
+      await expect
+        .element(dialog.getByRole("alert"))
+        .toMatchTextContent(message);
+      await dialog.getByRole("button", { name: "Back to editing" }).click();
+      await expect
+        .element(dialog.getByLabelText(/Message/))
+        .toHaveValue("Refused text");
+      expect(revisions).toHaveLength(1);
+    },
+  );
+
+  it("refuses to review a draft without text", async () => {
+    const { compose, dialog, review } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill("   ");
+
+    await review.click();
+
+    await expect.element(dialog.getByText("Required").first()).toBeVisible();
+    await expect
+      .element(dialog.getByText("Review exact draft"))
+      .not.toBeInTheDocument();
+  });
+
+  it("composes a text message without a subject from the keyboard", async () => {
+    views = { ...views, contact_outreach_eligibility: [directPhone] };
+    const { compose, dialog, review, save, card } = await openContact(desktop);
+    await expect.element(compose).toBeEnabled();
+    (compose.element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+    await dialog.getByLabelText(/Message/).fill("Short text");
+    await expect
+      .element(dialog.getByLabelText(/Subject/))
+      .not.toBeInTheDocument();
+    (review.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(save).toBeVisible();
+    (save.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(card(1)).toMatchTextContent(PHONE);
+    expect(revisions).toEqual([
+      [
+        buildRecipient({
+          recipient_address: PHONE,
+          subject: null,
+          body: "Short text",
+        }),
+      ],
+    ]);
+  });
+
+  it("keeps the other people on a shared draft when one text is edited", async () => {
+    const blake = buildRecipient({
+      contact_id: BLAKE,
+      recipient_address: "blake@example.invalid",
+      body: "Text for Blake",
+    });
+    revisions = [[buildRecipient(), blake]];
+    const { screen, dialog, review, save, card } = await openContact(desktop);
+    await expect
+      .element(card(1))
+      .toMatchTextContent("1 other person is on this draft.");
+
+    await screen.getByRole("button", { name: "Edit draft v1" }).click();
+    await dialog.getByLabelText(/Message/).fill("Text for Avery");
+    await review.click();
+    await save.click();
+
+    await expect.element(card(2)).toMatchTextContent("Text for Avery");
+    expect(revisions.at(-1)).toEqual([
+      buildRecipient({ body: "Text for Avery" }),
+      blake,
+    ]);
+  });
+
+  it("keeps a second composition open when the first save completes", async () => {
+    const releaseFirstSave = holdFirstSave();
+    const { screen, compose, dialog, review, save } =
+      await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("First message");
+    await review.click();
+    await save.click();
+    await userEvent.keyboard("{Escape}");
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("Second message");
+
+    releaseFirstSave();
+
+    await expect.element(screen.getByText("First message")).toBeInTheDocument();
+    await expect.element(dialog.getByText("Compose draft")).toBeVisible();
+    await expect
+      .element(dialog.getByLabelText(/Message/))
+      .toHaveValue("Second message");
+    await review.click();
+    await save.click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(revisions.map(([{ body }]) => body)).toEqual([
+      "First message",
+      "Second message",
+    ]);
+  });
+
+  it("starts an empty draft when compose is reopened at once after a save was dismissed", async () => {
+    holdFirstSave();
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await expect.element(compose).toBeEnabled();
+    const composeButton = compose.element() as HTMLElement;
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill("First message");
+    await review.click();
+    await save.click();
+
+    await userEvent.keyboard("{Escape}");
+    composeButton.click();
+
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue("");
+  });
+
+  it("keeps the text and waits for another address when the chosen one disappears", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    const missing = /This address is no longer available/;
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    views = { ...views, contact_outreach_eligibility: [] };
+    refetchOnFocus();
+
+    await expect.element(dialog.getByRole("alert")).toMatchTextContent(missing);
+    await expect.element(dialog.getByLabelText(/Subject/)).toHaveValue(SUBJECT);
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    await expect
+      .element(dialog.getByRole("combobox"))
+      .toMatchTextContent(`${EMAIL} (Direct)`);
+    await expect.element(review).toBeDisabled();
+
+    views = {
+      ...views,
+      contact_outreach_eligibility: [{ ...directEmail, value: OFFICE }],
+    };
+    refetchOnFocus();
+    await dialog.getByRole("combobox").click();
+    await browserPage
+      .getByRole("option", { name: `${OFFICE} (Direct)` })
+      .click();
+
+    await expect.element(dialog.getByText(missing)).not.toBeInTheDocument();
+    await review.click();
+    await save.click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(revisions).toEqual([
+      [buildRecipient({ recipient_address: OFFICE })],
+    ]);
+  });
+
+  it("does not save to an address that disappears during the review", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await review.click();
+    await expect.element(save).toBeEnabled();
+
+    views = { ...views, contact_outreach_eligibility: [] };
+    refetchOnFocus();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toMatchTextContent(/This address is no longer available/);
+    await expect.element(save).toBeDisabled();
+    await dialog.getByRole("button", { name: "Back to editing" }).click();
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps the text when the address is cleared", async () => {
+    const { compose, dialog, review, save } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    await dialog.getByRole("button", { name: /clear/i }).click();
+
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+    await review.click();
+    await expect.element(save).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["is only a practice number", { scope: "shared", company_id: HARBOR }, 1],
+    ["is still on file", {}, 0],
+  ])(
+    "checks whether the direct number of a draft %s",
+    async (_, channel, warnings) => {
+      views = {
+        ...views,
+        contact_outreach_eligibility: [{ ...directPhone, ...channel }],
+      };
+      revisions = [
+        [buildRecipient({ recipient_address: PHONE, subject: null })],
+      ];
+
+      const { screen, card, dialog } = await openContact(desktop);
+
+      const retired = "Retired or not usable for outreach.";
+      await expect.element(card(1)).toMatchTextContent(/Pending approval: a/);
+      await expect
+        .element(card(1))
+        .not.toMatchTextContent(/restrictions are not confirmed/);
+      expect(card(1).getByText(retired).elements()).toHaveLength(warnings);
+      await screen.getByRole("button", { name: "Edit draft v1" }).click();
+      await expect.element(dialog.getByLabelText(/Message/)).toBeVisible();
+      expect(dialog.getByText(retired).elements()).toHaveLength(warnings);
+    },
+  );
+});

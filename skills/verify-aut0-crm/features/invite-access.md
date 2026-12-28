@@ -56,7 +56,7 @@ The file holds the marker, the contact id and the synthetic sign-ins. Unknown ha
 2. Sign in as revoked, then as unknown on the same form. Each attempt shows one inline alert: `This account can't sign in. Check your email and password, or ask an administrator for an invitation.` There is no toast and no server error text, and the form stays enabled.
 3. On the same form, sign in as invited A, using only the keyboard. Focus stays visible, and the app opens `<record>` with the contact name and note. Open `/#/`, then `<record>` again: the record still opens.
 4. Log out, from the user menu on desktop and from `/#/settings` on mobile. Reload, open `<record>` again, then press the browser's Back button. Every screen is the login form with no private data.
-5. In the same browser, open `/#/login` and sign in as invited B. The user menu on desktop, or `/#/settings` on mobile, shows `Bram Teammate` and not `Iris Invited`. Log out.
+5. In the same browser, open `/#/login` and sign in as invited B. The user menu on desktop, or the **Profile** section of `/#/settings` on mobile, shows `Bram Teammate` and not `Iris Invited`. On mobile, the **Access** section below it lists every member, `Iris Invited` included. Log out.
 6. Sign in as invited A and open `<record>` again. Expire the session in the browser console, then reload. The app goes to `/#/login` with no private data.
 
    ```js
@@ -90,7 +90,7 @@ The file holds the marker, the contact id and the synthetic sign-ins. Unknown ha
    (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes("Prospect-");
    ```
 
-9. List the recorded requests. The only host is 127.0.0.1, and none goes to `/auth/v1/invite`, `/auth/v1/recover` or `/functions/v1/users`.
+9. List the recorded requests. The only host is 127.0.0.1, and none goes to `/auth/v1/invite` or `/auth/v1/recover`. Requests to `/functions/v1/users` are only `GET` (or its `OPTIONS` preflight), from the roster on the mobile settings.
 
 ## Teardown and evidence
 

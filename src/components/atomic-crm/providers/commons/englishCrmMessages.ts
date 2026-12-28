@@ -223,6 +223,55 @@ export const englishCrmMessages = {
           unresolved_shared_address:
             "Unresolved shared address: a reply cannot be matched to one person.",
         },
+        drafts: {
+          title: "Outreach drafts",
+          loading: "Loading outreach drafts",
+          load_error: "Outreach drafts could not be loaded.",
+          empty: "No outreach draft yet.",
+          no_address:
+            "Add an email address or phone number to compose a draft.",
+          agent_session:
+            "Agent sessions can prepare drafts, but cannot approve or send them.",
+          compose: "Compose draft",
+          edit: "Edit draft",
+          edit_version: "Edit draft v%{version}",
+          version: "v%{version}",
+          state: {
+            pending: "Pending approval",
+            approved: "Approved",
+            rejected: "Rejected",
+          },
+          to: "To",
+          address_missing:
+            "This address is no longer available. Your text is kept while this window is open. Choose another address, or add one to the contact in another tab.",
+          scope: {
+            direct: "Direct",
+            shared: "Shared by the practice",
+          },
+          subject: "Subject",
+          body: "Message",
+          other_recipients:
+            "%{smart_count} other person is on this draft. |||| %{smart_count} other people are on this draft.",
+          blocked_title: "Why delivery is blocked",
+          blocks: {
+            unchecked: "Contact restrictions are not confirmed.",
+            pending: "Pending approval: a designated approver has to decide.",
+            rejected: "Rejected: change the draft to ask for a new decision.",
+            invalidated:
+              "The approval of v%{version} no longer applies. This version needs a new decision.",
+            delivery_off: "Delivery is off: drafts are saved, never sent.",
+          },
+          compose_help: "Write the draft, then review it before you save.",
+          approved_help:
+            "v%{version} is approved. Your changes become a new version that needs a new decision.",
+          review: "Review draft",
+          review_title: "Review exact draft",
+          review_help: "Check the address and the text. Saving sends nothing.",
+          back: "Back to editing",
+          save: "Save draft",
+          save_version: "Save as v%{version}",
+          saved: "Draft saved as v%{version}",
+        },
         draft_errors: {
           invalid:
             "Not saved: check each address, and remove patient or dispute details, quoted mail and attachments.",
@@ -655,6 +704,34 @@ export const englishCrmMessages = {
       title: "Import from JSON",
     },
     settings: {
+      access: {
+        active: "Active",
+        admin: "Admin",
+        approver: "Approver",
+        description:
+          "People who can sign in to this workspace, and what they can do.",
+        empty: "No members yet.",
+        errors: {
+          config_invalid:
+            "Invitations are not set up on this server. Ask an administrator to check its configuration.",
+          human_required: "Only people can view workspace members.",
+          invalid_input: "Enter a valid email address.",
+          invite: "The invitation failed. Try again.",
+          invite_domain_not_allowed:
+            "Only example.invalid addresses can be invited while invitation delivery is off.",
+          load: "Workspace members could not be loaded.",
+          revoke: "Access was not revoked. Try again.",
+        },
+        invite: "Invite",
+        invite_success: "%{name} has been invited",
+        invite_title: "Invite a member",
+        invited: "Invited",
+        loading: "Loading workspace members",
+        revoke: "Revoke",
+        revoke_member: "Revoke %{name}",
+        revoke_success: "Access revoked for %{name}",
+        revoked: "Revoked",
+      },
       about: "About",
       companies: {
         sectors: "Sectors",
@@ -683,6 +760,7 @@ export const englishCrmMessages = {
       title: "Settings",
       app_title: "App Title",
       sections: {
+        access: "Access",
         branding: "Branding",
       },
       validation: {

@@ -35,10 +35,17 @@ const isSelfSalesId = (salesId: unknown, currentSaleId: number) =>
   String(salesId) === String(currentSaleId);
 
 async function updateSaleDisabled(user_id: string, disabled: boolean) {
-  return await supabaseAdmin
+  const { data: sales, error: salesError } = await supabaseAdmin
     .from("sales")
     .update({ disabled: disabled ?? false })
-    .eq("user_id", user_id);
+    .eq("user_id", user_id)
+    .select("*");
+
+  if (!sales?.length || salesError) {
+    console.error("Error updating user:", salesError);
+    throw salesError ?? new Error("Failed to update sale");
+  }
+  return sales.at(0);
 }
 
 async function updateSaleAdministrator(
@@ -453,8 +460,11 @@ async function patchUser(req: Request, currentUserSale: any) {
   }
 
   try {
-    await updateSaleDisabled(data.user.id, disabled);
-    const sale = await updateSaleAdministrator(data.user.id, administrator);
+    const saleWithStatus = await updateSaleDisabled(data.user.id, disabled);
+    const sale =
+      administrator === undefined
+        ? saleWithStatus
+        : await updateSaleAdministrator(data.user.id, administrator);
     return new Response(
       JSON.stringify({
         data: sale,
