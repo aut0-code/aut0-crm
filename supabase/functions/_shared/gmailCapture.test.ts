@@ -1,0 +1,1038 @@
+import type { PGlite } from "@electric-sql/pglite";
+import { createTestDatabase } from "../mcp/testDatabase.ts";
+import {
+  captureGmailPage,
+  translateGmailPage,
+  type EmailActivity,
+  type GmailPage,
+} from "./gmailCapture.ts";
+import { toAccountId } from "./googleConsent.ts";
+import { createSqlSyncCursorStore, runGoogleSync } from "./googleSync.ts";
+import { validateSalesSummary } from "./salesPrivacy.ts";
+
+const SALES = "sales@example.test";
+const FOUNDER = "founder@example.test";
+const JANE = "jane@clinic.example.test";
+const OMAR = "omar@clinic.example.test";
+const FRONT_DESK = "frontdesk@clinic.example.test";
+const STRANGER = "stranger@elsewhere.example.test";
+const MARKER = "SYNTH-SENSITIVE";
+const JANE_ID = 101;
+const OMAR_ID = 102;
+const SALE_ID = 201;
+const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
+const FIXTURE_CONTACT_ID = 502;
+const FIXTURE_RUN = "scope-check";
+const THREAD_ID = "18c0000000000001";
+const DESIGNATED = [SALES, FOUNDER];
+
+type Fields = {
+  id?: string;
+  from?: string;
+  to?: string;
+  cc?: string;
+  messageId?: string | null;
+  at?: string;
+  labelIds?: string[];
+  headers?: { name: string; value: string }[];
+};
+
+const message = ({
+  id = THREAD_ID,
+  from = JANE,
+  to = SALES,
+  cc,
+  messageId = `<${id}@mail.example.test>`,
+  at = "2026-01-05T10:00:00.000Z",
+  labelIds = ["INBOX", "Label_sales"],
+  headers = [],
+}: Fields = {}) => ({
+  id,
+  threadId: THREAD_ID,
+  labelIds,
+  internalDate: String(Date.parse(at)),
+  snippet: `${MARKER} snippet MRN 00012345`,
+  payload: {
+    headers: [
+      { name: "From", value: from },
+      { name: "To", value: to },
+      ...(cc ? [{ name: "Cc", value: cc }] : []),
+      ...(messageId ? [{ name: "Message-ID", value: messageId }] : []),
+      { name: "Subject", value: `${MARKER} claim #998877` },
+      ...headers,
+    ],
+    body: { data: `${MARKER} body, patient: Synthetic Person` },
+    parts: [{ filename: `${MARKER}.pdf`, body: { attachmentId: MARKER } }],
+  },
+});
+
+const pageOf = async (
+  payloads: unknown[],
+  accountEmail = SALES,
+): Promise<GmailPage> => {
+  const accountId = await toAccountId(accountEmail);
+  return {
+    stream: { accountEmail, accountId, source: "gmail" },
+    events: payloads.map((payload, index) => ({
+      eventKey: `${accountId.slice(0, 8)}${index}`,
+      providerItemId: `item-${index}`,
+      payload,
+    })),
+    designatedAccounts: DESIGNATED,
+  };
+};
+
+let database: PGlite;
+
+const query = (text: string, params: unknown[]) => database.query(text, params);
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  await database.exec(`
+    insert into public.companies (id, name, logo) values (301, 'Synthetic Clinic', '{}');
+    insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
+      (${JANE_ID}, 'Jane', 'Synthetic', 301, '[{"email": "${JANE}", "type": "Work"}]'),
+      (${OMAR_ID}, 'Omar', 'Synthetic', 301, '[{"email": "${OMAR}", "type": "Work"}]');
+    insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${FRONT_DESK}');
+    insert into auth.users (id, email) values ('${SALE_USER_ID}', '${SALES}');
+    update public.sales set id = ${SALE_ID} where email = '${SALES}';
+  `);
+}, 120_000);
+
+afterAll(() => database?.close());
+
+beforeEach(() =>
+  database.exec(`
+    delete from public.crm_activity_events;
+    delete from crm_private.gmail_message_copies;
+    delete from crm_private.gmail_held_participants;
+  `),
+);
+
+const storedActivities = async () =>
+  (
+    await database.query<Record<string, unknown>>(
+      "select * from public.crm_activity_events order by occurred_at, id",
+    )
+  ).rows;
+
+const CONTACT_JANE = { kind: "contact", id: JANE_ID };
+const CONTACT_OMAR = { kind: "contact", id: OMAR_ID };
+const SALE = { kind: "sale", id: SALE_ID };
+
+const storedParticipants = async () =>
+  (
+    await database.query(
+      `select case when contact_id is null then 'sale' else 'contact' end as kind,
+         coalesce(contact_id, sales_id) as id
+       from public.crm_activity_participants order by contact_id, sales_id`,
+    )
+  ).rows;
+
+const withRolledBackRows = async (sql: string, test: () => Promise<void>) => {
+  await database.exec(`begin; ${sql}`);
+  try {
+    await test();
+  } finally {
+    await database.exec("rollback");
+  }
+};
+
+const createReviewQueue = () => {
+  const held = new Map<string, EmailActivity>();
+  const holdForReview = async (activities: readonly EmailActivity[]) =>
+    activities.forEach((activity) =>
+      held.set(activity.source_event_id, activity),
+    );
+  return { held, holdForReview };
+};
+
+const capture = async (payloads: unknown[], accountEmail = SALES) => {
+  const { held, holdForReview } = createReviewQueue();
+  const report = await captureGmailPage(
+    await pageOf(payloads, accountEmail),
+    query,
+    holdForReview,
+  );
+  return { report, held: [...held.values()] };
+};
+
+const translateOne = async (fields: Fields, accountEmail = SALES) => {
+  const { activities } = await translateGmailPage(
+    await pageOf([message(fields)], accountEmail),
+    query,
+  );
+  return activities[0];
+};
+
+const INBOUND = message({ id: "18c0000000000001" });
+const OUTBOUND = message({
+  id: "18c0000000000002",
+  from: `"Synthetic Sales" <${SALES}>`,
+  to: `"Synthetic, Jane" <${JANE.toUpperCase()}>`,
+  at: "2026-01-05T11:30:00.000Z",
+  labelIds: ["SENT", "Label_sales"],
+  headers: [{ name: "In-Reply-To", value: "<18c1@mail.example.test>" }],
+});
+const UNRELATED = message({ id: "18c0000000000003", from: STRANGER });
+const THREAD = [INBOUND, OUTBOUND, INBOUND, UNRELATED];
+
+const EXPECTED_TIMELINE = [
+  {
+    source: "gmail",
+    channel: "email",
+    direction: "inbound",
+    occurred_at: new Date("2026-01-05T10:00:00.000Z"),
+    summary: "Received a sales email",
+    source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
+    contact_id: JANE_ID,
+    company_id: null,
+    actor_type: "system",
+  },
+  {
+    source: "gmail",
+    channel: "email",
+    direction: "outbound",
+    occurred_at: new Date("2026-01-05T11:30:00.000Z"),
+    summary: "Sent a reply in a sales email thread",
+    source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000002",
+    contact_id: JANE_ID,
+    company_id: null,
+    actor_type: "system",
+  },
+];
+
+describe("captureGmailPage", () => {
+  it("keeps one activity per eligible message of a thread, also when it is replayed", async () => {
+    const first = await capture(THREAD);
+    const second = await capture(THREAD);
+
+    expect(first.report).toEqual({
+      logged: 2,
+      already_logged: 0,
+      held: 0,
+      skipped: { duplicate: 1, unrelated: 1, invalid: 0 },
+    });
+    expect(second.report).toMatchObject({ logged: 0, already_logged: 2 });
+    expect(await storedActivities()).toMatchObject(EXPECTED_TIMELINE);
+  });
+
+  it("keeps one activity when two designated accounts hold the same message", async () => {
+    const messageId = "<shared@mail.example.test>";
+    const sent = message({
+      id: "18c000000000000a",
+      from: SALES,
+      to: JANE,
+      cc: FOUNDER,
+      labelIds: ["SENT"],
+      messageId,
+    });
+    const received = message({
+      id: "18d000000000000b",
+      from: SALES,
+      to: JANE,
+      cc: FOUNDER,
+      at: "2026-01-05T10:00:07.000Z",
+      messageId,
+    });
+
+    await capture([sent]);
+    const { report } = await capture([received], FOUNDER);
+
+    expect(report).toMatchObject({ logged: 0, already_logged: 1 });
+    expect(await storedActivities()).toMatchObject([
+      { direction: "outbound", contact_id: JANE_ID },
+    ]);
+  });
+
+  it("keeps every participant of an activity, once each", async () => {
+    await capture([message({ cc: OMAR })]);
+    await capture([message({ cc: OMAR })]);
+
+    expect(await storedActivities()).toMatchObject([{ contact_id: JANE_ID }]);
+    expect(await storedParticipants()).toEqual([
+      CONTACT_JANE,
+      CONTACT_OMAR,
+      SALE,
+    ]);
+  });
+
+  it("adds a participant that only another account's copy names", async () => {
+    const fields = { from: FOUNDER, to: JANE };
+    await capture(
+      [message({ ...fields, id: "18d1", messageId: "<bcc@x.test>" })],
+      FOUNDER,
+    );
+    await capture([
+      message({ ...fields, id: "18c1", messageId: "<bcc@x.test>" }),
+    ]);
+
+    expect(await storedActivities()).toHaveLength(1);
+    expect(await storedParticipants()).toEqual([CONTACT_JANE, SALE]);
+  });
+
+  it.each([
+    ["another participant", OMAR_ID],
+    ["a contact who was not on the message", 103],
+  ])(
+    "moves a contact's participation when a member merges it into %s",
+    async (_case, winnerId) => {
+      await capture([message({ cc: OMAR })]);
+
+      await withRolledBackRows(
+        `insert into public.contacts (id, first_name, last_name) values (103, 'Jan', 'Synthetic');
+       select set_config('request.jwt.claims', '{"sub": "${SALE_USER_ID}", "role": "authenticated"}', true);
+       set local role authenticated;
+       select public.merge_contacts(${JANE_ID}, ${winnerId});`,
+        async () => {
+          expect(await storedActivities()).toMatchObject([
+            { contact_id: winnerId },
+          ]);
+          expect(await storedParticipants()).toEqual(
+            winnerId === OMAR_ID
+              ? [CONTACT_OMAR, SALE]
+              : [CONTACT_OMAR, { kind: "contact", id: winnerId }, SALE],
+          );
+        },
+      );
+    },
+  );
+
+  describe("when a copy shows recipients that another copy lacks", () => {
+    const fields = {
+      from: SALES,
+      to: JANE,
+      messageId: "<bcc@mail.example.test>",
+    };
+    const sentCopy = message({
+      ...fields,
+      id: "18c000000000000a",
+      labelIds: ["SENT"],
+      headers: [{ name: "Bcc", value: `${OMAR}, ${FOUNDER}` }],
+    });
+    const inboxCopy = message({
+      ...fields,
+      id: "18d000000000000b",
+      at: "2026-01-05T10:00:07.000Z",
+    });
+    const sent = { payloads: [sentCopy], account: SALES };
+    const inbox = { payloads: [inboxCopy], account: FOUNDER };
+
+    it.each([
+      ["sent copy first", [sent, inbox]],
+      ["inbox copy first", [inbox, sent]],
+      [
+        "both copies on one page",
+        [{ payloads: [inboxCopy, sentCopy], account: SALES }],
+      ],
+    ])("holds one unassigned item: %s", async (_case, pages) => {
+      const { held, holdForReview } = createReviewQueue();
+
+      for (const { payloads, account } of [...pages, ...pages]) {
+        await captureGmailPage(
+          await pageOf(payloads, account),
+          query,
+          holdForReview,
+        );
+      }
+
+      expect(await storedActivities()).toEqual([]);
+      expect([...held.values()]).toMatchObject([
+        {
+          contact_id: null,
+          participant_ids: expect.arrayContaining([CONTACT_JANE, CONTACT_OMAR]),
+        },
+      ]);
+    });
+
+    describe("and the first of them is held without a contact", () => {
+      const sharedFields = { ...fields, to: FRONT_DESK };
+      const sentCopyWithContacts = message({
+        ...sharedFields,
+        id: "18c000000000000a",
+        labelIds: ["SENT"],
+        headers: [{ name: "Bcc", value: [JANE, OMAR, FOUNDER].join(", ") }],
+      });
+      const sharedInboxCopy = message({
+        ...sharedFields,
+        id: "18d000000000000b",
+      });
+      const sent = { payloads: [sentCopyWithContacts], account: SALES };
+      const inbox = { payloads: [sharedInboxCopy], account: FOUNDER };
+
+      it.each([
+        ["sent copy first", [sent, inbox]],
+        ["inbox copy first", [inbox, sent]],
+        [
+          "both copies on one page",
+          [
+            {
+              payloads: [sharedInboxCopy, sentCopyWithContacts],
+              account: SALES,
+            },
+          ],
+        ],
+      ])(
+        "holds one unassigned item with every participant: %s",
+        async (_case, pages) => {
+          const { held, holdForReview } = createReviewQueue();
+
+          for (const { payloads, account } of [...pages, ...pages]) {
+            const report = await captureGmailPage(
+              await pageOf(payloads, account),
+              query,
+              holdForReview,
+            );
+            expect(report).toMatchObject({ logged: 0, held: 1 });
+          }
+
+          expect(await storedActivities()).toEqual([]);
+          expect([...held.values()]).toMatchObject([{ contact_id: null }]);
+          const [{ participant_ids }] = held.values();
+          expect(new Set(participant_ids)).toEqual(
+            new Set([CONTACT_JANE, CONTACT_OMAR, SALE]),
+          );
+        },
+      );
+
+      it("adds the later participants to the activity that a reviewer logged", async () => {
+        const { held } = await capture([sharedInboxCopy], FOUNDER);
+        await reviewAs(OMAR_ID, held[0]);
+        expect(await storedParticipants()).toEqual([SALE]);
+
+        const later = await capture([sentCopyWithContacts]);
+        await capture([sentCopyWithContacts]);
+
+        expect(later.report).toMatchObject({ already_logged: 1, held: 0 });
+        expect(later.held).toEqual([]);
+        expect(await storedActivities()).toMatchObject([
+          { contact_id: OMAR_ID },
+        ]);
+        expect(await storedParticipants()).toEqual([
+          CONTACT_JANE,
+          CONTACT_OMAR,
+          SALE,
+        ]);
+      });
+
+      it.each([
+        [
+          "moves a held participant when a member merges it into a new contact",
+          103,
+          [CONTACT_OMAR, { kind: "contact", id: 103 }, SALE],
+        ],
+        [
+          "keeps a held participant once when a member merges it into another",
+          OMAR_ID,
+          [CONTACT_OMAR, SALE],
+        ],
+      ])("%s", async (_case, winnerId, participants) => {
+        const { held } = await capture([sentCopyWithContacts]);
+
+        await withRolledBackRows(
+          `insert into public.contacts (id, first_name, last_name) values (103, 'Jan', 'Synthetic');
+           select set_config('request.jwt.claims', '{"sub": "${SALE_USER_ID}", "role": "authenticated"}', true);
+           set local role authenticated;
+           select public.merge_contacts(${JANE_ID}, ${winnerId});
+           reset role;`,
+          async () => {
+            const later = await capture([sharedInboxCopy], FOUNDER);
+            await reviewAs(OMAR_ID, held[0]);
+
+            expect(later.held).toMatchObject([
+              { participant_ids: participants },
+            ]);
+            expect(await storedParticipants()).toEqual(participants);
+          },
+        );
+      });
+
+      it("drops a held participant whose contact is deleted", async () => {
+        const { held } = await capture([sentCopyWithContacts]);
+
+        await withRolledBackRows(
+          `delete from public.contacts where id = ${JANE_ID};`,
+          async () => {
+            await reviewAs(OMAR_ID, held[0]);
+
+            expect(await storedParticipants()).toEqual([CONTACT_OMAR, SALE]);
+          },
+        );
+      });
+    });
+
+    const reviewAs = (contactId: number, held: EmailActivity) => {
+      const { participant_ids: _participants, ...event } = held;
+      return query("select public.log_crm_activity($1::text::jsonb)", [
+        JSON.stringify({
+          ...event,
+          source: "gmail",
+          channel: "email",
+          contact_id: contactId,
+        }),
+      ]);
+    };
+
+    it("keeps the activity that a reviewer logs for the held message", async () => {
+      const { held } = await capture([sentCopy]);
+      await reviewAs(OMAR_ID, held[0]);
+      const participantsWhenLogged = await storedParticipants();
+
+      const { report } = await capture([inboxCopy], FOUNDER);
+
+      expect(report).toMatchObject({ already_logged: 1, held: 0 });
+      expect(await storedActivities()).toMatchObject([{ contact_id: OMAR_ID }]);
+      expect(participantsWhenLogged).toEqual([
+        CONTACT_JANE,
+        CONTACT_OMAR,
+        SALE,
+      ]);
+      expect(await storedParticipants()).toEqual(participantsWhenLogged);
+    });
+
+    describe("and a later sync resolves it to another contact", () => {
+      const shareJane = `insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${JANE}');`;
+      const unshareJane = `delete from public.contact_channels where value = '${JANE}';`;
+
+      it.each([
+        ["inbox copy first", inbox, "", JANE_ID, shareJane, sent],
+        ["sent copy first", sent, shareJane, OMAR_ID, unshareJane, inbox],
+      ])(
+        "moves the message from the timeline to one unassigned item: %s",
+        (_case, first, setup, firstContactId, change, second) =>
+          withRolledBackRows(setup, async () => {
+            const { held, holdForReview } = createReviewQueue();
+            const sync = async ({ payloads, account }: typeof sent) =>
+              captureGmailPage(
+                await pageOf(payloads, account),
+                query,
+                holdForReview,
+              );
+            await sync(first);
+            await database.exec(change);
+            const replay = await sync(first);
+
+            expect(replay).toMatchObject({ already_logged: 1, held: 0 });
+            expect(await storedActivities()).toMatchObject([
+              { contact_id: firstContactId },
+            ]);
+
+            const conflict = await sync(second);
+            const replays = [await sync(first), await sync(second)];
+
+            for (const report of [conflict, ...replays]) {
+              expect(report).toMatchObject({
+                logged: 0,
+                already_logged: 0,
+                held: 1,
+              });
+            }
+            expect(await storedActivities()).toEqual([]);
+            expect(await storedParticipants()).toEqual([]);
+            expect([...held.values()]).toMatchObject([{ contact_id: null }]);
+            const [{ participant_ids }] = held.values();
+            expect(participant_ids).toHaveLength(3);
+            expect(participant_ids).toEqual(
+              expect.arrayContaining([CONTACT_JANE, CONTACT_OMAR, SALE]),
+            );
+          }),
+      );
+
+      it("keeps the activity that a reviewer logs after the conflict", async () => {
+        await capture([inboxCopy], FOUNDER);
+
+        await withRolledBackRows(shareJane, async () => {
+          const { held } = await capture([sentCopy]);
+          await reviewAs(JANE_ID, held[0]);
+
+          await capture([inboxCopy], FOUNDER);
+          const { report } = await capture([sentCopy]);
+
+          expect(report).toMatchObject({ already_logged: 1, held: 0 });
+          expect(await storedActivities()).toMatchObject([
+            { contact_id: JANE_ID },
+          ]);
+          expect(await storedParticipants()).toEqual([
+            CONTACT_JANE,
+            CONTACT_OMAR,
+            SALE,
+          ]);
+        });
+      });
+
+      it("keeps the activity when that contact is the winner of a merge", async () => {
+        await capture([inboxCopy], FOUNDER);
+
+        await withRolledBackRows(
+          `select public.merge_contacts(${JANE_ID}, ${OMAR_ID});`,
+          async () => {
+            const { report } = await capture([sentCopy]);
+
+            expect(report).toMatchObject({ already_logged: 1, held: 0 });
+            expect(await storedActivities()).toMatchObject([
+              { contact_id: OMAR_ID },
+            ]);
+          },
+        );
+      });
+    });
+  });
+
+  it("logs a message whose first copy on the page names no contact", async () => {
+    const fields = { from: SALES, to: STRANGER, messageId: "<x@y.test>" };
+
+    const { report } = await capture([
+      message({ ...fields, id: "18c1" }),
+      message({
+        ...fields,
+        id: "18c2",
+        labelIds: ["SENT"],
+        headers: [{ name: "Bcc", value: JANE }],
+      }),
+    ]);
+
+    expect(report).toMatchObject({ logged: 1, skipped: { duplicate: 1 } });
+    expect(await storedActivities()).toMatchObject([{ contact_id: JANE_ID }]);
+  });
+
+  describe("beside a fixture run", () => {
+    const addFixtureContact = (address: string) => `
+      insert into public.fixture_runs (run_id) values ('${FIXTURE_RUN}');
+      insert into public.contacts (id, first_name, last_name, email_jsonb, fixture_run_id)
+      values (${FIXTURE_CONTACT_ID}, 'Fixture', 'Synthetic', '[{"email": "${address}", "type": "Work"}]', '${FIXTURE_RUN}');
+    `;
+
+    it("does not match a fixture contact", () =>
+      withRolledBackRows(addFixtureContact(STRANGER), async () => {
+        const { report } = await capture([UNRELATED]);
+
+        expect(report).toMatchObject({ logged: 0, skipped: { unrelated: 1 } });
+        expect(await storedActivities()).toEqual([]);
+      }));
+
+    it("still matches a contact whose address a fixture contact shares", () =>
+      withRolledBackRows(addFixtureContact(JANE), async () => {
+        await capture([INBOUND]);
+
+        expect(await storedActivities()).toMatchObject([
+          { contact_id: JANE_ID, fixture_run_id: null },
+        ]);
+      }));
+
+    it("does not take a fixture run's activity for its own", async () => {
+      const { source_event_id } = await translateOne({
+        id: "18c0000000000001",
+      });
+
+      await withRolledBackRows(addFixtureContact(STRANGER), async () => {
+        await query("select public.log_crm_activity($1::text::jsonb)", [
+          JSON.stringify({
+            source: "gmail",
+            source_event_id,
+            channel: "email",
+            direction: "inbound",
+            occurred_at: "2026-01-05T10:00:00.000Z",
+            summary: "Received a sales email",
+            contact_id: FIXTURE_CONTACT_ID,
+          }),
+        ]);
+
+        const { report } = await capture([INBOUND]);
+
+        expect(report).toMatchObject({ logged: 1, already_logged: 0 });
+        expect(await storedActivities()).toMatchObject([
+          { contact_id: FIXTURE_CONTACT_ID, fixture_run_id: FIXTURE_RUN },
+          { contact_id: JANE_ID, fixture_run_id: null },
+        ]);
+      });
+    });
+
+    it("refuses a fixture contact as a participant", async () => {
+      await capture([INBOUND]);
+
+      await withRolledBackRows(addFixtureContact(STRANGER), () =>
+        expect(
+          query(
+            `insert into public.crm_activity_participants (event_id, contact_id)
+             select id, $1 from public.crm_activity_events`,
+            [FIXTURE_CONTACT_ID],
+          ),
+        ).rejects.toMatchObject({ code: "42501" }),
+      );
+    });
+
+    it("does not name a fixture run's sales member", () =>
+      withRolledBackRows(
+        `insert into public.fixture_runs (run_id) values ('${FIXTURE_RUN}');
+         update public.sales set fixture_run_id = '${FIXTURE_RUN}' where id = ${SALE_ID};`,
+        async () => {
+          await capture([INBOUND]);
+
+          expect(await storedParticipants()).toEqual([CONTACT_JANE]);
+        },
+      ));
+  });
+
+  it("holds a message from a shared address without naming a person", async () => {
+    const { report, held } = await capture([message({ from: FRONT_DESK })]);
+
+    expect(report).toMatchObject({ logged: 0, held: 1 });
+    expect(held).toEqual([
+      {
+        source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+        direction: "inbound",
+        occurred_at: "2026-01-05T10:00:00.000Z",
+        summary: "Received a sales email",
+        source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
+        contact_id: null,
+        participant_ids: [{ kind: "sale", id: SALE_ID }],
+      },
+    ]);
+    expect(await storedActivities()).toEqual([]);
+  });
+
+  it("does not hold a message for review once it is on the timeline", async () => {
+    await capture([INBOUND]);
+    await database.exec(
+      `insert into public.contact_channels (company_id, kind, value) values (301, 'email', '${JANE}')`,
+    );
+
+    const { report, held } = await capture([INBOUND]);
+    await database.exec(
+      `delete from public.contact_channels where value = '${JANE}'`,
+    );
+
+    expect(report).toMatchObject({ already_logged: 1, held: 0 });
+    expect(held).toEqual([]);
+  });
+
+  it("stores, holds and reports no content, address or raw identifier", async () => {
+    const { report, held } = await capture([
+      ...THREAD,
+      message({ id: "18c0000000000004", from: FRONT_DESK, cc: STRANGER }),
+      message({ id: `${MARKER} not a Gmail id` }),
+      { snippet: MARKER },
+    ]);
+
+    const rows = await storedActivities();
+    expect(rows).toHaveLength(2);
+    expect(held).toHaveLength(1);
+    expect(report.skipped).toEqual({ duplicate: 1, unrelated: 1, invalid: 2 });
+    const { rows: copies } = await database.query(
+      "select * from crm_private.gmail_message_copies",
+    );
+    expect(copies).toHaveLength(3);
+    expect(JSON.stringify([rows, copies, held, report])).not.toMatch(
+      /SYNTH-SENSITIVE|MRN|patient|claim|\.pdf|example\.test|@/i,
+    );
+  });
+
+  it.each(["database", "review queue"])(
+    "hides the text of a %s failure",
+    async (failing) => {
+      const fail = async () => {
+        throw new Error(`${MARKER} ${JANE}`);
+      };
+      const isDatabase = failing === "database";
+      const page = await pageOf([message({ from: FRONT_DESK })]);
+
+      const error = await captureGmailPage(
+        page,
+        isDatabase ? fail : query,
+        isDatabase ? async () => {} : fail,
+      ).catch((thrown: unknown) => thrown);
+
+      expect(error).toEqual(new Error("Gmail capture failed"));
+      expect((error as Error).cause).toBeUndefined();
+    },
+  );
+
+  it("refuses a calendar page", async () => {
+    const page = await pageOf([INBOUND]);
+
+    await expect(
+      captureGmailPage(
+        { ...page, stream: { ...page.stream, source: "calendar" } },
+        query,
+        async () => {},
+      ),
+    ).rejects.toThrow("Gmail capture failed");
+
+    expect(await storedActivities()).toEqual([]);
+  });
+
+  it("refuses the mailbox of an account that is not designated", async () => {
+    await expect(
+      capture([message({ to: STRANGER })], STRANGER),
+    ).rejects.toThrow("Gmail capture failed");
+
+    expect(await storedActivities()).toEqual([]);
+  });
+
+  it("runs as the sync sink and adds nothing when the mailbox is read again", async () => {
+    const { held, holdForReview } = createReviewQueue();
+    const mailbox = [...THREAD, message({ id: "18c5", from: FRONT_DESK })];
+    const sync = () =>
+      runGoogleSync(
+        {
+          accounts: [SALES],
+          selection: {
+            gmail: { labelIds: ["Label_sales"] },
+            calendar: { calendarId: "sales-calendar" },
+          },
+          leaseSeconds: 300,
+          maxPagesPerRun: 5,
+        },
+        {
+          config: {
+            designatedAccounts: DESIGNATED,
+            allowedRedirectUris: [],
+            clientId: "synthetic-client",
+            authorizationEndpoint: "https://accounts.example.test/auth",
+          },
+          reader: {
+            readPage: async ({ stream }) => ({
+              ok: true,
+              items:
+                stream.source === "gmail"
+                  ? mailbox.map((payload) => ({
+                      providerItemId: payload.id,
+                      payload,
+                    }))
+                  : [],
+              nextPageToken: null,
+              checkpoint: "synthetic-history",
+            }),
+          },
+          access: { connectionStatus: async () => "connected" },
+          sink: {
+            processPage: async (stream, events, sinkQuery) => {
+              if (stream.source !== "gmail") return;
+              await captureGmailPage(
+                { stream, events, designatedAccounts: DESIGNATED },
+                sinkQuery,
+                holdForReview,
+              );
+            },
+          },
+          cursors: createSqlSyncCursorStore(query, (run) =>
+            database.transaction((transaction) =>
+              run((text, params) => transaction.query(text, params)),
+            ),
+          ),
+        },
+      );
+
+    const [first] = await sync();
+    const [second] = await sync();
+
+    expect([first.outcome, second.outcome]).toEqual(["completed", "completed"]);
+    expect(await storedActivities()).toMatchObject(EXPECTED_TIMELINE);
+    expect(held.size).toBe(1);
+  });
+});
+
+describe("translateGmailPage", () => {
+  it("returns records that satisfy the sales summary contract", async () => {
+    const { activities } = await translateGmailPage(
+      await pageOf(THREAD),
+      query,
+    );
+
+    expect(activities).toHaveLength(2);
+    for (const activity of activities) {
+      const { direction, occurred_at, participant_ids, source_url, summary } =
+        activity;
+      const record = {
+        direction,
+        occurred_at,
+        participant_ids,
+        source_url,
+        summary,
+      };
+      expect(validateSalesSummary(record)).toEqual({
+        status: "accepted",
+        record,
+      });
+      expect(participant_ids).toEqual([
+        { kind: "contact", id: JANE_ID },
+        { kind: "sale", id: SALE_ID },
+      ]);
+    }
+  });
+
+  it.each<[string, Fields, number | null, number[]]>([
+    [
+      "sender with a colleague in Cc",
+      { cc: OMAR },
+      JANE_ID,
+      [JANE_ID, OMAR_ID],
+    ],
+    [
+      "unknown sender with a contact in Cc",
+      { from: STRANGER, cc: JANE },
+      null,
+      [JANE_ID],
+    ],
+    [
+      "outbound mail to two contacts",
+      { from: SALES, to: `${JANE}, ${OMAR}` },
+      null,
+      [JANE_ID, OMAR_ID],
+    ],
+    [
+      "outbound mail to a contact and an unknown address",
+      { from: SALES, to: `${JANE}, ${STRANGER}` },
+      JANE_ID,
+      [JANE_ID],
+    ],
+    [
+      "outbound mail to a contact and a shared address",
+      { from: SALES, to: JANE, cc: FRONT_DESK },
+      JANE_ID,
+      [JANE_ID],
+    ],
+    [
+      "outbound mail to a shared address",
+      { from: SALES, to: FRONT_DESK },
+      null,
+      [],
+    ],
+    [
+      "outbound mail to an address group",
+      { from: SALES, to: `Clinic: ${JANE}, ${OMAR};` },
+      null,
+      [JANE_ID, OMAR_ID],
+    ],
+    [
+      "a sender whose display name is a contact's address",
+      { from: `"${JANE}" <${FRONT_DESK}>` },
+      null,
+      [],
+    ],
+  ])("links %s", async (_case, fields, contactId, contactIds) => {
+    const activity = await translateOne(fields);
+
+    expect(activity.contact_id).toBe(contactId);
+    expect(
+      activity.participant_ids
+        .filter(({ kind }) => kind === "contact")
+        .map(({ id }) => id),
+    ).toEqual(contactIds);
+  });
+
+  it("treats mail sent through an alias as outbound", async () => {
+    const activity = await translateOne({
+      from: "alias@example.test",
+      to: JANE,
+      labelIds: ["SENT", "INBOX"],
+    });
+
+    expect(activity).toMatchObject({
+      direction: "outbound",
+      contact_id: JANE_ID,
+    });
+  });
+
+  it("resolves a sales member's registered alias on a colleague's copy", () =>
+    withRolledBackRows(
+      `update public.sales set secondary_emails = '["Alias@Example.test"]' where id = ${SALE_ID};`,
+      async () => {
+        const fields = { to: JANE, cc: FOUNDER };
+
+        const fromAlias = await translateOne(
+          { ...fields, from: "alias@example.test" },
+          FOUNDER,
+        );
+
+        expect(fromAlias).toMatchObject({
+          direction: "outbound",
+          contact_id: JANE_ID,
+          participant_ids: [CONTACT_JANE, SALE],
+        });
+        expect(fromAlias).toEqual(
+          await translateOne({ ...fields, from: SALES }, FOUNDER),
+        );
+      },
+    ));
+
+  it("tells apart messages that have no Message-ID", async () => {
+    const { activities } = await translateGmailPage(
+      await pageOf([
+        message({ id: "18c1", messageId: null }),
+        message({ id: "18c2", messageId: null }),
+      ]),
+      query,
+    );
+
+    expect(activities).toHaveLength(2);
+  });
+
+  it.each<[string, Fields]>([
+    ["mail between teammates", { from: SALES, to: FOUNDER }],
+    ["mail with only unknown people", { from: STRANGER, to: SALES }],
+    [
+      "a display name that quotes a contact",
+      { from: `"${JANE}" <${STRANGER}>` },
+    ],
+    ["a draft", { from: SALES, to: JANE, labelIds: ["DRAFT"] }],
+    ["spam", { labelIds: ["SPAM"] }],
+    ["trash", { labelIds: ["TRASH", "INBOX"] }],
+    [
+      "an automatic reply",
+      { headers: [{ name: "Auto-Submitted", value: "auto-replied" }] },
+    ],
+    ["a promotion", { labelIds: ["INBOX", "CATEGORY_PROMOTIONS"] }],
+    [
+      "a newsletter",
+      { headers: [{ name: "List-Id", value: "<news.example.test>" }] },
+    ],
+    [
+      "mail with an unsubscribe link",
+      {
+        headers: [
+          { name: "List-Unsubscribe", value: "<https://news.example.test/u>" },
+        ],
+      },
+    ],
+    ["bulk mail", { headers: [{ name: "Precedence", value: "Bulk" }] }],
+  ])("skips %s as unrelated", async (_case, fields) => {
+    const { activities, skipped } = await translateGmailPage(
+      await pageOf([message(fields)]),
+      query,
+    );
+
+    expect(activities).toEqual([]);
+    expect(skipped).toMatchObject({ unrelated: 1 });
+  });
+
+  it("keeps personal mail with an ordinary precedence", async () => {
+    const activity = await translateOne({
+      labelIds: ["INBOX", "CATEGORY_PERSONAL"],
+      headers: [{ name: "Precedence", value: "first-class" }],
+    });
+
+    expect(activity).toMatchObject({ contact_id: JANE_ID });
+  });
+
+  it.each<[string, unknown]>([
+    ["no payload", null],
+    ["no sender", message({ from: "" })],
+    ["two senders", message({ from: `${JANE}, ${OMAR}` })],
+    ["an unreadable sender", message({ from: `${JANE} <${OMAR}> <${JANE}>` })],
+    [
+      "a control character in the sender",
+      message({ from: "a\u0000b@example.test" }),
+    ],
+    ["a non-numeric date", { ...message(), internalDate: "yesterday" }],
+    ["a date far in the future", message({ at: "2999-01-01T00:00:00.000Z" })],
+  ])("skips a message with %s as invalid", async (_case, payload) => {
+    const { activities, skipped } = await translateGmailPage(
+      await pageOf([payload]),
+      query,
+    );
+
+    expect(activities).toEqual([]);
+    expect(skipped).toMatchObject({ invalid: 1 });
+  });
+});
