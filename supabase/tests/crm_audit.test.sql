@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(91);
+select plan(99);
 
 create function pg_temp.set_auth_jwt(p_uid uuid)
 returns void
@@ -361,6 +361,69 @@ select results_eq(
   format('each %s tag write, including the delete, appended one event', role)
 )
 from (values ('authenticated', 'human'), ('service_role', 'system')) as actors(role, actor_type);
+
+create function pg_temp.audited_insert_as(
+  p_role text, p_claims jsonb, p_audit_actor_type text default ''
+)
+returns setof public.crm_audit_events
+language plpgsql
+as $$
+declare
+  v_contact_id bigint;
+begin
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', p_claims::text, true);
+  perform set_config('crm.audit_actor_type', p_audit_actor_type, true);
+  execute format('set local role %I', p_role);
+  insert into public.contacts (first_name, avatar) values ('Attributed', '{}') returning id into v_contact_id;
+  reset role;
+  perform set_config('crm.audit_actor_type', '', true);
+  perform pg_temp.clear_jwt();
+  return query
+    select * from public.crm_audit_events where entity_type = 'contacts' and entity_id = v_contact_id;
+end;
+$$;
+
+select results_eq(
+  format(
+    'select actor_type, actor_user_id, actor_sales_id, actor_id from pg_temp.audited_insert_as(%L, %L, %L)',
+    role, claims, audit_actor_type
+  ),
+  format('values (%L::text, null::uuid, null::bigint, %L::text)', expected, 'system'),
+  label
+)
+from (values
+  ('service_role', '{"role":"service_role","sub":"00000000-0000-4000-8000-000000000002"}', '',
+   'system', 'a service_role write that carries a sub is a system event naming no user'),
+  ('service_role', '{"role":"service_role","sub":"00000000-0000-4000-8000-000000000002"}', 'agent',
+   'agent', 'a service_role write that carries a sub honors crm.audit_actor_type'),
+  ('service_role', '{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002"}', '',
+   'system', 'a service_role write cannot claim a human through the role claim'),
+  ('service_role', '{"role":"service_role"}', '',
+   'system', 'a service_role write without a sub is a system event'),
+  ('service_role', '{"role":"service_role"}', 'agent',
+   'agent', 'a service_role write without a sub honors crm.audit_actor_type')
+) as writes(role, claims, audit_actor_type, expected, label);
+
+select results_eq(
+  format(
+    'select actor_type, actor_user_id, actor_id from pg_temp.audited_insert_as(%L, %L)',
+    'authenticated', claims
+  ),
+  format(
+    'values (%L::text, %L::uuid, %2$L::text)',
+    expected, '00000000-0000-4000-8000-000000000002'
+  ),
+  label
+)
+from (values
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002"}',
+   'human', 'an authenticated write is a human event'),
+  ('{"sub":"00000000-0000-4000-8000-000000000002"}',
+   'human', 'an authenticated write without a role claim is a human event'),
+  ('{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000002","app_metadata":{"actor_type":"agent"}}',
+   'agent', 'an authenticated agent JWT is an agent event')
+) as writes(claims, expected, label);
 
 select * from finish();
 

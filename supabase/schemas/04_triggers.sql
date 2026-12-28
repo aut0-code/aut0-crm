@@ -112,6 +112,18 @@ create or replace trigger zz_enforce_fixture_scope
     before insert or update on public.tags
     for each row execute function crm_private.enforce_fixture_scope();
 
+create or replace trigger set_contact_source_scope
+    before insert or update on public.contact_sources
+    for each row execute function crm_private.set_contact_source_scope();
+
+alter table public.companies alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.contacts alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.contact_notes alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.deals alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.deal_notes alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.tasks alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.tags alter column fixture_run_id set default crm_private.current_fixture_run_id();
+
 create or replace trigger retire_removed_channels
     after update on public.contacts
     for each row
@@ -129,3 +141,39 @@ create or replace trigger retire_removed_channels
 create or replace trigger zz_enforce_account_link_scope
     after insert or update on public.contact_company_memberships
     for each row execute function crm_private.enforce_account_link_scope();
+
+create or replace trigger crm_audit_companies
+    after insert or update or delete on public.companies
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_contacts
+    after insert or update or delete on public.contacts
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_contact_notes
+    after insert or update or delete on public.contact_notes
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_deals
+    after insert or update or delete on public.deals
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_deal_notes
+    after insert or update or delete on public.deal_notes
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_tasks
+    after insert or update or delete on public.tasks
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_tags
+    after insert or update or delete on public.tags
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_sales
+    after insert or update or delete on public.sales
+    for each row execute function crm_private.record_crm_audit_event();
+
+create or replace trigger crm_audit_configuration
+    after insert or update or delete on public.configuration
+    for each row execute function crm_private.record_crm_audit_event();
