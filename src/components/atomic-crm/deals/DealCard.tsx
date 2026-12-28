@@ -1,5 +1,5 @@
 import { Draggable } from "@hello-pangea/dnd";
-import { useRedirect, RecordContextProvider } from "ra-core";
+import { useRedirect, useTranslate, RecordContextProvider } from "ra-core";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { NumberField } from "@/components/admin/number-field";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { CompanyAvatar } from "../companies/CompanyAvatar";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 import { formatDealCategories } from "./dealUtils";
+import { useDealParticipants } from "./useDealParticipants";
 
 export const DealCard = ({ deal, index }: { deal: Deal; index: number }) => {
   if (!deal) return null;
@@ -87,9 +88,30 @@ export const DealCardContent = ({
               {deal.amount != null && deal.categories?.length ? ", " : ""}
               {formatDealCategories(dealCategories, deal.categories)}
             </p>
+            <ParticipantCount deal={deal} />
           </CardContent>
         </Card>
       </RecordContextProvider>
     </div>
+  );
+};
+
+const ParticipantCount = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const { data, error } = useDealParticipants(deal);
+  if (error) {
+    return (
+      <p className="text-xs text-destructive">
+        {translate("resources.deals.participants.load_error")}
+      </p>
+    );
+  }
+  return (
+    <p className="min-h-4 text-xs text-muted-foreground">
+      {data &&
+        translate("resources.deals.participants.count", {
+          smart_count: data.length,
+        })}
+    </p>
   );
 };

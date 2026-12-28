@@ -197,9 +197,9 @@ type LinkableResult = Pick<
 /**
  * Resolve the in-app URL for a global search result.
  *
- * Returns null when the result has no reachable page on the current layout:
- * the mobile app registers no deal resource, and a note or task whose parent
- * record is missing cannot be linked.
+ * Returns null when the result is not offered on the current layout: mobile
+ * search omits deals and deal notes, and a note or task whose parent record is
+ * missing cannot be linked.
  */
 export const getSearchResultUrl = (
   result: LinkableResult,
