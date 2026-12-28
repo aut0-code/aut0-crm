@@ -154,7 +154,6 @@ declare
 begin
   v_is_service := crm_private.current_request_principal() like 'service:%';
   v_request_hash := crm_private.request_payload_hash(p_payload);
-  perform crm_private.assert_command_payload(p_operation, p_payload);
 
   select * into v_claim
   from crm_private.claim_request_key(p_operation, p_request_key, v_request_hash);
@@ -163,6 +162,8 @@ begin
       v_claim.result_entity_type, v_claim.result_entity_id, v_claim.correlation_id, true;
     return;
   end if;
+  -- After the replay, so a request saved under an earlier payload rule can still be repeated.
+  perform crm_private.assert_command_payload(p_operation, p_payload);
 
   perform set_config('crm.audit_correlation_id', v_correlation_id::text, true);
   perform set_config('crm.audit_reason', case p_operation
