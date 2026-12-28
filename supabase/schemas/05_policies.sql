@@ -10,6 +10,7 @@ alter table public.contact_sources enable row level security;
 alter table public.contact_identifiers enable row level security;
 alter table public.contact_company_memberships enable row level security;
 alter table public.contact_channels enable row level security;
+alter table public.contact_restrictions enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;
 alter table public.deal_notes enable row level security;
@@ -125,6 +126,13 @@ create policy "CRM members retire contact channels" on public.contact_channels
     )
   )
   with check (true);
+
+create policy "CRM members read contact restrictions" on public.contact_restrictions
+  for select to authenticated
+  using (exists (select 1 from public.contacts c where c.id = contact_restrictions.contact_id));
+create policy "CRM members add contact restrictions" on public.contact_restrictions
+  for insert to authenticated
+  with check (exists (select 1 from public.contacts c where c.id = contact_restrictions.contact_id));
 
 -- Contact Notes
 create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
