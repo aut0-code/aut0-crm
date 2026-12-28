@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(159);
+select plan(195);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -751,6 +751,215 @@ select results_eq(
   $$ values ('Renamed', 'Beta', 'Teammate-A2@example.test') $$,
   'the sales profile follows the auth profile'
 );
+
+-- new_request() runs before each savepoint, so its boundary outlives the
+-- rollback and request_event would still show an event that escaped it.
+select pg_temp.new_request();
+savepoint attempt;
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$insert into public.contacts (first_name, avatar) values ('Rollback Probe', '{}')$$
+);
+select results_eq(
+  'select entity_type, operation from request_event',
+  $$ values ('contacts', 'insert') $$,
+  'rollback: an insert has its event before it is rolled back'
+);
+rollback to savepoint attempt;
+
+select results_eq(
+  $$
+    select
+      (select count(*) from public.contacts where first_name = 'Rollback Probe'),
+      (select count(*) from request_event)
+  $$,
+  $$ values (0::bigint, 0::bigint) $$,
+  'rollback: no contact or event survives a rolled-back insert'
+);
+
+select pg_temp.new_request();
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$insert into public.contacts (first_name, avatar) values ('Rollback Probe', '{}')$$
+);
+release savepoint attempt;
+
+select results_eq(
+  $$
+    select
+      (select count(*) from public.contacts where first_name = 'Rollback Probe'),
+      (select count(*) from request_event)
+  $$,
+  $$ values (1::bigint, 1::bigint) $$,
+  'rollback: the same insert in a released savepoint keeps its contact and event'
+);
+
+select pg_temp.new_request();
+select throws_ok(
+  $test$
+    select pg_temp.exec_as_auth(
+      '00000000-0000-4000-8000-000000000002',
+      $$
+        update public.contacts set title = 'Rolled back title' where first_name = 'Rollback Probe';
+        select set_config('crm.audit_reason', 'Synthetic Free Text 7f3a', true);
+        insert into public.contacts (first_name, avatar) values ('Rejected', '{}');
+      $$
+    )
+  $test$,
+  '22023',
+  'invalid crm.audit_reason',
+  'rollback: a request fails after its first audited write succeeded'
+);
+select results_eq(
+  $$
+    select
+      (select title from public.contacts where first_name = 'Rollback Probe'),
+      (select count(*) from request_event)
+  $$,
+  $$ values (null::text, 0::bigint) $$,
+  'rollback: no update or event survives a request that fails later'
+);
+
+insert into public.tags (name, color) values ('Rollback Tag', 'red');
+select pg_temp.new_request();
+savepoint attempt;
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$delete from public.tags where name = 'Rollback Tag'$$
+);
+select results_eq(
+  'select entity_type, operation from request_event',
+  $$ values ('tags', 'delete') $$,
+  'rollback: a delete has its event before it is rolled back'
+);
+rollback to savepoint attempt;
+
+select results_eq(
+  $$
+    select
+      (select count(*) from public.tags where name = 'Rollback Tag'),
+      (select count(*) from request_event)
+  $$,
+  $$ values (1::bigint, 0::bigint) $$,
+  'rollback: a rolled-back delete restores the tag and leaves no event'
+);
+
+create temporary table audit_log_before as
+select md5(string_agg(e::text, '|' order by id)) as digest from public.crm_audit_events e;
+
+-- The message matters: an API role also lacks EXECUTE on the reason check, so
+-- an UPDATE would raise 42501 even with a table grant and an open policy.
+select throws_ok(
+  format(caller.call, statement),
+  '42501',
+  'permission denied for table crm_audit_events',
+  format('immutability: %s cannot %s the audit log', caller.name, split_part(statement, ' ', 1))
+)
+from (values
+  ('member A', $$select pg_temp.exec_as_auth('00000000-0000-4000-8000-000000000002', %L)$$),
+  ('an agent', $$select pg_temp.exec_as_auth('00000000-0000-4000-8000-000000000003', %L, '{"actor_type":"agent"}')$$),
+  ('the administrator', $$select pg_temp.exec_as_auth('00000000-0000-4000-8000-000000000001', %L)$$),
+  ('service_role', $$select pg_temp.exec_as_role('service_role', %L)$$),
+  ('anon', $$select pg_temp.exec_as_role('anon', %L)$$)
+) as caller(name, call)
+cross join unnest(array[
+  $$update public.crm_audit_events set reason = 'record_deleted'$$,
+  'delete from public.crm_audit_events',
+  'truncate public.crm_audit_events'
+]) as statement;
+
+select is(
+  (select md5(string_agg(e::text, '|' order by id)) from public.crm_audit_events e),
+  (select digest from audit_log_before),
+  'immutability: the audit log is unchanged after every attempt'
+);
+
+select columns_are(
+  'public', 'crm_audit_events',
+  array[
+    'id', 'occurred_at', 'actor_type', 'actor_user_id', 'actor_sales_id', 'actor_id',
+    'operation', 'entity_type', 'entity_id', 'reason', 'correlation_id', 'changed_fields'
+  ],
+  'exclusion: the audit log has only metadata columns'
+);
+
+select pg_temp.new_request();
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000002',
+  $$
+    insert into public.contact_notes (contact_id, text, date)
+    select id, 'Synthetic Note Body 5b1e', now() from public.contacts where first_name = 'Alex';
+    update public.contact_notes set text = 'Synthetic Note Edit 5b1e' where text = 'Synthetic Note Body 5b1e';
+    delete from public.contact_notes where text = 'Synthetic Note Edit 5b1e';
+
+    insert into public.tasks (contact_id, type, text, due_date)
+    select id, 'call', 'Synthetic Task 5b1e', now() from public.contacts where first_name = 'Alex';
+    delete from public.tasks where text = 'Synthetic Task 5b1e';
+
+    insert into public.deals (name, stage, description)
+    values ('Synthetic Deal', 'opportunity', 'Synthetic Description 5b1e');
+    insert into public.deal_notes (deal_id, text)
+    select id, 'Synthetic Deal Note 5b1e' from public.deals where name = 'Synthetic Deal';
+
+    update public.contacts
+    set
+      background = 'Synthetic Background 5b1e',
+      email_jsonb = '[{"email":"marker-5b1e@example.test","type":"Work"}]'
+    where first_name = 'Alex';
+  $$
+);
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000001',
+  $$update public.configuration set config = '{"synthetic_api_key":"Synthetic Key 5b1e"}'$$
+);
+update auth.users
+set
+  encrypted_password = crypt('Synthetic Password 5b1e', gen_salt('bf')),
+  raw_user_meta_data = '{"first_name":"Synthetic Name 5b1e","last_name":"Beta","token":"Synthetic Token 5b1e"}'
+where id = '00000000-0000-4000-8000-000000000002';
+
+select results_eq(
+  $$
+    select entity_type, operation, changed_fields
+    from request_event
+    order by entity_type, operation, changed_fields
+  $$,
+  $$
+    values
+      ('configuration', 'update', '{config}'::text[]),
+      ('contact_notes', 'delete', '{}'),
+      ('contact_notes', 'insert', '{}'),
+      ('contact_notes', 'update', '{text}'),
+      ('contacts', 'update', '{background,email_jsonb}'),
+      ('deal_notes', 'insert', '{}'),
+      ('deals', 'insert', '{}'),
+      ('sales', 'update', '{first_name}'),
+      ('tasks', 'delete', '{}'),
+      ('tasks', 'insert', '{}')
+  $$,
+  'exclusion: each sensitive write appended an event that names columns only'
+);
+
+select is(
+  (select count(*) from public.crm_audit_events e where position(marker in e::text) > 0),
+  0::bigint,
+  format('exclusion: no event contains the %s', field)
+)
+from (values
+  ('inserted note body', 'Synthetic Note Body 5b1e'),
+  ('edited and deleted note body', 'Synthetic Note Edit 5b1e'),
+  ('task text', 'Synthetic Task 5b1e'),
+  ('deal description', 'Synthetic Description 5b1e'),
+  ('deal note body', 'Synthetic Deal Note 5b1e'),
+  ('contact background', 'Synthetic Background 5b1e'),
+  ('contact email', 'marker-5b1e@example.test'),
+  ('configuration API key', 'Synthetic Key 5b1e'),
+  ('sales first name', 'Synthetic Name 5b1e'),
+  ('sign-in metadata token', 'Synthetic Token 5b1e'),
+  ('password hash', (
+    select encrypted_password from auth.users where id = '00000000-0000-4000-8000-000000000002'
+  ))
+) as markers(field, marker);
 
 select * from finish();
 
