@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(74);
+select plan(83);
 
 create function pg_temp.sign_up_users(
   p_is_dated boolean,
@@ -20,7 +20,8 @@ begin
   for v_name, v_position in
     select * from unnest(p_names) with ordinality
   loop
-    v_user_id := format('00000000-0000-4000-8000-00000000000%s', case when p_is_dated then 9 - v_position else v_position end);
+    v_user_id := format('00000000-0000-4000-8000-%s',
+      lpad((case when p_is_dated then 9 - v_position else v_position end)::text, 12, '0'));
     insert into public.user_invitations (user_id) select v_user_id where v_position > 1;
     insert into auth.users (id, email, is_sso_user, created_at) values (
       v_user_id, v_name || '@example.invalid', false,
@@ -185,13 +186,24 @@ returns void
 language sql
 as $$
   select pg_temp.sign_up_users(false, array[
-    'bootstrap', 'ordinary', 'alpha', 'beta', 'gone-alpha', 'moved-alpha', 'joins-alpha', 'leaves-alpha'
+    'bootstrap', 'ordinary', 'alpha', 'beta', 'gone-alpha', 'moved-alpha', 'joins-alpha', 'leaves-alpha',
+    'renamed-alpha', 'returns-alpha'
   ]);
   select pg_temp.move_users();
   update public.sales set id = -48, fixture_run_id = 'run-alpha' where email = 'gone-alpha@example.invalid';
   update public.sales set id = -58, fixture_run_id = 'run-alpha' where email = 'moved-alpha@example.invalid';
   update public.sales set id = -68 where email = 'joins-alpha@example.invalid';
   update public.sales set id = -78, fixture_run_id = 'run-alpha' where email = 'leaves-alpha@example.invalid';
+  update public.sales set id = -88, fixture_run_id = 'run-alpha' where email = 'renamed-alpha@example.invalid';
+  update public.sales set id = -98, fixture_run_id = 'run-alpha' where email = 'returns-alpha@example.invalid';
+$$;
+
+create function pg_temp.recreate_in_production(p_name text, p_sales_id bigint)
+returns void
+language sql
+as $$
+  insert into public.sales (id, user_id, email, administrator)
+  select p_sales_id, id, email, false from auth.users where email = p_name || '@example.invalid';
 $$;
 
 create function pg_temp.write_as_run_members()
@@ -202,9 +214,9 @@ as $$
     pg_temp.write_as('service_role', 'delete from public.tags where id = 701');
 
   select pg_temp.write_as('gone-alpha', $sql$insert into public.tags (id, name, color) values (702, 'Kept', '#000')$sql$);
+  update public.sales set disabled = true where id = -48;
   delete from public.sales where id = -48;
-  insert into public.sales (id, user_id, email, administrator)
-  select -48, id, email, false from auth.users where email = 'gone-alpha@example.invalid';
+  select pg_temp.recreate_in_production('gone-alpha', -48);
   select pg_temp.write_as('gone-alpha', pg_temp.add_and_delete_tag(703));
 
   select pg_temp.write_as('moved-alpha', $sql$insert into public.tags (id, name, color) values (704, 'Kept', '#000')$sql$);
@@ -217,6 +229,16 @@ as $$
   select pg_temp.write_as('leaves-alpha', $sql$insert into public.tags (id, name, color) values (706, 'Kept', '#000')$sql$),
     pg_temp.write_as('leaves-alpha', pg_temp.add_and_delete_tag(707));
   update public.sales set fixture_run_id = 'run-beta' where id = -78;
+
+  select pg_temp.write_as('renamed-alpha', $sql$insert into public.tags (id, name, color) values (708, 'Kept', '#000')$sql$);
+  update public.sales set first_name = 'Renamed' where id = -88;
+  delete from public.sales where id = -88;
+  select pg_temp.recreate_in_production('renamed-alpha', -88);
+
+  select pg_temp.write_as('returns-alpha', $sql$insert into public.tags (id, name, color) values (709, 'Kept', '#000')$sql$);
+  update public.sales set id = -99 where id = -98;
+  delete from public.sales where id = -99;
+  select pg_temp.recreate_in_production('returns-alpha', -98);
 $$;
 
 create function pg_temp.run_member_reads()
@@ -229,7 +251,8 @@ as $$
     pg_temp.operations_read_by('beta', entity_type, entity_id)::text
   ])
   from (values
-    ('tags', 701), ('sales', -48), ('tags', 703), ('sales', -59), ('tags', 705), ('tags', 707), ('sales', -78)
+    ('tags', 701), ('sales', -48), ('tags', 703), ('sales', -59), ('tags', 705), ('tags', 707), ('sales', -78),
+    ('sales', -88), ('sales', -98), ('sales', -99)
   ) as histories(entity_type, entity_id);
 $$;
 
@@ -474,6 +497,52 @@ from unnest(array['20261227190200', '20261228050000', '20261228160000']) as vers
 select pg_temp.run_member_reads() as unlogged_member_reads \gset
 rollback to savepoint before_scenario;
 
+-- Two moves in one stretch leave the replacement's own insert unlinked.
+select pg_temp.sign_up_run_members() \g /dev/null
+delete from public.crm_audit_events;
+select pg_temp.write_as('ordinary', $$insert into public.tags (id, name, color) values (710, 'Gone', '#000')$$) \g /dev/null
+delete from public.tags where id = 710;
+delete from public.sales where id = -8;
+insert into public.sales (id, user_id, email, administrator, fixture_run_id)
+select -8, id, email, false, 'run-alpha' from auth.users where email = 'ordinary@example.invalid';
+update public.sales set id = -69 where id = -68;
+update public.sales set id = -9 where id = -8;
+select pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.operations_read_by('alpha', 'tags', 710) || pg_temp.operations_read_by('alpha', 'sales', -8)
+    as rejoined_alpha_reads \gset
+rollback to savepoint before_scenario;
+
+select pg_temp.sign_up_run_members() \g /dev/null
+delete from public.crm_audit_events;
+select pg_temp.write_as('gone-alpha', $$insert into public.tags (id, name, color) values (711, 'Kept', '#000')$$),
+  pg_temp.write_as('moved-alpha', $$insert into public.tags (id, name, color) values (712, 'Kept', '#000')$$) \g /dev/null
+update public.sales set id = -49 where id = -48;
+update public.sales set id = -59 where id = -58;
+delete from public.sales where id in (-49, -59);
+select pg_temp.recreate_in_production('gone-alpha', -48), pg_temp.recreate_in_production('moved-alpha', -58),
+  pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.operations_read_by('ordinary', 'sales', -49) || pg_temp.operations_read_by('ordinary', 'sales', -59)
+    as interleaved_ordinary_reads,
+  pg_temp.operations_read_by('alpha', 'sales', -49) || pg_temp.operations_read_by('alpha', 'sales', -59)
+    as interleaved_alpha_reads \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -628,14 +697,27 @@ from (values
 cross join lateral (values
   ('tags 701', 'a tag a run member added and service_role deleted', array['{}', '{insert,delete}', '{}']),
   ('sales -48', 'a deleted run member''s sales id that a production row reused',
-    array['{insert}', case timing when 'after' then '{update,delete}' else '{delete}' end, '{}']),
+    array['{insert}', case timing when 'after' then '{update,update,delete}' else '{update,delete}' end, '{}']),
   ('tags 703', 'a production tag deleted by the user of the reused id', array['{insert,delete}', '{}', '{}']),
   ('sales -59', 'a run member''s sales row that moved and was then deleted', array['{}', '{update,delete}', '{}']),
   ('tags 705', 'a production tag deleted by a member who later joined the run', array['{insert,delete}', '{}', '{}']),
   ('tags 707', 'a tag deleted by a member who later moved to another run', array['{}', '{insert,delete}', '{}']),
   ('sales -78', 'the sales row of that member',
-    array['{}', '{}', case timing when 'after' then '{update,update}' else '{update}' end])
+    array['{}', '{}', case timing when 'after' then '{update,update}' else '{update}' end]),
+  ('sales -88', 'a renamed and deleted run member''s sales id that a production row reused',
+    array['{insert}', case timing when 'after' then '{update,update,delete}' else '{update,delete}' end, '{}']),
+  ('sales -98', 'a sales id that a run member moved from and a production row for the same user reused',
+    array['{insert}', case timing when 'after' then '{update}' else '{}' end, '{}']),
+  ('sales -99', 'the sales id that run member moved to and was deleted from', array['{}', '{update,delete}', '{}'])
 ) as histories(history, label, expected);
+
+select is(:'interleaved_ordinary_reads'::text[], '{}',
+  'when two run members move and are deleted together, ordinary reads neither move nor delete');
+select is(:'interleaved_alpha_reads'::text[], '{update,delete,update,delete}',
+  'when two run members move and are deleted together, their run reads both histories');
+
+select ok(not 'delete' = any(:'rejoined_alpha_reads'::text[]),
+  'when a deleted production member is recreated in a run, that run does not read the member''s earlier events');
 
 select * from finish();
 

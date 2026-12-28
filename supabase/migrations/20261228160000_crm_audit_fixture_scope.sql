@@ -3,6 +3,37 @@ begin
   -- The policy change needs this lock. Taking a weaker one first could deadlock with a concurrent write.
   lock table public.crm_audit_events in access exclusive mode;
 
+  -- #227 gave an update its own history when the row leaving its id or the one arriving next could have made it.
+  -- The arriving row fits only if one statement did all of it, so the update joins the row that held the id.
+  with undecided as (
+    select id, entity_type, entity_id
+    from public.crm_audit_events e
+    where operation = 'update' and 'id' <> all(changed_fields)
+      and not exists (select from public.crm_audit_events o where o.history_id = e.history_id and o.id <> e.id)
+      and exists (
+        select from public.crm_audit_events a
+        where a.entity_type = e.entity_type and a.entity_id = e.entity_id and a.id > e.id
+          and (a.operation = 'insert' or 'id' = any(a.changed_fields))
+          and a.correlation_id = e.correlation_id and a.occurred_at = e.occurred_at
+      )
+  ), earlier_rows as (
+    select u.id, p.history_id
+    from undecided u
+    cross join lateral (
+      select e.history_id, e.operation
+      from public.crm_audit_events e
+      where e.entity_type = u.entity_type and e.entity_id = u.entity_id and e.id < u.id
+        and not exists (select from undecided o where o.id = e.id)
+      order by e.id desc
+      limit 1
+    ) p
+    where p.operation <> 'delete'
+  )
+  update public.crm_audit_events e
+  set history_id = r.history_id
+  from earlier_rows r
+  where e.id = r.id;
+
   create temporary table row_histories as
   with live_rows as (
     select 'companies' as entity_type, id, fixture_run_id, null::uuid as user_id from public.companies
@@ -40,66 +71,182 @@ begin
   -- RLS lets users write only rows in their own run, and only a sales row can change run. So each write ties
   -- the row's run to the writer's at that moment.
   create temporary table user_writes as
-  with numbered_events as (
-    select *, row_number() over (partition by entity_id order by id) as position
+  select id as event_id, history_id, actor_user_id as user_id, actor_sales_id as sales_id
+  from public.crm_audit_events
+  where actor_sales_id is not null and entity_type not in ('sales', 'configuration');
+
+  -- One stay per time a row held a sales id. The first row there may be older than the log, so it has no arrival.
+  create temporary table sales_stays as
+  with arrivals as (
+    select entity_id as sales_id, id as arrival_id, history_id
     from public.crm_audit_events
-    where entity_type = 'sales'
-  ), sales_events as (
-    -- When the first event at an id is not an arrival, its row held the id since before the log. An update
-    -- could instead be nested in an arrival, which is logged after it in the same transaction.
-    select e.id, e.entity_id, e.history_id, lead(e.id) over (partition by e.entity_id order by e.id) as next_id,
-      e.position = 1 and (e.operation = 'delete' or not exists (
-        select from numbered_events a
-        where a.entity_id = e.entity_id and (a.operation = 'insert' or 'id' = any(a.changed_fields))
-          and a.correlation_id = e.correlation_id and a.occurred_at = e.occurred_at
-      )) as is_older_than_log
-    from numbered_events e
-    where e.operation <> 'delete' or e.position = 1
-  )
-  select e.id as event_id, e.history_id, e.actor_user_id as user_id, e.actor_sales_id,
-    s.history_id as sales_history_id
-  from public.crm_audit_events e
-  left join sales_events s
-    on s.entity_id = e.actor_sales_id and (s.id < e.id or s.is_older_than_log)
-    and (s.next_id is null or e.id < s.next_id)
-  where e.actor_sales_id is not null and e.entity_type not in ('sales', 'configuration');
-
-  update row_histories h
-  set user_id = w.user_id
-  from user_writes w
-  where h.history_id = w.sales_history_id and h.user_id is null;
-
-  -- A row older than the log that moved before its next event left its old id only in its user's writes. That
-  -- user owns the later move, or event at the old id, when only one history without an owner has one.
-  update row_histories h
-  set user_id = o.user_id
-  from (
-    select w.user_id, (array_agg(distinct c.history_id))[1] as history_id
+    where entity_type = 'sales' and (operation = 'insert' or 'id' = any(changed_fields))
+    union all
+    select sales_id, 0, null
     from (
-      select user_id, actor_sales_id, max(event_id) as event_id
-      from user_writes
-      where sales_history_id is null and user_id not in (select user_id from row_histories where user_id is not null)
-      group by user_id, actor_sales_id
-    ) w
-    join public.crm_audit_events c
-      on c.entity_type = 'sales' and c.id > w.event_id
-      and ('id' = any(c.changed_fields) or c.entity_id = w.actor_sales_id)
-    join row_histories r on r.history_id = c.history_id and r.user_id is null
-    where not exists (
-      select from public.crm_audit_events i where i.history_id = c.history_id and i.operation = 'insert'
-    )
-    group by w.user_id
-    having count(distinct c.history_id) = 1
-  ) o
-  where h.history_id = o.history_id;
+      select entity_id as sales_id from public.crm_audit_events where entity_type = 'sales'
+      union select sales_id from user_writes
+    ) ids
+  )
+  select sales_id, arrival_id, lead(arrival_id) over w as next_arrival_id, lead(history_id) over w as next_history_id
+  from arrivals
+  window w as (partition by sales_id order by arrival_id);
 
-  -- The log dates each change of a user's run but not its value, so number the periods between changes.
+  -- Writes nested in an arrival are logged before it, but in its history.
+  create temporary table stay_events as
+  select s.sales_id, s.arrival_id, e.id, e.history_id, e.operation, e.changed_fields
+  from sales_stays s
+  join public.crm_audit_events e
+    on e.entity_type = 'sales' and e.entity_id = s.sales_id and e.id >= s.arrival_id
+    and (s.next_arrival_id is null or e.id < s.next_arrival_id)
+  where e.history_id is distinct from s.next_history_id or exists (
+    select from public.crm_audit_events o
+    where o.history_id = e.history_id and o.entity_id <> e.entity_id and o.id > e.id and o.id < s.next_arrival_id
+  );
+
+  -- Whoever wrote from a sales id had the row that held it then, whatever row they or the id got later.
+  create temporary table member_stays as
+  select m.*, null::uuid as later_history_id, exists (
+    select from stay_events e where e.sales_id = m.sales_id and e.arrival_id = m.arrival_id and e.operation = 'delete'
+  ) or exists (
+    select from public.sales r where r.id = m.sales_id and m.next_arrival_id is null
+  ) or exists (
+    select from stay_events e
+    join public.crm_audit_events o using (history_id)
+    where e.sales_id = m.sales_id and e.arrival_id = m.arrival_id
+      and o.id > m.last_event_id and 'id' = any(o.changed_fields)
+  ) as is_end_known
+  from (
+    select w.user_id, s.sales_id, s.arrival_id, s.next_arrival_id, greatest(max(w.event_id), (
+      select max(e.id) from stay_events e where e.sales_id = s.sales_id and e.arrival_id = s.arrival_id
+    )) as last_event_id
+    from user_writes w
+    join sales_stays s
+      on s.sales_id = w.sales_id and w.event_id > s.arrival_id
+      and (s.next_arrival_id is null or w.event_id < s.next_arrival_id)
+    group by w.user_id, s.sales_id, s.arrival_id, s.next_arrival_id
+  ) m;
+
+  update row_histories h
+  set user_id = m.user_id
+  from member_stays m
+  join stay_events e using (sales_id, arrival_id)
+  where h.history_id = e.history_id and h.user_id is null;
+
+  -- The log gives a move only its new id. A stay without a known end ended in one of the moves from an unknown
+  -- id before the next arrival. Another user's history can't continue it, nor can one that outlasts the
+  -- user's next insert, because a user has one sales row at a time.
+  create temporary table unsourced_moves as
+  select history_id,
+    min(id) filter (where 'id' = any(changed_fields)) as event_id,
+    min(id) filter (where operation = 'delete') as delete_event_id
+  from public.crm_audit_events e
+  where entity_type = 'sales'
+    and not exists (select from stay_events o where o.history_id = e.history_id and o.arrival_id = 0)
+  group by history_id
+  having not bool_or(operation = 'insert') and bool_or('id' = any(changed_fields));
+
+  create temporary view possible_moves as
+    select m.sales_id, m.arrival_id, c.history_id
+    from member_stays m
+    join unsourced_moves c
+      on c.event_id > m.last_event_id and (m.next_arrival_id is null or c.event_id < m.next_arrival_id)
+    join row_histories h on h.history_id = c.history_id and coalesce(h.user_id = m.user_id, true)
+    where not m.is_end_known and m.later_history_id is null
+      and not exists (select from member_stays o where o.later_history_id = c.history_id)
+      and not exists (
+        select from row_histories r
+        join public.crm_audit_events i using (history_id)
+        where r.user_id = m.user_id and i.operation = 'insert' and i.id > m.last_event_id
+          and coalesce(c.delete_event_id > i.id, true)
+      );
+
+  loop
+    update member_stays m
+    set later_history_id = p.history_id
+    from (
+      select sales_id, arrival_id, min(history_id::text)::uuid as history_id
+      from possible_moves
+      group by sales_id, arrival_id
+      having count(*) = 1
+    ) p
+    where m.sales_id = p.sales_id and m.arrival_id = p.arrival_id;
+    exit when not found;
+
+    update row_histories h
+    set user_id = m.user_id
+    from member_stays m
+    where h.history_id = m.later_history_id and h.user_id is null;
+  end loop;
+
+  -- When as many stays as histories fit the same moves, the log can't pair them. It need not if they share a run.
+  with stay_runs as (
+    select m.sales_id, m.arrival_id, min(h.fixture_run_id) as fixture_run_id
+    from member_stays m
+    join user_writes w
+      on w.sales_id = m.sales_id and w.event_id > m.arrival_id and w.event_id <= m.last_event_id
+    join row_histories h on h.history_id = w.history_id
+    where h.is_run_known and not exists (
+      select from stay_events e
+      where e.sales_id = m.sales_id and e.arrival_id = m.arrival_id and 'fixture_run_id' = any(e.changed_fields)
+        and e.id > w.event_id
+    )
+    group by m.sales_id, m.arrival_id
+    having count(distinct coalesce(h.fixture_run_id, '')) = 1
+  ), stay_moves as (
+    select sales_id, arrival_id, array_agg(history_id order by history_id) as history_ids
+    from possible_moves
+    group by sales_id, arrival_id
+  ), shared_moves as (
+    select m.history_ids, min(r.fixture_run_id) as fixture_run_id
+    from stay_moves m
+    left join stay_runs r using (sales_id, arrival_id)
+    group by m.history_ids
+    having count(*) = cardinality(m.history_ids) and count(*) = count(r.fixture_run_id)
+      and count(distinct r.fixture_run_id) = 1
+  )
+  update row_histories h
+  set fixture_run_id = s.fixture_run_id, is_run_known = true
+  from shared_moves s
+  where h.history_id = any(s.history_ids) and not exists (
+    select from public.crm_audit_events e
+    where e.history_id = any(s.history_ids) and 'fixture_run_id' = any(e.changed_fields)
+  );
+
+  create temporary table joined_histories as
+  select distinct history_id, latest_id
+  from (
+    select e.history_id, coalesce(m.later_history_id, first_value(e.history_id) over (
+      partition by m.sales_id, m.arrival_id order by e.id desc
+    )) as latest_id
+    from member_stays m
+    join stay_events e using (sales_id, arrival_id)
+  ) j
+  where history_id <> latest_id;
+
+  loop
+    update joined_histories j
+    set latest_id = l.latest_id
+    from joined_histories l
+    where l.history_id = j.latest_id;
+    exit when not found;
+  end loop;
+
+  update public.crm_audit_events e
+  set history_id = j.latest_id
+  from joined_histories j
+  where e.history_id = j.history_id;
+
+  delete from row_histories h using joined_histories j where h.history_id = j.history_id;
+
+  -- The log dates each change of a user's run but not its value, so number the periods between changes. A delete
+  -- also ends one, because the user's next insert may not be linked to them.
   create temporary table run_periods as
   with run_changes as materialized (
-    select h.user_id, e.id as event_id
+    select h.user_id, case when e.operation = 'delete' then e.id + 1 else e.id end as event_id
     from row_histories h
     join public.crm_audit_events e using (history_id)
-    where h.user_id is not null and (e.operation = 'insert' or 'fixture_run_id' = any(e.changed_fields))
+    where h.user_id is not null and (e.operation <> 'update' or 'fixture_run_id' = any(e.changed_fields))
   ), evidence as (
     select history_id, user_id, event_id from user_writes
     union all
@@ -137,7 +284,9 @@ begin
   from row_histories h
   where e.history_id = h.history_id and e.fixture_run_id is null and h.fixture_run_id is not null;
 
-  drop table run_periods, user_writes, row_histories;
+  drop view possible_moves;
+  drop table run_periods, joined_histories, unsourced_moves, member_stays, stay_events, sales_stays, user_writes,
+    row_histories;
 
   alter policy "Active members read audit events" on public.crm_audit_events using (
     (select crm_private.is_crm_member())
