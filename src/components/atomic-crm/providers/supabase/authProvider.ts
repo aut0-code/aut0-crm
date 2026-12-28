@@ -124,6 +124,8 @@ const queryOwnSale = async (userId: string) =>
       "id, first_name, last_name, avatar, administrator, disabled, user_id",
     )
     .match({ user_id: userId })
+    // Retries take 7 seconds, which an offline device would spend loading.
+    .retry(navigator.onLine)
     .maybeSingle<CurrentSale>();
 
 let pendingQuery:

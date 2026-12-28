@@ -12,6 +12,8 @@ const PASSWORD = "synthetic-password";
 const ACCESS_DENIED =
   "This account can't sign in. Check your email and password, or ask an administrator for an invitation.";
 const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
+const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
+const API_DELAY = 500;
 const MAIL_ENDPOINTS =
   /\/auth\/v1\/(invite|recover|otp|magiclink|signup|resend)|\/functions\/v1\/users/;
 
@@ -132,10 +134,19 @@ const expectRecord = async (page: Page, { contact }: Scenario) => {
   await expect(page.getByText(contact.note)).toBeVisible();
 };
 
-const expectSignedOut = async (page: Page, { privateTexts }: Scenario) => {
+const findSavedPrivateTexts = (page: Page, { privateTexts }: Scenario) =>
+  page.evaluate(
+    ({ key, texts }) => {
+      const saved = localStorage.getItem(key) ?? "";
+      return texts.filter((text) => saved.includes(text));
+    },
+    { key: OFFLINE_CACHE_KEY, texts: privateTexts },
+  );
+
+const expectSignedOut = async (page: Page, scenario: Scenario) => {
   await expect(page).toHaveURL(/\/#\/login$/);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
-  for (const text of privateTexts) {
+  for (const text of scenario.privateTexts) {
     await expect(page.getByText(text)).toHaveCount(0);
   }
   await expect
@@ -149,6 +160,49 @@ const expectSignedOut = async (page: Page, { privateTexts }: Scenario) => {
       ),
     )
     .toEqual([]);
+  expect(await findSavedPrivateTexts(page, scenario)).toEqual([]);
+};
+
+/** Reloads on a slow API and fails if private data shows, even for one frame. */
+const expectSignedOutByReload = async (
+  page: Page,
+  scenario: Scenario,
+  isMobile: boolean,
+) => {
+  if (isMobile) {
+    await expect
+      .poll(() => findSavedPrivateTexts(page, scenario))
+      .toContain(scenario.contact.note);
+  }
+  await page.addInitScript((texts) => {
+    const seen = new Set<string>();
+    Object.assign(window, { seenPrivateTexts: seen });
+    new MutationObserver(() => {
+      const content = document.body?.innerText ?? "";
+      texts
+        .filter((text) => content.includes(text))
+        .forEach((text) => seen.add(text));
+    }).observe(document, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  }, scenario.privateTexts);
+  const api = /\/(auth|rest)\/v1\//;
+  await page.route(api, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, API_DELAY));
+    await route.continue();
+  });
+
+  await page.reload();
+  await expectSignedOut(page, scenario);
+
+  const seen = await page.evaluate(() => [
+    ...(window as unknown as { seenPrivateTexts: Set<string> })
+      .seenPrivateTexts,
+  ]);
+  expect(seen).toEqual([]);
+  await page.unroute(api);
 };
 
 const expectAccessDenied = async (page: Page, scenario: Scenario) => {
@@ -237,14 +291,13 @@ test("denies revoked and unknown users, then lets an invited user retry", async 
 
 test("ends an open session once access is revoked", async ({
   page,
+  isMobile,
   scenario,
 }) => {
   await openRecordAs(page, scenario, scenario.invitedA);
 
   await revokeAccess(scenario.invitedA);
-  await page.reload();
-
-  await expectSignedOut(page, scenario);
+  await expectSignedOutByReload(page, scenario, isMobile);
 
   await submitCredentials(page, scenario.invitedA.email);
   await expectAccessDenied(page, scenario);
@@ -296,6 +349,7 @@ test("shows only the new identity after switching accounts", async ({
 
 test("returns to sign-in when the session has expired", async ({
   page,
+  isMobile,
   scenario,
 }) => {
   await openRecordAs(page, scenario, scenario.invitedA);
@@ -315,8 +369,7 @@ test("returns to sign-in when the session has expired", async ({
     );
   });
   const refresh = page.waitForResponse(/grant_type=refresh_token/);
-  await page.reload();
+  await expectSignedOutByReload(page, scenario, isMobile);
 
   expect((await refresh).ok()).toBe(false);
-  await expectSignedOut(page, scenario);
 });

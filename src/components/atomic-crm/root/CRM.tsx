@@ -5,11 +5,9 @@ import type {
   LayoutComponent,
 } from "ra-core";
 import { CustomRoutes, localStorageStore, Resource } from "ra-core";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Route } from "react-router";
-import { QueryClient } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
-import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { Admin } from "@/components/admin/admin";
 import { ForgotPasswordPage } from "@/components/supabase/forgot-password-page";
 import { SetPasswordPage } from "@/components/supabase/set-password-page";
@@ -38,6 +36,7 @@ import {
   CONFIGURATION_STORE_KEY,
   type ConfigurationContextValue,
 } from "./ConfigurationContext";
+import { createOfflineCache, type OfflineCache } from "./offlineCache";
 import { resolveConfiguration } from "./useConfigurationLoader";
 import type { CrmDataProvider } from "../providers/types";
 import {
@@ -168,6 +167,7 @@ export const CRM = ({
   }, [store]);
 
   const isMobile = useIsMobile();
+  const [offlineCache] = useState(createOfflineCache);
 
   // on login, pre-fetch the configuration to avoid a flickering
   // when accessing the app for the first time
@@ -193,6 +193,7 @@ export const CRM = ({
       ...authProvider,
       login: async (params: any) => {
         const result = await authProvider.login(params);
+        offlineCache.startSession();
         await syncConfiguration();
         return result;
       },
@@ -203,33 +204,45 @@ export const CRM = ({
           );
         }
         const result = await authProvider.handleCallback(params);
+        offlineCache.startSession();
         await syncConfiguration();
         return result;
       },
+      // An invitation link signs in without going through login
+      ...(authProvider.setPassword && {
+        setPassword: async (params: any) => {
+          const result = await authProvider.setPassword(params);
+          offlineCache.startSession();
+          return result;
+        },
+      }),
       logout: async (params: any) => {
         try {
           store.removeItem(CONFIGURATION_STORE_KEY);
         } catch {
           // Ignore
         }
+        offlineCache.endSession();
         return authProvider.logout(params);
       },
     };
-  }, [authProvider, dataProvider, store]);
+  }, [authProvider, dataProvider, offlineCache, store]);
 
-  const ResponsiveAdmin = isMobile ? MobileAdmin : DesktopAdmin;
+  const adminProps = {
+    dataProvider,
+    authProvider: wrappedAuthProvider,
+    i18nProvider,
+    store,
+    loginPage: StartPage,
+    requireAuth: true,
+    disableTelemetry: true,
+    ...rest,
+  };
 
-  return (
-    <ResponsiveAdmin
-      dataProvider={dataProvider}
-      authProvider={wrappedAuthProvider}
-      i18nProvider={i18nProvider}
-      store={store}
-      loginPage={StartPage}
-      requireAuth
-      disableTelemetry
-      {...rest}
-    />
+  return isMobile ? (
+    <MobileAdmin offlineCache={offlineCache} {...adminProps} />
+  ) : (
+    <DesktopAdmin {...adminProps} />
   );
 };
 
@@ -277,42 +290,18 @@ const DesktopAdmin = (
   );
 };
 
-const MobileAdmin = (
-  props: CoreAdminProps & {
-    dashboard?: DashboardComponent;
-    layout?: LayoutComponent;
-  },
-) => {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        gcTime: 1000 * 60 * 60 * 24, // 24 hours
-        networkMode: "offlineFirst",
-      },
-      mutations: {
-        networkMode: "offlineFirst",
-      },
-    },
-  });
-  const asyncStoragePersister = createAsyncStoragePersister({
-    storage: localStorage,
-  });
-
+const MobileAdmin = ({
+  offlineCache: { queryClient, persistOptions },
+  ...props
+}: CoreAdminProps & {
+  dashboard?: DashboardComponent;
+  layout?: LayoutComponent;
+  offlineCache: OfflineCache;
+}) => {
   return (
     <PersistQueryClientProvider
       client={queryClient}
-      persistOptions={{
-        persister: asyncStoragePersister,
-        dehydrateOptions: {
-          // Picks the queries saved to localStorage for offline use: successful
-          // ones (react-query's default rule, inlined because the persister
-          // types its own copy of query-core), except those flagged with
-          // `meta: { persist: false }`, like the global search, which caches one
-          // query per typed term.
-          shouldDehydrateQuery: (query) =>
-            query.state.status === "success" && query.meta?.persist !== false,
-        },
-      }}
+      persistOptions={persistOptions}
     >
       <Admin
         queryClient={queryClient}

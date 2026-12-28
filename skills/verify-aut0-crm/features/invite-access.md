@@ -3,6 +3,8 @@
 ## Source paths
 
 - `src/components/atomic-crm/login/**`
+- `src/components/atomic-crm/root/CRM.tsx`
+- `src/components/atomic-crm/root/offlineCache.ts`
 - `src/components/atomic-crm/providers/supabase/authProvider.ts`
 - `src/components/admin/user-menu.tsx`
 - `src/components/atomic-crm/settings/SettingsPageMobile.tsx`
@@ -82,7 +84,12 @@ The file holds the marker, the contact id and the synthetic sign-ins. Unknown ha
    REVOKE
    ```
 
-8. At 390×844, seed again and repeat steps 6 and 7 with the network throttled to Slow 3G just before each reload. Watch the screen until the login form appears: the record must not show in between.
+8. At 390×844, seed again and repeat steps 6 and 7 with the network throttled to Slow 3G just before each reload. Watch the screen until the login form appears: the record must not show in between. Then run this in the browser console, which must print `false`:
+
+   ```js
+   (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes("Prospect-");
+   ```
+
 9. List the recorded requests. The only host is 127.0.0.1, and none goes to `/auth/v1/invite`, `/auth/v1/recover` or `/functions/v1/users`.
 
 ## Teardown and evidence
