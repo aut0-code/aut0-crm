@@ -9,6 +9,8 @@ export const KEY_CONFLICT =
 export const TASK_NOT_OPEN =
   "The task was not found, is already done, or you cannot access it. Check it with list_tasks.";
 
+export const CLOSE_EVIDENCE_INVALID = `The evidence does not fit the stage. won needs signed_on, not in the future, and signature_evidence. lost needs lost_reason only. Open stages take none of them. Each text must be short, visible sales facts, at most ${MAX_SUMMARY_LENGTH} characters.`;
+
 const REFUSALS_BY_HINT: Record<string, string> = {
   crm_request_key_conflict: KEY_CONFLICT,
   crm_activity_conflict: KEY_CONFLICT,
@@ -30,7 +32,7 @@ const REFUSALS_BY_HINT: Record<string, string> = {
   crm_deal_closed: "The deal is closed: its stage and evidence are final.",
   crm_deal_stage_transition:
     "A deal moves from initial to in-discussion, then to won. Any open deal can move to lost.",
-  crm_deal_close_evidence: `The evidence does not fit the stage. won needs signed_on, not in the future, and signature_evidence. lost needs lost_reason only. Open stages take none of them. Each text must be short sales facts, at most ${MAX_SUMMARY_LENGTH} characters.`,
+  crm_deal_close_evidence: CLOSE_EVIDENCE_INVALID,
 };
 
 export function hintOf(error: unknown): string | undefined {

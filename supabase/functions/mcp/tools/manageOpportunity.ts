@@ -2,10 +2,12 @@ import type { McpServer } from "npm:@modelcontextprotocol/server@2.3.1";
 import { z } from "npm:zod@^4.3.6";
 import {
   findTextReasons,
+  hasVisibleText,
   MAX_SUMMARY_LENGTH,
   type SalesSummaryRecord,
 } from "../../_shared/salesPrivacy.ts";
 import {
+  CLOSE_EVIDENCE_INVALID,
   hintOf,
   KEY_CONFLICT,
   RefusedRequest,
@@ -61,7 +63,7 @@ const interestSchema = z.strictObject({
   deal_id: recordId
     .optional()
     .describe(
-      "CRM id of the deal the interest is about. Needed only when the provider has several open deals",
+      "CRM id of the open deal the interest is about. Needed only when the provider has several open deals",
     ),
   matched_channel,
 });
@@ -180,16 +182,22 @@ async function explaining<Result>(
   }
 }
 
-async function assertParticipant(
+async function assertOpenParticipant(
   query: SqlQuery,
   { deal_id, provider_id }: InterestInput,
 ) {
   if (deal_id === undefined) return;
   const [deal] = (await query(
-    `select coalesce(contact_ids @> array[$2::bigint], false) as has_provider
+    `select coalesce(contact_ids @> array[$2::bigint], false) as has_provider,
+       archived_at is null and stage not in ('won', 'lost') as is_open
      from public.deals where id = $1 for share`,
     [deal_id, provider_id],
-  )) as { has_provider: boolean }[];
+  )) as { has_provider: boolean; is_open: boolean }[];
+  if (deal && !deal.is_open) {
+    throw new RefusedRequest(
+      `Deal ${deal_id} is closed or archived, so it takes no new interest. Leave out deal_id to join the provider's open deal, or to open a new one in stage initial when they have none.`,
+    );
+  }
   if (!deal?.has_provider) {
     throw new RefusedRequest(
       `Provider ${provider_id} is not on deal ${deal_id}. If they share that agreement, add them with link_participant first. Otherwise leave out deal_id.`,
@@ -204,7 +212,7 @@ async function recordInterest(
 ): Promise<Written> {
   await assertVisibleTargets(query, input);
   await assertResolvedChannel(query, input);
-  await assertParticipant(query, input);
+  await assertOpenParticipant(query, input);
   const [logged] = await explaining(
     "crm_activity_invalid",
     "The CRM does not accept this as interest. Log your own outbound text, note or email with log_activity instead. Otherwise reword the summary as short sales facts, or leave out source_url.",
@@ -337,6 +345,9 @@ function commandOf(input: Operation, key: string, userId: string): Command {
   switch (input.type) {
     case "log_interest": {
       const content = checkContent(input);
+      if (!hasVisibleText(content.summary)) {
+        throw new RefusedRequest("summary must have visible text.");
+      }
       return (query) => logInterest(query, key, input, content, userId);
     }
     case "link_participant":
@@ -344,10 +355,14 @@ function commandOf(input: Operation, key: string, userId: string): Command {
     case "split_participant":
       return (query) => splitParticipant(query, key, input);
     case "move_stage": {
-      const reasons = [input.signature_evidence, input.lost_reason].flatMap(
-        (text) => findTextReasons(text ?? ""),
+      const texts = [input.signature_evidence, input.lost_reason].filter(
+        (text) => text !== undefined,
       );
+      const reasons = texts.flatMap((text) => findTextReasons(text));
       if (reasons.length > 0) throw forbidden(reasons);
+      if (!texts.every(hasVisibleText)) {
+        throw new RefusedRequest(CLOSE_EVIDENCE_INVALID);
+      }
       return (query) => moveStage(query, key, input);
     }
   }

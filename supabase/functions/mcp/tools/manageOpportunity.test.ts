@@ -323,6 +323,47 @@ describe("manage_opportunity", () => {
     expect(message).toMatch(/signed_on.*signature_evidence/);
   });
 
+  it.each([
+    ["a no-break space", "\u00a0"],
+    ["a zero-width space", "\u200b"],
+    ["mixed invisible characters", " \u200b\u2800\u3164\ufeff\n"],
+  ])("refuses to close a deal on %s alone", async (_label, invisible) => {
+    const deal = await openGroupDeal();
+    const lost = await refuse(
+      move(deal, "initial", "lost", { lost_reason: invisible }),
+    );
+    await manage(move(deal, "initial", "in-discussion"));
+    const won = await refuse(
+      move(deal, "in-discussion", "won", {
+        ...SIGNED,
+        signature_evidence: invisible,
+      }),
+    );
+
+    expect(lost).toContain("lost_reason");
+    expect(won).toContain("signature_evidence");
+  });
+
+  it("closes a deal on visible text that holds invisible characters", async () => {
+    const deal = await openGroupDeal();
+    const signature_evidence = "Signed\u00a0copy on\u200b file";
+    await manage(move(deal, "initial", "in-discussion"));
+
+    await manage(
+      move(deal, "in-discussion", "won", { ...SIGNED, signature_evidence }),
+    );
+
+    expect(await visibleDeals()).toMatchObject([
+      { id: deal, stage: "won", signature_evidence },
+    ]);
+  });
+
+  it("opens no deal from interest with an invisible summary", async () => {
+    expect(await refuse(interest(ADA, { summary: "\u200b" }))).toContain(
+      "summary",
+    );
+  });
+
   it("refuses a loss without a reason", async () => {
     const deal = await openGroupDeal();
 
@@ -370,6 +411,16 @@ describe("manage_opportunity", () => {
     );
 
     expect(message).toContain(`deal ${deal} is now in stage in-discussion`);
+  });
+
+  it("replays an identical move that a colleague already made", async () => {
+    const deal = await openGroupDeal();
+    await manage(move(deal, "initial", "in-discussion"), COLLEAGUE);
+
+    expect(await manage(move(deal, "initial", "in-discussion"))).toMatchObject({
+      stage: "in-discussion",
+      replayed: true,
+    });
   });
 
   it("replays a move after the deal closed", async () => {
@@ -438,6 +489,59 @@ describe("manage_opportunity", () => {
 
     expect(await refuse(interest(BO, { deal_id }))).toContain(
       "link_participant",
+    );
+  });
+
+  it("refuses fresh interest on a closed deal but replays earlier interest", async () => {
+    const earlier = interest(ADA);
+    const first = await manage(earlier);
+    const named = interest(ADA, { deal_id: first.deal_id });
+    const second = await manage(named);
+    await manage(
+      move(first.deal_id, "initial", "lost", { lost_reason: "No budget" }),
+      COLLEAGUE,
+    );
+    const accepted = {
+      interest: "meeting_accepted",
+      occurred_at: "2026-01-03T09:00:00Z",
+    };
+
+    const message = await refuse(
+      interest(ADA, { ...accepted, deal_id: first.deal_id }),
+    );
+
+    expect(message).toContain(`Deal ${first.deal_id} is closed or archived`);
+    expect(message).toContain("Leave out deal_id");
+    for (const [input, answer] of [
+      [earlier, first],
+      [named, second],
+    ] as const) {
+      expect(await manage(input)).toEqual({
+        ...answer,
+        stage: "lost",
+        replayed: true,
+      });
+    }
+    const fresh = await manage(interest(ADA, accepted));
+    expect(fresh).toMatchObject({ stage: "initial", replayed: false });
+    expect(fresh.deal_id).not.toBe(first.deal_id);
+  });
+
+  it.each([
+    [
+      "won",
+      "stage = 'won', signed_on = '2026-01-05', signature_evidence = 'Signed copy on file'",
+    ],
+    ["archived", "archived_at = now()"],
+  ])("refuses fresh interest on a deal that is %s", async (_label, change) => {
+    const { deal_id } = await manage(interest(ADA));
+    await manage(move(deal_id, "initial", "in-discussion"));
+    await database.exec(
+      `update public.deals set ${change} where id = ${deal_id}`,
+    );
+
+    expect(await refuse(interest(ADA, { deal_id }))).toContain(
+      "Leave out deal_id",
     );
   });
 
