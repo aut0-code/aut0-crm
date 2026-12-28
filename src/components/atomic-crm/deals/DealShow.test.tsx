@@ -1,6 +1,6 @@
 import { render } from "vitest-browser-react";
 
-import { ClosingDate } from "./DealShow.stories";
+import { ClosingDate, WithDeletedContact } from "./DealShow.stories";
 
 describe("DealShow", () => {
   it("flags a past closing date", async () => {
@@ -27,5 +27,19 @@ describe("DealShow", () => {
 
     await expect.element(screen.getByText("No closing date")).toBeVisible();
     await expect.element(screen.getByText("Past")).not.toBeInTheDocument();
+  });
+
+  it("counts and lists only the participants that still exist", async () => {
+    const screen = await render(<WithDeletedContact />);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Participants (2)" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Avery Doctor" }))
+      .toHaveAttribute("href", "/contacts/1/show");
+    await expect
+      .element(screen.getByRole("link", { name: "Blake Doctor" }))
+      .toHaveAttribute("href", "/contacts/2/show");
   });
 });

@@ -262,11 +262,18 @@ const findAppliedBatch = async (
   return rows[0] as { batchId: string; inputDigest: string } | undefined;
 };
 
+type AppliedImport = {
+  batchId: string;
+  replayed: boolean;
+  report: ReturnType<typeof reconcileImport>;
+};
+
 /**
  * Applies the reviewed decisions in one transaction, or changes nothing.
  * Applying the same exports again to the same scope writes nothing and returns `replayed: true`,
  * whatever changed in the CRM since. The report of a replay describes the CRM as it is now.
  * The connection needs the `service_role` grants. Throws if it has an open transaction.
+ * `beforeCommit` runs inside the transaction, also for a replay. If it throws, nothing is committed.
  */
 export const applyImport = async ({
   paths,
@@ -275,6 +282,7 @@ export const applyImport = async ({
   connection,
   scope,
   capturedAt,
+  beforeCommit,
 }: {
   paths: ExportPaths;
   expected: ExpectedCounts;
@@ -282,7 +290,8 @@ export const applyImport = async ({
   connection: Connection;
   scope: RecordScope;
   capturedAt?: string;
-}) => {
+  beforeCommit?: (applied: AppliedImport) => Promise<void>;
+}): Promise<AppliedImport> => {
   assertApproval(approval);
   const { inputDigest, staged } = readSnapshot(paths);
   if (inputDigest !== approval.inputDigest) {
@@ -292,7 +301,7 @@ export const applyImport = async ({
     throw new Error("The import connection already has an open transaction");
   }
 
-  return inTransaction(connection, async () => {
+  const writeBatch = async () => {
     const appliedBatch = await findAppliedBatch(connection, scope);
     if (appliedBatch && appliedBatch.inputDigest !== inputDigest) {
       throw new ImportApplyError("crm_import_digest_mismatch");
@@ -339,5 +348,11 @@ export const applyImport = async ({
     }
 
     return { batchId, replayed: false, report };
+  };
+
+  return inTransaction(connection, async () => {
+    const applied = await writeBatch();
+    await beforeCommit?.(applied);
+    return applied;
   });
 };
