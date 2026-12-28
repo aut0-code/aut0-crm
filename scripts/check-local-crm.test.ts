@@ -1,0 +1,495 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+type Env = Record<string, string>;
+
+const COMMITTED_FILES = [
+  ".gitignore",
+  ".env.e2e",
+  "scripts/check-local-crm.sh",
+  "scripts/factory-setup.sh",
+  "scripts/factory-boot.sh",
+  "scripts/factory-claim.sh",
+  "scripts/renderRuntimeConfig.ts",
+  "supabase/config.e2e.toml",
+  "supabase/functions/.env",
+  "supabase/seed.sql",
+  "supabase/signing_keys.json",
+];
+const HOSTED_URL = "https://hosted.example.invalid";
+const RAW_LOG = "raw-log-sentinel";
+const OTHER_RUN = "other-run";
+// Slot 0 is the QA lane and factory-setup.test.ts uses slot 9.
+const LANE = { slot: "7", api: "http://127.0.0.1:54481", app: 5182 };
+const NEIGHBOR = { slot: "8", api: "http://127.0.0.1:54501", app: 5183 };
+
+// Stands in for npm and npx. Like Docker, the API outlives the boot process
+// group until "supabase stop". Servers close first: Linux may give a client a
+// port inside the lane's range, and its TIME_WAIT would then block that lane.
+const TOOLS = `
+import { spawn } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+
+const env = process.env;
+const args = process.argv.slice(2);
+const command = args.join(" ");
+const pidFile = env.TEST_LANE_DIR + "/api.pid";
+const apiPort = () =>
+  Number(readFileSync(".supabase-e2e/supabase/config.toml", "utf8").match(/^port = (\\d+)/m)[1]);
+const isFree = (port) =>
+  new Promise((resolve) => {
+    const probe = createServer().once("error", () => resolve(false));
+    probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+  });
+const serve = (port, routes) =>
+  createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (request) => {
+      const [status, body = "", header = ""] = routes(String(request).split(" ")[1]);
+      socket.end(["HTTP/1.1 " + status, "Connection: close", header].join("\\r\\n").trim() + "\\r\\n\\r\\n" + body);
+    });
+  }).listen(port, "127.0.0.1", () => process.send?.("ready"));
+
+if (args[0] !== "api") {
+  appendFileSync(env.TEST_LANE_DIR + "/writes.log", command + "\\n");
+  console.log("${RAW_LOG}");
+  console.error("${RAW_LOG}");
+}
+if (env.TEST_LANE_FAILS && command.includes(env.TEST_LANE_FAILS)) process.exit(1);
+
+if (command.startsWith("npm ci")) {
+  mkdirSync("node_modules", { recursive: true });
+} else if (command.startsWith("npm run build")) {
+  mkdirSync("dist", { recursive: true });
+  writeFileSync("dist/index.html", "");
+} else if (command.includes("supabase start")) {
+  cpSync(".supabase-e2e/supabase", env.TEST_LANE_DIR + "/booted", { recursive: true });
+  const api = spawn(process.execPath, [import.meta.filename, "api", apiPort()], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  writeFileSync(pidFile, String(api.pid));
+  api.once("message", () => process.exit());
+} else if (command.includes("supabase stop") && existsSync(pidFile)) {
+  process.kill(Number(readFileSync(pidFile, "utf8")));
+  while (!(await isFree(apiPort()))) await new Promise((done) => setTimeout(done, 20));
+  rmSync(pidFile);
+} else if (args[0] === "api") {
+  serve(Number(args[1]), (url) => [url === "/auth/v1/health" ? (env.TEST_LANE_API ?? 200) : 404]);
+} else if (command.startsWith("npm run preview")) {
+  const rendered = () => [200, readFileSync("dist/config.js", "utf8")];
+  const config = env.TEST_LANE_CONFIG;
+  serve(Number(args[args.indexOf("--port") + 1]), (url) => {
+    if (url === "/") return [env.TEST_LANE_APP ?? 200];
+    if (url === "/moved.js" || !config) return rendered();
+    if (config === "redirect") return [302, "", "Location: /moved.js"];
+    return [200, "window._atomicCrmConfig = " + config];
+  });
+}
+`;
+
+const STUBS = {
+  docker: `case "$1" in
+  info) exit "\${TEST_LANE_DOCKER_STATUS:-0}" ;;
+  ps) echo "\${TEST_LANE_CONTAINER:-}" ;;
+  volume) echo "\${TEST_LANE_VOLUME:-}" ;;
+esac`,
+  npm: 'exec node "$TEST_LANE_DIR/tools.mjs" npm "$@"',
+  npx: 'exec node "$TEST_LANE_DIR/tools.mjs" npx "$@"',
+  sleep: "exec /bin/sleep 0.2",
+};
+
+let root: string;
+let checkout: string;
+let harness: string;
+
+const inCheckout = (file: string) => path.join(checkout, file);
+const slotClaim = ({ slot }: { slot: string }) =>
+  `/tmp/check-local-crm-atomic-crm-e2e-lane-${slot}.claim`;
+const claimHolder = (claim: string) =>
+  lstatSync(claim, { throwIfNoEntry: false }) ? readlinkSync(claim) : undefined;
+
+const laneEnv = (env: Env = {}): Env => ({
+  PATH: [
+    path.join(harness, "bin"),
+    path.dirname(process.execPath),
+    process.env.PATH,
+  ].join(path.delimiter),
+  HOME: harness,
+  TMPDIR: harness,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  FACTORY_LANE_SLOT: LANE.slot,
+  CHECK_LOCAL_CRM_TIMEOUT: "40",
+  TEST_LANE_DIR: harness,
+  ...env,
+});
+
+const git = (...args: string[]) =>
+  execFileSync("git", args, {
+    cwd: checkout,
+    encoding: "utf8",
+    env: laneEnv(),
+  }).trim();
+
+const commit = (...files: string[]) => {
+  git("add", ...files);
+  git(
+    ...["-c", "user.name=lane", "-c", "user.email=lane@example.invalid"],
+    ...["commit", "-qm", "synthetic"],
+  );
+};
+
+const stub = (name: string, body: string) => {
+  const file = path.join(harness, "bin", name);
+  writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  chmodSync(file, 0o755);
+};
+
+const check = (env: Env = {}) => {
+  const { status, stdout, stderr } = spawnSync(
+    "sh",
+    ["scripts/check-local-crm.sh"],
+    { cwd: checkout, encoding: "utf8", env: laneEnv(env), timeout: 50_000 },
+  );
+  const evidence: Env = Object.fromEntries(
+    stdout
+      .trim()
+      .split("\n")
+      .map((line) => line.split(/=(.*)/s, 2)),
+  );
+  return { status, evidence, output: stdout + stderr };
+};
+
+const toolCalls = () => {
+  const log = path.join(harness, "writes.log");
+  return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+};
+
+const leftovers = () =>
+  [
+    inCheckout(".supabase-e2e"),
+    inCheckout(".factory-lane.lock"),
+    slotClaim(LANE),
+  ].filter((file) => lstatSync(file, { throwIfNoEntry: false }));
+
+const passingEvidence = ({ slot, api, app }: typeof LANE) => ({
+  check: "local-crm-boot",
+  result: "PASS",
+  exit_code: "0",
+  revision: git("rev-parse", "HEAD"),
+  fixture: `supabase/seed.sql@${git("rev-parse", "HEAD:supabase/seed.sql")}`,
+  node: process.version,
+  lane_slot: slot,
+  api_health: `${api}/auth/v1/health 200`,
+  app: `http://127.0.0.1:${app}/ 200`,
+  config_supabase_url: api,
+  teardown: "stopped",
+  started_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+  finished_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+});
+
+const failingEvidence = (exitCode: number, failure: string) => ({
+  status: exitCode,
+  evidence: { result: "FAIL", exit_code: String(exitCode), failure },
+});
+
+const expectBootedFor = ({ slot, api, app }: typeof LANE) => {
+  const booted = (file: string) =>
+    readFileSync(path.join(harness, "booted", file), "utf8");
+  const config = booted("config.toml");
+  expect(config).toContain(`project_id = "atomic-crm-e2e-lane-${slot}"`);
+  expect(config).toContain(`site_url = "http://localhost:${app}"`);
+  expect(config).not.toMatch(/\b5434\d\b|:5175/);
+  expect(booted("functions/.env")).toContain(`SB_JWT_ISSUER=${api}/auth/v1\n`);
+};
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "check-local-crm-test-"));
+  checkout = path.join(root, "checkout");
+  harness = path.join(root, "harness");
+  mkdirSync(path.join(harness, "bin"), { recursive: true });
+  writeFileSync(path.join(harness, "tools.mjs"), TOOLS);
+  for (const [name, body] of Object.entries(STUBS)) stub(name, body);
+
+  for (const file of COMMITTED_FILES) cpSync(file, inCheckout(file));
+  for (const folder of ["migrations", "schemas", "templates"]) {
+    mkdirSync(inCheckout(`supabase/${folder}`));
+    writeFileSync(inCheckout(`supabase/${folder}/.keep`), "");
+  }
+  git("init", "-q");
+  commit(".");
+});
+
+afterEach(() => {
+  const apiPid = path.join(harness, "api.pid");
+  if (existsSync(apiPid)) {
+    try {
+      process.kill(Number(readFileSync(apiPid, "utf8")), "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  }
+  const ownClaims = [OTHER_RUN, claimHolder(inCheckout(".factory-lane.lock"))];
+  for (const claim of [LANE, NEIGHBOR].map(slotClaim)) {
+    const holder = claimHolder(claim);
+    if (holder && ownClaims.includes(holder)) rmSync(claim);
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("check-local-crm.sh", { timeout: 110_000 }, () => {
+  it("boots a clean checkout twice with the same sanitized evidence", () => {
+    const first = check();
+    const second = check();
+
+    expect(first.evidence, first.output).toEqual(passingEvidence(LANE));
+    expect(second.evidence, second.output).toEqual(passingEvidence(LANE));
+    expect([first.status, second.status]).toEqual([0, 0]);
+    expect(first.output + second.output).not.toContain(RAW_LOG);
+    expectBootedFor(LANE);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("boots a second lane while the first one is claimed and running", () => {
+    symlinkSync(OTHER_RUN, slotClaim(LANE));
+
+    const { evidence, output } = check({
+      FACTORY_LANE_SLOT: NEIGHBOR.slot,
+      TEST_LANE_CONTAINER: "supabase_db_atomic-crm-e2e-lane-7",
+    });
+
+    expect(evidence, output).toEqual(passingEvidence(NEIGHBOR));
+    expectBootedFor(NEIGHBOR);
+    expect(claimHolder(slotClaim(LANE))).toBe(OTHER_RUN);
+  });
+
+  describe("before any write", () => {
+    it.each<[string, string, string, Env]>([
+      [
+        "a malformed timeout",
+        "timeout:invalid",
+        "CHECK_LOCAL_CRM_TIMEOUT",
+        { CHECK_LOCAL_CRM_TIMEOUT: "010" },
+      ],
+      [
+        "an unreachable Docker daemon",
+        "lane:refused",
+        "Docker daemon unreachable",
+        { TEST_LANE_DOCKER_STATUS: "1" },
+      ],
+      [
+        "an existing container",
+        "lane:refused",
+        "Existing atomic-crm-e2e-lane-7 stack",
+        { TEST_LANE_CONTAINER: "supabase_db_atomic-crm-e2e-lane-7" },
+      ],
+      [
+        "an existing data volume",
+        "lane:refused",
+        "Existing atomic-crm-e2e-lane-7 stack",
+        { TEST_LANE_VOLUME: "supabase_db_atomic-crm-e2e-lane-7" },
+      ],
+      [
+        "a hosted API URL",
+        "lane:refused",
+        "VITE_SUPABASE_URL is set",
+        { VITE_SUPABASE_URL: HOSTED_URL },
+      ],
+      [
+        "an injected service key",
+        "lane:refused",
+        "SERVICE_ROLE_KEY is set",
+        { SERVICE_ROLE_KEY: "synthetic-secret" },
+      ],
+    ])("refuses %s", (_case, failure, reason, env) => {
+      const result = check(env);
+
+      expect(result).toMatchObject(failingEvidence(2, failure));
+      expect(result.evidence.teardown).toBe("not-started");
+      expect(result.output).toContain(reason);
+      expect(result.output).not.toMatch(/hosted\.example|synthetic-secret/);
+      expect(toolCalls()).toEqual([]);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it("refuses another Node major version", () => {
+      const asNode22 =
+        'Object.defineProperty(process, "versions", { value: { node: "22.0.0" } });';
+      stub(
+        "node",
+        `[ "$1" = -e ] || exec "${process.execPath}" "$@"
+code=$2
+shift 2
+exec "${process.execPath}" -e '${asNode22}'"$code" "$@"`,
+      );
+
+      const result = check();
+
+      expect(result).toMatchObject(failingEvidence(2, "lane:refused"));
+      expect(result.output).toContain("Use Node 24.");
+      expect(toolCalls()).toEqual([]);
+    });
+
+    it("refuses uncommitted changes", () => {
+      appendFileSync(inCheckout("supabase/seed.sql"), "-- edited\n");
+
+      expect(check()).toMatchObject(failingEvidence(2, "tree:dirty"));
+      expect(toolCalls()).toEqual([]);
+    });
+
+    it.each([".env.local", ".supabase-e2e/sentinel"])(
+      "refuses an existing %s and keeps it",
+      (file) => {
+        mkdirSync(path.dirname(inCheckout(file)), { recursive: true });
+        writeFileSync(inCheckout(file), "kept");
+
+        expect(check()).toMatchObject(failingEvidence(2, "lane:refused"));
+        expect(readFileSync(inCheckout(file), "utf8")).toBe("kept");
+        expect(toolCalls()).toEqual([]);
+      },
+    );
+
+    it("refuses a slot another run holds and keeps that run's claim", () => {
+      symlinkSync(OTHER_RUN, slotClaim(LANE));
+
+      expect(check()).toMatchObject(failingEvidence(2, "lane:claimed"));
+      expect(toolCalls()).toEqual([]);
+      expect(claimHolder(slotClaim(LANE))).toBe(OTHER_RUN);
+      expect(leftovers()).toEqual([slotClaim(LANE)]);
+    });
+  });
+
+  it.each<[string, number, string, string, Env]>([
+    [
+      "a failed install",
+      3,
+      "setup:failed",
+      "not-started",
+      { TEST_LANE_FAILS: "npm ci" },
+    ],
+    [
+      "a stack that does not start",
+      4,
+      "boot:exited",
+      "stopped",
+      { TEST_LANE_FAILS: "supabase start" },
+    ],
+  ])(
+    "reports %s without raw logs and frees the lane",
+    (_case, exitCode, failure, teardown, env) => {
+      const result = check(env);
+
+      expect(result).toMatchObject(failingEvidence(exitCode, failure));
+      expect(result.evidence.teardown).toBe(teardown);
+      expect(result.output).not.toContain(RAW_LOG);
+      expect(leftovers()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["api", { TEST_LANE_API: "503" }, "503", "200"],
+    ["app", { TEST_LANE_APP: "503" }, "200", "503"],
+  ])("reports an unhealthy %s and frees the lane", (name, env, api, app) => {
+    const result = check({ ...env, CHECK_LOCAL_CRM_TIMEOUT: "8" });
+
+    expect(result).toMatchObject(failingEvidence(4, `${name}:unhealthy`));
+    expect(result.evidence).toMatchObject({
+      api_health: `${LANE.api}/auth/v1/health ${api}`,
+      app: `http://127.0.0.1:${LANE.app}/ ${app}`,
+      teardown: "stopped",
+    });
+    expect(leftovers()).toEqual([]);
+  });
+
+  it.each([
+    ["a hosted API", JSON.stringify({ supabaseUrl: HOSTED_URL })],
+    [
+      "another lane's API",
+      JSON.stringify({ supabaseUrl: "http://127.0.0.1:54341" }),
+    ],
+    [
+      "another hosted URL",
+      JSON.stringify({ supabaseUrl: LANE.api, inboundEmail: HOSTED_URL }),
+    ],
+    ["a redirect", "redirect"],
+  ])("rejects a served /config.js with %s", (_case, config) => {
+    const result = check({ TEST_LANE_CONFIG: config });
+
+    expect(result).toMatchObject(failingEvidence(5, "config:nonlocal"));
+    expect(result.evidence).not.toHaveProperty("config_supabase_url");
+    expect(result.evidence.teardown).toBe("stopped");
+    expect(result.output).not.toContain("hosted.example");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("keeps its claims when the stack does not stop", () => {
+    const result = check({ TEST_LANE_FAILS: "supabase stop" });
+
+    expect(result).toMatchObject(failingEvidence(6, "teardown:failed"));
+    expect(result.evidence.teardown).toBe("failed");
+    expect(claimHolder(slotClaim(LANE))).toMatch(/^check-local-crm\./);
+    expect(leftovers()).toHaveLength(3);
+  });
+
+  describe("negative controls", () => {
+    it.each([
+      {
+        guard: "hosted-endpoint",
+        file: "scripts/factory-setup.sh",
+        code: "if (hosted.length) {",
+        removed: "if (false) {",
+        env: { DATABASE_URL: HOSTED_URL },
+        refusal: failingEvidence(2, "lane:refused"),
+      },
+      {
+        guard: "/config.js locality",
+        file: "scripts/check-local-crm.sh",
+        code: "serves_local_config || fail 5",
+        removed: "true || fail 5",
+        env: { TEST_LANE_CONFIG: JSON.stringify({ supabaseUrl: HOSTED_URL }) },
+        refusal: failingEvidence(5, "config:nonlocal"),
+      },
+      {
+        guard: "clean-tree",
+        file: "scripts/check-local-crm.sh",
+        code: '[ -z "$changes" ] || fail 2',
+        removed: "true || fail 2",
+        env: {},
+        edit: "supabase/seed.sql",
+        refusal: failingEvidence(2, "tree:dirty"),
+      },
+    ])(
+      "falsely passes an unsafe lane without the $guard guard",
+      ({ file, code, removed, env, edit, refusal }) => {
+        if (edit) appendFileSync(inCheckout(edit), "-- edited\n");
+        expect(check(env)).toMatchObject(refusal);
+
+        const script = readFileSync(inCheckout(file), "utf8");
+        expect(script.split(code)).toHaveLength(2);
+        writeFileSync(inCheckout(file), script.replace(code, removed));
+        commit(file);
+
+        const { evidence, output } = check(env);
+        expect(evidence, output).toEqual(passingEvidence(LANE));
+      },
+    );
+  });
+});

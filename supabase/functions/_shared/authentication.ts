@@ -96,11 +96,11 @@ const trustedMembershipLookup = createMembershipLookup({
     if (error) throw error;
     return data;
   },
-  async findAppMetadata(userId) {
+  async findAuthUser(userId) {
     const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
     if (error?.code === "user_not_found") return null;
     if (error) throw error;
-    return data.user.id === userId ? data.user.app_metadata : null;
+    return data.user.id === userId ? data.user : null;
   },
 });
 

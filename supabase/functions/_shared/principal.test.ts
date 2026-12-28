@@ -455,16 +455,26 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     );
   };
 
-  const setMetadata = (app_metadata: Record<string, unknown>, id = userId) =>
+  const setAuthUser = (
+    app_metadata: Record<string, unknown>,
+    overrides: Record<string, unknown> = {},
+  ) =>
     getUserById.mockResolvedValue({
-      data: { user: { id, app_metadata, user_metadata: untrusted } },
+      data: {
+        user: {
+          id: userId,
+          app_metadata,
+          user_metadata: untrusted,
+          ...overrides,
+        },
+      },
       error: null,
     });
 
   beforeEach(() => {
     findSale.mockReset().mockResolvedValue({ data: sale, error: null });
     getUserById.mockReset();
-    setMetadata({});
+    setAuthUser({});
   });
 
   const handle = async (principal: Principal) => Response.json(principal);
@@ -511,7 +521,7 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     "checks read, edit and approve for %s",
     async (_, row, metadata, decisions) => {
       findSale.mockResolvedValue({ data: row, error: null });
-      setMetadata(metadata);
+      setAuthUser(metadata);
       for (const [i, action] of ACTIONS.entries()) {
         const execute = vi.fn(handle);
         const response = await respond(action, execute);
@@ -530,10 +540,115 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
     },
   );
 
+  it.each([
+    [
+      "banned approver",
+      { crm_role: "approver" },
+      { banned_until: "2099-01-01T00:00:00Z" },
+    ],
+    ["banned agent", agent, { banned_until: "2099-01-01T00:00:00Z" }],
+    [
+      "deleted approver",
+      { crm_role: "approver" },
+      { deleted_at: "2026-12-01T00:00:00Z" },
+    ],
+    ...[
+      "not-a-date",
+      "",
+      "none",
+      "banned 1",
+      "2000-13-45T00:00:00Z",
+      "2021-02-29T01:02:03Z",
+      "2025-02-29T12:00:00Z",
+      "2000-02-30T00:00:00Z",
+      "2024-04-31T00:00:00.5+02:00",
+      "2024-01-01T24:00:00Z",
+      "2024-01-01T00:00:00+24:00",
+      12345,
+      {},
+    ].map(
+      (banned_until) =>
+        [
+          `approver with malformed banned_until ${JSON.stringify(banned_until)}`,
+          { crm_role: "approver" },
+          { banned_until },
+        ] as const,
+    ),
+  ] as const)(
+    "revokes read, edit and approve while the sale is enabled: %s",
+    async (_, metadata, authState) => {
+      setAuthUser(metadata, authState);
+      for (const action of ACTIONS) {
+        const execute = vi.fn(handle);
+        const response = await respond(action, execute);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          code: "membership_revoked",
+        });
+        expect(execute).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    ["the ban and deletion are null", { banned_until: null, deleted_at: null }],
+    ["the ban has expired", { banned_until: "2000-01-01T00:00:00Z" }],
+    [
+      "the expired ban has microseconds",
+      { banned_until: "2000-01-01T00:00:00.123456Z" },
+    ],
+    [
+      "the expired ban fell on a leap day in another offset",
+      { banned_until: "2024-02-29T23:59:59-05:00" },
+    ],
+  ])("keeps granted permissions when %s", async (_, authState) => {
+    setAuthUser({ crm_role: "approver" }, authState);
+    const execute = vi.fn(handle);
+
+    const response = await respond("approve", execute);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      permissions: { read: true, edit: true, approve: true },
+    });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["2030-01-01T00:00:00Z", 0, 403],
+    ["2030-01-01T00:00:00Z", 1, 200],
+    ["2030-01-01T00:00:00.000500Z", 0, 403],
+    ["2030-01-01T00:00:00.000500Z", 1, 200],
+    ["2030-01-01T02:00:00.000500+02:00", 0, 403],
+    ["2030-01-01T02:00:00.000500+02:00", 1, 200],
+    ["2030-01-01T00:00:00.001000Z", 0, 403],
+  ])(
+    "ends a ban until %s only once it is strictly past: %i ms after 2030 gives %i",
+    async (banned_until, elapsedMs, status) => {
+      setAuthUser({ crm_role: "approver" }, { banned_until });
+      const now = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2030, 0, 1) + elapsedMs);
+      const execute = vi.fn(handle);
+
+      const response = await respond("approve", execute).finally(() =>
+        now.mockRestore(),
+      );
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject(
+        status === 200
+          ? { permissions: { approve: true } }
+          : { code: "membership_revoked" },
+      );
+      expect(execute).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
+
   it("limits agent scopes and refuses claimed approval even after a role change", async () => {
-    setMetadata({ crm_role: "approver" });
+    setAuthUser({ crm_role: "approver" });
     expect((await respond("approve", handle)).status).toBe(200);
-    setMetadata({
+    setAuthUser({
       ...agent,
       crm_scopes: ["crm:read", "crm:edit", "crm:approve", "admin"],
       isApprover: true,
@@ -563,7 +678,7 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
           error: { code: "user_not_found" },
         });
       } else {
-        setMetadata({ crm_role: "approver" }, "SYNTH-OTHER");
+        setAuthUser({ crm_role: "approver" }, { id: "SYNTH-OTHER" });
       }
       const write = vi.fn(handle);
       const response = await respond("edit", write);
