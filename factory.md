@@ -9,6 +9,10 @@ review:
   rounds: {low: 1, high: 3}
   verify: none
   block_on: user-impact
+plan:
+  max_lines: 900
+  max_criteria: 8
+  padding_factor: 1.2
 ship: merge
 finish_line: merge
 skills: []
