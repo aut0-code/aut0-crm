@@ -105,6 +105,7 @@ beforeEach(() =>
   database.exec(`
     delete from public.crm_activity_events;
     delete from crm_private.gmail_message_copies;
+    delete from crm_private.gmail_held_participants;
   `),
 );
 
@@ -344,6 +345,122 @@ describe("captureGmailPage", () => {
       ]);
     });
 
+    describe("and the first of them is held without a contact", () => {
+      const sharedFields = { ...fields, to: FRONT_DESK };
+      const sentCopyWithContacts = message({
+        ...sharedFields,
+        id: "18c000000000000a",
+        labelIds: ["SENT"],
+        headers: [{ name: "Bcc", value: [JANE, OMAR, FOUNDER].join(", ") }],
+      });
+      const sharedInboxCopy = message({
+        ...sharedFields,
+        id: "18d000000000000b",
+      });
+      const sent = { payloads: [sentCopyWithContacts], account: SALES };
+      const inbox = { payloads: [sharedInboxCopy], account: FOUNDER };
+
+      it.each([
+        ["sent copy first", [sent, inbox]],
+        ["inbox copy first", [inbox, sent]],
+        [
+          "both copies on one page",
+          [
+            {
+              payloads: [sharedInboxCopy, sentCopyWithContacts],
+              account: SALES,
+            },
+          ],
+        ],
+      ])(
+        "holds one unassigned item with every participant: %s",
+        async (_case, pages) => {
+          const { held, holdForReview } = createReviewQueue();
+
+          for (const { payloads, account } of [...pages, ...pages]) {
+            const report = await captureGmailPage(
+              await pageOf(payloads, account),
+              query,
+              holdForReview,
+            );
+            expect(report).toMatchObject({ logged: 0, held: 1 });
+          }
+
+          expect(await storedActivities()).toEqual([]);
+          expect([...held.values()]).toMatchObject([{ contact_id: null }]);
+          const [{ participant_ids }] = held.values();
+          expect(new Set(participant_ids)).toEqual(
+            new Set([CONTACT_JANE, CONTACT_OMAR, SALE]),
+          );
+        },
+      );
+
+      it("adds the later participants to the activity that a reviewer logged", async () => {
+        const { held } = await capture([sharedInboxCopy], FOUNDER);
+        await reviewAs(OMAR_ID, held[0]);
+        expect(await storedParticipants()).toEqual([SALE]);
+
+        const later = await capture([sentCopyWithContacts]);
+        await capture([sentCopyWithContacts]);
+
+        expect(later.report).toMatchObject({ already_logged: 1, held: 0 });
+        expect(later.held).toEqual([]);
+        expect(await storedActivities()).toMatchObject([
+          { contact_id: OMAR_ID },
+        ]);
+        expect(await storedParticipants()).toEqual([
+          CONTACT_JANE,
+          CONTACT_OMAR,
+          SALE,
+        ]);
+      });
+
+      it.each([
+        [
+          "moves a held participant when a member merges it into a new contact",
+          103,
+          [CONTACT_OMAR, { kind: "contact", id: 103 }, SALE],
+        ],
+        [
+          "keeps a held participant once when a member merges it into another",
+          OMAR_ID,
+          [CONTACT_OMAR, SALE],
+        ],
+      ])("%s", async (_case, winnerId, participants) => {
+        const { held } = await capture([sentCopyWithContacts]);
+
+        await withRolledBackRows(
+          `insert into public.contacts (id, first_name, last_name) values (103, 'Jan', 'Synthetic');
+           select set_config('request.jwt.claims', '{"sub": "${SALE_USER_ID}", "role": "authenticated"}', true);
+           set local role authenticated;
+           select public.merge_contacts(${JANE_ID}, ${winnerId});
+           reset role;`,
+          async () => {
+            const later = await capture([sharedInboxCopy], FOUNDER);
+            await reviewAs(OMAR_ID, held[0]);
+
+            expect(later.held).toMatchObject([
+              { participant_ids: participants },
+            ]);
+            expect(await storedParticipants()).toEqual(participants);
+          },
+        );
+      });
+
+      it("drops a held participant whose contact is deleted", async () => {
+        const { held } = await capture([sentCopyWithContacts]);
+
+        await withRolledBackRows(
+          `delete from public.contacts where id = ${JANE_ID};`,
+          async () => {
+            await reviewAs(OMAR_ID, held[0]);
+
+            expect(await storedParticipants()).toEqual([CONTACT_OMAR, SALE]);
+          },
+        );
+      });
+    });
+
     const reviewAs = (contactId: number, held: EmailActivity) => {
       const { participant_ids: _participants, ...event } = held;
       return query("select public.log_crm_activity($1::text::jsonb)", [
@@ -359,11 +476,18 @@ describe("captureGmailPage", () => {
     it("keeps the activity that a reviewer logs for the held message", async () => {
       const { held } = await capture([sentCopy]);
       await reviewAs(OMAR_ID, held[0]);
+      const participantsWhenLogged = await storedParticipants();
 
       const { report } = await capture([inboxCopy], FOUNDER);
 
       expect(report).toMatchObject({ already_logged: 1, held: 0 });
       expect(await storedActivities()).toMatchObject([{ contact_id: OMAR_ID }]);
+      expect(participantsWhenLogged).toEqual([
+        CONTACT_JANE,
+        CONTACT_OMAR,
+        SALE,
+      ]);
+      expect(await storedParticipants()).toEqual(participantsWhenLogged);
     });
 
     describe("and a later sync resolves it to another contact", () => {
@@ -427,6 +551,11 @@ describe("captureGmailPage", () => {
           expect(report).toMatchObject({ already_logged: 1, held: 0 });
           expect(await storedActivities()).toMatchObject([
             { contact_id: JANE_ID },
+          ]);
+          expect(await storedParticipants()).toEqual([
+            CONTACT_JANE,
+            CONTACT_OMAR,
+            SALE,
           ]);
         });
       });

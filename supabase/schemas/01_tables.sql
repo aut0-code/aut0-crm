@@ -544,6 +544,17 @@ create table crm_private.gmail_message_copies (
     unique nulls not distinct (fixture_run_id, source_event_id, copy_key)
 );
 
+-- Every known participant of a message with an ambiguous copy. An activity that a reviewer logs takes them.
+create table crm_private.gmail_held_participants (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint gmail_held_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint gmail_held_participants_person_key
+    unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
+);
+
 --
 -- Foreign keys
 --
@@ -650,6 +661,8 @@ create index crm_audit_events_correlation_id_idx
 create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
 create index crm_activity_participants_contact_id_idx
   on public.crm_activity_participants (contact_id);
+create index gmail_held_participants_contact_id_idx
+  on crm_private.gmail_held_participants (contact_id);
 create index crm_activity_events_contact_timeline_idx
   on public.crm_activity_events (contact_id, occurred_at, id);
 create index crm_activity_events_company_timeline_idx

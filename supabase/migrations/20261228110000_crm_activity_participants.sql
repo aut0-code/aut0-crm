@@ -20,15 +20,31 @@ create table if not exists crm_private.gmail_message_copies (
     unique nulls not distinct (fixture_run_id, source_event_id, copy_key)
 );
 
+-- Every known participant of a message with an ambiguous copy. An activity that a reviewer logs takes them.
+create table if not exists crm_private.gmail_held_participants (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint gmail_held_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint gmail_held_participants_person_key
+    unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
+);
+
 create index if not exists crm_activity_participants_contact_id_idx
   on public.crm_activity_participants (contact_id);
+create index if not exists gmail_held_participants_contact_id_idx
+  on crm_private.gmail_held_participants (contact_id);
 
 alter table public.crm_activity_participants enable row level security;
 alter table crm_private.gmail_message_copies enable row level security;
+alter table crm_private.gmail_held_participants enable row level security;
 
 revoke all on table public.crm_activity_participants from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table public.crm_activity_participants to authenticated, service_role;
 revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
+revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
 
 drop policy if exists "CRM members read activity participants" on public.crm_activity_participants;
 create policy "CRM members read activity participants" on public.crm_activity_participants
@@ -40,6 +56,18 @@ create policy "CRM members reassign activity participants" on public.crm_activit
   for update to authenticated
   using (exists (select 1 from public.crm_activity_events e where e.id = crm_activity_participants.event_id))
   with check (exists (select 1 from public.contacts c where c.id = crm_activity_participants.contact_id));
+
+-- For contact merges, which run as the member.
+drop policy if exists "CRM members read held participants" on crm_private.gmail_held_participants;
+create policy "CRM members read held participants" on crm_private.gmail_held_participants
+  for select to authenticated
+  using (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id));
+
+drop policy if exists "CRM members reassign held participants" on crm_private.gmail_held_participants;
+create policy "CRM members reassign held participants" on crm_private.gmail_held_participants
+  for update to authenticated
+  using (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id))
+  with check (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id));
 
 create or replace function crm_private.enforce_activity_participant_scope()
 returns trigger
@@ -61,6 +89,33 @@ revoke all on function crm_private.enforce_activity_participant_scope() from pub
 create or replace trigger zz_enforce_activity_participant_scope
   before insert or update on public.crm_activity_participants
   for each row execute function crm_private.enforce_activity_participant_scope();
+
+create or replace function crm_private.add_held_participants()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- The lock of Gmail capture: a copy that is being captured commits its participants first.
+  perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
+  insert into public.crm_activity_participants (event_id, contact_id, sales_id)
+  select new.id, held.contact_id, held.sales_id
+  from crm_private.gmail_held_participants held
+  where held.source_event_id = new.source_event_id
+    and held.fixture_run_id is not distinct from new.fixture_run_id
+  on conflict do nothing;
+  return null;
+end;
+$$;
+
+revoke all on function crm_private.add_held_participants() from public, anon, authenticated, service_role;
+
+create or replace trigger add_held_participants
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.add_held_participants();
 
 -- Gives the winner of a merge the practice links, channels, activity and research edits of the loser.
 -- Both merge paths call it before they update the winner and delete the loser.
@@ -123,6 +178,17 @@ begin
       select 1
       from public.crm_activity_participants kept
       where kept.event_id = moved.event_id and kept.contact_id = p_winner_id
+    );
+
+  update crm_private.gmail_held_participants as moved
+  set contact_id = p_winner_id
+  where moved.contact_id = p_loser_id
+    and not exists (
+      select 1
+      from crm_private.gmail_held_participants kept
+      where kept.fixture_run_id is not distinct from moved.fixture_run_id
+        and kept.source_event_id = moved.source_event_id
+        and kept.contact_id = p_winner_id
     );
 
   -- Guarded because service_role cannot write edits but can merge contacts that have none.

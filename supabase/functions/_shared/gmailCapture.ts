@@ -1,6 +1,7 @@
 import { z } from "npm:zod@^4.3.6";
 import {
   addParticipants,
+  holdParticipants,
   loadMessageStates,
   lockCapture,
   logActivity,
@@ -98,7 +99,9 @@ export type EmailActivity = SalesSummaryRecord & {
 
 /**
  * Must store the activities through `query`, once per `source_event_id`: the
- * sync cursor moves past them, and a held message is not delivered again.
+ * sync cursor moves past them. A held message is delivered again only when a new
+ * copy of it arrives. It then lists every participant known so far, which must
+ * replace those of the stored item.
  */
 export type HoldForReview = (
   activities: readonly EmailActivity[],
@@ -375,16 +378,17 @@ const captureMessage = async (
     isAmbiguous,
     query,
   );
-  // An activity for a held message was logged by whoever reviewed it, so it stays.
-  if (wasHeld) return eventId === null ? "held" : "already_logged";
-  if (isAmbiguous) {
+  if (wasHeld || isAmbiguous) {
     const removed =
-      eventId === null ? [] : await removeActivity(eventId, query);
-    return {
-      ...activity,
-      contact_id: null,
-      participant_ids: mergeParticipants(removed, activity.participant_ids),
-    };
+      wasHeld || eventId === null ? [] : await removeActivity(eventId, query);
+    const participants = await holdParticipants(
+      activity.source_event_id,
+      mergeParticipants(removed, activity.participant_ids),
+      query,
+    );
+    // An activity for a held message was logged by whoever reviewed it, so it stays.
+    if (!wasHeld || eventId === null)
+      return { ...activity, contact_id: null, participant_ids: participants };
   }
   if (eventId !== null) {
     await addParticipants(eventId, activity.participant_ids, query);

@@ -15,6 +15,14 @@ export type MessageState = {
 
 const ACTIVITY_SOURCE = "gmail";
 const ACTIVITY_CHANNEL = "email";
+const PARTICIPANT_COLUMNS = `case when contact_id is null then 'sale' else 'contact' end as kind,
+  coalesce(contact_id, sales_id) as id`;
+
+const toParticipants = (rows: unknown[]): ParticipantRef[] =>
+  (rows as { kind: ParticipantRef["kind"]; id: Id }[]).map(({ kind, id }) => ({
+    kind,
+    id: Number(id),
+  }));
 
 /** Copies of one message reach several mailbox streams, so captures run one at a time until each commits. */
 export const lockCapture = (query: Query) =>
@@ -89,6 +97,32 @@ export const addParticipants = (
     [eventId, JSON.stringify(participants)],
   );
 
+/** Returns every participant known for the held message, the given ones included. */
+export const holdParticipants = async (
+  sourceEventId: string,
+  participants: ParticipantRef[],
+  query: Query,
+): Promise<ParticipantRef[]> => {
+  await query(
+    `insert into crm_private.gmail_held_participants
+       (fixture_run_id, source_event_id, contact_id, sales_id)
+     select crm_private.current_fixture_run_id(), $1,
+       case kind when 'contact' then id end, case kind when 'sale' then id end
+     from jsonb_to_recordset($2::text::jsonb) as participant(kind text, id bigint)
+     on conflict do nothing`,
+    [sourceEventId, JSON.stringify(participants)],
+  );
+  const { rows } = await query(
+    `select ${PARTICIPANT_COLUMNS}
+     from crm_private.gmail_held_participants
+     where source_event_id = $1
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+     order by contact_id, sales_id`,
+    [sourceEventId],
+  );
+  return toParticipants(rows);
+};
+
 export const logActivity = async (
   { participant_ids, ...event }: EmailActivity,
   query: Query,
@@ -113,8 +147,7 @@ export const removeActivity = async (
   query: Query,
 ): Promise<ParticipantRef[]> => {
   const { rows } = await query(
-    `select case when contact_id is null then 'sale' else 'contact' end as kind,
-       coalesce(contact_id, sales_id) as id
+    `select ${PARTICIPANT_COLUMNS}
      from public.crm_activity_participants where event_id = $1
      order by contact_id, sales_id`,
     [eventId],
@@ -122,7 +155,5 @@ export const removeActivity = async (
   await query("delete from public.crm_activity_events where id = $1", [
     eventId,
   ]);
-  return (rows as { kind: ParticipantRef["kind"]; id: Id }[]).map(
-    ({ kind, id }) => ({ kind, id: Number(id) }),
-  );
+  return toParticipants(rows);
 };
