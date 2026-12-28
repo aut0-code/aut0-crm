@@ -291,6 +291,16 @@ const forbidden: [
       "a zero-width space before Date",
       `\u200bDate: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
     ],
+    ["a combining grapheme joiner", `\u034fX-Mailer: ${MARKER}`],
+    ["a Hangul filler", `\u3164X-Mailer: ${MARKER}`],
+    ["a variation selector", `\ufe0fX-Mailer: ${MARKER}`],
+    ["a combining grapheme joiner before Subject", `\u034fSubject: ${MARKER}`],
+    [
+      "a newline and a combining grapheme joiner",
+      `Hello\n\u034fX-Mailer: ${MARKER}`,
+    ],
+    ["a newline and a Hangul filler", `Hello\n\u3164X-Mailer: ${MARKER}`],
+    ["a newline and a variation selector", `Hello\n\ufe0fX-Mailer: ${MARKER}`],
   ].map(([prefix, summary]): [string, string, Record<string, unknown>] => [
     "raw_mail",
     `header hidden by ${prefix}`,

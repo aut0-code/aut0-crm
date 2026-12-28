@@ -302,6 +302,16 @@ begin
 end;
 $$;
 
+CREATE OR REPLACE FUNCTION "crm_private"."set_contact_source_scope"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+begin
+  new.fixture_run_id := (select fixture_run_id from public.contacts where id = new.contact_id);
+  return new;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "public"."cleanup_note_attachments"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -389,7 +399,8 @@ begin
 
   select contact_id into lead_id
   from public.contact_sources
-  where source = lead_source and source_id = lead_source_id;
+  where source = lead_source and source_id = lead_source_id
+    and fixture_run_id is not distinct from crm_private.current_fixture_run_id();
 
   if lead_id is null then
     insert into public.contacts (first_name, last_name, first_seen, last_seen, tags)
