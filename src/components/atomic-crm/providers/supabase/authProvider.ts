@@ -76,9 +76,32 @@ export async function getIsInitialized() {
   return isInitialized;
 }
 
-const getSessionUserId = async (): Promise<string | undefined> => {
+interface CurrentSession {
+  userId: string;
+  /** Differs between two sessions of the same user. */
+  key: string;
+}
+
+// Unlike the token itself, its session_id claim survives a token refresh.
+const getSessionId = (accessToken: string): string => {
+  try {
+    const payload = accessToken
+      .split(".")[1]
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    return JSON.parse(atob(payload)).session_id ?? accessToken;
+  } catch {
+    return accessToken;
+  }
+};
+
+// Reads the stored session, which all tabs share.
+const getCurrentSession = async (): Promise<CurrentSession | undefined> => {
   const { data, error } = await getSupabaseClient().auth.getSession();
-  return error ? undefined : data.session?.user.id;
+  if (error || data.session == null) return undefined;
+
+  const { user, access_token } = data.session;
+  return { userId: user.id, key: `${user.id}/${getSessionId(access_token)}` };
 };
 
 const readCachedSale = (userId: string): CurrentSale | undefined => {
@@ -101,20 +124,21 @@ const queryOwnSale = async (userId: string) =>
     .maybeSingle<CurrentSale>();
 
 let pendingQuery:
-  { userId: string; reply: ReturnType<typeof queryOwnSale> } | undefined;
+  { sessionKey: string; reply: ReturnType<typeof queryOwnSale> } | undefined;
 
 // A list checks permissions once per row, so simultaneous reads share a query.
-const fetchOwnSale = (userId: string) => {
-  if (pendingQuery?.userId === userId) return pendingQuery.reply;
+const fetchOwnSale = ({ userId, key }: CurrentSession) => {
+  if (pendingQuery?.sessionKey === key) return pendingQuery.reply;
 
   const reply = queryOwnSale(userId).finally(() => {
     if (pendingQuery?.reply === reply) pendingQuery = undefined;
   });
-  pendingQuery = { userId, reply };
+  pendingQuery = { sessionKey: key, reply };
   return reply;
 };
 
-// Changes whenever this tab ends a session, to recognize replies from before it.
+// Changes as soon as this tab starts to end a session, which stays readable until
+// sign-out completes. Sessions ended in other tabs are recognized by their key.
 let sessionEpoch = 0;
 
 interface OwnSale {
@@ -131,19 +155,20 @@ const readOwnSale = async (
   signal?: AbortSignal,
 ): Promise<OwnSale | undefined> => {
   const epoch = sessionEpoch;
-  const userId = await getSessionUserId();
-  if (userId == null) return undefined;
+  const session = await getCurrentSession();
+  if (session == null) return undefined;
 
-  const { data: sale, error, status } = await fetchOwnSale(userId);
-  const currentUserId = await getSessionUserId();
+  const { data: sale, error, status } = await fetchOwnSale(session);
+  const currentSession = await getCurrentSession();
   signal?.throwIfAborted();
-  if (epoch !== sessionEpoch || currentUserId !== userId) {
+  if (epoch !== sessionEpoch || currentSession?.key !== session.key) {
     return readOwnSale(signal);
   }
 
   if (error) {
     // postgrest-js reports status 0 when it gets no usable response.
-    const cachedSale = status === 0 ? readCachedSale(userId) : undefined;
+    const cachedSale =
+      status === 0 ? readCachedSale(session.userId) : undefined;
     return { sale: cachedSale ?? null, isUnverified: cachedSale == null };
   }
 
@@ -156,10 +181,10 @@ const readOwnSale = async (
 };
 
 const getSale = async (): Promise<CurrentSale | undefined> => {
-  const userId = await getSessionUserId();
-  if (userId == null) return undefined;
+  const session = await getCurrentSession();
+  if (session == null) return undefined;
 
-  const cachedSale = readCachedSale(userId);
+  const cachedSale = readCachedSale(session.userId);
   if (cachedSale) return cachedSale;
 
   return (await readOwnSale())?.sale ?? undefined;
@@ -174,6 +199,21 @@ const endLocalSession = async () => {
     // The session stays readable until sign-out ends, so a read may have cached it.
     clearCache();
   }
+};
+
+const checkInitialized = async (signal?: AbortSignal): Promise<void> => {
+  const session = await getCurrentSession();
+  const isInitialized = await getIsInitialized();
+  const currentSession = await getCurrentSession();
+  signal?.throwIfAborted();
+  if (isInitialized) return;
+  if (currentSession?.key !== session?.key) return checkInitialized(signal);
+
+  await getSupabaseClient().auth.signOut({ scope: "local" });
+  throw {
+    redirectTo: isHostedSupabase(config.supabaseUrl) ? "/login" : "/sign-up",
+    message: false,
+  };
 };
 
 const checkMembership = async (signal?: AbortSignal) => {
@@ -245,19 +285,7 @@ export const getAuthProvider = (): AuthProvider => {
         return;
       }
 
-      const isInitialized = await getIsInitialized();
-      params?.signal?.throwIfAborted();
-
-      if (!isInitialized) {
-        await getSupabaseClient().auth.signOut({ scope: "local" });
-        throw {
-          redirectTo: isHostedSupabase(config.supabaseUrl)
-            ? "/login"
-            : "/sign-up",
-          message: false,
-        };
-      }
-
+      await checkInitialized(params?.signal);
       await baseAuthProvider.checkAuth(params);
       await checkMembership(params?.signal);
     },

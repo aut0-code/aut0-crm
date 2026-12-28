@@ -46,9 +46,18 @@ const buildSale = (overrides = {}) => ({
   ...overrides,
 });
 
-const signInAs = (userId: string) => {
+const buildAccessToken = (sessionId: string, issuedAt = 0) =>
+  `header.${btoa(JSON.stringify({ session_id: sessionId, iat: issuedAt }))}.signature`;
+
+const signInAs = (
+  userId: string,
+  accessToken = buildAccessToken(`session-of-${userId}`),
+) => {
   const user = { id: userId };
-  getSession.mockResolvedValue({ data: { session: { user } }, error: null });
+  getSession.mockResolvedValue({
+    data: { session: { user, access_token: accessToken } },
+    error: null,
+  });
   getUser.mockResolvedValue({ data: { user }, error: null });
 };
 
@@ -85,6 +94,14 @@ const signOutEndsSession = () =>
     getSession.mockResolvedValue({ data: { session: null }, error: null });
     return { error: null };
   });
+
+// The query string loads a second copy of the module, with its own state.
+const openOtherTab = async () => {
+  // @ts-expect-error TypeScript does not resolve query strings
+  const otherTab = await import("./authProvider?other-tab");
+  expect(otherTab.getAuthProvider).not.toBe(getAuthProvider);
+  return otherTab.getAuthProvider() as ReturnType<typeof getAuthProvider>;
+};
 
 const listContacts = { action: "list", resource: "contacts" };
 
@@ -273,7 +290,14 @@ describe("Supabase session membership", () => {
 
 describe("Supabase membership replies that arrive after the session changed", () => {
   const lateReplies = [
-    { name: "active", response: activeMemberReply },
+    {
+      name: "active",
+      response: {
+        data: buildSale({ first_name: "Outdated" }),
+        error: null,
+        status: 200,
+      },
+    },
     { name: "missing", response: { data: null, error: null, status: 200 } },
     {
       name: "disabled",
@@ -337,6 +361,28 @@ describe("Supabase membership replies that arrive after the session changed", ()
     expect(readCachedSale()).toBeNull();
   });
 
+  it("does not sign out twice when a check fails while logout is in progress", async () => {
+    let finishSignOut = () => {};
+    signOut.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSignOut = () => resolve({ error: null });
+      }),
+    );
+    const authProvider = getAuthProvider();
+    const reply = deferSaleReply();
+    const pending = Promise.allSettled([authProvider.checkAuth({})]);
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    const logout = authProvider.logout({});
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+    await pending;
+    finishSignOut();
+    await logout;
+
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(readCachedSale()).toBeNull();
+  });
+
   it.each(lateReplies)(
     "keeps the next user signed in when the previous check gets a late $name reply",
     async ({ response }) => {
@@ -377,6 +423,91 @@ describe("Supabase membership replies that arrive after the session changed", ()
       expect(readCachedSale()).toEqual(nextSale);
     },
   );
+
+  it.each(lateReplies)(
+    "keeps the new session of the same user from another tab after a late $name reply",
+    async ({ response }) => {
+      const tabA = getAuthProvider();
+      const tabB = await openOtherTab();
+      await tabA.checkAuth({});
+      fetchSale.mockClear();
+      const reply = deferSaleReply();
+      const pending = tabA.checkAuth({});
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      await tabB.logout({});
+      signInAs("user-a", buildAccessToken("session-2"));
+      await tabB.checkAuth({});
+      reply(response);
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(readCachedSale()).toEqual(buildSale());
+    },
+  );
+
+  it("tells the sessions of a user apart when the access token is opaque", async () => {
+    signInAs("user-a", "opaque-1");
+    const reply = deferSaleReply();
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", "opaque-2");
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("does not check a new session with the pending query of the previous one", async () => {
+    const reply = deferSaleReply();
+    const authProvider = getAuthProvider();
+    const previousCheck = authProvider.checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", buildAccessToken("session-2"));
+    const nextCheck = authProvider.checkAuth({});
+    await new Promise((resolve) => setTimeout(resolve));
+    reply({ data: null, error: { message: "Failed" }, status: 500 });
+
+    await expect(previousCheck).resolves.toBeUndefined();
+    await expect(nextCheck).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("accepts a reply that arrives after a token refresh of the same session", async () => {
+    signInAs("user-a", buildAccessToken("session-1", 1));
+    const reply = deferSaleReply();
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    signInAs("user-a", buildAccessToken("session-1", 2));
+    reply(activeMemberReply);
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(fetchSale).toHaveBeenCalledOnce();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(readCachedSale()).toEqual(buildSale());
+  });
+
+  it("keeps a session opened in another tab when the CRM is late to report it was uninitialized", async () => {
+    localStorage.removeItem(IS_INITIALIZED_KEY);
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+    let replyInitState = (_response: object) => {};
+    selectInitState.mockReturnValueOnce(
+      new Promise<object>((resolve) => {
+        replyInitState = resolve;
+      }),
+    );
+    const pending = getAuthProvider().checkAuth({});
+    await vi.waitFor(() => expect(selectInitState).toHaveBeenCalledOnce());
+
+    signInAs("user-a");
+    replyInitState({ data: [{ is_initialized: 0 }] });
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(signOut).not.toHaveBeenCalled();
+  });
 
   it("does not sign out when a canceled check learns late that the CRM was uninitialized", async () => {
     localStorage.removeItem(IS_INITIALIZED_KEY);
