@@ -298,3 +298,8 @@ left join (
 ) as imported on imported.contact_id = co.id
 left join public.contact_research_edits edited on edited.contact_id = co.id
 where imported.contact_id is not null or edited.contact_id is not null;
+
+create or replace view public.sales_report with (security_invoker = on) as
+select totals.*
+from crm_private.report_totals(null) totals
+where current_user = 'service_role' or (select public.is_active_sale());

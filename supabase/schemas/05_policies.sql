@@ -9,6 +9,9 @@ alter table public.contacts enable row level security;
 alter table public.contact_sources enable row level security;
 alter table public.contact_identifiers enable row level security;
 alter table public.contact_company_memberships enable row level security;
+alter table public.rcm_practice_links enable row level security;
+alter table public.crm_request_keys enable row level security;
+alter table public.crm_google_sync_cursors enable row level security;
 alter table public.contact_channels enable row level security;
 alter table public.contact_restrictions enable row level security;
 alter table public.contact_research_snapshots enable row level security;
@@ -251,3 +254,48 @@ create policy "Enable read access for authenticated users" on public.favicons_ex
 create policy "Enable access for authenticated users only" on public.favicons_excluded_domains to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
 
 create policy "Active members read audit events" on public.crm_audit_events for select to authenticated using ((select crm_private.is_crm_member()));
+
+-- Account links, request keys and Google sync cursors
+create policy "CRM members manage RCM links" on public.rcm_practice_links
+  for all to authenticated
+  using (
+    (select crm_private.is_crm_member())
+    and exists (
+      select 1 from public.companies c
+      where c.id = rcm_practice_links.rcm_company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+    and exists (
+      select 1 from public.companies c
+      where c.id = rcm_practice_links.practice_company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+  )
+  with check (
+    (select crm_private.is_crm_member())
+    and exists (
+      select 1 from public.companies c
+      where c.id = rcm_practice_links.rcm_company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+    and exists (
+      select 1 from public.companies c
+      where c.id = rcm_practice_links.practice_company_id
+        and c.fixture_run_id is not distinct from (select crm_private.current_fixture_run_id())
+    )
+  );
+
+create policy "Active members read own request keys"
+  on public.crm_request_keys
+  for select
+  to authenticated
+  using (
+    (select crm_private.is_crm_member())
+    and principal_id = 'user:' || (select auth.uid())::text
+  );
+
+create policy "Active members read sync status"
+  on public.crm_google_sync_cursors
+  for select
+  to authenticated
+  using ((select crm_private.is_crm_member()));
