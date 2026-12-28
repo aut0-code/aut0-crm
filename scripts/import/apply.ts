@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { parseExports } from "./parse.ts";
 import {
   type Connection,
+  digestDecisions,
   type ExpectedCounts,
   hasOpenTransaction,
   KNOWN_RECORDS,
@@ -19,11 +19,16 @@ type Resolution = ReturnType<typeof resolveImport>;
 type Prospect = StagedImport["master"][number]["values"];
 type ExportPaths = Record<"master" | "working", string>;
 
-/** Names the operator who reviewed the preview and the `digestExports` value of the files they reviewed. */
-export type Approval = { inputDigest: string; approvedBy: string };
+/** Names the operator, the `digestExports` value of the files they reviewed and the preview's `decisionDigest`. */
+export type Approval = {
+  inputDigest: string;
+  decisionDigest: string;
+  approvedBy: string;
+};
 
 export class ImportApprovalError extends Error {
-  readonly code: "invalid_approval" | "input_digest_mismatch";
+  readonly code:
+    "invalid_approval" | "input_digest_mismatch" | "decisions_changed";
 
   constructor(code: ImportApprovalError["code"]) {
     super(`The import is not approved: ${code}`);
@@ -116,7 +121,7 @@ const dropNulls = (scores: Record<string, number | null>) =>
   );
 
 /** Maps the accepted rows to the argument of `public.apply_import_batch`. Rejected rows are only counted. */
-export const buildImportBatch = (
+const buildImportBatch = (
   staged: StagedImport,
   { accepted, accounts, rcmLinks, working, counts }: Resolution,
   {
@@ -178,6 +183,7 @@ export const buildImportBatch = (
       contact_id: contactId,
       first_name: values.firstName,
       last_name: values.lastName,
+      title: values.specialty,
       npi: values.npi,
       practice_key: practice,
       in_working_sheet: priorities.has(sourceId),
@@ -194,19 +200,24 @@ export const buildImportBatch = (
   };
 };
 
-const assertApproval = ({ inputDigest, approvedBy }: Approval) => {
+const assertApproval = ({
+  inputDigest,
+  decisionDigest,
+  approvedBy,
+}: Approval) => {
   const isValid =
-    /^[0-9a-f]{64}$/.test(inputDigest) &&
-    /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$/.test(approvedBy);
+    [inputDigest, decisionDigest].every((digest) =>
+      /^[0-9a-f]{64}$/.test(digest),
+    ) && /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$/.test(approvedBy);
   if (!isValid) throw new ImportApprovalError("invalid_approval");
 };
 
 /** PGlite attaches the statement's parameters, which hold the batch, to its errors. Only the codes are kept. */
 const withoutRowValues = (error: unknown) => {
+  const isOwnError =
+    error instanceof ImportApplyError || error instanceof ImportApprovalError;
   const { code, hint, detail } = error as Record<string, unknown>;
-  if (error instanceof ImportApplyError || typeof code !== "string") {
-    return error;
-  }
+  if (isOwnError || typeof code !== "string") return error;
   const isImportHint = typeof hint === "string" && /^crm_import_/.test(hint);
   const position = /^prospect (\d+)$/.exec(String(detail))?.[1];
   return new ImportApplyError(
@@ -219,7 +230,8 @@ const inTransaction = async <T>(
   connection: Connection,
   work: () => Promise<T>,
 ) => {
-  await connection.query("begin");
+  // One snapshot, so an edit committed after the decisions were checked cannot change what is written.
+  await connection.query("begin isolation level repeatable read");
   try {
     const result = await work();
     await connection.query("commit");
@@ -238,9 +250,22 @@ const inTransaction = async <T>(
   }
 };
 
+const findAppliedBatch = async (
+  connection: Connection,
+  { source, fixtureRunId }: RecordScope,
+) => {
+  const { rows } = await connection.query(
+    `select id::text as "batchId", input_digest as "inputDigest" from public.crm_import_batches
+     where source = $1 and fixture_run_id is not distinct from $2`,
+    [source, fixtureRunId],
+  );
+  return rows[0] as { batchId: string; inputDigest: string } | undefined;
+};
+
 /**
- * Applies the reviewed exports in one transaction, or changes nothing.
- * Applying the same exports again to the same scope writes nothing and returns `replayed: true`.
+ * Applies the reviewed decisions in one transaction, or changes nothing.
+ * Applying the same exports again to the same scope writes nothing and returns `replayed: true`,
+ * whatever changed in the CRM since. The report of a replay describes the CRM as it is now.
  * The connection needs the `service_role` grants. Throws if it has an open transaction.
  */
 export const applyImport = async ({
@@ -268,6 +293,11 @@ export const applyImport = async ({
   }
 
   return inTransaction(connection, async () => {
+    const appliedBatch = await findAppliedBatch(connection, scope);
+    if (appliedBatch && appliedBatch.inputDigest !== inputDigest) {
+      throw new ImportApplyError("crm_import_digest_mismatch");
+    }
+
     const { rows: knownRows } = await connection.query(KNOWN_RECORDS, [
       scope.source,
       scope.fixtureRunId,
@@ -276,6 +306,14 @@ export const applyImport = async ({
       staged,
       knownRows[0].known as KnownRecords,
     );
+    const report = reconcileImport(staged, resolution, expected);
+    if (appliedBatch) {
+      return { batchId: appliedBatch.batchId, replayed: true, report };
+    }
+
+    if (digestDecisions(resolution, scope) !== approval.decisionDigest) {
+      throw new ImportApprovalError("decisions_changed");
+    }
     if (resolution.accepted.length === 0) {
       throw new ImportApplyError("no_accepted_rows");
     }
@@ -286,61 +324,20 @@ export const applyImport = async ({
     });
 
     const { rows: applied } = await connection.query(
-      "select batch_id::text as batch_id, replayed from public.apply_import_batch($1::jsonb)",
+      "select batch_id::text as batch_id from public.apply_import_batch($1::jsonb)",
       [JSON.stringify(batch)],
     );
-    const { batch_id: batchId, replayed } = applied[0] as {
-      batch_id: string;
-      replayed: boolean;
-    };
+    const batchId = applied[0].batch_id as string;
 
     const { rows: stored } = await connection.query(
       "select count(*)::int as count from public.crm_import_batch_rows where batch_id = $1::bigint",
       [batchId],
     );
     const expectedRows = resolution.accepted.length + resolution.working.length;
-    if (!replayed && stored[0].count !== expectedRows) {
+    if (stored[0].count !== expectedRows) {
       throw new ImportApplyError("incomplete_batch");
     }
 
-    return {
-      batchId,
-      replayed,
-      report: reconcileImport(staged, resolution, expected),
-    };
+    return { batchId, replayed: false, report };
   });
 };
-
-const USAGE =
-  "Usage: node scripts/import/apply.ts --print-batch <master.csv> <working.csv> --source <source> --approved-by <id>\nPrints the batch for an empty scope, row values included.";
-
-const printEmptyScopeBatch = () => {
-  const { values: options, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      "print-batch": { type: "boolean" },
-      source: { type: "string" },
-      "approved-by": { type: "string" },
-    },
-  });
-  const { source, "approved-by": approvedBy } = options;
-  const [master, working, ...rest] = positionals;
-  if (
-    !options["print-batch"] ||
-    !source ||
-    !approvedBy ||
-    !working ||
-    rest.length > 0
-  ) {
-    throw new Error(USAGE);
-  }
-  const { inputDigest, staged } = readSnapshot({ master, working });
-  const approval = { inputDigest, approvedBy };
-  assertApproval(approval);
-  const resolution = resolveImport(staged, { contacts: [], companies: [] });
-  const scope = { source, fixtureRunId: null };
-  const batch = buildImportBatch(staged, resolution, { scope, approval });
-  process.stdout.write(`${JSON.stringify(batch)}\n`);
-};
-
-if (import.meta.main) printEmptyScopeBatch();

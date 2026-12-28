@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { parseExports } from "./parse.ts";
 import { type KnownRecords, type Reason, resolveImport } from "./resolve.ts";
 
@@ -206,8 +207,18 @@ export const reconcileImport = (
   };
 };
 
+/** Changes when the import would accept other rows or bind one to another contact or company. */
+export const digestDecisions = (
+  resolution: Resolution,
+  { source, fixtureRunId }: RecordScope,
+) =>
+  createHash("sha256")
+    .update(JSON.stringify([source, fixtureRunId, resolution]))
+    .digest("hex");
+
 /**
  * Reports what an import would do. The database refuses any write while it reads.
+ * The operator approves the report by its `decisionDigest`.
  * Throws if the connection has an open transaction, because ending the preview would end it too.
  */
 export const previewImport = async ({
@@ -223,5 +234,9 @@ export const previewImport = async ({
 }) => {
   const staged = parseExports(paths);
   const known = await readKnownRecords(connection, scope);
-  return reconcileImport(staged, resolveImport(staged, known), expected);
+  const resolution = resolveImport(staged, known);
+  return {
+    ...reconcileImport(staged, resolution, expected),
+    decisionDigest: digestDecisions(resolution, scope),
+  };
 };

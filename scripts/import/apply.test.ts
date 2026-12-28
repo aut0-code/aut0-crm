@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,10 +54,16 @@ const SYNTHETIC: Workbook = {
   master: fixture.master,
   working: fixture.working,
 };
-const SUPPRESSED = ["SYN-0002", "SYN-0003"].reduce(
+const SUPPRESSED_IDS = ["SYN-0002", "SYN-0003"];
+const SUPPRESSED = SUPPRESSED_IDS.reduce(
   (workbook, id) => editMaster(workbook, id, { "Do Not Contact": "Yes" }),
   SYNTHETIC,
 );
+
+const DUPLICATE_PRACTICES = `
+  insert into public.companies (id, name, city, state_abbr, zipcode, logo) values
+    (901, 'Fixture Solo Practice', 'Sampleton', 'NY', '00102', '{}'),
+    (902, 'Fixture Solo Practice', 'Sampleton', 'NY', '00102', '{}')`;
 
 let template: PGliteInterface;
 let database: PGliteInterface;
@@ -101,28 +106,43 @@ const asRole = async <T>(role: Role, work: () => Promise<T>) => {
   }
 };
 
-const apply = (
+const previewWorkbook = (paths: ReturnType<typeof writeWorkbook>) =>
+  previewImport({
+    paths,
+    expected: EXPECTED,
+    connection: database,
+    scope: SCOPE,
+  });
+
+const review = async (workbook: Workbook): Promise<Approval> => {
+  const paths = writeWorkbook(workbook);
+  const { decisionDigest } = await previewWorkbook(paths);
+  return {
+    inputDigest: digestExports(paths),
+    decisionDigest,
+    approvedBy: "operator-1",
+  };
+};
+
+const apply = async (
   workbook: Workbook,
   {
     approval,
     connection = database,
     role = "service_role",
   }: {
-    approval?: Partial<Approval>;
+    approval?: Approval;
     connection?: Connection;
     role?: Role;
   } = {},
 ) => {
+  const reviewed = approval ?? (await review(workbook));
   const paths = writeWorkbook(workbook);
   return asRole(role, () =>
     applyImport({
       paths,
       expected: EXPECTED,
-      approval: {
-        inputDigest: digestExports(paths),
-        approvedBy: "operator-1",
-        ...approval,
-      },
+      approval: reviewed,
       connection,
       scope: SCOPE,
     }),
@@ -167,6 +187,10 @@ const readCensus = async () => {
       (select count(*)::int from public.contact_research_snapshots) as snapshots`);
   return {
     counts,
+    titles: await queryAll(`
+      select origin.source_id, contact.title
+      from public.contacts contact
+      join public.contact_sources origin on origin.contact_id = contact.id order by 1`),
     research: await queryAll(`
       select source_id, in_working_cohort as working, scores, relationship_flags as flags
       from public.contact_research order by source_id`),
@@ -199,6 +223,12 @@ const SUPPRESSED_CENSUS = {
     shared_channels: 2,
     snapshots: 4,
   },
+  titles: [
+    { source_id: "SYN-0001", title: "Surgery" },
+    { source_id: "SYN-0002", title: "Surgery" },
+    { source_id: "SYN-0003", title: "Anesthesia" },
+    { source_id: "SYN-0005", title: null },
+  ],
   research: [
     ["SYN-0001", true, { research: 87 }, true],
     ["SYN-0002", true, { research: 82, working_priority: 1 }, false],
@@ -237,21 +267,17 @@ const SUPPRESSED_CENSUS = {
 
 describe("applying a reviewed preview", () => {
   it("stores the accepted rows once however often it is applied", async () => {
-    const paths = writeWorkbook(SUPPRESSED);
-    const preview = await previewImport({
-      paths,
-      expected: EXPECTED,
-      connection: database,
-      scope: SCOPE,
-    });
-    const reviewed = { inputDigest: digestExports(paths) };
+    const { decisionDigest: _, ...report } = await previewWorkbook(
+      writeWorkbook(SUPPRESSED),
+    );
+    const approval = await review(SUPPRESSED);
 
-    const first = await apply(SUPPRESSED, { approval: reviewed });
+    const first = await apply(SUPPRESSED, { approval });
     const firstCensus = await readCensus();
     const firstTables = await readTables();
-    const second = await apply(SUPPRESSED, { approval: reviewed });
+    const second = await apply(SUPPRESSED, { approval });
 
-    expect(first).toMatchObject({ replayed: false, report: preview });
+    expect(first).toMatchObject({ replayed: false, report });
     expect(firstCensus).toEqual(SUPPRESSED_CENSUS);
     expect(second).toEqual({ ...first, replayed: true });
     expect(await readCensus()).toEqual(SUPPRESSED_CENSUS);
@@ -291,18 +317,49 @@ describe("applying a reviewed preview", () => {
     ]);
   });
 
-  it("replays after a CRM edit makes one of its rows ambiguous", async () => {
-    await apply(SYNTHETIC);
-    await database.exec(`
-      insert into public.companies (name, city, state_abbr, zipcode, logo)
-      select name, city, state_abbr, zipcode, '{}' from public.companies where name = 'Fixture Solo Practice'`);
+  it.each([
+    ["one of its rows", SYNTHETIC, 2],
+    ["its only row", { ...SYNTHETIC, master: SYNTHETIC.master.slice(0, 2) }, 1],
+  ])(
+    "replays after a CRM edit makes %s ambiguous",
+    async (_, workbook, count) => {
+      const approval = await review(workbook);
+      const { batchId } = await apply(workbook, { approval });
+      await database.exec(`
+        insert into public.companies (name, city, state_abbr, zipcode, logo)
+        select name, city, state_abbr, zipcode, '{}' from public.companies
+        where name in ('Fixture Solo Practice', 'Fixture Surgical Group')`);
+      const before = await readTables();
+
+      const replay = await apply(workbook, { approval });
+
+      expect(replay).toMatchObject({ batchId, replayed: true });
+      expect(
+        replay.report.rejectedByReason.ambiguous_practice,
+      ).toBeGreaterThanOrEqual(count);
+      expect(await readTables()).toEqual(before);
+    },
+  );
+
+  it("replays without adding a row that became eligible after the import", async () => {
+    await database.exec(DUPLICATE_PRACTICES);
+    const approval = await review(SUPPRESSED);
+    const { batchId } = await apply(SUPPRESSED, { approval });
+    await database.exec(
+      "update public.companies set name = 'Renamed Practice' where id = 902",
+    );
     const before = await readTables();
 
-    const { replayed, report } = await apply(SYNTHETIC);
+    const replay = await apply(SUPPRESSED, { approval });
 
-    expect(replayed).toBe(true);
-    expect(report.rejectedByReason.ambiguous_practice).toBe(2);
+    expect(replay).toMatchObject({ batchId, replayed: true });
+    expect(replay.report.cohorts.suppressed.acceptedIds).toEqual(
+      SUPPRESSED_IDS,
+    );
     expect(await readTables()).toEqual(before);
+    expect((await readCensus()).titles).not.toContainEqual(
+      expect.objectContaining({ source_id: "SYN-0003" }),
+    );
   });
 
   it.each([
@@ -322,39 +379,6 @@ describe("applying a reviewed preview", () => {
     const { touches } = await readCensus();
     expect(touches).toMatchObject([{ channel, summary: "Imported outreach" }]);
   });
-
-  it("prints a batch that the database applies and replays with the same result", async () => {
-    const { master, working } = writeWorkbook(SUPPRESSED);
-    const script = path.resolve(import.meta.dirname, "apply.ts");
-    const printed = execFileSync(
-      process.execPath,
-      [
-        script,
-        "--print-batch",
-        master,
-        working,
-        "--source=workbook",
-        "--approved-by=operator-1",
-      ],
-      { encoding: "utf8" },
-    );
-    const applyPrinted = () =>
-      asRole("service_role", () =>
-        database.query(
-          "select replayed from public.apply_import_batch($1::jsonb)",
-          [printed],
-        ),
-      );
-
-    const first = await applyPrinted();
-    const second = await applyPrinted();
-
-    expect([first.rows, second.rows]).toEqual([
-      [{ replayed: false }],
-      [{ replayed: true }],
-    ]);
-    expect(await readCensus()).toEqual(SUPPRESSED_CENSUS);
-  });
 });
 
 describe("refusing an import that was not approved", () => {
@@ -370,18 +394,54 @@ describe("refusing an import that was not approved", () => {
   };
 
   it("refuses exports edited after their approval without querying the database", async () => {
-    const inputDigest = digestExports(writeWorkbook(SYNTHETIC));
+    const approval = await review(SYNTHETIC);
     const edited = editMaster(SYNTHETIC, "SYN-0001", { "Last Name": "Aspen" });
     const before = await readTables();
     const { statements, connection } = countQueries();
 
-    const refused = apply(edited, { approval: { inputDigest }, connection });
+    const refused = apply(edited, { approval, connection });
 
     await expect(refused).rejects.toMatchObject({
       code: "input_digest_mismatch",
     });
     expect(statements).toEqual([]);
     expect(await readTables()).toEqual(before);
+  });
+
+  it.each([
+    ["duplicates a reviewed practice", DUPLICATE_PRACTICES],
+    [
+      "gives a reviewed NPI to another contact",
+      `insert into public.contacts (id, first_name, last_name, avatar) values (901, 'Known', 'Contact', '{}');
+       insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000102')`,
+    ],
+  ])(
+    "changes nothing when a CRM edit after the review %s",
+    async (_, crmEdit) => {
+      const approval = await review(SUPPRESSED);
+      await database.exec(crmEdit);
+      const before = await readTables();
+
+      const refused = apply(SUPPRESSED, { approval });
+
+      await expect(refused).rejects.toMatchObject({
+        code: "decisions_changed",
+      });
+      expect(await readTables()).toEqual(before);
+      expect(await apply(SUPPRESSED)).toMatchObject({ replayed: false });
+    },
+  );
+
+  it("applies after a CRM edit that changes no reviewed decision", async () => {
+    const approval = await review(SUPPRESSED);
+    await database.exec(`
+      insert into public.companies (name, city, state_abbr, zipcode, logo) values
+        ('Fixture Solo Practice', 'Elsewhere', 'NY', '00199', '{}')`);
+
+    await apply(SUPPRESSED, { approval });
+
+    const { restrictions } = await readCensus();
+    expect(restrictions).toEqual(SUPPRESSED_CENSUS.restrictions);
   });
 
   it("refuses another approved workbook in a scope that was already imported", async () => {
@@ -406,10 +466,12 @@ describe("refusing an import that was not approved", () => {
   });
 
   it.each([
-    ["a digest that is not SHA-256", { inputDigest: "reviewed" }],
+    ["an input digest that is not SHA-256", { inputDigest: "reviewed" }],
+    ["a missing decision digest", { decisionDigest: undefined }],
     ["a blank approver", { approvedBy: "" }],
     ["an approver with spaces", { approvedBy: "some one" }],
-  ])("refuses %s before any query", async (_, approval) => {
+  ])("refuses %s before any query", async (_, invalid) => {
+    const approval = { ...(await review(SYNTHETIC)), ...invalid } as Approval;
     const { statements, connection } = countQueries();
 
     const refused = apply(SYNTHETIC, { approval, connection });
@@ -482,12 +544,15 @@ describe("rolling back a failed import", () => {
   });
 
   it("refuses a connection with an open transaction and keeps its pending work", async () => {
+    const approval = await review(SYNTHETIC);
     await database.exec("begin");
     await database.exec(
       "insert into public.tags (name, color) values ('Pending', 'red')",
     );
 
-    await expect(apply(SYNTHETIC)).rejects.toThrow("open transaction");
+    await expect(apply(SYNTHETIC, { approval })).rejects.toThrow(
+      "open transaction",
+    );
     await database.exec("commit");
 
     expect(await queryAll("select name from public.tags")).toEqual([
