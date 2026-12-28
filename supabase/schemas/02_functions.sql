@@ -655,10 +655,6 @@ BEGIN
     WHERE id = deal_record.id;
   END LOOP;
 
-  INSERT INTO contact_company_memberships (contact_id, company_id, role)
-  SELECT winner_id, company_id, role FROM contact_company_memberships WHERE contact_id = loser_id
-  ON CONFLICT (contact_id, company_id) DO NOTHING;
-
   -- 5. Merge contact data
 
   -- Get email arrays
