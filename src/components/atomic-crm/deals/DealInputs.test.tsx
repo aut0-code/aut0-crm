@@ -43,6 +43,24 @@ describe("DealInputs", () => {
     await expect.element(screen.getByText(/Grace Hopper/)).toBeInTheDocument();
   });
 
+  it("opens a new deal as Initial and offers only the approved stages", async () => {
+    const screen = await render(<CreateForm />);
+    const stageInput = screen.getByRole("combobox", { name: /stage/i });
+
+    await expect.element(stageInput).toHaveTextContent("Initial");
+    await stageInput.click();
+
+    await expect
+      .element(screen.getByRole("option", { name: "Initial" }))
+      .toBeVisible();
+    expect(
+      screen
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    ).toEqual(["Initial", "In discussion", "Won", "Lost"]);
+  });
+
   it("rejects a closing date the database would refuse", async () => {
     const screen = await render(<CreateForm />);
 
