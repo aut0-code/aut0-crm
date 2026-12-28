@@ -22,6 +22,7 @@ import {
   type CrmTool,
 } from "./registry.ts";
 import {
+  claimsForPrincipal,
   createRlsPostgres,
   openLoginPool,
   type RlsPostgres,
@@ -29,7 +30,10 @@ import {
 } from "./rlsPostgres.ts";
 import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
 import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
+import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
+import { logActivity } from "./tools/logActivity.ts";
+import { readTimeline } from "./tools/readTimeline.ts";
 import { saveProspect } from "./tools/saveProspect.ts";
 
 const CRM_BASE_URL = (Deno.env.get("CRM_BASE_URL") ?? "").replace(/\/$/, "");
@@ -209,65 +213,14 @@ Each task should include at least: id (required), text, type, due_date, done_dat
   },
 };
 
-const completeTask: McpTool = {
-  name: "complete_task",
-  action: "edit",
-  register(server, { postgres, userId }) {
-    server.registerTool(
-      "complete_task",
-      {
-        title: "Mark Task Done",
-        description:
-          "Mark a single task as done by id. Used by the task-list UI when the user clicks a task's checkmark, and also callable directly by the model.",
-        inputSchema: z.object({
-          id: z
-            .number()
-            .int()
-            .positive()
-            .describe("The id of the task to mark as done"),
-        }),
-        annotations: { idempotentHint: true },
-        _meta: {
-          ui: {
-            visibility: ["model", "app"],
-          },
-        },
-      },
-      async ({ id }) => {
-        // eslint-disable-next-line no-console
-        console.log(`[MCP complete_task] user=${userId} id=${id}`);
-        try {
-          // RETURNING id distinguishes a successful update from an RLS-blocked
-          // or non-existent row (both affect 0 rows without an error).
-          const rows = await postgres.query(
-            "UPDATE tasks SET done_date = NOW() WHERE id = $1 RETURNING id",
-            [id],
-          );
-          if (rows.length === 0) {
-            return toolError(
-              `Error: task ${id} not found or permission denied.`,
-            );
-          }
-          return {
-            content: [
-              { type: "text" as const, text: `Task ${id} marked as done.` },
-            ],
-          };
-        } catch (error) {
-          logToolError("complete_task", userId, error);
-          return toolError(`Error: could not mark task ${id} as done.`);
-        }
-      },
-    );
-  },
-};
-
 const TOOLS: McpTool[] = [
   listTasks,
   displayTaskList,
   completeTask,
   findProspects,
   saveProspect,
+  logActivity,
+  readTimeline,
 ];
 
 // --- MCP Server Factory ---
@@ -344,7 +297,10 @@ Deno.serve(
       respondForMcpClaims(jwtClaims, "read", async (principal) => {
         let postgres: RlsPostgres;
         try {
-          postgres = createRlsPostgres(await getPool(), jwtClaims ?? {});
+          postgres = createRlsPostgres(
+            await getPool(),
+            claimsForPrincipal(jwtClaims ?? {}, principal),
+          );
         } catch (error) {
           console.error(
             `[MCP] cannot open database access: ${errorMessage(error)}`,

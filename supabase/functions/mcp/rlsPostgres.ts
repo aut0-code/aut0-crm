@@ -11,6 +11,7 @@
 // `release` shape of a pg client, so the unit tests drive it with a stub.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import type { Principal } from "../_shared/principal.ts";
 
 export interface SqlQueryResult {
   rows: unknown[];
@@ -146,6 +147,18 @@ export const STATEMENT_TIMEOUT = "8s";
 export const SEARCH_PATH = "public";
 
 const PERMISSION_DENIED = "42501";
+
+// The database reads app_metadata.actor_type to attribute a write. The token may
+// lack it or predate a change, so the verified principal always decides it.
+export function claimsForPrincipal(
+  claims: Record<string, unknown>,
+  { kind }: Principal,
+): Record<string, unknown> {
+  return {
+    ...claims,
+    app_metadata: { ...(claims.app_metadata as object), actor_type: kind },
+  };
+}
 
 function resolveRole(claims: Record<string, unknown>): string {
   const requested = claims.role;

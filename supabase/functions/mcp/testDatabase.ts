@@ -93,6 +93,7 @@ export function openTool<Output>(
   tool: CrmTool<never, { postgres: RlsPostgres; userId: string }>,
   pool: SqlPool,
   userId: string,
+  claims: Record<string, unknown> = {},
 ): ToolCall<Output> {
   let call: ToolCall<Output> | undefined;
   const server = {
@@ -105,6 +106,7 @@ export function openTool<Output>(
     },
   };
   const postgres = createRlsPostgres(pool, {
+    ...claims,
     role: "authenticated",
     sub: userId,
   });

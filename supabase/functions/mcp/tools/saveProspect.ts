@@ -34,6 +34,13 @@ export interface SavedProspect {
 
 const shortText = z.string().trim().min(1).max(MAX_NAME_LENGTH);
 
+export const requestKey = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/,
+    "Provide 1 to 128 letters, digits or . _ : @ / -, starting with a letter or digit",
+  );
+
 const describeReasons = (reasons: ReasonCode[]) =>
   `Remove the ${reasons.join(", ").replaceAll("_", " ")}: research holds sales facts only`;
 
@@ -42,7 +49,7 @@ const accountSchema = z.strictObject({
   role: shortText.describe("Role of the provider there, such as owner"),
 });
 
-const channelSchema = z.discriminatedUnion("kind", [
+export const channelSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("email"),
     value: emailAddress.max(MAX_EMAIL_LENGTH),
@@ -118,15 +125,9 @@ const ALL_FIELDS = [
 
 const inputSchema = z
   .strictObject({
-    request_key: z
-      .string()
-      .regex(
-        /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/,
-        "Provide 1 to 128 letters, digits or . _ : @ / -, starting with a letter or digit",
-      )
-      .describe(
-        "Unique key you choose for this save. Send the same key and the same input to retry it safely",
-      ),
+    request_key: requestKey.describe(
+      "Unique key you choose for this save. Send the same key and the same input to retry it safely",
+    ),
     type: z
       .enum(["provider", "organization"])
       .describe("provider is a contact, organization is a company"),
