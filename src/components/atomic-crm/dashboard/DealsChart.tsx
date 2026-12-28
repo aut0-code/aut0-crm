@@ -9,10 +9,8 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 
 const multiplier: Record<string, number> = {
-  opportunity: 0.2,
-  "proposal-sent": 0.5,
-  "in-negociation": 0.8,
-  delayed: 0.3,
+  initial: 0.2,
+  "in-discussion": 0.5,
 };
 
 // Weight of a deal in a stage missing from the table above, e.g. a stage added in the settings

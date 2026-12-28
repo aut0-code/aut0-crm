@@ -50,7 +50,7 @@ insert into public.contact_notes (id, contact_id, text, date)
 values (-31, -12, 'Test note', now());
 
 insert into public.deals (id, name, stage, contact_ids)
-values (-41, 'Test deal', 'lead', '{-12,-13}');
+values (-41, 'Test deal', 'initial', '{-12,-13}');
 
 create temporary table merge_result as
 select public.merge_contacts(-12, -11) as id;

@@ -128,6 +128,11 @@ create or replace trigger zz_enforce_fixture_scope_assigned
     for each row when (new.fixture_run_id is not null)
     execute function crm_private.enforce_assigned_fixture_parents();
 
+-- "zza_" runs after the fixture scope checks, so a cross-scope or missing parent is reported first.
+create or replace trigger zza_enforce_deal_stage
+    before insert or update on public.deals
+    for each row execute function crm_private.enforce_deal_stage();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();

@@ -363,9 +363,10 @@ select set_eq(
   'moving, splitting and relinking add, drop and rewrite no activity'
 );
 
+insert into public.deals (id, name, stage, company_id, contact_ids, signed_on, signature_evidence, lost_reason) values
+  (-1, 'Test Signed', 'won', -1, '{-1,-2}', '2026-01-02', 'Signed agreement on file', null),
+  (-2, 'Test Lost', 'lost', -1, '{-1,-2}', null, null, 'Chose another vendor');
 insert into public.deals (id, name, stage, company_id, contact_ids, archived_at, fixture_run_id) values
-  (-1, 'Test Signed', 'won', -1, '{-1,-2}', null, null),
-  (-2, 'Test Lost', 'lost', -1, '{-1,-2}', null, null),
   (-3, 'Test Archived', 'initial', -1, '{-1,-2}', now(), null),
   (-4, 'Test No Practice', 'initial', null, '{-7}', null, null),
   (-9, 'Test Fixture Deal', 'initial', -9, '{-9}', null, 'agreement-test');
