@@ -1,9 +1,271 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
+create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
 select no_plan();
+
+create function pg_temp.message(p_contact_id bigint, p_fields jsonb default '{}')
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object(
+    'contact_id', p_contact_id, 'recipient_address', 'test@example.invalid', 'subject', 'Test', 'body', 'Test note'
+  ) || p_fields;
+$$;
+
+-- Only this schema's own hints are reported, because the platform adds others to a missing grant.
+create function pg_temp.outcome(p_sql text)
+returns text
+language plpgsql
+as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  return 'accepted';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return concat_ws('|', sqlstate, sqlerrm, substring(v_hint from '^crm_.*'));
+end;
+$$;
+
+create temporary table race_people (name text primary key, user_id uuid, app_metadata jsonb);
+insert into race_people values
+  ('member', '00000000-0000-4000-8000-000000003401', '{}'),
+  ('approver', '00000000-0000-4000-8000-000000003402', '{"crm_role": "approver"}'),
+  ('second approver', '00000000-0000-4000-8000-000000003403', '{"crm_role": "approver"}');
+
+create function pg_temp.remove_race_rows()
+returns void
+language plpgsql
+as $$
+begin
+  perform dblink_exec('other', format($sql$
+    create temporary table race_users on commit drop as select unnest(%L::uuid[]) as user_id;
+    create temporary table race_sales on commit drop as
+    select id from public.sales where user_id in (select user_id from race_users);
+    create temporary table race_drafts on commit drop as
+    select id from public.crm_outreach_drafts where created_by_sales_id in (select id from race_sales);
+
+    alter table public.crm_outreach_approval_decisions disable trigger user;
+    alter table public.crm_outreach_draft_recipients disable trigger user;
+    alter table public.crm_outreach_draft_revisions disable trigger user;
+    alter table public.crm_outreach_drafts disable trigger user;
+    delete from public.crm_outreach_approval_decisions where draft_id in (select id from race_drafts);
+    delete from public.crm_outreach_draft_recipients where revision_id in (
+      select id from public.crm_outreach_draft_revisions where draft_id in (select id from race_drafts)
+    );
+    update public.crm_outreach_drafts set current_revision_id = null, current_revision_number = 0
+    where id in (select id from race_drafts);
+    delete from public.crm_outreach_draft_revisions where draft_id in (select id from race_drafts);
+    delete from public.crm_outreach_drafts where id in (select id from race_drafts);
+    alter table public.crm_outreach_approval_decisions enable trigger user;
+    alter table public.crm_outreach_draft_recipients enable trigger user;
+    alter table public.crm_outreach_draft_revisions enable trigger user;
+    alter table public.crm_outreach_drafts enable trigger user;
+
+    delete from public.contacts where id = -95;
+    alter table public.sales disable trigger crm_audit_sales;
+    delete from public.sales where id in (select id from race_sales);
+    alter table public.sales enable trigger crm_audit_sales;
+    delete from auth.users where id in (select user_id from race_users);
+    delete from public.crm_audit_events
+    where (entity_type = 'contacts' and entity_id = -95)
+      or (entity_type = 'sales' and entity_id in (select id from race_sales));
+  $sql$, (select array_agg(user_id) from race_people)));
+end;
+$$;
+
+-- A disconnected session rolls back, so a failed race leaves no committed row for the next test file.
+create function pg_temp.abandon_race()
+returns void
+language plpgsql
+as $$
+begin
+  perform dblink_disconnect(name) from race_people;
+  perform pg_temp.remove_race_rows();
+end;
+$$;
+
+create function pg_temp.commit_race_draft()
+returns public.crm_outreach_draft_revisions
+language plpgsql
+as $$
+declare
+  v_revision_id bigint;
+begin
+  perform pg_temp.remove_race_rows();
+  perform dblink_exec('other', format(
+    'insert into auth.users (id, email, is_sso_user, raw_app_meta_data) values (%L, %L, true, %L)',
+    user_id, format('race%s@example.invalid', right(user_id::text, 4)), app_metadata
+  )) from race_people;
+  perform dblink_exec('other', $sql$ insert into public.contacts (id, first_name, avatar) values (-95, 'Race', '{}') $sql$);
+  select revision_id into v_revision_id
+  from dblink('member', format(
+    'select revision_id from public.create_outreach_draft(%L)',
+    jsonb_build_object('recipients', jsonb_build_array(pg_temp.message(-95)))
+  )) as created(revision_id bigint);
+  return (select revision from public.crm_outreach_draft_revisions as revision where id = v_revision_id);
+end;
+$$;
+
+create function pg_temp.approve_sql(p_revision public.crm_outreach_draft_revisions)
+returns text
+language sql
+as $$
+  select format(
+    'select to_jsonb(decided) from public.decide_outreach_draft(%s, %s, %L, %L, %L) as decided',
+    p_revision.draft_id, p_revision.id, p_revision.content_hash, 'approved', 'Checked the note'
+  );
+$$;
+
+create function pg_temp.wait_until_blocked(p_session text, p_blocking_session text)
+returns void
+language plpgsql
+as $$
+declare
+  v_pid constant integer := (select pid from dblink_pids where session_name = p_session);
+  v_blocking_pid constant integer := (select pid from dblink_pids where session_name = p_blocking_session);
+begin
+  for attempt in 1..200 loop
+    if v_blocking_pid = any(pg_blocking_pids(v_pid)) then
+      return;
+    end if;
+    perform pg_sleep(0.05);
+  end loop;
+  raise exception 'the % never waited for the %', p_session, p_blocking_session;
+end;
+$$;
+
+create function pg_temp.race_to_approve(p_first text, p_second text, p_first_ending text)
+returns table (second_outcome text, decisions text[])
+language plpgsql
+as $$
+declare
+  v_revision constant public.crm_outreach_draft_revisions := pg_temp.commit_race_draft();
+begin
+  perform dblink_exec(p_first, 'begin');
+  perform dblink_exec(p_second, 'begin');
+  perform * from dblink(p_first, case p_first
+    when 'member' then format(
+      'select to_jsonb(revised) from public.revise_outreach_draft(%s, %s, %L) as revised',
+      v_revision.draft_id, v_revision.id, jsonb_build_array(pg_temp.message(-95, '{"body": "Edited note"}'))
+    )
+    else pg_temp.approve_sql(v_revision)
+  end) as written(result jsonb);
+  perform dblink_send_query(p_second, pg_temp.approve_sql(v_revision));
+  perform pg_temp.wait_until_blocked(p_second, p_first);
+  perform dblink_exec(p_first, p_first_ending);
+
+  second_outcome := pg_temp.outcome(format('select * from dblink_get_result(%L) as decided(result jsonb)', p_second));
+  perform * from dblink_get_result(p_second) as drained(result jsonb);
+  perform dblink_exec(p_second, 'commit');
+
+  decisions := array(
+    select concat_ws('|', revision.revision_number, race_people.name, decision.decision)
+    from public.crm_outreach_approval_decisions as decision
+    join public.crm_outreach_draft_revisions as revision on revision.id = decision.revision_id
+    join race_people on race_people.user_id = decision.decider_user_id
+    where decision.draft_id = v_revision.draft_id
+    order by decision.id
+  );
+  perform pg_temp.remove_race_rows();
+  return next;
+exception when others then
+  perform pg_temp.abandon_race();
+  raise;
+end;
+$$;
+
+create function pg_temp.retry_committed_approval()
+returns table (revision_id bigint, stored_before jsonb, retried jsonb, stored_after jsonb)
+language plpgsql
+as $$
+declare
+  v_revision constant public.crm_outreach_draft_revisions := pg_temp.commit_race_draft();
+  v_read_stored constant text := format(
+    'select jsonb_agg(to_jsonb(stored)) from public.crm_outreach_approval_decisions as stored where draft_id = %s',
+    v_revision.draft_id
+  );
+begin
+  revision_id := v_revision.id;
+  perform * from dblink('approver', pg_temp.approve_sql(v_revision)) as decided(result jsonb);
+  select result into stored_before from dblink('other', v_read_stored) as stored(result jsonb);
+  select result into retried from dblink('approver', pg_temp.approve_sql(v_revision)) as decided(result jsonb);
+  select result into stored_after from dblink('other', v_read_stored) as stored(result jsonb);
+  perform pg_temp.remove_race_rows();
+  return next;
+exception when others then
+  perform pg_temp.abandon_race();
+  raise;
+end;
+$$;
+
+-- dblink refuses a server that asks for no password, unless the caller is a superuser.
+select dblink_connect(
+  session_name,
+  format(
+    'host=%s port=%s dbname=%s user=%s password=postgres',
+    coalesce(host(inet_server_addr()), '127.0.0.1'), current_setting('port'), current_database(), current_user
+  )
+)
+from (select 'other' as session_name union all select name from race_people) as sessions;
+create temporary table dblink_pids as
+select name as session_name, pid from race_people, dblink(name, 'select pg_backend_pid()') as session(pid integer);
+select dblink_exec(name, format(
+  'set request.jwt.claims = %L; set role authenticated',
+  jsonb_build_object('sub', user_id, 'role', 'authenticated', 'app_metadata', app_metadata)
+))
+from race_people;
+
+-- The cleanup needs table locks that this transaction would block after its own first write to a
+-- draft, so every race runs before the fixtures below.
+select results_eq(
+  format('select * from pg_temp.race_to_approve(%L, %L, %L)', first_person, second_person, ending),
+  format('values (%L::text, %L::text[])', second_outcome, decisions),
+  name
+)
+from (values
+  (
+    'an approval that waited for a committed edit is refused as stale and leaves no decision',
+    'member', 'approver', 'commit', '40001|stale draft revision|crm_draft_stale_revision', '{}'::text[]
+  ),
+  (
+    'an approval that waited for a rolled back edit is accepted',
+    'member', 'approver', 'rollback', 'accepted', '{1|approver|approved}'
+  ),
+  (
+    'an approval that waited for a committed approval is refused, so the revision keeps one decision',
+    'approver', 'second approver', 'commit',
+    '23505|this draft revision already has a decision|crm_decision_conflict', '{1|approver|approved}'
+  ),
+  (
+    'an approval that waited for a rolled back approval becomes the one decision',
+    'approver', 'second approver', 'rollback', 'accepted', '{1|second approver|approved}'
+  )
+) as races(name, first_person, second_person, ending, second_outcome, decisions);
+
+create temporary table committed_retry as select * from pg_temp.retry_committed_approval();
+select results_eq(
+  $$
+    select decision ->> 'decider_user_id', decision ->> 'revision_id', decision ->> 'decided_at'
+    from committed_retry, jsonb_array_elements(stored_after) as decision
+  $$,
+  $$
+    select user_id::text, revision_id::text, stored_before -> 0 ->> 'decided_at'
+    from committed_retry, race_people where name = 'approver'
+  $$,
+  'after a committed retry, another connection reads one decision with the same decider, revision and time'
+);
+select results_eq(
+  'select retried, stored_after from committed_retry', 'select stored_before -> 0, stored_before from committed_retry',
+  'a committed retry returns the stored decision and changes nothing in it'
+);
+
+select dblink_disconnect(session_name)
+from (select 'other' as session_name union all select name from race_people) as sessions;
 
 create temporary table people (name text primary key, user_id uuid, stored jsonb, claimed jsonb);
 insert into people
@@ -57,15 +319,6 @@ as $$
   select set_config('role', p_role, true);
 $$;
 
-create function pg_temp.message(p_contact_id bigint, p_fields jsonb default '{}')
-returns jsonb
-language sql
-as $$
-  select jsonb_build_object(
-    'contact_id', p_contact_id, 'recipient_address', 'test@example.invalid', 'subject', 'Test', 'body', 'Test note'
-  ) || p_fields;
-$$;
-
 create function pg_temp.create_draft(p_person text, p_recipients jsonb)
 returns bigint
 language plpgsql
@@ -111,22 +364,6 @@ begin
   from public.decide_outreach_draft(v_revision.draft_id, v_revision.id, v_revision.content_hash, p_decision, p_reason);
   perform set_config('role', 'none', true);
   return v_decision;
-end;
-$$;
-
--- Only this schema's own hints are reported, because the platform adds others to a missing grant.
-create function pg_temp.outcome(p_sql text)
-returns text
-language plpgsql
-as $$
-declare
-  v_hint text;
-begin
-  execute p_sql;
-  return 'accepted';
-exception when others then
-  get stacked diagnostics v_hint = pg_exception_hint;
-  return concat_ws('|', sqlstate, sqlerrm, substring(v_hint from '^crm_.*'));
 end;
 $$;
 
@@ -282,6 +519,24 @@ select is(
   'P0002|outreach draft not found|crm_draft_not_found', 'an approver in another fixture run cannot find the draft'
 )
 from reviewed;
+
+create temporary table unguarded_attempts as
+select name, pg_temp.insert_sql(revision_id, name) as sql
+from reviewed, lateral (values ('agent', reviewed.id), ('teammate', reviewed.parent_revision_id)) as attempts(name, revision_id);
+
+savepoint unguarded;
+alter table public.crm_outreach_approval_decisions disable trigger enforce_outreach_decision_insert;
+select is(
+  pg_temp.outcome_as(name, 'authenticated', format('select pg_temp.insert_as_owner(%L)', sql)),
+  'accepted', format('negative control: without the insert trigger, the %s can record a decision', name)
+)
+from unguarded_attempts;
+rollback to savepoint unguarded;
+select is(
+  pg_temp.outcome_as(name, 'authenticated', format('select pg_temp.insert_as_owner(%L)', sql)),
+  pg_temp.forbidden(), format('negative control: with the insert trigger restored, the %s is refused', name)
+)
+from unguarded_attempts;
 
 select is_empty(
   'select * from public.crm_outreach_approval_decisions', 'no refused attempt leaves a decision'
