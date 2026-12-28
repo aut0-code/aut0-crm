@@ -27,6 +27,9 @@ revoke all on function crm_private.retire_removed_channels() from public, anon, 
 revoke all on function crm_private.copy_contact_reach(bigint, bigint) from public, anon;
 grant execute on function crm_private.copy_contact_reach(bigint, bigint) to authenticated, service_role;
 
+revoke all on function crm_private.is_restricted_channel(text, text) from public, anon;
+grant execute on function crm_private.is_restricted_channel(text, text) to authenticated, service_role;
+
 revoke all on function crm_private.current_fixture_run_id() from public, anon;
 grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
 
@@ -41,6 +44,10 @@ revoke all on function crm_private.set_contact_source_scope() from public, anon,
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
+
+revoke all on function crm_private.current_audit_history(text, bigint, text) from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.reserve_audit_history() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.record_crm_audit_event() from public, anon, authenticated;
 
@@ -165,6 +172,7 @@ revoke all on
   public.contact_channel_entries,
   public.contact_reachable_channels,
   public.contact_reachability,
+  public.contact_outreach_eligibility,
   public.email_reply_matches
 from public, anon, authenticated, service_role;
 revoke all on sequence public.contact_channels_id_seq from public, anon, authenticated, service_role;
@@ -173,8 +181,13 @@ grant select on
   public.contact_channel_entries,
   public.contact_reachable_channels,
   public.contact_reachability,
+  public.contact_outreach_eligibility,
   public.email_reply_matches
 to authenticated, service_role;
+
+revoke all on public.contact_restrictions from public, anon, authenticated, service_role;
+revoke all on sequence public.contact_restrictions_id_seq from public, anon, authenticated, service_role;
+grant select, insert (contact_id, source, reason_code) on public.contact_restrictions to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
@@ -223,6 +236,8 @@ grant all on table public.fixture_runs to service_role;
 revoke all on table public.crm_audit_events from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_audit_events_id_seq from public, anon, authenticated, service_role;
 grant select on table public.crm_audit_events to authenticated, service_role;
+
+revoke all on table crm_private.pending_audit_histories from public, anon, authenticated, service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;

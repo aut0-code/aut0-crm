@@ -51,6 +51,90 @@ begin
 end;
 $$;
 
+-- The history of the row the calling audit trigger fired for, or null when it has none yet.
+create or replace function crm_private.current_audit_history(p_entity_type text, p_entity_id bigint, p_operation text)
+returns uuid
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_pending crm_private.pending_audit_histories;
+  v_history_id uuid;
+begin
+  select * into v_pending
+  from crm_private.pending_audit_histories
+  where transaction_id = pg_current_xact_id()
+    and entity_type = p_entity_type
+    and entity_id = p_entity_id;
+
+  -- A delete still queued when a new row takes the id belongs to the earlier row.
+  if v_pending.history_id is not null and p_operation <> 'DELETE' then
+    return v_pending.history_id;
+  end if;
+
+  select case when operation <> 'delete' then history_id end
+  into v_history_id
+  from public.crm_audit_events
+  where entity_type = p_entity_type
+    and entity_id = p_entity_id
+    and history_id is distinct from v_pending.history_id
+  order by id desc
+  limit 1;
+
+  return v_history_id;
+end;
+$$;
+
+-- SECURITY DEFINER: API roles have no access to the pending histories.
+create or replace function crm_private.reserve_audit_history()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_history_id uuid;
+  v_is_taken boolean;
+begin
+  if tg_op = 'UPDATE' then
+    -- A row and its reservation are always written together, so their xmin match. When they differ, the
+    -- insert that reserved this id was skipped and the id belongs to a concurrent transaction's row.
+    delete from crm_private.pending_audit_histories
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = old.id
+      and xmin <> old.xmin;
+
+    -- Keeps the xmin equal when this update runs in another subtransaction.
+    update crm_private.pending_audit_histories
+    set history_id = history_id
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = old.id;
+
+    if new.id = old.id then
+      return new;
+    end if;
+    v_history_id := crm_private.current_audit_history(tg_table_name, old.id, tg_op);
+  else
+    -- ON CONFLICT can keep the row that holds this id. The lock waits for one that is giving it up.
+    execute format('select true from %I.%I where id = $1 for key share', tg_table_schema, tg_table_name)
+    into v_is_taken
+    using new.id;
+    if v_is_taken then
+      return new;
+    end if;
+  end if;
+
+  insert into crm_private.pending_audit_histories (entity_type, entity_id, history_id)
+  values (tg_table_name, new.id, coalesce(v_history_id, gen_random_uuid()))
+  on conflict (transaction_id, entity_id, entity_type) do update
+  set history_id = excluded.history_id;
+
+  return new;
+end;
+$$;
+
 -- SECURITY DEFINER: API roles have no write grant on the log.
 -- Rejected crm.audit_* settings raise fixed messages, because a CHECK violation
 -- would echo the value in its "Failing row contains" detail.
@@ -72,11 +156,12 @@ declare
     end
   );
   v_correlation text := nullif(current_setting('crm.audit_correlation_id', true), '');
-  v_user_id uuid := auth.uid();
+  v_user_id uuid := case when current_setting('role') = 'authenticated' then auth.uid() end;
   v_sales_id bigint;
   v_actor_type text;
   v_actor_id text;
   v_changed_fields text[] := '{}';
+  v_history_id uuid;
 begin
   if not crm_private.is_valid_audit_reason(v_reason) then
     raise exception using errcode = '22023', message = 'invalid crm.audit_reason';
@@ -115,13 +200,30 @@ begin
     where field.value is distinct from to_jsonb(old) -> field.key;
   end if;
 
+  if tg_op = 'INSERT' or 'id' = any(v_changed_fields) then
+    delete from crm_private.pending_audit_histories
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = new.id
+    returning history_id into v_history_id;
+  else
+    v_history_id := crm_private.current_audit_history(tg_table_name, old.id, tg_op);
+  end if;
+
+  if 'fixture_run_id' = any(v_changed_fields) then
+    update public.crm_audit_events
+    set fixture_run_id = v_row ->> 'fixture_run_id'
+    where history_id = v_history_id;
+  end if;
+
   insert into public.crm_audit_events (
     actor_type, actor_user_id, actor_sales_id, actor_id,
-    operation, entity_type, entity_id, reason, correlation_id, changed_fields
+    operation, entity_type, entity_id, reason, correlation_id, changed_fields, fixture_run_id, history_id
   ) values (
     v_actor_type, v_user_id, v_sales_id, v_actor_id,
     v_operation, tg_table_name, (v_row ->> 'id')::bigint, v_reason,
-    v_correlation::uuid, v_changed_fields
+    v_correlation::uuid, v_changed_fields, v_row ->> 'fixture_run_id',
+    coalesce(v_history_id, gen_random_uuid())
   );
 
   return null;
@@ -237,6 +339,44 @@ begin
   select p_winner_id, kind, value, created_at, retired_at, removed_from_record
   from public.contact_channels
   where contact_id = p_loser_id and retired_at is not null;
+end;
+$$;
+
+-- SECURITY DEFINER: a restriction outside the caller's fixture scope still denies the channel.
+create or replace function crm_private.is_restricted_channel(kind text, channel_key text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_kind text := kind;
+  v_key text := crm_private.channel_key(kind, channel_key);
+begin
+  if (current_setting('role', true) = 'authenticated' or session_user = 'authenticated')
+    and not crm_private.is_crm_member() then
+    raise exception 'CRM membership required' using errcode = '42501';
+  end if;
+
+  return exists (
+    select 1
+    from public.contact_channel_entries entry
+    where entry.kind = v_kind
+      and entry.channel_key = v_key
+      and (
+        entry.contact_id = any (array(select contact_id from public.contact_restrictions))
+        or entry.company_id = any (array(
+          select link.company_id
+          from public.contact_restrictions restriction
+          join (
+            select id as contact_id, company_id from public.contacts
+            union all
+            select contact_id, company_id from public.contact_company_memberships
+          ) as link on link.contact_id = restriction.contact_id
+        ))
+      )
+  );
 end;
 $$;
 
