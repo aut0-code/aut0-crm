@@ -170,6 +170,46 @@ describe("createRlsPostgres", () => {
     expect(releases).toEqual([false]);
   });
 
+  it("runs every statement of a unit of work in one transaction", async () => {
+    const { pool, queries } = stubPool();
+    const postgres = createRlsPostgres(pool, claims);
+
+    const result = await postgres.transaction(async (query) => {
+      await query("insert first", [1]);
+      await query("insert second");
+      return "saved";
+    });
+
+    const texts = queries.map((q) => q.text);
+    expect(result).toBe("saved");
+    expect(texts.filter((text) => text === "begin")).toHaveLength(1);
+    expect(texts.slice(-4)).toEqual([
+      "insert first",
+      "insert second",
+      "commit",
+      "discard all",
+    ]);
+  });
+
+  it("rolls the earlier statements back when a later step of the work fails", async () => {
+    const failure = new Error("stale");
+    const { pool, queries, releases } = stubPool();
+    const postgres = createRlsPostgres(pool, claims);
+
+    const run = postgres.transaction(async (query) => {
+      await query("insert first");
+      throw failure;
+    });
+
+    await expect(run).rejects.toBe(failure);
+    expect(queries.map((q) => q.text).slice(-3)).toEqual([
+      "insert first",
+      "rollback",
+      "discard all",
+    ]);
+    expect(releases).toEqual([false]);
+  });
+
   it("does not try to clean a connection whose rollback failed", async () => {
     const { pool, queries, releases } = stubPool({
       failUserStatement: new Error("boom"),

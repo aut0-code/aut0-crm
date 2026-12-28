@@ -5,8 +5,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
-import type { SqlPool } from "./rlsPostgres.ts";
+import type { CrmTool } from "./registry.ts";
+import {
+  createRlsPostgres,
+  type RlsPostgres,
+  type SqlPool,
+} from "./rlsPostgres.ts";
 
 // Extensions that PGlite does not have. The migrations only call them from
 // function bodies.
@@ -21,6 +27,7 @@ const SUPABASE_STUBS = `
   create role service_role bypassrls;
   create schema auth;
   create schema extensions;
+  create extension pgcrypto schema extensions;
   create schema storage;
   create schema vault;
   create table auth.users (
@@ -45,7 +52,7 @@ const SUPABASE_STUBS = `
   create table vault.secrets (id uuid, name text);
   create function vault.create_secret(text, text) returns uuid language sql
     as $$ select null::uuid $$;
-  grant usage on schema auth, public to anon, authenticated, service_role;
+  grant usage on schema auth, extensions, public to anon, authenticated, service_role;
   alter default privileges in schema public
     grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public
@@ -53,7 +60,7 @@ const SUPABASE_STUBS = `
 `;
 
 export async function createTestDatabase(): Promise<PGlite> {
-  const database = new PGlite({ extensions: { citext, unaccent } });
+  const database = new PGlite({ extensions: { citext, pgcrypto, unaccent } });
   await database.exec(SUPABASE_STUBS);
   for (const file of readdirSync(MIGRATIONS).sort()) {
     const sql = readFileSync(path.join(MIGRATIONS, file), "utf8");
@@ -72,4 +79,36 @@ export function poolOf(database: PGlite): SqlPool {
       release: () => {},
     }),
   };
+}
+
+export interface ToolAnswer<Output> {
+  content: { type: "text"; text: string }[];
+  structuredContent?: Output;
+  isError?: boolean;
+}
+
+type ToolCall<Output> = (input: unknown) => Promise<ToolAnswer<Output>>;
+
+export function openTool<Output>(
+  tool: CrmTool<never, { postgres: RlsPostgres; userId: string }>,
+  pool: SqlPool,
+  userId: string,
+): ToolCall<Output> {
+  let call: ToolCall<Output> | undefined;
+  const server = {
+    registerTool: (
+      _name: string,
+      config: { inputSchema: { parse: (args: unknown) => unknown } },
+      handler: ToolCall<Output>,
+    ) => {
+      call = async (args) => handler(config.inputSchema.parse(args));
+    },
+  };
+  const postgres = createRlsPostgres(pool, {
+    role: "authenticated",
+    sub: userId,
+  });
+  tool.register(server as never, { postgres, userId });
+  if (!call) throw new Error(`${tool.name} was not registered`);
+  return call;
 }

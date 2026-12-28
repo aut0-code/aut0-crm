@@ -204,14 +204,14 @@ const toSnakeCase = (key: string): string =>
     .replace(/^_|_$/g, "")
     .toLowerCase();
 
-const findKeyReasons = (key: string): ReasonCode[] => {
+export const findKeyReasons = (key: string): ReasonCode[] => {
   const name = toSnakeCase(key);
   return FORBIDDEN_RULES.filter((rule) => rule.key.test(name)).map(
     ({ reason }) => reason,
   );
 };
 
-const findTextReasons = (
+export const findTextReasons = (
   text: string,
   shouldTest: (pattern: RegExp) => boolean = () => true,
 ): ReasonCode[] => {
