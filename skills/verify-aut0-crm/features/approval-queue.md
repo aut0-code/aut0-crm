@@ -5,7 +5,7 @@
 - `src/components/atomic-crm/dashboard/ApprovalQueue.tsx`, `ApprovalDetail.tsx`
 - `src/components/atomic-crm/providers/supabase/approval-queue.ts`
 - `src/components/atomic-crm/root/CRM.tsx`
-- `public.create_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
+- `public.create_outreach_draft`, `public.revise_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
 - `e2e/approval-queue.spec.ts`
 
 ## How to get to it
@@ -44,10 +44,10 @@ console.log(JSON.stringify({ marker, password, taylor, avery }, null, 2));
 SEED
 ```
 
-Run steps 1 to 7 at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start.
+Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start, in every context.
 
 1. Open `http://127.0.0.1:<app_port>/#/approvals` and sign in as `avery` from the seed file. The page reads `No drafts are waiting for approval`, and there is no **Decided** section.
-2. Add the drafts through Taylor's own API session. The command prints the three drafts with the exact text of each recipient.
+2. Add the drafts through Taylor's own API session. The command prints four drafts, A to D in this order, with the exact text of each recipient. A, B and D have one recipient. C has two.
 
    ```sh
    node --env-file=.env.e2e --input-type=module > test-results/approval-queue-drafts.json <<'DRAFTS'
@@ -76,7 +76,7 @@ Run steps 1 to 7 at 1280×800, then seed again and repeat them at 390×844, each
      body: `Hello ${first_name},\n\nThis is the full synthetic ${topic.toLowerCase()} text.\n\nLast line for ${first_name}.`,
    });
    const drafts = [];
-   for (const recipients of [[write(jordan, "Intro")], [write(morgan, "Follow-up")], [write(jordan, "Joint update"), write(morgan, "Joint update")]]) {
+   for (const recipients of [[write(jordan, "Intro")], [write(morgan, "Follow-up")], [write(jordan, "Joint update"), write(morgan, "Joint update")], [write(jordan, "Reminder")]]) {
      const draft = await run(api.rpc("create_outreach_draft", { p_draft: { channel: "email", recipients } }).single());
      drafts.push({ ...draft, recipients });
    }
@@ -84,38 +84,87 @@ Run steps 1 to 7 at 1280×800, then seed again and repeat them at 390×844, each
    DRAFTS
    ```
 
-3. Reload. **Pending** lists three drafts: two read `1 recipient` and one reads `2 recipients`. Each reads `Version 1` and `Prepared by Taylor Teammate`.
-4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. It shows `Version 1`, `Prepared by Taylor Teammate` and, for every recipient, the address with the full subject and body from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. **Decision history** reads `No decisions recorded yet.` There is no button to approve or reject. Go back with the keyboard, using **Back to approvals** on desktop and **Back** on mobile.
-5. Approve the first draft through Avery's API session. The command then reads the saved row with the service role: one `approved` decision with the reason, on the first draft's `revision_id`, by Avery's id, and `deliveryAttempts: 0`.
+3. Reload. **Pending** lists four drafts: three read `1 recipient` and C reads `2 recipients`. Each reads `Version 1` and `Prepared by Taylor Teammate`.
+4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. It shows `Version 1`, `Prepared by Taylor Teammate` and, for every recipient, the address with the full subject and body from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. **Decision history** reads `No decisions recorded yet.` **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. Go back with the keyboard, using **Back to approvals** on desktop and **Back** on mobile.
+5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. The buttons disappear, focus moves to the draft summary and **Decision history** shows the decision.
+
+   | Draft | Button | Reason |
+   | --- | --- | --- |
+   | A, Jordan | **Approve** | `Checked the synthetic intro` |
+   | B, Morgan | **Reject** | `The synthetic follow-up is too early` |
+   | C, both | **Approve all 2 recipients** | `Checked both synthetic texts` |
+
+6. Open `/#/approvals` and reload. **Decided** lists A `Approved`, B `Rejected` and C `Approved`, each with `Version 1`, `Decided by Avery Approver` and its reason. **Pending** lists only D. Open each decided draft: **Decision history** shows the same four facts, and there is no button to approve or reject.
+7. Read the saved rows with the service role. This writes a helper that steps 8 and 9 use too.
 
    ```sh
-   node --env-file=.env.e2e --input-type=module <<'DECIDE'
+   cat > test-results/approval-queue-check.mjs <<'CHECK'
    import { readFileSync } from "node:fs";
    import { createClient } from "@supabase/supabase-js";
    const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: publishableKey, SERVICE_ROLE_KEY: serviceKey } = process.env;
    if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
    const read = (name) => JSON.parse(readFileSync(`test-results/approval-queue-${name}.json`, "utf8"));
-   const { avery, password } = read("seed");
-   const [{ draft_id, revision_id, content_hash }] = read("drafts");
+   const { avery, taylor, password } = read("seed");
+   const drafts = read("drafts");
+   const { draft_id, revision_id, content_hash, recipients } = drafts[3];
+   const connect = (key) => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
    const run = async (query) => {
      const { data, error } = await query;
      if (error) throw error;
      return data;
    };
-   const api = createClient(url, publishableKey, { auth: { persistSession: false } });
-   await run(api.auth.signInWithPassword({ email: avery.email, password }));
-   await run(api.rpc("decide_outreach_draft", { p_draft_id: draft_id, p_revision_id: revision_id, p_content_hash: content_hash, p_decision: "approved", p_reason: "Checked the synthetic copy and the recipient list" }));
-   const db = createClient(url, serviceKey, { auth: { persistSession: false } });
-   const decisions = await run(db.from("crm_outreach_approval_decisions").select("draft_id, revision_id, decision, reason, decider_sales_id").eq("draft_id", draft_id));
-   const attempts = await run(db.from("crm_delivery_attempts").select("id").eq("draft_id", draft_id));
-   console.log({ expected: { draft_id, revision_id, averyId: avery.id }, decisions, deliveryAttempts: attempts.length });
-   DECIDE
+   const signInTaylor = async () => {
+     const api = connect(publishableKey);
+     await run(api.auth.signInWithPassword({ email: taylor.email, password }));
+     return api;
+   };
+   const commands = {
+     decideAsTaylor: async () => {
+       const api = await signInTaylor();
+       const { data, error } = await api.rpc("decide_outreach_draft", { p_draft_id: draft_id, p_revision_id: revision_id, p_content_hash: content_hash, p_decision: "approved" });
+       return { data, hint: error?.hint };
+     },
+     revise: async () => {
+       const api = await signInTaylor();
+       const p_recipients = recipients.map((recipient) => ({ ...recipient, body: "This is the second synthetic version." }));
+       return run(api.rpc("revise_outreach_draft", { p_draft_id: draft_id, p_expected_revision_id: revision_id, p_recipients }));
+     },
+     audit: async () => {
+       const db = connect(serviceKey);
+       const rows = (table, columns, id) => run(db.from(table).select(columns).eq("draft_id", id).order("id"));
+       const report = await Promise.all(drafts.map(async (draft, index) => ({
+         draft: "ABCD"[index],
+         firstRevisionId: draft.revision_id,
+         decisions: await rows("crm_outreach_approval_decisions", "revision_id, recipient_count, decision, reason, decider_sales_id, decided_at", draft.draft_id),
+         revisions: await rows("crm_outreach_draft_revisions", "id, revision_number, actor_type, actor_sales_id, prepared_at", draft.draft_id),
+         deliveryAttempts: (await rows("crm_delivery_attempts", "id", draft.draft_id)).length,
+       })));
+       return { averyId: avery.id, taylorId: taylor.id, report };
+     },
+   };
+   console.log(JSON.stringify(await commands[process.argv[2]](), null, 2));
+   CHECK
+   node --env-file=.env.e2e test-results/approval-queue-check.mjs audit
    ```
 
-6. Open `/#/approvals` and reload. That draft is now under **Decided** with `Approved`, `Version 1`, `Decided by Avery Approver` and `Reason: Checked the synthetic copy and the recipient list`. **Pending** lists the other two. Open the decided draft: **Decision history** shows the same four facts.
-7. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
-8. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.
+   A, B and C each have one decision, with the reason from step 5, `decider_sales_id` equal to `averyId` and `revision_id` equal to `firstRevisionId`. C has `recipient_count: 2`. D has no decision. Every draft has `deliveryAttempts: 0`.
+8. In a second browser context, open `/#/approvals` and sign in as `taylor` from the seed file. Open D, which is still undecided. It shows the full text and `No decisions recorded yet.`, with no **Reason** field and no button to approve or reject. Then try the decision through Taylor's API session. It prints `"hint": "crm_approval_forbidden"`, so the server refuses it too.
+
+   ```sh
+   node --env-file=.env.e2e test-results/approval-queue-check.mjs decideAsTaylor
+   ```
+
+9. As Avery, open D and leave it open. Change it from Taylor's session:
+
+   ```sh
+   node --env-file=.env.e2e test-results/approval-queue-check.mjs revise
+   ```
+
+   The open page keeps the first text. Press **Approve**. The page reads `This draft changed after you opened it. Nothing was approved or sent. Review the new version.`, that message has the focus, and the buttons to decide are gone. Press **Load the new version**: the page shows `Version 2`, `This is the second synthetic version.` and **Approve** and **Reject** again. Do not decide.
+10. Run the `audit` command from step 7 again. D has no decision, revisions 1 and 2 both have `actor_sales_id` equal to `taylorId`, and `deliveryAttempts` is 0 for A to D. A, B and C are unchanged.
+11. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
+12. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the empty queue, the three pending drafts, the two-recipient draft, the Decided section after the reload, the decision history and the load error. Also keep the saved decision read, the request list, the fixture marker and the tested commit. Delete `test-results/approval-queue-seed.json` and `test-results/approval-queue-drafts.json`, then discard the lane: drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run `e2e/approval-queue.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the empty queue, the four pending drafts, the two-recipient draft with its buttons, the Decided section after the reload, a decision history, the teammate's view of D, the stale refusal, version 2 and the load error. Also keep both `audit` outputs, the `decideAsTaylor` output, the request list, the fixture marker and the tested commit. Delete `test-results/approval-queue-seed.json`, `test-results/approval-queue-drafts.json` and `test-results/approval-queue-check.mjs`, then discard the lane: drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run `e2e/approval-queue.spec.ts` in a separate test instance from the observation session.
