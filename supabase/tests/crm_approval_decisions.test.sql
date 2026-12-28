@@ -78,7 +78,6 @@ begin
 end;
 $$;
 
--- A disconnected session rolls back, so a failed race leaves no committed row for the next test file.
 create function pg_temp.abandon_race()
 returns void
 language plpgsql
@@ -220,8 +219,8 @@ select dblink_exec(name, format(
 ))
 from race_people;
 
--- The cleanup needs table locks that this transaction would block after its own first write to a
--- draft, so every race runs before the fixtures below.
+-- The cleanup needs table locks that this transaction would block after its own first write to
+-- sales or a draft, so every race runs before the fixtures below.
 select results_eq(
   format('select * from pg_temp.race_to_approve(%L, %L, %L)', first_person, second_person, ending),
   format('values (%L::text, %L::text[])', second_outcome, decisions),
