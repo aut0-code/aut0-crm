@@ -2,6 +2,11 @@
 # Proves that the committed checkout installs, builds and boots on a local lane.
 # The lane contract, slots and guards are in factory-setup.sh.
 #
+#   check-local-crm.sh [command [arg...]]
+#
+# The command runs against the healthy lane, with VITE_SUPABASE_URL set to its
+# API. Its stdout must be KEY=value lines and joins the evidence.
+#
 #   CHECK_LOCAL_CRM_TIMEOUT  seconds to wait for both endpoints, 0 to 99999
 #                            (default 600)
 #
@@ -15,6 +20,7 @@
 #   4  boot exited, or an endpoint stayed unhealthy
 #   5  /config.js is missing or points outside this lane
 #   6  teardown left something behind
+#   7  the command failed
 #   129, 130, 143  interrupted by HUP, INT or TERM
 set -eu
 cd "$(dirname "$0")/.."
@@ -74,6 +80,7 @@ finish() {
     [ "$exit_code" = 0 ] || failure=${failure:-unexpected}
     tear_down_lane
     [ -z "$scratch" ] || [ "$teardown" = failed ] || release_lane "$LANE_CLAIM"
+    command_evidence=$(cat "$scratch/command.out" 2>/dev/null)
     [ -z "$scratch" ] || rm -rf "$scratch"
     if [ "$teardown" = failed ]; then
         exit_code=6
@@ -93,6 +100,7 @@ finish() {
     echo "api_health=$api_health"
     echo "app=$app_health"
     [ -z "$config_url" ] || echo "config_supabase_url=$config_url"
+    [ -z "$command_evidence" ] || echo "$command_evidence"
     echo "teardown=$teardown"
     echo "started_at=$started_at"
     echo "finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -202,4 +210,6 @@ main().catch(() => process.exit(1));
 }
 serves_local_config || fail 5 config:nonlocal "/config.js is missing or points outside this lane."
 config_url=$api_url
+[ $# = 0 ] || VITE_SUPABASE_URL=$api_url "$@" >"$scratch/command.out" ||
+    fail 7 command:failed "The command failed on a healthy lane."
 trap '' HUP INT TERM
