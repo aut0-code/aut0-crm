@@ -256,3 +256,176 @@ test("shows the empty board when there are no deals", async ({
   await expect(stageColumn(page, "Initial")).toHaveCount(0);
   expect(await readDeals()).toEqual([]);
 });
+
+const openDeal = async (page: Page, dealId: number) => {
+  await page.goto(`/#/deals/${dealId}/show`);
+  await expect(participantsOf(page)).toBeVisible();
+};
+
+const closeForm = (page: Page, action: "Mark won" | "Mark lost") =>
+  page.getByRole("dialog", { name: action });
+
+const expectField = (page: Page, name: string, value: string) =>
+  expect(page.getByRole("group", { name, exact: true })).toContainText(value);
+
+const setDealDate = async (page: Page, label: string, date: string) => {
+  await page.getByRole("dialog").getByRole("link", { name: "Edit" }).click();
+  await expect(page.getByRole("link", { name: "Back to deal" })).toBeVisible();
+  await page.getByLabel(label).fill(date);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(participantsOf(page)).toBeVisible();
+};
+
+const readOutcome = async (dealId: number) => {
+  const { data, error } = await adminSupabase
+    .from("deals")
+    .select(
+      "stage, signed_on, signature_evidence, lost_reason, onboarded_on, first_used_on",
+    )
+    .eq("id", dealId)
+    .single();
+  if (error) throw new Error(`Failed to read deal: ${error.message}`);
+  return data;
+};
+
+const startDiscussion = async (dealId: number) => {
+  const { error } = await adminSupabase.rpc("move_deal_stage", {
+    p_deal_id: dealId,
+    p_expected_stage: "initial",
+    p_stage: "in-discussion",
+  });
+  if (error) throw new Error(`Failed to move deal: ${error.message}`);
+};
+
+const winWithoutEvidence = async (dealId: number, { marker }: Practice) => {
+  const operator = createClient(
+    process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341",
+    process.env.VITE_SB_PUBLISHABLE_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } },
+  );
+  const { error: signInError } = await operator.auth.signInWithPassword({
+    email: `operator-${marker}@example.invalid`,
+    password: PASSWORD,
+  });
+  if (signInError) throw signInError;
+  const { error } = await operator.rpc("move_deal_stage", {
+    p_deal_id: dealId,
+    p_expected_stage: "in-discussion",
+    p_stage: "won",
+  });
+  return error;
+};
+
+const openTaskForm = async (page: Page) => {
+  const addTask = page.getByRole("button", { name: "Add task" });
+  const create = page.getByRole("button", { name: "Create" });
+  await expect(addTask.or(create)).toBeVisible();
+  if (await addTask.isVisible()) return addTask.click();
+  await create.click();
+  await page.getByRole("menuitem", { name: "Task" }).click();
+};
+
+const OPEN_OUTCOME = {
+  stage: "in-discussion",
+  signed_on: null,
+  signature_evidence: null,
+  lost_reason: null,
+  onboarded_on: null,
+  first_used_on: null,
+};
+
+test("refuses an unsigned win and keeps signed Won and Lost after reload", async ({
+  page,
+  practice,
+}) => {
+  test.slow();
+  const taskTypes = [
+    { value: "none", label: "None" },
+    { value: "site-visit", label: "Site visit" },
+  ];
+  const { error: configurationError } = await adminSupabase
+    .from("configuration")
+    .upsert({ id: 1, config: { taskTypes } });
+  expect(configurationError).toBeNull();
+  const wonDealId = await logInterest(practice.doctors.Avery);
+  const lostDealId = await logInterest(practice.doctors.Casey);
+  await startDiscussion(lostDealId);
+
+  await openDeal(page, wonDealId);
+  await page.getByRole("button", { name: "Move to In discussion" }).click();
+  await page.getByRole("button", { name: "Mark won" }).click();
+  await closeForm(page, "Mark won")
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(closeForm(page, "Mark won").getByText("Required")).toHaveCount(
+    2,
+  );
+  expect(await winWithoutEvidence(wonDealId, practice)).toMatchObject({
+    hint: "crm_deal_close_evidence",
+  });
+  expect(await readOutcome(wonDealId)).toEqual(OPEN_OUTCOME);
+
+  await closeForm(page, "Mark won").getByLabel("Signed on").fill("2026-01-15");
+  await closeForm(page, "Mark won")
+    .getByLabel("Signature evidence")
+    .fill("Countersigned agreement on file");
+  await closeForm(page, "Mark won")
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(closeForm(page, "Mark won")).toBeHidden();
+  await openDeal(page, lostDealId);
+  await page.getByRole("button", { name: "Mark lost" }).click();
+  await closeForm(page, "Mark lost")
+    .getByLabel("Lost reason")
+    .fill("Chose another vendor");
+  await closeForm(page, "Mark lost")
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(closeForm(page, "Mark lost")).toBeHidden();
+
+  await page.reload();
+  await expectField(page, "Lost reason", "Chose another vendor");
+  await openDeal(page, wonDealId);
+  await page.reload();
+  await expectField(page, "Signed on", "Jan 15, 2026");
+  await expectField(
+    page,
+    "Signature evidence",
+    "Countersigned agreement on file",
+  );
+  await expectField(page, "Onboarded on", "Not yet");
+
+  await setDealDate(page, "Onboarded on", "2026-02-10");
+  await expectField(page, "Onboarded on", "Feb 10, 2026");
+  await expectField(page, "First used on", "Not yet");
+  await setDealDate(page, "First used on", "2026-03-05");
+  await expectField(page, "Onboarded on", "Feb 10, 2026");
+  await expectField(page, "First used on", "Mar 5, 2026");
+  await closeDialog(page);
+  await expect(stageColumn(page, "Won")).toContainText("1 deal");
+  await expect(stageColumn(page, "Lost")).toContainText("1 deal");
+
+  expect(await readOutcome(wonDealId)).toEqual({
+    stage: "won",
+    signed_on: "2026-01-15",
+    signature_evidence: "Countersigned agreement on file",
+    lost_reason: null,
+    onboarded_on: "2026-02-10",
+    first_used_on: "2026-03-05",
+  });
+  expect(await readOutcome(lostDealId)).toEqual({
+    ...OPEN_OUTCOME,
+    stage: "lost",
+    lost_reason: "Chose another vendor",
+  });
+
+  await page.goto(`/#/contacts/${practice.doctors.Avery}/show`);
+  await openTaskForm(page);
+  await page.getByRole("combobox", { name: "Type" }).click();
+  await expect(page.getByRole("option", { name: "Site visit" })).toBeVisible();
+  const { data: configuration } = await adminSupabase
+    .from("configuration")
+    .select("config")
+    .single();
+  expect(configuration?.config.taskTypes).toEqual(taskTypes);
+});

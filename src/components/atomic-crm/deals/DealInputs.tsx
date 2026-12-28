@@ -1,4 +1,4 @@
-import { required, useTranslate } from "ra-core";
+import { required, useRecordContext, useTranslate } from "ra-core";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
@@ -12,7 +12,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { AutocompleteContactInput } from "../contacts/AutocompleteContactInput.tsx";
-import { validateClosingDate } from "./dealUtils";
+import type { Deal } from "../types";
+import { findDealLabel, validateClosingDate } from "./dealUtils";
+import { CLOSED_STAGES } from "./stages";
 
 export const DealInputs = () => {
   const isMobile = useIsMobile();
@@ -61,8 +63,9 @@ const DealLinkedToInputs = () => {
 };
 
 const DealMiscInputs = () => {
-  const { dealStages, dealCategories } = useConfigurationContext();
+  const { dealCategories } = useConfigurationContext();
   const translate = useTranslate();
+  const isBudgetRequired = useRecordContext<Deal>()?.id == null;
   return (
     <div className="flex flex-col gap-4 flex-1">
       <h6 className="text-lg font-semibold">
@@ -80,22 +83,66 @@ const DealMiscInputs = () => {
         source="amount"
         defaultValue={0}
         helperText={false}
-        validate={required()}
+        validate={isBudgetRequired ? required() : undefined}
       />
       <DateInput
         validate={validateClosingDate}
         source="expected_closing_date"
         helperText={false}
       />
+      <DealStageInputs />
+    </div>
+  );
+};
+
+const DealStageInputs = () => {
+  const { dealStages } = useConfigurationContext();
+  const translate = useTranslate();
+  const deal = useRecordContext<Deal>();
+
+  if (deal?.id == null) {
+    return (
       <SelectInput
         source="stage"
-        choices={dealStages}
+        choices={dealStages.filter(
+          ({ value }) => !CLOSED_STAGES.includes(value),
+        )}
         optionText="label"
         optionValue="value"
         defaultValue="initial"
         helperText={false}
         validate={required()}
       />
-    </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="grid gap-2">
+        <span className="text-sm font-medium">
+          {translate("resources.deals.fields.stage")}
+        </span>
+        <span className="text-sm">
+          {findDealLabel(dealStages, deal.stage) ?? deal.stage}
+        </span>
+        <span className="text-sm text-muted-foreground">
+          {translate("resources.deals.stage_actions.edit_help")}
+        </span>
+      </div>
+      {deal.stage === "won" && (
+        <>
+          <DateInput
+            source="onboarded_on"
+            validate={validateClosingDate}
+            helperText={false}
+          />
+          <DateInput
+            source="first_used_on"
+            validate={validateClosingDate}
+            helperText={false}
+          />
+        </>
+      )}
+    </>
   );
 };

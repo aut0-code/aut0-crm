@@ -48,7 +48,39 @@ export const linkDealParticipant = async (
   if (error) throw new HttpError(error.message, status, error);
 };
 
-export const getDealLinkErrorKey = (error: unknown): string => {
-  const hint = error instanceof HttpError ? error.body?.hint : undefined;
-  return `resources.deals.participants.errors.${LINK_ERROR_KEYS[hint] ?? "unknown"}`;
+const getHint = (error: unknown) =>
+  error instanceof HttpError ? error.body?.hint : undefined;
+
+export const getDealLinkErrorKey = (error: unknown): string =>
+  `resources.deals.participants.errors.${LINK_ERROR_KEYS[getHint(error)] ?? "unknown"}`;
+
+const STAGE_ERROR_KEYS: Record<string, string> = {
+  crm_deal_close_evidence: "close_evidence",
+  crm_deal_stage_conflict: "stage_conflict",
+  crm_deal_closed: "closed",
+  crm_deal_stage_transition: "stage_transition",
+  crm_deal_not_found: "not_found",
 };
+
+export type DealStageMove = Pick<
+  Deal,
+  "stage" | "signed_on" | "signature_evidence" | "lost_reason"
+>;
+
+export const moveDealStage = async (
+  deal: Deal,
+  move: DealStageMove,
+): Promise<void> => {
+  const { error, status } = await getSupabaseClient().rpc("move_deal_stage", {
+    p_deal_id: deal.id,
+    p_expected_stage: deal.stage,
+    p_stage: move.stage,
+    p_signed_on: move.signed_on,
+    p_signature_evidence: move.signature_evidence,
+    p_lost_reason: move.lost_reason,
+  });
+  if (error) throw new HttpError(error.message, status, error);
+};
+
+export const getDealStageErrorKey = (error: unknown): string =>
+  `resources.deals.stage_actions.errors.${STAGE_ERROR_KEYS[getHint(error)] ?? "unknown"}`;

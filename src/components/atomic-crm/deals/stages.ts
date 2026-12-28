@@ -3,6 +3,23 @@ import type { Deal } from "../types";
 
 export type DealsByStage = Record<Deal["stage"], Deal[]>;
 
+/** Deals can share an index, or have none, so the id settles their order. */
+const compareBoardOrder = (dealA: Deal, dealB: Deal) =>
+  (dealA.index ?? 0) - (dealB.index ?? 0) ||
+  Number(dealA.id) - Number(dealB.id);
+
+export type PositionedDeal = { deal: Deal; position: number };
+
+/** The deals of a column in board order, each at a position of its own. */
+export const getColumnPositions = (deals: Deal[]): PositionedDeal[] =>
+  [...deals]
+    .sort(compareBoardOrder)
+    .reduce<PositionedDeal[]>((column, deal) => {
+      const previous = column.at(-1)?.position ?? -Infinity;
+      const position = Math.max(deal.index ?? 0, previous + 1);
+      return [...column, { deal, position }];
+    }, []);
+
 export const getDealsByStage = (
   unorderedDeals: Deal[],
   dealStages: ConfigurationContextValue["dealStages"],
@@ -24,14 +41,21 @@ export const getDealsByStage = (
   );
   // order each column by index
   dealStages.forEach((stage) => {
-    dealsByStage[stage.value] = dealsByStage[stage.value].sort(
-      (recordA: Deal, recordB: Deal) => recordA.index - recordB.index,
-    );
+    dealsByStage[stage.value] =
+      dealsByStage[stage.value].sort(compareBoardOrder);
   });
   return dealsByStage;
 };
 
 export const CLOSED_STAGES = ["won", "lost"];
+
+/** Mirrors crm_private.enforce_deal_stage, which has the final say. */
+export const getNextStages = (stage: string): string[] => {
+  if (CLOSED_STAGES.includes(stage)) return [];
+  return stage === "in-discussion"
+    ? ["won", "lost"]
+    : ["in-discussion", "lost"];
+};
 
 /**
  * Why the board cannot save a move, as a translation key. The board cannot

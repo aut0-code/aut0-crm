@@ -235,6 +235,11 @@ export const englishCrmMessages = {
         amount: "Budget",
         expected_closing_date: "Expected closing date",
         stage: "Stage",
+        signed_on: "Signed on",
+        signature_evidence: "Signature evidence",
+        lost_reason: "Lost reason",
+        onboarded_on: "Onboarded on",
+        first_used_on: "First used on",
       },
       action: {
         back_to_deal: "Back to deal",
@@ -261,7 +266,7 @@ export const englishCrmMessages = {
       moved: {
         error: "Error: deal not moved",
         needs_evidence:
-          "Deal not moved: Won needs a signature date and evidence, and Lost needs a reason",
+          "Deal not moved: open the deal, then use Mark won with a signature date and evidence, or Mark lost with a reason",
         not_allowed:
           "Deal not moved: a deal cannot return to an earlier stage or reopen after it closes",
       },
@@ -287,6 +292,28 @@ export const englishCrmMessages = {
       truncated:
         "Showing %{loaded} of %{total} deals. Stage counts and amounts cover only the deals shown. Filter the board to find the others.",
       load_error: "Deals could not be loaded.",
+      not_yet: "Not yet",
+      stage_actions: {
+        start_discussion: "Move to In discussion",
+        mark_won: "Mark won",
+        mark_lost: "Mark lost",
+        final: "A closed deal cannot be reopened.",
+        future_date: "The signature date cannot be in the future",
+        updated: "Stage updated",
+        edit_help: "Change the stage from the deal page.",
+        errors: {
+          close_evidence:
+            "Not saved: the date or text was not accepted. Use a signature date up to today, and a short text without patient, claim or email details.",
+          stage_conflict:
+            "Not saved: the stage has just changed. Reload the page to see it.",
+          closed:
+            "Not saved: this deal is already closed. Reload the page to see its current stage.",
+          stage_transition:
+            "Not saved: the deal cannot move to this stage. Reload the page to see its current stage.",
+          not_found: "Not saved: this deal no longer exists.",
+          unknown: "The stage could not be saved. Try again.",
+        },
+      },
       participants: {
         title: "Participants",
         count: "%{smart_count} participant |||| %{smart_count} participants",

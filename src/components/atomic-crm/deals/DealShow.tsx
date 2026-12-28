@@ -24,7 +24,9 @@ import { NoteCreate } from "../notes/NoteCreate";
 import { NotesIterator } from "../notes/NotesIterator";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
+import { DealOutcome } from "./DealOutcome";
 import { DealParticipants } from "./DealParticipants";
+import { DealStageActions } from "./DealStageActions";
 import {
   findDealLabel,
   formatDealCategories,
@@ -141,11 +143,14 @@ const DealShowContent = () => {
               <span className="text-xs text-muted-foreground tracking-wide">
                 {translate("resources.deals.fields.stage")}
               </span>
-              <span className="text-sm">
-                {findDealLabel(dealStages, record.stage)}
-              </span>
+              <DealStageActions
+                deal={record}
+                stageLabel={findDealLabel(dealStages, record.stage)}
+              />
             </div>
           </div>
+
+          <DealOutcome deal={record} />
 
           <DealParticipants deal={record} />
 
