@@ -312,7 +312,7 @@ create table public.crm_activity_events (
 );
 
 -- The content rules of crm_private.is_sales_summary, without its length limit and unrelated-mail
--- rule: a draft runs longer than a summary and may offer to unsubscribe.
+-- rule: a draft runs longer than a summary and may offer to unsubscribe. It refuses more patient labels.
 create or replace function crm_private.is_safe_outreach_text(p_text text)
 returns boolean
 language sql
@@ -324,8 +324,10 @@ as $$
     and not exists (
       select 1
       from unnest(array[
-        '(?<![a-z])(MRN|DOB|SSN|date of birth|medical record (number|no))(?![a-z])',
-        '(?<![a-z])patient(''s)?[\s_-]*(id|name|mrn|dob|record|chart)(?![a-z])',
+        '(?<![a-z])(MRN|DOB|SSN|date of birth|birth[\s_-]?date|medical record (number|no|id|identifier)|(chart|social security) number)(?![a-z])',
+        '(?<![a-z])patient([''\u2019]s)?([\s_-]+(account|acct|first|last|full|medical))?[\s_-]*(id|identifier|identification|name|number|mrn|dob|record|chart)(?![a-z])',
+        '(?<![a-z])patient([''\u2019]s)?[\s_-]*(no|num|account|acct|ref(erence)?)(?![a-z])[\s.:#=]*\S{0,40}\d',
+        '(?<![a-z])(patient|pt)([''\u2019]s)?[\s_-]*(ids?|identifiers?|names?|mrns?|number|no\.?)\s*[:#=]\s*\S',
         '(?<![a-z])((patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])',
         '(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d',
@@ -391,13 +393,15 @@ create table public.crm_outreach_draft_revisions (
     references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
 );
 
+-- Contact, company and deal IDs are history, not foreign keys: the insert trigger checks that they
+-- exist in scope, and a later merge or delete of the live record must not be blocked.
 create table public.crm_outreach_draft_recipients (
   id bigint generated always as identity primary key,
   revision_id bigint not null references public.crm_outreach_draft_revisions(id) on delete restrict,
-  contact_id bigint not null references public.contacts(id) on update restrict on delete restrict,
+  contact_id bigint not null,
   channel_scope text not null
     constraint crm_outreach_draft_recipients_channel_scope_check check (channel_scope in ('direct', 'shared')),
-  company_id bigint references public.companies(id) on update restrict on delete restrict,
+  company_id bigint,
   recipient_address text not null
     constraint crm_outreach_draft_recipients_address_check
     check (length(recipient_address) <= 320 and recipient_address ~ '^[^\s,;<>]+( [^\s,;<>]+)*$'),
@@ -408,7 +412,7 @@ create table public.crm_outreach_draft_recipients (
   body text not null
     constraint crm_outreach_draft_recipients_body_check
     check (length(body) <= 4000 and crm_private.is_safe_outreach_text(body)),
-  deal_id bigint references public.deals(id) on update restrict on delete restrict,
+  deal_id bigint,
   fixture_run_id text references public.fixture_runs(run_id),
   constraint crm_outreach_draft_recipients_shared_company_check
     check ((channel_scope = 'shared') = (company_id is not null)),
