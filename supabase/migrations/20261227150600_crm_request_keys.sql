@@ -251,13 +251,16 @@ as $$
 declare
   v_prior_correlation text := coalesce(current_setting('crm.audit_correlation_id', true), '');
   v_prior_reason text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_prior_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_prior_sub text := coalesce(current_setting('request.jwt.claim.sub', true), '');
+  v_is_service boolean;
   v_request_hash text;
   v_claim record;
   v_entity_type text;
   v_entity_id bigint;
   v_correlation_id uuid := gen_random_uuid();
 begin
-  perform crm_private.current_request_principal();
+  v_is_service := crm_private.current_request_principal() like 'service:%';
   v_request_hash := crm_private.request_payload_hash(p_payload);
   perform crm_private.assert_command_payload(p_operation, p_payload);
 
@@ -275,6 +278,12 @@ begin
     when 'create_task' then 'followup_scheduled'
     when 'update_contact' then 'record_updated'
   end, true);
+  -- The sales_id and fixture_run_id defaults read auth.uid() for every role, so
+  -- a stale JWT would stamp its user on a service write.
+  if v_is_service then
+    perform set_config('request.jwt.claims', '', true);
+    perform set_config('request.jwt.claim.sub', '', true);
+  end if;
 
   case p_operation
     when 'create_contact' then
@@ -311,6 +320,10 @@ begin
 
   perform set_config('crm.audit_correlation_id', v_prior_correlation, true);
   perform set_config('crm.audit_reason', v_prior_reason, true);
+  if v_is_service then
+    perform set_config('request.jwt.claims', v_prior_claims, true);
+    perform set_config('request.jwt.claim.sub', v_prior_sub, true);
+  end if;
 
   perform crm_private.complete_request_key(
     p_operation, p_request_key, v_request_hash, v_entity_type, v_entity_id, v_correlation_id
