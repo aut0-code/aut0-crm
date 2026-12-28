@@ -31,6 +31,8 @@ import { ContactTasksList } from "./ContactTasksList";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
+import { ProspectStatusBadge } from "./ProspectStatusBadge";
+import { useContactProspect } from "./useContactProspect";
 import { useTrackRecentContact } from "./useRecentContacts";
 import { MobileBackButton } from "../misc/MobileBackButton";
 
@@ -83,6 +85,7 @@ const ContactShowContentMobile = () => {
   const { defaultTitle, record, isPending, error } = useShowContext<Contact>();
   const [noteCreateOpen, setNoteCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const { prospect } = useContactProspect(record);
   useTrackRecentContact();
   if (isPending) return null;
   // The error notification is disabled on mobile, so show the error here,
@@ -131,6 +134,7 @@ const ContactShowContentMobile = () => {
               <h2 className="text-2xl font-bold">
                 <RecordRepresentation />
               </h2>
+              <ProspectStatusBadge prospect={prospect} />
               <div className="text-sm text-muted-foreground">
                 {record.title && record.company_id != null
                   ? `${translate("resources.contacts.position_at", {
@@ -270,6 +274,7 @@ const ContactShowContentMobile = () => {
 const ContactShowContent = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Contact>();
+  const { prospect } = useContactProspect(record);
   useTrackRecentContact();
   if (isPending || !record) return null;
 
@@ -281,9 +286,12 @@ const ContactShowContent = () => {
             <div className="flex">
               <Avatar />
               <div className="ml-2 flex-1">
-                <h5 className="text-xl font-semibold">
-                  <RecordRepresentation />
-                </h5>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h5 className="text-xl font-semibold">
+                    <RecordRepresentation />
+                  </h5>
+                  <ProspectStatusBadge prospect={prospect} />
+                </div>
                 <div className="inline-flex text-sm text-muted-foreground">
                   {record.title && record.company_id != null
                     ? `${translate("resources.contacts.position_at", {

@@ -122,6 +122,35 @@ describe("ContactList", () => {
     }
   });
 
+  it("offers email or call outreach, but none for a blocked prospect", async () => {
+    const screen = await render(<Prospects />);
+
+    await expectOutreachLinks(screen);
+  });
+
+  it("clears a zero-result search typed just before, with every other filter", async () => {
+    const screen = await render(<Prospects />);
+    const search = screen.getByPlaceholder("Search name, company...");
+    const specialty = screen.getByRole("textbox", { name: "Specialty" });
+    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await screen.getByRole("button", { name: "Priority" }).click();
+    await search.fill("nobody");
+    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+
+    await specialty.fill("cardio");
+    await screen
+      .getByRole("button", { name: "Clear search and filters" })
+      .click();
+    await waitForFilterDebounce();
+
+    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await expect.element(search).toHaveValue("");
+    await expect.element(specialty).toHaveValue("");
+    await expect
+      .element(screen.getByRole("button", { name: "All", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
   it("shows the bulk tag button only after selecting contacts", async () => {
     const screen = await render(<BulkTagButton />);
 
@@ -354,6 +383,31 @@ describe("ContactList", () => {
       await expect.element(specialty).toHaveValue("");
     });
 
+    it("offers email or call outreach, but none for a blocked prospect", async () => {
+      const screen = await render(<ProspectsMobile />);
+
+      await expectOutreachLinks(screen);
+    });
+
+    it("clears a zero-result filter from the list, without the sheet", async () => {
+      const screen = await render(<ProspectsMobile />);
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      const specialty = screen.getByRole("textbox", { name: "Specialty" });
+      await specialty.fill("nothing");
+      await screen.getByRole("button", { name: "Confirm" }).click();
+      await expect.element(screen.getByText("No contacts found")).toBeVisible();
+
+      await screen
+        .getByRole("button", { name: "Clear search and filters" })
+        .click();
+      await waitForFilterDebounce();
+
+      await expect.element(screen.getByText("3 prospects")).toBeVisible();
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await expect.element(specialty).toHaveValue("");
+    });
+
     it("offers a retry instead of an empty list when loading contacts fails", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const screen = await render(<MobileError />);
@@ -403,6 +457,22 @@ describe("ContactList", () => {
 // FilterLiveForm applies an edit 500 ms after the last keystroke.
 const waitForFilterDebounce = () =>
   new Promise((resolve) => setTimeout(resolve, 800));
+
+const expectOutreachLinks = async (
+  screen: Awaited<ReturnType<typeof render>>,
+) => {
+  await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  const links = Array.from(
+    screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
+  );
+  expect(
+    links.map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual([
+    ["Email", "mailto:avery@example.invalid"],
+    ["Call", "tel:+15550100100"],
+  ]);
+  expect(links.some((link) => link.parentElement?.closest("a"))).toBe(false);
+};
 
 const getSelectionCheckboxes = (container: HTMLElement) =>
   Array.from(container.querySelectorAll('[data-slot="checkbox"]')).map(

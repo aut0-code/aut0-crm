@@ -306,6 +306,11 @@ create table public.crm_activity_events (
   actor_id text not null,
   actor_sales_id bigint,
   fixture_run_id text references public.fixture_runs(run_id),
+  interest text
+    constraint crm_activity_events_interest_check
+    check (interest in ('expressed', 'meeting_accepted')),
+  constraint crm_activity_events_interest_source_check
+    check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),
   constraint crm_activity_events_occurred_at_check check (occurred_at <= recorded_at + interval '24 hours'),
   constraint crm_activity_events_source_event_key
