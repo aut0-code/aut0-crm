@@ -146,7 +146,8 @@ const fetchOwnSale = ({ userId, key }: CurrentSession) => {
 // sign-out completes. Sessions ended in other tabs are recognized by their key.
 let sessionEpoch = 0;
 
-let localSignOut: "none" | "running" | "done" = "none";
+let runningSignOut: Promise<unknown> = Promise.resolve();
+let hasSignedOut = false;
 
 interface OwnSale {
   sale: CurrentSale | null;
@@ -171,7 +172,7 @@ const readOwnSale = async (
   if (epoch !== sessionEpoch || currentSession?.key !== session.key) {
     return readOwnSale(signal);
   }
-  if (localSignOut === "done") localSignOut = "none";
+  hasSignedOut = false;
 
   if (error) {
     // postgrest-js reports status 0 when it gets no usable response.
@@ -198,24 +199,33 @@ const getSale = async (): Promise<CurrentSale | undefined> => {
   return (await readOwnSale())?.sale ?? undefined;
 };
 
-const endLocalSession = async () => {
-  localSignOut = "running";
+const signOutLocally = async () => {
+  hasSignedOut = false;
   clearCache();
   try {
     // Preserve independent MCP OAuth and other browser sessions.
-    return await getSupabaseClient().auth.signOut({ scope: "local" });
+    const reply = await getSupabaseClient().auth.signOut({ scope: "local" });
+    hasSignedOut = reply.error == null;
+    return reply;
   } finally {
     // The session stays readable until sign-out ends, so a read may have cached it.
     clearCache();
-    localSignOut = "done";
   }
 };
 
+const endLocalSession = () => {
+  const reply = signOutLocally();
+  runningSignOut = reply.catch(() => undefined);
+  return reply;
+};
+
 // The page on screen refetches as the anon role once its session ends. The
-// server refuses that, but there is no session left to log out of.
-const isLoggedOut = async () =>
-  localSignOut === "running" ||
-  (localSignOut === "done" && (await getCurrentSession()) == null);
+// server refuses that, but there is no session left to log out of. After a failed
+// sign-out the page is still open, so the refusal has to end the session.
+const isLoggedOut = async () => {
+  await runningSignOut;
+  return hasSignedOut && (await getCurrentSession()) == null;
+};
 
 const checkInitialized = async (signal?: AbortSignal): Promise<void> => {
   const session = await getCurrentSession();

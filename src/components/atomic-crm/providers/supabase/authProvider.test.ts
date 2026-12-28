@@ -539,15 +539,19 @@ describe("Supabase membership replies that arrive after the session changed", ()
 
 describe("Supabase errors after a logout", () => {
   const unauthorized = { status: 401 };
+  const signOutError = new Error("Sign-out failed");
 
   const signOutLater = () => {
-    let finishSignOut = () => {};
+    let finishSignOut = (_reply: { error: Error | null }) => {};
     signOut.mockReturnValueOnce(
       new Promise((resolve) => {
-        finishSignOut = () => resolve({ error: null });
+        finishSignOut = resolve;
       }),
     );
-    return () => finishSignOut();
+    return (error: Error | null = null) => {
+      getSession.mockResolvedValue({ data: { session: null }, error: null });
+      finishSignOut({ error });
+    };
   };
 
   beforeEach(async () => {
@@ -573,12 +577,54 @@ describe("Supabase errors after a logout", () => {
 
     const logout = authProvider.logout({});
     await authProvider.getIdentity!();
+    const refusal = authProvider.checkError(unauthorized);
+    finishSignOut();
+
+    await expect(refusal).resolves.toBeUndefined();
+    await logout;
+  });
+
+  // The Supabase client drops the session even when the server fails to revoke it.
+  it.each([
+    { outcome: "returns an error", fail: () => ({ error: signOutError }) },
+    { outcome: "throws", fail: () => Promise.reject(signOutError) },
+  ])(
+    "ends the session on a refused request after a sign-out that $outcome",
+    async ({ fail }) => {
+      signOut.mockImplementationOnce(async () => {
+        getSession.mockResolvedValue({ data: { session: null }, error: null });
+        return fail();
+      });
+      const authProvider = getAuthProvider();
+      await expect(authProvider.logout({})).rejects.toBe(signOutError);
+
+      await expect(
+        authProvider.checkError(unauthorized),
+      ).rejects.toBeUndefined();
+    },
+  );
+
+  it("ends the session on a request refused during a sign-out that fails", async () => {
+    const finishSignOut = signOutLater();
+    const authProvider = getAuthProvider();
+
+    const logout = authProvider.logout({});
+    const refusal = authProvider.checkError(unauthorized);
+    finishSignOut(signOutError);
+
+    await expect(logout).rejects.toBe(signOutError);
+    await expect(refusal).rejects.toBeUndefined();
+  });
+
+  it("ignores a refused request once a failed logout is retried", async () => {
+    signOut.mockResolvedValueOnce({ error: signOutError });
+    const authProvider = getAuthProvider();
+    await expect(authProvider.logout({})).rejects.toBe(signOutError);
+    await authProvider.logout({});
+
     await expect(
       authProvider.checkError(unauthorized),
     ).resolves.toBeUndefined();
-
-    finishSignOut();
-    await logout;
   });
 
   it.each([401, 403])(
