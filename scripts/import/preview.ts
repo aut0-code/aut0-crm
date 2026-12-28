@@ -23,7 +23,7 @@ export type Connection = {
 /** `source` is `contact_sources.source`. A null `fixtureRunId` means real records only. */
 export type RecordScope = { source: string; fixtureRunId: string | null };
 
-const KNOWN_RECORDS = `
+export const KNOWN_RECORDS = `
   select jsonb_build_object(
     'contacts', (
       select coalesce(jsonb_agg(jsonb_build_object(
@@ -56,7 +56,7 @@ const KNOWN_RECORDS = `
 const NO_ACTIVE_TRANSACTION = "25P01";
 
 /** Postgres accepts a savepoint only inside a transaction. Releasing it leaves that transaction as it was. */
-const hasOpenTransaction = async (connection: Connection) => {
+export const hasOpenTransaction = async (connection: Connection) => {
   try {
     await connection.query("savepoint preview_import");
   } catch (error) {
