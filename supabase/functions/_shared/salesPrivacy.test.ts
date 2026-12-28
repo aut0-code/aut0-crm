@@ -318,6 +318,15 @@ const forbidden: [
       "a variation selector before Date",
       `\ufe0fDate: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
     ],
+    ["a braille pattern blank", `\u2800X-Mailer: ${MARKER}`],
+    [
+      "a newline and a braille pattern blank",
+      `Hello\n\u2800X-Mailer: ${MARKER}`,
+    ],
+    [
+      "a braille pattern blank before Date",
+      `\u2800Date: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
   ].map(([prefix, summary]): [string, string, Record<string, unknown>] => [
     "raw_mail",
     `header hidden by ${prefix}`,
@@ -353,12 +362,18 @@ const forbidden: [
     "header with a line separator before the colon",
     { summary: `X-Mailer\u2028: ${MARKER}` },
   ],
+  [
+    "raw_mail",
+    "header with a braille pattern blank before the colon",
+    { summary: `X-Mailer\u2800: ${MARKER}` },
+  ],
   ...[
     ["a combining grapheme joiner", `X-\u034fMailer: ${MARKER}`],
     [
       "a combining grapheme joiner on a later line",
       `Hello\nX-\u034fMailer: ${MARKER}`,
     ],
+    ["a braille pattern blank", `X-\u2800Mailer: ${MARKER}`],
     ["a zero-width space", `Sub\u200bject: ${MARKER}`],
     [
       "a combining grapheme joiner in Date",
@@ -788,6 +803,14 @@ describe("forbidden content", () => {
     [
       "a long run of variation selectors with no header",
       { summary: `Hello\n${"\ufe0f".repeat(400)}pricing` },
+    ],
+    [
+      "prose with a braille pattern blank",
+      { summary: "Team \u2800 wants a demo" },
+    ],
+    [
+      "a long run of braille pattern blanks with no header",
+      { summary: `Hello\n${"\u2800".repeat(400)}pricing` },
     ],
     [
       "header words used as prose",
