@@ -91,7 +91,7 @@ const readCachedSale = (userId: string): CurrentSale | undefined => {
 const cacheSale = (sale: CurrentSale) =>
   getLocalStorage()?.setItem(CURRENT_SALE_CACHE_KEY, JSON.stringify(sale));
 
-const fetchOwnSale = async (userId: string) =>
+const queryOwnSale = async (userId: string) =>
   getSupabaseClient()
     .from("sales")
     .select(
@@ -100,6 +100,61 @@ const fetchOwnSale = async (userId: string) =>
     .match({ user_id: userId })
     .maybeSingle<CurrentSale>();
 
+let pendingQuery:
+  { userId: string; reply: ReturnType<typeof queryOwnSale> } | undefined;
+
+// A list checks permissions once per row, so simultaneous reads share a query.
+const fetchOwnSale = (userId: string) => {
+  if (pendingQuery?.userId === userId) return pendingQuery.reply;
+
+  const reply = queryOwnSale(userId).finally(() => {
+    if (pendingQuery?.reply === reply) pendingQuery = undefined;
+  });
+  pendingQuery = { userId, reply };
+  return reply;
+};
+
+// Changes whenever this tab ends a session, to recognize replies from before it.
+let sessionEpoch = 0;
+
+interface OwnSale {
+  sale: CurrentSale | null;
+  isUnverified: boolean;
+}
+
+/**
+ * Reads the session user's sale from the server and updates the cache.
+ * Returns undefined without a session. Starts over if the session changed while
+ * waiting, so that a late reply is never applied to another session.
+ */
+const readOwnSale = async (
+  signal?: AbortSignal,
+): Promise<OwnSale | undefined> => {
+  const epoch = sessionEpoch;
+  const userId = await getSessionUserId();
+  if (userId == null) return undefined;
+
+  const { data: sale, error, status } = await fetchOwnSale(userId);
+  const currentUserId = await getSessionUserId();
+  signal?.throwIfAborted();
+  if (epoch !== sessionEpoch || currentUserId !== userId) {
+    return readOwnSale(signal);
+  }
+
+  if (error) {
+    // postgrest-js reports status 0 when it gets no usable response.
+    const cachedSale = status === 0 ? readCachedSale(userId) : undefined;
+    return { sale: cachedSale ?? null, isUnverified: cachedSale == null };
+  }
+
+  if (sale == null || sale.disabled) {
+    getLocalStorage()?.removeItem(CURRENT_SALE_CACHE_KEY);
+  } else {
+    cacheSale(sale);
+  }
+  return { sale, isUnverified: false };
+};
+
 const getSale = async (): Promise<CurrentSale | undefined> => {
   const userId = await getSessionUserId();
   if (userId == null) return undefined;
@@ -107,27 +162,26 @@ const getSale = async (): Promise<CurrentSale | undefined> => {
   const cachedSale = readCachedSale(userId);
   if (cachedSale) return cachedSale;
 
-  const { data: sale, error } = await fetchOwnSale(userId);
-  if (sale == null || error) return undefined;
-
-  if (!sale.disabled) cacheSale(sale);
-  return sale;
+  return (await readOwnSale())?.sale ?? undefined;
 };
 
 const endLocalSession = async () => {
   clearCache();
-  await getSupabaseClient().auth.signOut({ scope: "local" });
+  try {
+    // Preserve independent MCP OAuth and other browser sessions.
+    return await getSupabaseClient().auth.signOut({ scope: "local" });
+  } finally {
+    // The session stays readable until sign-out ends, so a read may have cached it.
+    clearCache();
+  }
 };
 
-const checkMembership = async () => {
-  const userId = await getSessionUserId();
-  if (userId == null) return Promise.reject();
+const checkMembership = async (signal?: AbortSignal) => {
+  const ownSale = await readOwnSale(signal);
+  if (ownSale == null) return Promise.reject();
 
-  const { data: sale, error, status } = await fetchOwnSale(userId);
-
-  if (error) {
-    // postgrest-js reports status 0 when it gets no usable response.
-    if (status === 0 && readCachedSale(userId)) return;
+  const { sale, isUnverified } = ownSale;
+  if (isUnverified) {
     await endLocalSession();
     throw { redirectTo: "/login" };
   }
@@ -136,11 +190,11 @@ const checkMembership = async () => {
     await endLocalSession();
     throw { redirectTo: "/login", message: "crm.auth.access_removed" };
   }
-
-  cacheSale(sale);
 };
 
 function clearCache() {
+  sessionEpoch += 1;
+  pendingQuery = undefined;
   const storage = getLocalStorage();
   storage?.removeItem(IS_INITIALIZED_CACHE_KEY);
   storage?.removeItem(CURRENT_SALE_CACHE_KEY);
@@ -163,11 +217,7 @@ export const getAuthProvider = (): AuthProvider => {
       return baseAuthProvider.login(params);
     },
     logout: async () => {
-      clearCache();
-      // Preserve independent MCP OAuth and other browser sessions.
-      const { error } = await getSupabaseClient().auth.signOut({
-        scope: "local",
-      });
+      const { error } = await endLocalSession();
       if (error) {
         throw error;
       }
@@ -196,6 +246,7 @@ export const getAuthProvider = (): AuthProvider => {
       }
 
       const isInitialized = await getIsInitialized();
+      params?.signal?.throwIfAborted();
 
       if (!isInitialized) {
         await getSupabaseClient().auth.signOut({ scope: "local" });
@@ -208,14 +259,13 @@ export const getAuthProvider = (): AuthProvider => {
       }
 
       await baseAuthProvider.checkAuth(params);
-      await checkMembership();
+      await checkMembership(params?.signal);
     },
     canAccess: async (params) => {
       const isInitialized = await getIsInitialized();
       if (!isInitialized) return false;
 
-      // Get the current user
-      const sale = await getSale();
+      const sale = (await readOwnSale())?.sale;
       if (sale == null || sale.disabled) return false;
 
       // Compute access rights from the sale role

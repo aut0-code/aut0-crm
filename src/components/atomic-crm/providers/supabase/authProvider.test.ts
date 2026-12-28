@@ -68,6 +68,24 @@ const cacheSale = (sale: object) =>
 const readCachedSale = () =>
   JSON.parse(localStorage.getItem(CURRENT_SALE_KEY) ?? "null");
 
+const activeMemberReply = { data: buildSale(), error: null, status: 200 };
+
+const deferSaleReply = () => {
+  let reply = (_response: object) => {};
+  fetchSale.mockReturnValueOnce(
+    new Promise<object>((resolve) => {
+      reply = resolve;
+    }),
+  );
+  return (response: object) => reply(response);
+};
+
+const signOutEndsSession = () =>
+  signOut.mockImplementation(async () => {
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+    return { error: null };
+  });
+
 const listContacts = { action: "list", resource: "contacts" };
 
 beforeEach(() => {
@@ -197,6 +215,187 @@ describe("Supabase session membership", () => {
     await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
       true,
     );
+  });
+
+  it.each([
+    { name: "disabled", sale: buildSale({ disabled: true }) },
+    { name: "missing", sale: null },
+  ])(
+    "denies access and drops the cached sale once a verified member is $name",
+    async ({ sale }) => {
+      const authProvider = getAuthProvider();
+      await authProvider.checkAuth({});
+      respondWithSale(sale);
+
+      await expect(authProvider.canAccess!(listContacts)).resolves.toBe(false);
+
+      expect(readCachedSale()).toBeNull();
+    },
+  );
+
+  it("applies a role change to the next permission check", async () => {
+    cacheSale(buildSale({ administrator: true }));
+
+    await expect(
+      getAuthProvider().canAccess!({ action: "list", resource: "sales" }),
+    ).resolves.toBe(false);
+  });
+
+  it("denies access when the server rejects the membership query", async () => {
+    cacheSale(buildSale());
+    respondWithError(500);
+
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      false,
+    );
+  });
+
+  it("keeps the access of a verified member while the server is unreachable", async () => {
+    cacheSale(buildSale());
+    respondWithError(0);
+
+    await expect(getAuthProvider().canAccess!(listContacts)).resolves.toBe(
+      true,
+    );
+  });
+
+  it("shares one membership query between simultaneous permission checks", async () => {
+    const authProvider = getAuthProvider();
+
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => authProvider.canAccess!(listContacts)),
+    );
+
+    expect(results).toEqual(Array(25).fill(true));
+    expect(fetchSale).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Supabase membership replies that arrive after the session changed", () => {
+  const lateReplies = [
+    { name: "active", response: activeMemberReply },
+    { name: "missing", response: { data: null, error: null, status: 200 } },
+    {
+      name: "disabled",
+      response: {
+        data: buildSale({ disabled: true }),
+        error: null,
+        status: 200,
+      },
+    },
+    {
+      name: "failed",
+      response: { data: null, error: { message: "Failed" }, status: 500 },
+    },
+  ];
+  const nextSale = buildSale({ id: 2, first_name: "Blake", user_id: "user-b" });
+
+  beforeEach(() => {
+    localStorage.setItem(IS_INITIALIZED_KEY, "true");
+    signOutEndsSession();
+  });
+
+  it.each([
+    {
+      name: "checkAuth",
+      read: () => getAuthProvider().checkAuth({}),
+    },
+    {
+      name: "canAccess",
+      read: () => getAuthProvider().canAccess!(listContacts),
+    },
+    {
+      name: "getIdentity",
+      read: () => getAuthProvider().getIdentity!(),
+    },
+  ])("does not restore the identity after logout from $name", async (check) => {
+    const reply = deferSaleReply();
+    const pending = Promise.allSettled([check.read()]);
+    await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+    await getAuthProvider().logout({});
+    reply(activeMemberReply);
+    await pending;
+
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it("does not keep an identity cached while logout is in progress", async () => {
+    let finishSignOut = () => {};
+    signOut.mockReturnValue(
+      new Promise((resolve) => {
+        finishSignOut = () => resolve({ error: null });
+      }),
+    );
+    const authProvider = getAuthProvider();
+
+    const logout = authProvider.logout({});
+    await authProvider.getIdentity!();
+    finishSignOut();
+    await logout;
+
+    expect(readCachedSale()).toBeNull();
+  });
+
+  it.each(lateReplies)(
+    "keeps the next user signed in when the previous check gets a late $name reply",
+    async ({ response }) => {
+      const reply = deferSaleReply();
+      const abortController = new AbortController();
+      const authProvider = getAuthProvider();
+      const pending = Promise.allSettled([
+        authProvider.checkAuth({ signal: abortController.signal }),
+      ]);
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      await authProvider.logout({});
+      abortController.abort();
+      signInAs("user-b");
+      respondWithSale(nextSale);
+      await authProvider.checkAuth({});
+      reply(response);
+      await pending;
+
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(readCachedSale()).toEqual(nextSale);
+    },
+  );
+
+  it.each(lateReplies)(
+    "rechecks the current user when the session was replaced elsewhere before a late $name reply",
+    async ({ response }) => {
+      const reply = deferSaleReply();
+      const pending = getAuthProvider().checkAuth({});
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      signInAs("user-b");
+      respondWithSale(nextSale);
+      reply(response);
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(signOut).not.toHaveBeenCalled();
+      expect(readCachedSale()).toEqual(nextSale);
+    },
+  );
+
+  it("does not sign out when a canceled check learns late that the CRM was uninitialized", async () => {
+    localStorage.removeItem(IS_INITIALIZED_KEY);
+    let replyInitState = (_response: object) => {};
+    selectInitState.mockReturnValue(
+      new Promise<object>((resolve) => {
+        replyInitState = resolve;
+      }),
+    );
+    const abortController = new AbortController();
+    const pending = Promise.allSettled([
+      getAuthProvider().checkAuth({ signal: abortController.signal }),
+    ]);
+
+    abortController.abort();
+    replyInitState({ data: [{ is_initialized: 0 }] });
+    await pending;
+
+    expect(signOut).not.toHaveBeenCalled();
   });
 });
 
