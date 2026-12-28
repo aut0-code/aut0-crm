@@ -1,0 +1,267 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { sql } from "https://esm.sh/kysely@0.27.2";
+import {
+  AuthMiddleware,
+  PrincipalMiddleware,
+  UserMiddleware,
+} from "../_shared/authentication.ts";
+import { corsHeaders, OptionsMiddleware } from "../_shared/cors.ts";
+import { db } from "../_shared/db.ts";
+import {
+  completeConnection,
+  disconnectConnection,
+  executeGoogleRead,
+  GoogleConsentError,
+  listConnections,
+  parseAccountEmail,
+  startConnection,
+  toAccountId,
+  type GoogleConsentConfig,
+  type GoogleConsentDeps,
+  type GoogleConsentStore,
+  type GoogleOAuthProvider,
+  type RestrictedKind,
+} from "../_shared/googleConsent.ts";
+import type { Principal } from "../_shared/principal.ts";
+import { createErrorResponse } from "../_shared/utils.ts";
+
+const MAX_INPUT_LENGTH = 4096;
+
+const splitList = (raw: string | undefined) =>
+  (raw ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+export const loadGoogleConsentConfig = (
+  getEnv: (name: string) => string | undefined,
+): GoogleConsentConfig => {
+  const accounts = splitList(getEnv("GOOGLE_DESIGNATED_ACCOUNTS"));
+  const designatedAccounts = accounts
+    .map(parseAccountEmail)
+    .filter((email) => email !== null);
+  const allowedRedirectUris = splitList(getEnv("GOOGLE_ALLOWED_REDIRECT_URIS"));
+  const clientId = getEnv("GOOGLE_OAUTH_CLIENT_ID")?.trim();
+  const authorizationEndpoint = getEnv("GOOGLE_OAUTH_AUTH_URL")?.trim();
+  if (
+    designatedAccounts.length === 0 ||
+    designatedAccounts.length !== accounts.length ||
+    allowedRedirectUris.length === 0 ||
+    !clientId ||
+    !authorizationEndpoint ||
+    !URL.canParse(authorizationEndpoint)
+  ) {
+    throw new GoogleConsentError("config_invalid");
+  }
+  return {
+    designatedAccounts,
+    allowedRedirectUris,
+    clientId,
+    authorizationEndpoint,
+  };
+};
+
+const secretPrefix = (kind: RestrictedKind) => `crm_google_${kind}:`;
+
+export const createVaultConsentStore = (): GoogleConsentStore => ({
+  transact: (work) =>
+    db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtext('crm_google_consent'))`.execute(
+        trx,
+      );
+      const remove = async (kind: RestrictedKind, key: string) => {
+        await sql`delete from vault.secrets where name = ${secretPrefix(kind) + key}`.execute(
+          trx,
+        );
+      };
+      return work({
+        async get(kind, key) {
+          const { rows } = await sql<{ value: string }>`
+            select decrypted_secret as value from vault.decrypted_secrets
+            where name = ${secretPrefix(kind) + key}
+          `.execute(trx);
+          return rows[0] ? JSON.parse(rows[0].value) : null;
+        },
+        async list(kind) {
+          const prefix = secretPrefix(kind);
+          const { rows } = await sql<{ name: string; value: string }>`
+            select name, decrypted_secret as value from vault.decrypted_secrets
+            where starts_with(name, ${prefix})
+            order by name
+          `.execute(trx);
+          return rows.map(({ name, value }) => ({
+            key: name.slice(prefix.length),
+            value: JSON.parse(value),
+          }));
+        },
+        async put(kind, key, value) {
+          await remove(kind, key);
+          await sql`select vault.create_secret(${JSON.stringify(value)}, ${secretPrefix(kind) + key})`.execute(
+            trx,
+          );
+        },
+        delete: remove,
+      });
+    }),
+});
+
+const refuse = async () => ({ ok: false, reason: "provider_error" }) as const;
+
+const unavailableProvider: GoogleOAuthProvider = {
+  exchangeCode: refuse,
+  revokeGrant: refuse,
+  readWithGrant: refuse,
+};
+
+type ConsentCommand =
+  | { action: "list" }
+  | { action: "start"; accountEmail: string; redirectUri: string }
+  | { action: "callback"; state: string; code: string }
+  | { action: "verify_read" | "disconnect"; accountEmail: string };
+
+const parseCommand = async (req: Request): Promise<ConsentCommand> => {
+  if (req.method === "GET") return { action: "list" };
+
+  const body: Record<string, unknown> | null = await req
+    .json()
+    .catch(() => null);
+  const readText = (field: string) => {
+    const value = body?.[field];
+    if (
+      typeof value !== "string" ||
+      !value.trim() ||
+      value.length > MAX_INPUT_LENGTH
+    ) {
+      throw new GoogleConsentError("invalid_input");
+    }
+    return value;
+  };
+  const readEmail = () => {
+    const email = parseAccountEmail(readText("accountEmail"));
+    if (!email) throw new GoogleConsentError("invalid_input");
+    return email;
+  };
+
+  const action = body?.action;
+  switch (action) {
+    case "start":
+      return {
+        action,
+        accountEmail: readEmail(),
+        redirectUri: readText("redirectUri"),
+      };
+    case "callback":
+      return { action, state: readText("state"), code: readText("code") };
+    case "verify_read":
+    case "disconnect":
+      return { action, accountEmail: readEmail() };
+    default:
+      throw new GoogleConsentError("invalid_input");
+  }
+};
+
+type GoogleConnectDeps = Omit<GoogleConsentDeps, "config"> & {
+  loadConfig: () => GoogleConsentConfig;
+};
+
+const runCommand = async (
+  command: ConsentCommand,
+  principal: Principal,
+  { loadConfig, ...deps }: GoogleConnectDeps,
+) => {
+  if (command.action === "disconnect") {
+    return disconnectConnection(principal, command.accountEmail, deps);
+  }
+  const consentDeps = { ...deps, config: loadConfig() };
+  switch (command.action) {
+    case "list":
+      return { connections: await listConnections(principal, consentDeps) };
+    case "start":
+      return startConnection(principal, command, consentDeps);
+    case "callback":
+      return {
+        connection: await completeConnection(principal, command, consentDeps),
+      };
+    case "verify_read": {
+      const { connection } = await executeGoogleRead(
+        command.accountEmail,
+        consentDeps,
+      );
+      return { connection };
+    }
+  }
+};
+
+const toRedactedError = (error: unknown): GoogleConsentError =>
+  error instanceof GoogleConsentError
+    ? error
+    : new GoogleConsentError("storage_error");
+
+const respond = async (
+  req: Request,
+  principal: Principal,
+  deps: GoogleConnectDeps,
+): Promise<Response> => {
+  const event: Record<string, string> = {
+    action: "invalid",
+    actorUserId: principal.userId,
+    occurredAt: deps.now().toISOString(),
+  };
+  try {
+    const command = await parseCommand(req);
+    event.action = command.action;
+    if ("accountEmail" in command) {
+      event.accountId = await toAccountId(command.accountEmail);
+    }
+    const data = await runCommand(command, principal, deps);
+    if ("connection" in data && data.connection) {
+      event.accountId = data.connection.accountId;
+      event.status = data.connection.status;
+    }
+    if ("providerRevocation" in data) {
+      event.providerRevocation = data.providerRevocation;
+    }
+    console.warn("google-connect", JSON.stringify({ ...event, outcome: "ok" }));
+    return new Response(JSON.stringify({ data }), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders,
+      },
+    });
+  } catch (error) {
+    const { status, message, code } = toRedactedError(error);
+    console.error(
+      "google-connect",
+      JSON.stringify({ ...event, outcome: "refused", code }),
+    );
+    return createErrorResponse(status, message, { code });
+  }
+};
+
+export const createGoogleConnectHandler =
+  (deps: GoogleConnectDeps) =>
+  async (req: Request): Promise<Response> =>
+    OptionsMiddleware(req, (req) =>
+      AuthMiddleware(req, (req) =>
+        UserMiddleware(req, async (req, user) => {
+          if (req.method !== "GET" && req.method !== "POST") {
+            return createErrorResponse(405, "Method Not Allowed");
+          }
+          return PrincipalMiddleware(req.method === "GET" ? "read" : "approve")(
+            req,
+            user,
+            (req, principal) => respond(req, principal, deps),
+          );
+        }),
+      ),
+    );
+
+Deno.serve(
+  createGoogleConnectHandler({
+    loadConfig: () => loadGoogleConsentConfig((name) => Deno.env.get(name)),
+    store: createVaultConsentStore(),
+    provider: unavailableProvider,
+    now: () => new Date(),
+  }),
+);

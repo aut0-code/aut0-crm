@@ -18,6 +18,8 @@ grant execute on function crm_private.is_crm_member() to authenticated, service_
 
 revoke all on function crm_private.channel_key(text, text) from public, anon;
 grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
+revoke all on function crm_private.is_research_map(jsonb, text) from public, anon;
+grant execute on function crm_private.is_research_map(jsonb, text) to authenticated, service_role;
 
 revoke all on function crm_private.record_channels(jsonb) from public, anon;
 grant execute on function crm_private.record_channels(jsonb) to authenticated, service_role;
@@ -188,6 +190,16 @@ to authenticated, service_role;
 revoke all on public.contact_restrictions from public, anon, authenticated, service_role;
 revoke all on sequence public.contact_restrictions_id_seq from public, anon, authenticated, service_role;
 grant select, insert (contact_id, source, reason_code) on public.contact_restrictions to authenticated, service_role;
+
+revoke all on sequence public.contact_sources_id_seq, public.contact_research_snapshots_id_seq
+  from public, anon, authenticated, service_role;
+revoke all on public.contact_research_snapshots, public.contact_research_edits, public.contact_research
+  from public, anon, authenticated, service_role;
+grant select on public.contact_research_snapshots, public.contact_research_edits, public.contact_research
+  to authenticated, service_role;
+grant insert (contact_source_id, snapshot_key, captured_at, scores, sales_profile, in_working_cohort, relationship_flags)
+  on public.contact_research_snapshots to service_role;
+grant insert, update, delete on public.contact_research_edits to authenticated;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
