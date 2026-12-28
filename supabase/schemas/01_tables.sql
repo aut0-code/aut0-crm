@@ -453,6 +453,28 @@ create table public.crm_outreach_approval_decisions (
     references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
 );
 
+create table public.crm_delivery_attempts (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null,
+  revision_id bigint not null,
+  content_hash text not null
+    constraint crm_delivery_attempts_content_hash_check check (content_hash ~ '^[0-9a-f]{64}$'),
+  state text not null
+    constraint crm_delivery_attempts_state_check check (state in ('claimed', 'sent', 'failed', 'reconciling')),
+  failure_code text
+    constraint crm_delivery_attempts_failure_code_check check (failure_code ~ '^[a-z_]{1,40}$'),
+  claimed_at timestamptz not null default now(),
+  settled_at timestamptz,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_delivery_attempts_failure_state_check
+    check ((state in ('failed', 'reconciling')) = (failure_code is not null)),
+  constraint crm_delivery_attempts_settled_state_check
+    check ((state = 'claimed') = (settled_at is null)),
+  constraint crm_delivery_attempts_revision_fkey
+    foreign key (revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
 create or replace function crm_private.is_import_counts(p_counts jsonb)
 returns boolean
 language sql
@@ -756,3 +778,8 @@ create index crm_outreach_draft_recipients_fixture_run_id_idx
 create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
 create index crm_outreach_approval_decisions_fixture_run_id_idx
   on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
+-- A reconciling attempt may have reached the recipient, so it stays live and blocks another one.
+create unique index crm_delivery_attempts_live_key
+  on public.crm_delivery_attempts (revision_id) where state <> 'failed';
+create index crm_delivery_attempts_fixture_run_id_idx
+  on public.crm_delivery_attempts (fixture_run_id) where fixture_run_id is not null;

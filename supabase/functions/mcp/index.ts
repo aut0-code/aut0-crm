@@ -33,6 +33,8 @@ import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
 import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
 import { logActivity } from "./tools/logActivity.ts";
+import { manageOpportunity } from "./tools/manageOpportunity.ts";
+import { prepareOutreach, readOutreachDraft } from "./tools/prepareOutreach.ts";
 import { readTimeline } from "./tools/readTimeline.ts";
 import { saveProspect } from "./tools/saveProspect.ts";
 
@@ -220,6 +222,9 @@ const TOOLS: McpTool[] = [
   findProspects,
   saveProspect,
   logActivity,
+  manageOpportunity,
+  prepareOutreach,
+  readOutreachDraft,
   readTimeline,
 ];
 
