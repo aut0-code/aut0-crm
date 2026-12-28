@@ -57,6 +57,27 @@ export const frenchCrmMessages = {
         fifty_to_two_hundred_forty_nine_employees: "50-249 employés",
         two_hundred_fifty_or_more_employees: "250 employés ou plus",
       },
+      billing_links: {
+        title: "Relations de facturation",
+        description:
+          "Sociétés qui facturent pour ce compte et cabinets pour lesquels ce compte facture.",
+        loading: "Chargement des relations de facturation",
+        load_error: "Impossible de charger les relations de facturation.",
+        billing_firms: "Sociétés de facturation / RCM",
+        billing_firms_empty: "Aucune société de facturation ou RCM liée.",
+        client_practices: "Cabinets clients",
+        client_practices_empty: "Aucun cabinet client lié.",
+        direction: "Ajouter en tant que",
+        billing_firm: "Société de facturation / RCM",
+        client_practice: "Cabinet client",
+        select_company: "Sélectionner une entreprise",
+        search_company: "Rechercher une entreprise",
+        companies_empty: "Aucune entreprise à lier.",
+        companies_error: "Impossible de charger les entreprises.",
+        link: "Lier",
+        unlink: "Délier",
+        unlink_company: "Délier %{name}",
+      },
       autocomplete: {
         create_error:
           "Une erreur s'est produite lors de la création de l'entreprise",
