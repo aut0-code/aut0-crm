@@ -727,14 +727,23 @@ describe("confidentiality boundary", () => {
   });
 
   it.each([
-    "not json",
-    "null",
-    { action: "delete_everything" },
-    { action: "start", accountEmail: "not-an-email", redirectUri: REDIRECT },
-    { action: "callback", state: "", code: "SYNTH-CODE" },
-    { action: "callback", state: "a", code: { nested: true } },
-    { action: "disconnect", accountEmail: "a".repeat(5000) },
-  ])("rejects malformed input %j", async (body) => {
+    ["text that is not JSON", "not json"],
+    ["a null body", "null"],
+    ["an unknown action", { action: "delete_everything" }],
+    [
+      "a malformed email",
+      { action: "start", accountEmail: "not-an-email", redirectUri: REDIRECT },
+    ],
+    ["an empty state", { action: "callback", state: "", code: "SYNTH-CODE" }],
+    ["a nested code", { action: "callback", state: "a", code: { value: "b" } }],
+    [
+      "an oversized email",
+      {
+        action: "disconnect",
+        accountEmail: `${"a".repeat(5000)}@example.test`,
+      },
+    ],
+  ])("rejects %s", async (_case, body) => {
     const response = await send("approver", body);
 
     expect(response.status).toBe(400);
