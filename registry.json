@@ -880,6 +880,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useCompanyRoster.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useAccountLinks.ts",
           "type": "registry:component"
         },
@@ -901,6 +905,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyRoster.tsx",
           "type": "registry:component"
         },
         {
