@@ -53,7 +53,7 @@ const followUpSchema = z.strictObject({
     .describe("Sales id of the owner. Leave out to own it yourself"),
 });
 
-const activitySchema = z
+export const activitySchema = z
   .strictObject({
     request_key: requestKey.describe(
       "Unique key you choose for this activity. Send the same key and the same input to retry it safely",
@@ -103,6 +103,10 @@ const activitySchema = z
   });
 
 type ActivityInput = z.infer<typeof activitySchema>;
+type ActivityTargets = Pick<
+  ActivityInput,
+  "provider_id" | "organization_id" | "deal_id"
+>;
 
 const FIELD_RULES: Partial<Record<FieldError["field"], string>> = {
   occurred_at:
@@ -118,12 +122,17 @@ const REQUIRED_FIELD_FILLERS = {
   participant_ids: [{ kind: "contact", id: 1 }],
 };
 
-const forbidden = (reasons: ReasonCode[]) =>
+export const forbidden = (reasons: ReasonCode[]) =>
   new RefusedRequest(
-    `Remove the ${reasons.join(", ").replaceAll("_", " ")}: activities and follow-ups hold sales facts only.`,
+    `Remove the ${reasons.join(", ").replaceAll("_", " ")}: the CRM holds sales facts only.`,
   );
 
-function checkContent(input: ActivityInput): SalesSummaryRecord {
+export function checkContent(
+  input: Pick<
+    ActivityInput,
+    "direction" | "occurred_at" | "summary" | "source_url" | "follow_up"
+  >,
+): SalesSummaryRecord {
   const { direction, occurred_at, summary, source_url, follow_up } = input;
   const taskReasons = [follow_up?.text, follow_up?.type].flatMap((text) =>
     findTextReasons(text ?? ""),
@@ -147,7 +156,10 @@ function checkContent(input: ActivityInput): SalesSummaryRecord {
   return result.record;
 }
 
-async function assertVisibleTargets(query: SqlQuery, input: ActivityInput) {
+export async function assertVisibleTargets(
+  query: SqlQuery,
+  input: ActivityTargets,
+) {
   const targets = [
     ["provider", "contacts", input.provider_id],
     ["organization", "companies", input.organization_id],
@@ -191,9 +203,13 @@ const CHANNEL_OWNER_SQL = `
   from public.contact_channel_entries
   where kind = $1::text and channel_key = crm_private.channel_key($1::text, $2::text)`;
 
-async function assertResolvedChannel(
+export async function assertResolvedChannel(
   query: SqlQuery,
-  { matched_channel, provider_id, organization_id }: ActivityInput,
+  {
+    matched_channel,
+    provider_id,
+    organization_id,
+  }: ActivityTargets & Pick<ActivityInput, "matched_channel">,
 ) {
   if (!matched_channel) return;
   const [owner] = (await query(CHANNEL_OWNER_SQL, [
