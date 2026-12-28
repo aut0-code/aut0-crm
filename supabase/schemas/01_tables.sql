@@ -522,6 +522,27 @@ create table crm_private.pending_audit_histories (
   primary key (transaction_id, entity_id, entity_type)
 );
 
+-- Every known contact and sales member on an activity, including the one in its contact_id.
+create table public.crm_activity_participants (
+  event_id bigint not null references public.crm_activity_events(id) on delete cascade,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint crm_activity_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint crm_activity_participants_person_key
+    unique nulls not distinct (event_id, contact_id, sales_id)
+);
+
+-- One row for each mailbox copy of a message that Gmail capture has decided on, as hashes only.
+-- A message with an ambiguous copy stays off the timeline.
+create table crm_private.gmail_message_copies (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  copy_key text not null,
+  is_ambiguous boolean not null,
+  constraint gmail_message_copies_copy_key
+    unique nulls not distinct (fixture_run_id, source_event_id, copy_key)
+);
+
 --
 -- Foreign keys
 --
@@ -626,6 +647,8 @@ create index crm_audit_events_entity_idx
 create index crm_audit_events_correlation_id_idx
   on public.crm_audit_events (correlation_id);
 create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
+create index crm_activity_participants_contact_id_idx
+  on public.crm_activity_participants (contact_id);
 create index crm_activity_events_contact_timeline_idx
   on public.crm_activity_events (contact_id, occurred_at, id);
 create index crm_activity_events_company_timeline_idx

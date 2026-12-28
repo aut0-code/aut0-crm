@@ -342,6 +342,16 @@ begin
 
   update public.crm_activity_events set contact_id = p_winner_id where contact_id = p_loser_id;
 
+  -- Where the winner is already a participant, deleting the loser removes the loser's row.
+  update public.crm_activity_participants as moved
+  set contact_id = p_winner_id
+  where moved.contact_id = p_loser_id
+    and not exists (
+      select 1
+      from public.crm_activity_participants kept
+      where kept.event_id = moved.event_id and kept.contact_id = p_winner_id
+    );
+
   -- Guarded because service_role cannot write edits but can merge contacts that have none.
   if exists (select 1 from public.contact_research_edits where contact_id = p_loser_id) then
     insert into public.contact_research_edits as winner (contact_id, sales_profile, in_working_cohort, relationship_flags)
@@ -1075,6 +1085,21 @@ begin
   perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], new.fixture_run_id);
   perform crm_private.assert_fixture_scope('public.companies', array[new.company_id], new.fixture_run_id);
   perform crm_private.assert_fixture_scope('public.deals', array[new.deal_id], new.fixture_run_id);
+  return new;
+end;
+$$;
+
+create or replace function crm_private.enforce_activity_participant_scope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_run_id constant text := (select fixture_run_id from public.crm_activity_events where id = new.event_id);
+begin
+  perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], v_run_id);
+  perform crm_private.assert_fixture_scope('public.sales', array[new.sales_id], v_run_id);
   return new;
 end;
 $$;

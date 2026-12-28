@@ -12,6 +12,7 @@ alter table public.contact_company_memberships enable row level security;
 alter table public.contact_channels enable row level security;
 alter table public.contact_restrictions enable row level security;
 alter table public.contact_research_snapshots enable row level security;
+alter table public.crm_activity_participants enable row level security;
 alter table public.crm_activity_events enable row level security;
 alter table public.crm_outreach_drafts enable row level security;
 alter table public.crm_outreach_draft_revisions enable row level security;
@@ -29,6 +30,7 @@ alter table public.user_invitations enable row level security;
 alter table public.fixture_runs enable row level security;
 alter table public.crm_audit_events enable row level security;
 alter table crm_private.pending_audit_histories enable row level security;
+alter table crm_private.gmail_message_copies enable row level security;
 
 -- Companies
 create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
@@ -149,6 +151,16 @@ create policy "CRM members manage research edits" on public.contact_research_edi
   for all to authenticated
   using (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id))
   with check (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id));
+
+-- Activity participants
+create policy "CRM members read activity participants" on public.crm_activity_participants
+  for select to authenticated
+  using (exists (select 1 from public.crm_activity_events e where e.id = crm_activity_participants.event_id));
+
+create policy "CRM members reassign activity participants" on public.crm_activity_participants
+  for update to authenticated
+  using (exists (select 1 from public.crm_activity_events e where e.id = crm_activity_participants.event_id))
+  with check (exists (select 1 from public.contacts c where c.id = crm_activity_participants.contact_id));
 
 -- Activity events
 create policy "CRM members read activity events" on public.crm_activity_events
