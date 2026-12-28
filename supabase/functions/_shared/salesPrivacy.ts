@@ -125,7 +125,8 @@ const MAIL_HEADER_FAMILIES =
   "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
 const MAIL_HEADER_FIELD = String.raw`(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)`;
 const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
-const INVISIBLE_CLASSES = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}`;
+// U+2800 renders blank but is category So, so no Unicode property here covers it.
+const INVISIBLE_CLASSES = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}\u2800`;
 const INVISIBLE_CHARS = new RegExp(`[${INVISIBLE_CLASSES}]`, "gu");
 const HEADER_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Z}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
