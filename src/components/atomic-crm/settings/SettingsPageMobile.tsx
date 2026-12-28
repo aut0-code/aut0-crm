@@ -50,6 +50,7 @@ import type { CrmDataProvider } from "../providers/types";
 import { config } from "../root/config";
 import { getSalesErrorNotification } from "../sales/salesErrorNotification";
 import type { SalesFormData } from "../types";
+import { AccessSettings } from "./AccessSettings";
 
 const ChangePasswordButton = () => {
   const translate = useTranslate();
@@ -111,6 +112,7 @@ export const SettingsPageMobile = () => {
         <div className="flex flex-col min-h-[calc(100dvh-4.5rem-6rem)]">
           <div className="space-y-6">
             <ProfileSection />
+            <AccessSettings />
             <PreferencesSection />
             <InboundEmailSection />
             <McpServerSection />
@@ -222,11 +224,11 @@ const ProfileSection = () => {
 
   if (!identity || !data) return null;
 
+  const title = translate("crm.profile.title", { _: "Profile" });
+
   return (
-    <div>
-      <SectionLabel>
-        {translate("crm.profile.title", { _: "Profile" })}
-      </SectionLabel>
+    <section aria-label={title}>
+      <SectionLabel>{title}</SectionLabel>
       <SettingsGroup>
         <Form record={data}>
           <Item size="sm">
@@ -274,7 +276,7 @@ const ProfileSection = () => {
       <p className="text-xs text-muted-foreground px-1 mt-1.5">
         {translate("crm.profile.secondary_emails_help")}
       </p>
-    </div>
+    </section>
   );
 };
 

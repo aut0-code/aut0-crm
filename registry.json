@@ -168,6 +168,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/AccessSettings.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/search/searchModel.ts",
           "type": "registry:component"
         },
@@ -245,6 +249,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/workspace-access.ts",
           "type": "registry:component"
         },
         {

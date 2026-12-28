@@ -16,6 +16,8 @@ const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
 const API_DELAY = 500;
 const MAIL_ENDPOINTS =
   /\/auth\/v1\/(invite|recover|otp|magiclink|signup|resend)|\/functions\/v1\/users/;
+const isRosterRead = (method: string, pathname: string) =>
+  method === "GET" && pathname === "/functions/v1/users";
 
 interface Member {
   id: number;
@@ -109,6 +111,7 @@ const test = base.extend<{ scenario: Scenario; noMail: void }>({
       const sent: string[] = [];
       page.on("request", (request) => {
         const { pathname } = new URL(request.url());
+        if (isRosterRead(request.method(), pathname)) return;
         if (MAIL_ENDPOINTS.test(pathname)) sent.push(pathname);
       });
       await cb();
@@ -227,8 +230,9 @@ const openRecordAs = async (
 const openIdentity = async (page: Page, isMobile: boolean, member: Member) => {
   if (isMobile) {
     await page.goto("/#/settings");
-    await expect(page.getByText(member.email)).toBeVisible();
-    return page.getByRole("main");
+    const profile = page.getByRole("region", { name: "Profile" });
+    await expect(profile.getByText(member.email)).toBeVisible();
+    return profile;
   }
   await page
     .getByRole("button", { name: member.first_name[0], exact: true })
