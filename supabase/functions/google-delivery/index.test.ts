@@ -12,33 +12,46 @@ const harness = vi.hoisted(() => ({
   statements: [] as string[],
   failOn: null as string | null,
   afterClaim: null as (() => Promise<unknown>) | null,
-  beforeCredentialRead: null as (() => Promise<unknown>) | null,
+  beforeRead: null as (() => Promise<unknown> | void) | null,
 }));
 
 vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
 vi.mock("../_shared/db.ts", () => ({ db: {} }));
-vi.mock("https://esm.sh/kysely@0.27.2", () => ({
-  sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
-    execute: async () => {
-      const text = strings.reduce(
-        (query, part, index) => `${query}$${index}${part}`,
-      );
-      harness.statements.push(text.trim());
-      if (harness.failOn && text.includes(harness.failOn)) {
-        throw new Error(`permission denied near ${values.join(" ")}`);
-      }
-      if (String(values[0]).startsWith("crm_google_credential:")) {
-        await harness.beforeCredentialRead?.();
-      }
-      // The deployed Postgres driver decodes every bigint as a BigInt.
-      const { rows } = await harness.database!.query(text, values, {
-        parsers: { [BIGINT_OID]: BigInt },
-      });
-      if (text.includes("claim_delivery_attempt")) await harness.afterClaim?.();
-      return { rows };
-    },
-  }),
-}));
+vi.mock("https://esm.sh/kysely@0.27.2", () => {
+  type Fragment = { strings: readonly string[]; values: unknown[] };
+  const isFragment = (value: unknown): value is Fragment =>
+    typeof value === "object" && value !== null && "strings" in value;
+  const compile = (fragment: Fragment, parameters: unknown[]): string =>
+    fragment.strings.reduce((query, part, index) => {
+      const value = fragment.values[index - 1];
+      const compiled = isFragment(value)
+        ? compile(value, parameters)
+        : `$${parameters.push(value)}`;
+      return `${query}${compiled}${part}`;
+    });
+  const execute = async (fragment: Fragment) => {
+    const values: unknown[] = [];
+    const text = compile(fragment, values);
+    harness.statements.push(text.trim());
+    if (harness.failOn && text.includes(harness.failOn)) {
+      throw new Error(`permission denied near ${values.join(" ")}`);
+    }
+    if (/crm_outreach_drafts|vault\./.test(text)) await harness.beforeRead?.();
+    // The deployed Postgres driver decodes every bigint as a BigInt.
+    const { rows } = await harness.database!.query(text, values, {
+      parsers: { [BIGINT_OID]: BigInt },
+    });
+    if (text.includes("claim_delivery_attempt")) await harness.afterClaim?.();
+    return { rows };
+  };
+  return {
+    sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
+      strings,
+      values,
+      execute: () => execute({ strings, values }),
+    }),
+  };
+});
 vi.mock("../_shared/authentication.ts", async () => {
   const { createMembershipLookup, respondWithPrincipal } =
     await import("../_shared/principal.ts");
@@ -274,10 +287,56 @@ const retireAddress = (address: string) =>
     [CONTACT_IDS[address]],
   );
 
-const duringFinalGrantRead = (change: () => Promise<unknown>) => {
-  harness.afterClaim = async () => {
-    harness.beforeCredentialRead = change;
+const disconnect = async (email: string) => {
+  const accountId = await toAccountId(email);
+  const disconnected = {
+    accountId,
+    accountEmail: email,
+    connectedByUserId: APPROVER,
+    connectedAt: NOW.toISOString(),
+    status: "disconnected",
+    disconnectedAt: NOW.toISOString(),
   };
+  await query(
+    `with disconnected as (
+       update vault.secrets set decrypted_secret = $2 where name = $1
+     )
+     delete from vault.secrets where name = $3`,
+    [
+      `crm_google_connection:${accountId}`,
+      JSON.stringify(disconnected),
+      `crm_google_credential:ref-${email}`,
+    ],
+  );
+};
+
+const onReadsAfterClaim = (
+  onRead: (position: number) => Promise<unknown> | void,
+) => {
+  harness.beforeRead = null;
+  harness.afterClaim = async () => {
+    let position = 0;
+    harness.beforeRead = () => {
+      position += 1;
+      return onRead(position);
+    };
+  };
+};
+
+/**
+ * Commits `change` just before the last policy or grant read that precedes a
+ * send. A trial send finds that read, so this holds for any order of reads.
+ */
+const beforeLastRead = async (change: () => Promise<unknown>) => {
+  let last = 0;
+  onReadsAfterClaim((position) => {
+    last = position;
+  });
+  const trial = await post(toRequest(await approve([recipient(EVENTS)])));
+  expect(trial.status).toBe(200);
+  sendTestMessage.mockClear();
+
+  onReadsAfterClaim((position) => (position === last ? change() : undefined));
 };
 
 // PGlite runs queries in order, so each one lets a late request take a step.
@@ -293,6 +352,8 @@ const readAttempts = () =>
   query(
     "select state, failure_code from public.crm_delivery_attempts order by id",
   );
+
+const readLastAttempt = async () => (await readAttempts()).at(-1);
 
 const createHandler = () =>
   google.createGoogleDeliveryHandler({
@@ -405,7 +466,7 @@ beforeEach(async () => {
   harness.statements = [];
   harness.failOn = null;
   harness.afterClaim = null;
-  harness.beforeCredentialRead = null;
+  harness.beforeRead = null;
   fetchSpy.mockReset();
   sendTestMessage = vi.fn(async () => ({ messageId: MESSAGE_ID }));
   for (const method of ["log", "info", "warn", "error"] as const) {
@@ -425,8 +486,9 @@ afterEach(() => {
     text.includes("vault."),
   );
   for (const text of vaultStatements) {
-    expect(text).toMatch(
-      /^select decrypted_secret as value from vault\.decrypted_secrets\s+where name = \$1$/,
+    expect(text).toMatch(/^select\s/);
+    expect(text).not.toMatch(
+      /vault\.(?!decrypted_secrets\b)|;|\b(insert|update|delete|merge|into)\b/i,
     );
   }
 });
@@ -1019,37 +1081,107 @@ describe("the delivery boundary", () => {
       },
       "test_mode_required",
     ],
+    [
+      "the sender is disconnected",
+      () => disconnect(SALES),
+      "grant_disconnected",
+    ],
+    [
+      "the sender's connection is deleted",
+      () =>
+        query(
+          "delete from vault.secrets where name like 'crm_google_connection:%'",
+        ),
+      "grant_missing",
+    ],
+    [
+      "the sender's credential is deleted",
+      () =>
+        query(
+          "delete from vault.secrets where name like 'crm_google_credential:%'",
+        ),
+      "grant_missing",
+    ],
+    [
+      "the sender needs a reconnect",
+      () => putConnection(SALES, { status: "reconnect_needed" }),
+      "grant_reconnect_required",
+    ],
+    [
+      "the sender withdraws sending",
+      () => putConnection(SALES, { scopes: READ_SCOPES }),
+      "grant_scope_missing",
+    ],
+    [
+      "the sender's access expires",
+      () => putCredential(SALES, { expiresAt: NOW.toISOString() }),
+      "grant_expired",
+    ],
+    [
+      "the sender's connection becomes unreadable",
+      async () =>
+        putSecret(`crm_google_connection:${await toAccountId(SALES)}`, "{"),
+      "grant_unavailable",
+    ],
   ])(
-    "does not send when %s during the final grant read",
+    "does not send when %s just before the last read",
     async (_name, change, failureCode) => {
       const draft = await approve([recipient(EVENTS)]);
-      duringFinalGrantRead(() => change(draft));
+      await beforeLastRead(() => change(draft));
 
       const answer = await post(toRequest(draft));
 
       expectDenied(answer, "502 transport_failed");
-      expect(await readAttempts()).toEqual([
-        { state: "failed", failure_code: failureCode },
-      ]);
+      expect(await readLastAttempt()).toEqual({
+        state: "failed",
+        failure_code: failureCode,
+      });
     },
   );
 
-  it("sends once when only another contact is suppressed during the final grant read", async () => {
+  it.each([
+    ["another contact is suppressed", () => restrict(OUTSIDER)],
+    ["the recipient's account is disconnected", () => disconnect(EVENTS)],
+  ])(
+    "sends once when only %s just before the last read",
+    async (_name, change) => {
+      const request = toRequest(await approve([recipient(EVENTS)]));
+      await beforeLastRead(change);
+
+      const answer = await post(request);
+
+      expect(answer.status).toBe(200);
+      expect(sendTestMessage).toHaveBeenCalledTimes(1);
+      expect(await readLastAttempt()).toEqual({
+        state: "sent",
+        failure_code: null,
+      });
+    },
+  );
+
+  it("sends with the new grant when the sender reconnects just before the last read", async () => {
     const request = toRequest(await approve([recipient(EVENTS)]));
-    duringFinalGrantRead(() => restrict(OUTSIDER));
+    await beforeLastRead(async () => {
+      await disconnect(SALES);
+      await putSecret("crm_google_credential:ref-new", {
+        accessToken: "SYNTH-ACCESS-new",
+        expiresAt: LATER,
+      });
+      await putConnection(SALES, { credentialRef: "ref-new" });
+    });
 
     const answer = await post(request);
 
     expect(answer.status).toBe(200);
-    expect(sendTestMessage).toHaveBeenCalledTimes(1);
-    expect(await readAttempts()).toEqual([
-      { state: "sent", failure_code: null },
+    expect(sendTestMessage.mock.calls.map(([{ grant }]) => grant)).toEqual([
+      { accessToken: "SYNTH-ACCESS-new", expiresAt: LATER },
     ]);
   });
 
   it.each([
     ["nothing else changed", async () => {}],
     ["the recipient was suppressed meanwhile", () => restrict(EVENTS)],
+    ["the sender was disconnected meanwhile", () => disconnect(SALES)],
   ])(
     "does not start a send after the timeout when %s",
     async (_name, change) => {
@@ -1058,7 +1190,7 @@ describe("the delivery boundary", () => {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
-      duringFinalGrantRead(() => held);
+      await beforeLastRead(() => held);
 
       const answer = await post(request);
       await change();
@@ -1066,9 +1198,10 @@ describe("the delivery boundary", () => {
       await finishLateWork();
 
       expectDenied(answer, "504 delivery_unknown");
-      expect(await readAttempts()).toEqual([
-        { state: "reconciling", failure_code: "acceptance_unknown" },
-      ]);
+      expect(await readLastAttempt()).toEqual({
+        state: "reconciling",
+        failure_code: "acceptance_unknown",
+      });
     },
   );
 

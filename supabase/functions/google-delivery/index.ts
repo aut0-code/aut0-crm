@@ -111,32 +111,42 @@ const sendGrantSchema = z.object({
 
 export type GoogleSendGrant = z.infer<typeof sendGrantSchema>;
 
-const readSecret = async <T>(name: string, schema: z.ZodType<T>) => {
+const CONNECTION_SECRET = "crm_google_connection:";
+const CREDENTIAL_SECRET = "crm_google_credential:";
+
+const throwGrantUnavailable = () => {
+  throw new GoogleDeliveryError("grant_unavailable");
+};
+
+const readSecret = async (name: string) => {
   const { rows } = await sql<{ value: string }>`
     select decrypted_secret as value from vault.decrypted_secrets
     where name = ${name}
   `
     .execute(db)
-    .catch(() => {
-      throw new GoogleDeliveryError("grant_unavailable");
-    });
-  if (!rows[0]) throw new GoogleDeliveryError("grant_missing");
+    .catch(throwGrantUnavailable);
+  return rows[0]?.value;
+};
+
+const parseSecret = <T>(
+  value: string | null | undefined,
+  schema: z.ZodType<T>,
+) => {
+  if (!value) throw new GoogleDeliveryError("grant_missing");
   try {
-    return schema.parse(JSON.parse(rows[0].value));
+    return schema.parse(JSON.parse(value));
   } catch {
     throw new GoogleDeliveryError("grant_invalid");
   }
 };
 
-const readSendGrant = async (
-  accountEmail: string,
-  now: Date,
-): Promise<GoogleSendGrant> => {
-  const accountId = await toAccountId(accountEmail);
-  const connection = await readSecret(
-    `crm_google_connection:${accountId}`,
-    connectionSchema,
-  );
+type SenderAccount = { accountId: string; accountEmail: string };
+
+const parseSendConnection = (
+  value: string | undefined,
+  { accountId, accountEmail }: SenderAccount,
+) => {
+  const connection = parseSecret(value, connectionSchema);
   if (connection.status === "disconnected") {
     throw new GoogleDeliveryError("grant_disconnected");
   }
@@ -155,20 +165,37 @@ const readSendGrant = async (
   if (!connection.scopes.every((scope) => ALLOWED_SCOPES.includes(scope))) {
     throw new GoogleDeliveryError("grant_scope_excessive");
   }
-  const grant = await readSecret(
-    `crm_google_credential:${connection.credentialRef}`,
-    sendGrantSchema,
-  );
+  return connection;
+};
+
+const parseSendGrant = (
+  value: string | null | undefined,
+  now: Date,
+): GoogleSendGrant => {
+  const grant = parseSecret(value, sendGrantSchema);
   if (!(Date.parse(grant.expiresAt) > now.getTime())) {
     throw new GoogleDeliveryError("grant_expired");
   }
   return grant;
 };
 
-const createActorScopedSnapshotLoader =
-  (actorUserId: string): DeliveryDeps["loadSnapshot"] =>
-  async ({ draftId, revisionId }) => {
-    const { rows } = await sql<{ snapshot: DeliverySnapshot }>`
+const assertSendGrant = async (sender: SenderAccount, now: () => Date) => {
+  const { credentialRef } = parseSendConnection(
+    await readSecret(`${CONNECTION_SECRET}${sender.accountId}`),
+    sender,
+  );
+  parseSendGrant(
+    await readSecret(`${CREDENTIAL_SECRET}${credentialRef}`),
+    now(),
+  );
+};
+
+type SnapshotIds = Parameters<DeliveryDeps["loadSnapshot"]>[0];
+
+const actorScopedSnapshot = (
+  actorUserId: string,
+  { draftId, revisionId }: SnapshotIds,
+) => sql<{ snapshot: DeliverySnapshot }>`
       select jsonb_build_object(
         'currentRevisionId', revision.id,
         'currentContentHash', revision.content_hash,
@@ -223,9 +250,40 @@ const createActorScopedSnapshotLoader =
         on actor.user_id = ${actorUserId}
         and actor.fixture_run_id is not distinct from draft.fixture_run_id
       where draft.id = ${draftId} and draft.channel = 'email'
-    `.execute(db);
-    return rows[0]?.snapshot ?? null;
-  };
+    `;
+
+type SendState = {
+  snapshot: DeliverySnapshot | null;
+  connection: string;
+  credential: string | null;
+};
+
+/**
+ * One statement sees one committed state, so a disconnect or a policy change
+ * cannot land between the grant check and the policy check.
+ */
+const readSendState = async (
+  actorUserId: string,
+  ids: SnapshotIds,
+  accountId: string,
+): Promise<SendState | undefined> => {
+  const { rows } = await sql<SendState>`
+    select
+      (${actorScopedSnapshot(actorUserId, ids)}) as snapshot,
+      connection.decrypted_secret as connection,
+      (
+        select credential.decrypted_secret
+        from vault.decrypted_secrets as credential
+        where credential.name = ${CREDENTIAL_SECRET}::text
+          || (connection.decrypted_secret::jsonb ->> 'credentialRef')
+      ) as credential
+    from vault.decrypted_secrets as connection
+    where connection.name = ${`${CONNECTION_SECRET}${accountId}`}
+  `
+    .execute(db)
+    .catch(throwGrantUnavailable);
+  return rows[0];
+};
 
 type ClaimRow = {
   attempt_id: number | bigint;
@@ -309,7 +367,10 @@ const deliver = async (
   const body = await parseBody(req);
   assertTestMode(getEnv);
 
-  const loadSnapshot = createActorScopedSnapshotLoader(userId);
+  const loadSnapshot: DeliveryDeps["loadSnapshot"] = async (ids) => {
+    const { rows } = await actorScopedSnapshot(userId, ids).execute(db);
+    return rows[0]?.snapshot ?? null;
+  };
   const decision = await decideDelivery(body, { getEnv, loadSnapshot });
   if (decision.request) {
     event.draftId = decision.request.draftId;
@@ -317,15 +378,21 @@ const deliver = async (
   }
   if (!decision.allowed) throw new DeliveryPolicyError(decision.reason);
   const { draftId, revisionId, contentHash, from } = decision.request;
-  await readSendGrant(from, now());
+  const sender = { accountId: await toAccountId(from), accountEmail: from };
+  await assertSendGrant(sender, now);
 
   const recheckBeforeSend = async () => {
     try {
-      const grant = await readSendGrant(from, now());
-      // Reading the grant takes time, so the policy is decided after it.
+      const current = await readSendState(
+        userId,
+        decision.request,
+        sender.accountId,
+      );
+      parseSendConnection(current?.connection, sender);
+      const grant = parseSendGrant(current?.credential, now());
       const recheck = await decideDelivery(decision.request, {
         getEnv,
-        loadSnapshot,
+        loadSnapshot: async () => current?.snapshot ?? null,
       });
       if (!recheck.allowed) throw new DeliveryPolicyError(recheck.reason);
       assertTestMode(getEnv);
