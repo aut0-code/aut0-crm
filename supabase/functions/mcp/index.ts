@@ -27,7 +27,7 @@ import {
   type RlsPostgres,
   type SqlPool,
 } from "./rlsPostgres.ts";
-import { TASK_LIST_HTML, TASK_LIST_UI_URI } from "./taskListUi.ts";
+import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
 
 const CRM_BASE_URL = (Deno.env.get("CRM_BASE_URL") ?? "").replace(/\/$/, "");
 
@@ -72,6 +72,7 @@ function errorMessage(error: unknown): string {
 interface ToolContext {
   postgres: RlsPostgres;
   userId: string;
+  canCompleteTasks: boolean;
 }
 
 type McpTool = CrmTool<McpServer, ToolContext>;
@@ -85,10 +86,7 @@ function toolError(text: string) {
 }
 
 const taskSchema = z.object({
-  id: z
-    .number()
-    .int()
-    .describe("Task id — required for the mark-as-done action"),
+  id: z.number().int().describe("Task id"),
   text: z.string().nullable().optional().describe("Task description"),
   type: z
     .string()
@@ -180,16 +178,16 @@ const listTasks: McpTool = {
 const displayTaskList: McpTool = {
   name: "display_task_list",
   action: "read",
-  register(server, { userId }) {
+  register(server, { userId, canCompleteTasks }) {
     server.registerTool(
       "display_task_list",
       {
         title: "Display Task List",
-        description: `Render an array of task rows as an interactive UI (MCP App) where the user can mark each task as done.
+        description: `Render an array of task rows as ${canCompleteTasks ? "an interactive UI (MCP App) where the user can mark each task as done" : "a read-only UI (MCP App)"}.
 
 This tool is presentational: it does not query the database. Fetch the rows with the list_tasks tool, then pass them here. Prefer this over replying with a bulleted list of tasks.
 
-Each task should include at least: id (required, used for the mark-as-done action), text, type, due_date, done_date, and optionally contact_name + contact_id (the UI renders the name as a link to the CRM contact page when contact_id is provided).`,
+Each task should include at least: id (required), text, type, due_date, done_date, and optionally contact_name + contact_id (the UI renders the name as a link to the CRM contact page when contact_id is provided).`,
         inputSchema: z.object({
           tasks: z
             .array(taskSchema)
@@ -285,26 +283,28 @@ function createMcpServer(principal: Principal, postgres: RlsPostgres) {
         "Call tools/list to see the tools you may use. Generic SQL is not available.",
     },
   );
+  const canCompleteTasks = principal.permissions[completeTask.action];
   registerCrmTools(server, TOOLS, principal, {
     postgres,
     userId: principal.userId,
+    canCompleteTasks,
   });
 
   // --- UI resource for the task-list MCP App ---
 
-  // Inject the CRM base URL into the task-list guest HTML
-  // so contact names can link back to the CRM
-  const taskListHtml = TASK_LIST_HTML.replace(
-    /__CRM_BASE_URL__/g,
-    CRM_BASE_URL,
-  );
+  const taskListHtml = renderTaskListHtml({
+    crmBaseUrl: CRM_BASE_URL,
+    canCompleteTasks,
+  });
 
   server.registerResource(
     "task-list-ui",
     TASK_LIST_UI_URI,
     {
       title: "Task List UI",
-      description: "Interactive list of tasks with mark-as-done buttons.",
+      description: canCompleteTasks
+        ? "Interactive list of tasks with mark-as-done buttons."
+        : "Read-only list of tasks.",
       mimeType: "text/html;profile=mcp-app",
     },
     async (uri: URL) => ({

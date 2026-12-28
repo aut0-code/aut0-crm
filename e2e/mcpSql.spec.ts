@@ -83,6 +83,22 @@ async function send(
   return JSON.parse(body.match(/^data: ([^\n]*)/m)?.[1] ?? body);
 }
 
+async function readTaskListOffer(request: APIRequestContext, token: string) {
+  const tools = await send(request, token, LIST_TOOLS);
+  const resources = await send(request, token, {
+    method: "resources/list",
+    params: {},
+  });
+  const page = await send(request, token, {
+    method: "resources/read",
+    params: { uri: "ui://atomic-crm/task-list" },
+  });
+  return {
+    descriptions: JSON.stringify([tools.result, resources.result]),
+    html: page.result.contents[0].text as string,
+  };
+}
+
 async function listToolNames(request: APIRequestContext, token: string) {
   const { result } = await send(request, token, LIST_TOOLS);
   return result.tools.map(({ name }: { name: string }) => name).sort();
@@ -202,6 +218,39 @@ test.describe("MCP tools", () => {
       expect.objectContaining({ id: taskId, done_date: null }),
     ]);
   });
+
+  for (const [label, canComplete, getToken] of [
+    ["a teammate", true, () => signIn("john@example.com")],
+    ["a read-only agent", false, () => signInAgent(["crm:read"])],
+  ] as const) {
+    test(`${canComplete ? "offers" : "does not offer"} ${label} task completion`, async ({
+      request,
+      page,
+    }) => {
+      const token = await getToken();
+
+      const { descriptions, html } = await readTaskListOffer(request, token);
+      await page.setContent(html);
+      await page.evaluate((text) => {
+        window.postMessage(
+          {
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-input",
+            params: { arguments: { tasks: [{ id: 1, text }] } },
+          },
+          "*",
+        );
+      }, TASK_TEXT);
+
+      await expect(page.getByText(TASK_TEXT)).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Mark as done" }),
+      ).toHaveCount(canComplete ? 1 : 0);
+      expect(/mark (each task )?as done|mark-as-done/.test(descriptions)).toBe(
+        canComplete,
+      );
+    });
+  }
 
   for (const name of [
     "query",
