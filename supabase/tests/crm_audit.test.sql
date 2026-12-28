@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(106);
+select plan(120);
 
 create function pg_temp.set_auth_jwt(p_uid uuid)
 returns void
@@ -527,6 +527,110 @@ select results_eq(
   $$ values ('Renamed', 'Beta', 'Teammate-A2@example.test') $$,
   'the sales profile follows the auth profile'
 );
+
+set local role service_role;
+insert into public.user_invitations (user_id) values
+  ('00000000-0000-4000-8000-000000000003'),
+  ('00000000-0000-4000-8000-000000000004');
+reset role;
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000003', 'alpha@example.test', false),
+  ('00000000-0000-4000-8000-000000000004', 'beta@example.test', false);
+
+insert into public.fixture_runs (run_id) values ('run-alpha'), ('run-beta');
+update public.sales set fixture_run_id = 'run-alpha' where user_id = '00000000-0000-4000-8000-000000000003';
+update public.sales set fixture_run_id = 'run-beta' where user_id = '00000000-0000-4000-8000-000000000004';
+
+insert into public.configuration (id) values (1) on conflict do nothing;
+update public.configuration set config = config where id = 1;
+
+create temporary view members as
+select member, uid, (select id from public.sales where user_id = uid) as sales_id
+from (values
+  ('production', '00000000-0000-4000-8000-000000000002'::uuid),
+  ('alpha', '00000000-0000-4000-8000-000000000003'),
+  ('beta', '00000000-0000-4000-8000-000000000004')
+) as m(member, uid);
+
+select pg_temp.exec_as_auth(uid, format(
+  $$
+    insert into public.contacts (id, first_name, avatar) values (%1$s, 'Scoped', '{}');
+    update public.contacts set title = 'Changed' where id = %1$s;
+    delete from public.contacts where id = %1$s;
+  $$,
+  contact_id
+))
+from members
+join (values ('production', -1), ('alpha', -2), ('beta', -3)) as contacts(member, contact_id) using (member);
+
+select pg_temp.exec_as_role(
+  'service_role',
+  $$
+    insert into public.contacts (id, first_name, avatar, fixture_run_id)
+    values (-4, 'Seeded', '{}', 'run-alpha')
+  $$
+);
+
+create function pg_temp.operations_read_by(p_member text, p_entity_type text, p_entity_id bigint)
+returns text[]
+language plpgsql
+as $$
+declare
+  v_operations text[];
+begin
+  perform pg_temp.set_auth_jwt((select uid from members where member = p_member));
+  set local role authenticated;
+  select coalesce(array_agg(operation order by id), '{}')
+  into v_operations
+  from public.crm_audit_events
+  where entity_type = p_entity_type and entity_id = p_entity_id;
+  reset role;
+  perform pg_temp.clear_jwt();
+  return v_operations;
+end;
+$$;
+
+select is(
+  pg_temp.operations_read_by(reader, entity_type, entity_id), '{}'::text[], label
+)
+from (values
+  ('alpha', 'contacts', -1, 'a fixture user reads no production audit events: contact'),
+  ('alpha', 'sales', (select sales_id from members where member = 'production'),
+   'a fixture user reads no production audit events: sales'),
+  ('alpha', 'configuration', 1, 'a fixture user reads no production audit events: configuration'),
+  ('alpha', 'contacts', -3, 'a fixture user reads no events from another run: contact'),
+  ('alpha', 'sales', (select sales_id from members where member = 'beta'),
+   'a fixture user reads no events from another run: sales'),
+  ('production', 'contacts', -2, 'a production member reads no fixture-run audit events: contact'),
+  ('production', 'sales', (select sales_id from members where member = 'alpha'),
+   'a production member reads no fixture-run audit events: sales row tagged after sign-up'),
+  ('production', 'contacts', -4,
+   'a production member reads no fixture-run audit events: contact written by service_role')
+) as hidden(reader, entity_type, entity_id, label);
+
+select is(
+  pg_temp.operations_read_by(reader, entity_type, entity_id), expected, label
+)
+from (values
+  ('alpha', 'contacts', -2, '{insert,update,delete}'::text[],
+   'a fixture user reads their own run''s audit events: contact'),
+  ('alpha', 'sales', (select sales_id from members where member = 'alpha'), '{insert,update}',
+   'a fixture user reads their own run''s audit events: sales row tagged after sign-up'),
+  ('alpha', 'contacts', -4, '{insert}',
+   'a fixture user reads their own run''s audit events: contact written by service_role'),
+  ('production', 'contacts', -1, '{insert,update,delete}',
+   'a production member still reads production audit events: contact'),
+  ('production', 'sales', (select sales_id from members where member = 'production'),
+   (select array_agg(operation order by id) from public.crm_audit_events
+    where entity_type = 'sales'
+      and entity_id = (select sales_id from members where member = 'production')),
+   'a production member still reads production audit events: sales'),
+  ('production', 'configuration', 1,
+   (select array_agg(operation order by id) from public.crm_audit_events
+    where entity_type = 'configuration' and entity_id = 1),
+   'a production member still reads production audit events: configuration')
+) as shown(reader, entity_type, entity_id, expected, label);
 
 select * from finish();
 

@@ -254,7 +254,8 @@ create table public.crm_audit_events (
   entity_id bigint not null,
   reason text not null check (crm_private.is_valid_audit_reason(reason)),
   correlation_id uuid not null,
-  changed_fields text[] not null default '{}'
+  changed_fields text[] not null default '{}',
+  fixture_run_id text
 );
 
 --

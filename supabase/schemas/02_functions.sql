@@ -72,7 +72,7 @@ declare
     end
   );
   v_correlation text := nullif(current_setting('crm.audit_correlation_id', true), '');
-  v_user_id uuid := auth.uid();
+  v_user_id uuid := case when current_setting('role') = 'authenticated' then auth.uid() end;
   v_sales_id bigint;
   v_actor_type text;
   v_actor_id text;
@@ -115,13 +115,19 @@ begin
     where field.value is distinct from to_jsonb(old) -> field.key;
   end if;
 
+  if 'fixture_run_id' = any(v_changed_fields) then
+    update public.crm_audit_events
+    set fixture_run_id = v_row ->> 'fixture_run_id'
+    where entity_type = tg_table_name and entity_id = old.id;
+  end if;
+
   insert into public.crm_audit_events (
     actor_type, actor_user_id, actor_sales_id, actor_id,
-    operation, entity_type, entity_id, reason, correlation_id, changed_fields
+    operation, entity_type, entity_id, reason, correlation_id, changed_fields, fixture_run_id
   ) values (
     v_actor_type, v_user_id, v_sales_id, v_actor_id,
     v_operation, tg_table_name, (v_row ->> 'id')::bigint, v_reason,
-    v_correlation::uuid, v_changed_fields
+    v_correlation::uuid, v_changed_fields, v_row ->> 'fixture_run_id'
   );
 
   return null;
