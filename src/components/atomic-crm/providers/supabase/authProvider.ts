@@ -146,6 +146,8 @@ const fetchOwnSale = ({ userId, key }: CurrentSession) => {
 // sign-out completes. Sessions ended in other tabs are recognized by their key.
 let sessionEpoch = 0;
 
+let localSignOut: "none" | "running" | "done" = "none";
+
 interface OwnSale {
   sale: CurrentSale | null;
   isUnverified: boolean;
@@ -169,6 +171,7 @@ const readOwnSale = async (
   if (epoch !== sessionEpoch || currentSession?.key !== session.key) {
     return readOwnSale(signal);
   }
+  if (localSignOut === "done") localSignOut = "none";
 
   if (error) {
     // postgrest-js reports status 0 when it gets no usable response.
@@ -196,6 +199,7 @@ const getSale = async (): Promise<CurrentSale | undefined> => {
 };
 
 const endLocalSession = async () => {
+  localSignOut = "running";
   clearCache();
   try {
     // Preserve independent MCP OAuth and other browser sessions.
@@ -203,8 +207,15 @@ const endLocalSession = async () => {
   } finally {
     // The session stays readable until sign-out ends, so a read may have cached it.
     clearCache();
+    localSignOut = "done";
   }
 };
+
+// The page on screen refetches as the anon role once its session ends. The
+// server refuses that, but there is no session left to log out of.
+const isLoggedOut = async () =>
+  localSignOut === "running" ||
+  (localSignOut === "done" && (await getCurrentSession()) == null);
 
 const checkInitialized = async (signal?: AbortSignal): Promise<void> => {
   const session = await getCurrentSession();
@@ -266,6 +277,10 @@ export const getAuthProvider = (): AuthProvider => {
       if (error) {
         throw error;
       }
+    },
+    checkError: async (error) => {
+      if (await isLoggedOut()) return;
+      return baseAuthProvider.checkError(error);
     },
     checkAuth: async (params) => {
       // Users are on the set-password page, nothing to do

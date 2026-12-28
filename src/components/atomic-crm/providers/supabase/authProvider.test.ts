@@ -537,6 +537,87 @@ describe("Supabase membership replies that arrive after the session changed", ()
   });
 });
 
+describe("Supabase errors after a logout", () => {
+  const unauthorized = { status: 401 };
+
+  const signOutLater = () => {
+    let finishSignOut = () => {};
+    signOut.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSignOut = () => resolve({ error: null });
+      }),
+    );
+    return () => finishSignOut();
+  };
+
+  beforeEach(async () => {
+    signOutEndsSession();
+    await getAuthProvider().checkAuth({});
+  });
+
+  it.each([401, 403])(
+    "ignores a late %i reply once the user has logged out",
+    async (status) => {
+      const authProvider = getAuthProvider();
+      await authProvider.logout({});
+
+      await expect(
+        authProvider.checkError({ status }),
+      ).resolves.toBeUndefined();
+    },
+  );
+
+  it("ignores a refused request while logout is in progress", async () => {
+    const finishSignOut = signOutLater();
+    const authProvider = getAuthProvider();
+
+    const logout = authProvider.logout({});
+    await authProvider.getIdentity!();
+    await expect(
+      authProvider.checkError(unauthorized),
+    ).resolves.toBeUndefined();
+
+    finishSignOut();
+    await logout;
+  });
+
+  it.each([401, 403])(
+    "ends a session that the server refuses with %i",
+    async (status) => {
+      await expect(
+        getAuthProvider().checkError({ status }),
+      ).rejects.toBeUndefined();
+    },
+  );
+
+  it("ends a session that expired without a logout", async () => {
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    await expect(
+      getAuthProvider().checkError(unauthorized),
+    ).rejects.toBeUndefined();
+  });
+
+  it("ends a refused session that started after a logout", async () => {
+    const authProvider = getAuthProvider();
+    await authProvider.logout({});
+    signInAs("user-b");
+
+    await expect(authProvider.checkError(unauthorized)).rejects.toBeUndefined();
+  });
+
+  it("ends the next session when it expires after a logout", async () => {
+    const authProvider = getAuthProvider();
+    await authProvider.logout({});
+    signInAs("user-b");
+    respondWithSale(buildSale({ user_id: "user-b" }));
+    await authProvider.checkAuth({});
+    getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    await expect(authProvider.checkError(unauthorized)).rejects.toBeUndefined();
+  });
+});
+
 describe("Supabase current sale cache", () => {
   it("caches the current sale with its user_id", async () => {
     await getAuthProvider().getIdentity!();
