@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
-import { CreateForm } from "./DealInputs.stories";
+import { CreateForm, EditForm } from "./DealInputs.stories";
 
 describe("DealInputs", () => {
   beforeAll(() => {
@@ -41,6 +41,53 @@ describe("DealInputs", () => {
     // back on the deal form, the new contact is selected
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(screen.getByText(/Grace Hopper/)).toBeInTheDocument();
+  });
+
+  it("opens a new deal as Initial and offers only the open stages", async () => {
+    const screen = await render(<CreateForm />);
+    const stageInput = screen.getByRole("combobox", { name: /stage/i });
+
+    await expect.element(stageInput).toHaveTextContent("Initial");
+    await stageInput.click();
+
+    await expect
+      .element(screen.getByRole("option", { name: "Initial" }))
+      .toBeVisible();
+    expect(
+      screen
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    ).toEqual(["Initial", "In discussion"]);
+  });
+
+  it("shows the stage of an existing deal without letting it change", async () => {
+    const screen = await render(<EditForm stage="in-discussion" />);
+
+    await expect.element(screen.getByText("In discussion")).toBeVisible();
+    await expect
+      .element(screen.getByRole("combobox", { name: /stage/i }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByLabelText(/onboarded on/i))
+      .not.toBeInTheDocument();
+  });
+
+  it("edits onboarding apart from first use on a won deal without a budget", async () => {
+    const saved = vi.fn();
+    const screen = await render(<EditForm stage="won" onSave={saved} />);
+
+    await screen.getByLabelText(/onboarded on/i).fill("2026-02-10");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({
+        stage: "won",
+        onboarded_on: "2026-02-10",
+        first_used_on: null,
+        amount: null,
+      });
   });
 
   it("rejects a closing date the database would refuse", async () => {

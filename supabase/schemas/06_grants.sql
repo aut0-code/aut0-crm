@@ -43,6 +43,8 @@ revoke all on function crm_private.enforce_assigned_fixture_parents() from publi
 
 revoke all on function crm_private.set_contact_source_scope() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.enforce_deal_stage() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -57,9 +59,70 @@ revoke all on function crm_private.is_sales_summary(text) from public, anon, aut
 grant execute on function crm_private.is_sales_summary(text) to authenticated, service_role;
 
 revoke all on function crm_private.enforce_activity_scope() from public, anon, authenticated, service_role;
+revoke all on function crm_private.enforce_activity_participant_scope() from public, anon, authenticated, service_role;
+revoke all on function crm_private.add_held_participants() from public, anon, authenticated, service_role;
 
 revoke all on function public.log_crm_activity(jsonb) from public, anon;
 grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;
+
+revoke all on function public.log_crm_interest(jsonb) from public, anon;
+grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
+
+revoke all on function
+  crm_private.is_safe_outreach_text(text),
+  crm_private.reject_outreach_draft_mutation(),
+  crm_private.guard_outreach_draft_head(),
+  crm_private.enforce_outreach_revision_insert(),
+  crm_private.enforce_outreach_recipient_insert(),
+  crm_private.parse_outreach_recipients(text, jsonb),
+  crm_private.current_outreach_actor(),
+  crm_private.append_outreach_revision(public.crm_outreach_drafts, jsonb, text)
+from public, anon, authenticated, service_role;
+
+revoke all on function
+  public.create_outreach_draft(jsonb),
+  public.revise_outreach_draft(bigint, bigint, jsonb)
+from public, anon;
+grant execute on function
+  public.create_outreach_draft(jsonb),
+  public.revise_outreach_draft(bigint, bigint, jsonb)
+to authenticated, service_role;
+
+revoke all on function
+  crm_private.assert_outreach_decider(bigint),
+  crm_private.enforce_outreach_decision_insert(),
+  crm_private.reject_outreach_decision_mutation()
+from public, anon, authenticated, service_role;
+
+revoke all on function public.decide_outreach_draft(bigint, bigint, text, text, text)
+from public, anon, authenticated, service_role;
+grant execute on function public.decide_outreach_draft(bigint, bigint, text, text, text) to authenticated;
+
+revoke all on function crm_private.guard_delivery_attempt() from public, anon, authenticated, service_role;
+
+revoke all on function
+  public.claim_delivery_attempt(bigint, bigint, text),
+  public.settle_delivery_attempt(bigint, text, text)
+from public, anon, authenticated, service_role;
+grant execute on function
+  public.claim_delivery_attempt(bigint, bigint, text),
+  public.settle_delivery_attempt(bigint, text, text)
+to service_role;
+
+revoke all on function crm_private.move_deal_activity(bigint, bigint, bigint)
+  from public, anon, authenticated, service_role;
+
+revoke all on function
+  public.link_deal_participant(text, bigint, bigint, bigint),
+  public.split_deal_participant(text, bigint, bigint)
+from public, anon;
+grant execute on function
+  public.link_deal_participant(text, bigint, bigint, bigint),
+  public.split_deal_participant(text, bigint, bigint)
+to authenticated, service_role;
+
+revoke all on function public.move_deal_stage(bigint, text, text, date, text, text) from public, anon;
+grant execute on function public.move_deal_stage(bigint, text, text, date, text, text) to authenticated, service_role;
 
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
@@ -209,9 +272,38 @@ grant insert (contact_source_id, snapshot_key, captured_at, scores, sales_profil
   on public.contact_research_snapshots to service_role;
 grant insert, update, delete on public.contact_research_edits to authenticated;
 
+revoke all on table public.crm_activity_participants from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table public.crm_activity_participants to authenticated, service_role;
+
 revoke all on table public.crm_activity_events from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_activity_events_id_seq from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table public.crm_activity_events to authenticated, service_role;
+
+revoke all on table
+  public.crm_outreach_drafts,
+  public.crm_outreach_draft_revisions,
+  public.crm_outreach_draft_recipients
+from public, anon, authenticated, service_role;
+revoke all on sequence
+  public.crm_outreach_drafts_id_seq,
+  public.crm_outreach_draft_revisions_id_seq,
+  public.crm_outreach_draft_recipients_id_seq
+from public, anon, authenticated, service_role;
+grant select on table
+  public.crm_outreach_drafts,
+  public.crm_outreach_draft_revisions,
+  public.crm_outreach_draft_recipients
+to authenticated, service_role;
+
+revoke all on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
+from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_outreach_approval_decisions_id_seq from public, anon, authenticated, service_role;
+grant select on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
+to authenticated, service_role;
+
+revoke all on public.crm_delivery_attempts from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_delivery_attempts_id_seq from public, anon, authenticated, service_role;
+grant select on public.crm_delivery_attempts to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
@@ -262,6 +354,9 @@ revoke all on sequence public.crm_audit_events_id_seq from public, anon, authent
 grant select on table public.crm_audit_events to authenticated, service_role;
 
 revoke all on table crm_private.pending_audit_histories from public, anon, authenticated, service_role;
+revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
+revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;
@@ -317,3 +412,16 @@ alter default privileges for role postgres in schema public revoke all on functi
 
 revoke all on function public.overdue_tasks(text, timestamptz) from public, anon;
 grant execute on function public.overdue_tasks(text, timestamptz) to authenticated, service_role;
+
+revoke all on table public.crm_import_batches, public.crm_import_batch_rows from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_import_batches_id_seq from public, anon, authenticated, service_role;
+grant select, insert on table public.crm_import_batches, public.crm_import_batch_rows to service_role;
+
+revoke all on function crm_private.is_import_counts(jsonb) from public, anon, authenticated;
+grant execute on function crm_private.is_import_counts(jsonb) to service_role;
+
+revoke all on function crm_private.import_account_key(text, text, text, text) from public, anon, authenticated;
+grant execute on function crm_private.import_account_key(text, text, text, text) to service_role;
+
+revoke all on function public.apply_import_batch(jsonb) from public, anon, authenticated;
+grant execute on function public.apply_import_batch(jsonb) to service_role;

@@ -12,7 +12,15 @@ alter table public.contact_company_memberships enable row level security;
 alter table public.contact_channels enable row level security;
 alter table public.contact_restrictions enable row level security;
 alter table public.contact_research_snapshots enable row level security;
+alter table public.crm_activity_participants enable row level security;
 alter table public.crm_activity_events enable row level security;
+alter table public.crm_outreach_drafts enable row level security;
+alter table public.crm_outreach_draft_revisions enable row level security;
+alter table public.crm_outreach_draft_recipients enable row level security;
+alter table public.crm_outreach_approval_decisions enable row level security;
+alter table public.crm_delivery_attempts enable row level security;
+alter table public.crm_import_batches enable row level security;
+alter table public.crm_import_batch_rows enable row level security;
 alter table public.contact_research_edits enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;
@@ -26,6 +34,8 @@ alter table public.user_invitations enable row level security;
 alter table public.fixture_runs enable row level security;
 alter table public.crm_audit_events enable row level security;
 alter table crm_private.pending_audit_histories enable row level security;
+alter table crm_private.gmail_message_copies enable row level security;
+alter table crm_private.gmail_held_participants enable row level security;
 
 -- Companies
 create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
@@ -147,6 +157,26 @@ create policy "CRM members manage research edits" on public.contact_research_edi
   using (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id))
   with check (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id));
 
+-- Activity participants
+create policy "CRM members read activity participants" on public.crm_activity_participants
+  for select to authenticated
+  using (exists (select 1 from public.crm_activity_events e where e.id = crm_activity_participants.event_id));
+
+create policy "CRM members reassign activity participants" on public.crm_activity_participants
+  for update to authenticated
+  using (exists (select 1 from public.crm_activity_events e where e.id = crm_activity_participants.event_id))
+  with check (exists (select 1 from public.contacts c where c.id = crm_activity_participants.contact_id));
+
+-- Participants of held Gmail messages, for contact merges
+create policy "CRM members read held participants" on crm_private.gmail_held_participants
+  for select to authenticated
+  using (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id));
+
+create policy "CRM members reassign held participants" on crm_private.gmail_held_participants
+  for update to authenticated
+  using (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id))
+  with check (exists (select 1 from public.contacts c where c.id = gmail_held_participants.contact_id));
+
 -- Activity events
 create policy "CRM members read activity events" on public.crm_activity_events
   for select to authenticated
@@ -156,6 +186,27 @@ create policy "CRM members reassign activity events" on public.crm_activity_even
   for update to authenticated
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()))
   with check (exists (select 1 from public.contacts c where c.id = crm_activity_events.contact_id));
+
+-- Outreach drafts
+create policy "CRM members read outreach drafts" on public.crm_outreach_drafts
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read outreach draft revisions" on public.crm_outreach_draft_revisions
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read outreach draft recipients" on public.crm_outreach_draft_recipients
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read outreach decisions" on public.crm_outreach_approval_decisions
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read delivery attempts" on public.crm_delivery_attempts
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Contact Notes
 create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
@@ -199,4 +250,4 @@ create policy "Enable update for admins" on public.configuration for update to a
 create policy "Enable read access for authenticated users" on public.favicons_excluded_domains for select to authenticated using (true);
 create policy "Enable access for authenticated users only" on public.favicons_excluded_domains to authenticated using ((select public.is_active_sale())) with check ((select public.is_active_sale()));
 
-create policy "Active members read audit events" on public.crm_audit_events for select to authenticated using ((select crm_private.is_crm_member()));
+create policy "Active members read audit events" on public.crm_audit_events for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));

@@ -342,6 +342,27 @@ begin
 
   update public.crm_activity_events set contact_id = p_winner_id where contact_id = p_loser_id;
 
+  -- Where the winner is already a participant, deleting the loser removes the loser's row.
+  update public.crm_activity_participants as moved
+  set contact_id = p_winner_id
+  where moved.contact_id = p_loser_id
+    and not exists (
+      select 1
+      from public.crm_activity_participants kept
+      where kept.event_id = moved.event_id and kept.contact_id = p_winner_id
+    );
+
+  update crm_private.gmail_held_participants as moved
+  set contact_id = p_winner_id
+  where moved.contact_id = p_loser_id
+    and not exists (
+      select 1
+      from crm_private.gmail_held_participants kept
+      where kept.fixture_run_id is not distinct from moved.fixture_run_id
+        and kept.source_event_id = moved.source_event_id
+        and kept.contact_id = p_winner_id
+    );
+
   -- Guarded because service_role cannot write edits but can merge contacts that have none.
   if exists (select 1 from public.contact_research_edits where contact_id = p_loser_id) then
     insert into public.contact_research_edits as winner (contact_id, sales_profile, in_working_cohort, relationship_flags)
@@ -1079,6 +1100,40 @@ begin
 end;
 $$;
 
+create or replace function crm_private.enforce_activity_participant_scope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_run_id constant text := (select fixture_run_id from public.crm_activity_events where id = new.event_id);
+begin
+  perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], v_run_id);
+  perform crm_private.assert_fixture_scope('public.sales', array[new.sales_id], v_run_id);
+  return new;
+end;
+$$;
+
+create or replace function crm_private.add_held_participants()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- The lock of Gmail capture: a copy that is being captured commits its participants first.
+  perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
+  insert into public.crm_activity_participants (event_id, contact_id, sales_id)
+  select new.id, held.contact_id, held.sales_id
+  from crm_private.gmail_held_participants held
+  where held.source_event_id = new.source_event_id
+    and held.fixture_run_id is not distinct from new.fixture_run_id
+  on conflict do nothing;
+  return null;
+end;
+$$;
+
 -- SECURITY DEFINER: API roles have no insert grant, so the actor and fixture run cannot be forged.
 create or replace function public.log_crm_activity(p_event jsonb)
 returns table (event_id bigint, replayed boolean)
@@ -1131,6 +1186,17 @@ begin
         (select fixture_run_id from public.contacts where id = v_event.contact_id),
         (select fixture_run_id from public.companies where id = v_event.company_id)
       );
+    end if;
+
+    -- A repeated event stores nothing, and the deal it names may have been merged into another.
+    if exists (
+      select 1
+      from public.crm_activity_events as stored
+      where stored.source = v_event.source
+        and stored.source_event_id = v_event.source_event_id
+        and stored.fixture_run_id is not distinct from v_event.fixture_run_id
+    ) then
+      v_event.deal_id := null;
     end if;
 
     insert into public.crm_activity_events (
@@ -1194,5 +1260,1310 @@ begin
     where task.done_date is null
       and (task.due_date at time zone p_time_zone)::date < v_today
     order by task.due_date, task.id;
+end;
+$$;
+
+-- Logs the event through log_crm_activity, then marks its interest once. An event that is already
+-- logged can be marked later, such as an invitation that is accepted.
+-- An event that names no deal gets a null deal_id when its person is unknown or has several open
+-- deals. When the event names a practice, only that practice's deals count. A replay returns the
+-- event as stored: it never adds a person or reopens a deleted deal.
+-- SECURITY DEFINER: API roles cannot write interest or deal_id on an event.
+create or replace function public.log_crm_interest(p_event jsonb)
+returns table (event_id bigint, deal_id bigint, replayed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_interest constant text := p_event ->> 'interest';
+  v_event_id bigint;
+  v_event public.crm_activity_events;
+  v_contact public.contacts;
+  v_company_id bigint;
+  v_open_deal_ids bigint[];
+begin
+  if (v_interest in ('expressed', 'meeting_accepted')) is not true then
+    raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';
+  end if;
+
+  select logged.event_id into strict v_event_id from public.log_crm_activity(p_event - 'interest') as logged;
+  select * into strict v_event from public.crm_activity_events where id = v_event_id for update;
+
+  if v_event.interest is not null then
+    return query select v_event.id, v_event.deal_id, true;
+    return;
+  end if;
+
+  v_event.company_id := coalesce(v_event.company_id, (p_event ->> 'company_id')::bigint);
+  v_event.deal_id := coalesce(v_event.deal_id, (p_event ->> 'deal_id')::bigint);
+  if v_event.deal_id is null and v_event.contact_id is not null then
+    -- The lock makes a concurrent interest event from the same contact wait for this deal.
+    select * into strict v_contact from public.contacts where id = v_event.contact_id for no key update;
+
+    v_open_deal_ids := array(
+      select deal.id
+      from public.deals as deal
+      where deal.contact_ids @> array[v_contact.id]
+        and (v_event.company_id is null or deal.company_id = v_event.company_id)
+        and deal.archived_at is null
+        and deal.stage not in ('won', 'lost')
+    );
+
+    if cardinality(v_open_deal_ids) = 0 then
+      v_company_id := coalesce(v_event.company_id, v_contact.company_id);
+      insert into public.deals (name, stage, company_id, contact_ids, sales_id, index, fixture_run_id)
+      values (
+        coalesce(
+          (select name from public.companies where id = v_company_id),
+          nullif(btrim(concat_ws(' ', v_contact.first_name, v_contact.last_name)), ''),
+          'New opportunity'
+        ),
+        'initial', v_company_id, array[v_contact.id],
+        coalesce(v_contact.sales_id, v_event.actor_sales_id), 0, v_event.fixture_run_id
+      )
+      returning id into v_event.deal_id;
+    elsif cardinality(v_open_deal_ids) = 1 then
+      v_event.deal_id := v_open_deal_ids[1];
+    end if;
+  end if;
+
+  -- PostgreSQL's own detail would echo the event.
+  begin
+    update public.crm_activity_events as stored
+    set interest = v_interest, company_id = v_event.company_id, deal_id = v_event.deal_id
+    where stored.id = v_event.id;
+  exception when check_violation then
+    raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';
+  end;
+
+  return query select v_event.id, v_event.deal_id, false;
+end;
+$$;
+
+create or replace function crm_private.reject_outreach_draft_mutation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception using errcode = '42501', message = 'outreach draft revisions are immutable';
+end;
+$$;
+
+create or replace function crm_private.guard_outreach_draft_head()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_head constant text[] := array['current_revision_id', 'current_revision_number'];
+begin
+  if tg_op = 'UPDATE'
+    and to_jsonb(new) - v_head = to_jsonb(old) - v_head
+    and new.current_revision_number = old.current_revision_number + 1
+    and exists (
+      select 1
+      from public.crm_outreach_draft_revisions as revision
+      where revision.id = new.current_revision_id
+        and revision.draft_id = old.id
+        and revision.revision_number = new.current_revision_number
+        and revision.parent_revision_id is not distinct from old.current_revision_id
+        and revision.recipient_count = (
+          select count(*) from public.crm_outreach_draft_recipients where revision_id = revision.id
+        )
+    )
+  then
+    return new;
+  end if;
+
+  raise exception using errcode = '42501', message = 'an outreach draft can only advance to its next complete revision';
+end;
+$$;
+
+create or replace function crm_private.enforce_outreach_revision_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1
+    from public.crm_outreach_drafts as draft
+    where draft.id = new.draft_id
+      and draft.fixture_run_id is not distinct from new.fixture_run_id
+      and draft.current_revision_number + 1 = new.revision_number
+      and draft.current_revision_id is not distinct from new.parent_revision_id
+  ) then
+    raise exception using errcode = '42501', message = 'an outreach revision must follow the current one';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function crm_private.enforce_outreach_recipient_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_channel text;
+begin
+  select draft.channel into v_channel
+  from public.crm_outreach_draft_revisions as revision
+  join public.crm_outreach_drafts as draft on draft.id = revision.draft_id
+  where revision.id = new.revision_id
+    and revision.fixture_run_id is not distinct from new.fixture_run_id
+    and revision.revision_number > draft.current_revision_number
+    and revision.recipient_count > (
+      select count(*) from public.crm_outreach_draft_recipients where revision_id = revision.id
+    );
+  if not found then
+    raise exception using errcode = '42501', message = 'outreach recipients can only join an unsealed revision';
+  end if;
+
+  perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], new.fixture_run_id);
+  perform crm_private.assert_fixture_scope('public.companies', array[new.company_id], new.fixture_run_id);
+  perform crm_private.assert_fixture_scope('public.deals', array[new.deal_id], new.fixture_run_id);
+
+  new.channel_key := crm_private.channel_key(
+    case v_channel when 'email' then 'email' else 'phone' end, new.recipient_address
+  );
+  if new.channel_key is null
+    or (v_channel = 'email') <> (new.subject is not null)
+    or (v_channel = 'text' and (length(new.body) > 1000 or new.recipient_address !~ '^[0-9+(). -]+$'))
+  then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function crm_private.parse_outreach_recipients(
+  p_channel text,
+  p_recipients jsonb,
+  out recipients jsonb,
+  out content_hash text
+)
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_is_valid boolean;
+begin
+  v_is_valid := case when p_channel in ('email', 'text') and jsonb_typeof(p_recipients) = 'array' then
+    jsonb_array_length(p_recipients) between 1 and 100
+    and not exists (
+      select 1
+      from jsonb_array_elements(p_recipients) as entries(entry)
+      where jsonb_typeof(entry) <> 'object'
+        or not entry ?& array['contact_id', 'recipient_address', 'body']
+        or exists (
+          select 1
+          from jsonb_each(case when jsonb_typeof(entry) = 'object' then entry else '{}' end) as field
+          where not case
+            when field.key = 'contact_id'
+              then jsonb_typeof(field.value) = 'number' and field.value::text ~ '^-?[0-9]{1,18}$'
+            when field.key in ('company_id', 'deal_id')
+              then field.value = 'null' or (jsonb_typeof(field.value) = 'number' and field.value::text ~ '^-?[0-9]{1,18}$')
+            when field.key in ('recipient_address', 'body') then jsonb_typeof(field.value) = 'string'
+            when field.key = 'subject' then jsonb_typeof(field.value) in ('string', 'null')
+            when field.key = 'channel_scope' then field.value in ('"direct"', '"shared"')
+            else false
+          end
+        )
+    )
+    and jsonb_array_length(p_recipients) = (
+      select count(distinct entry -> 'contact_id') from jsonb_array_elements(p_recipients) as entries(entry)
+    )
+  end;
+  if v_is_valid is not true then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end if;
+
+  select jsonb_agg(
+    jsonb_build_object(
+      'contact_id', entry -> 'contact_id',
+      'channel_scope', coalesce(entry ->> 'channel_scope', 'direct'),
+      'company_id', entry ->> 'company_id',
+      'recipient_address', btrim(entry ->> 'recipient_address'),
+      'subject', entry ->> 'subject',
+      'body', entry ->> 'body',
+      'deal_id', entry ->> 'deal_id'
+    )
+    order by (entry ->> 'contact_id')::bigint
+  )
+  into recipients
+  from jsonb_array_elements(p_recipients) as entries(entry);
+
+  content_hash := encode(extensions.digest(convert_to(
+    jsonb_build_object('channel', p_channel, 'recipients', recipients)::text, 'UTF8'
+  ), 'sha256'), 'hex');
+end;
+$$;
+
+create or replace function crm_private.current_outreach_actor(
+  out actor_type text,
+  out actor_id text,
+  out actor_sales_id bigint
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_principal constant text := crm_private.current_request_principal();
+begin
+  actor_id := substr(v_principal, strpos(v_principal, ':') + 1);
+  if v_principal like 'user:%' then
+    actor_type := case when auth.jwt() -> 'app_metadata' ->> 'actor_type' = 'agent' then 'agent' else 'human' end;
+    actor_sales_id := (select id from public.sales where user_id = auth.uid());
+    return;
+  end if;
+
+  actor_type := coalesce(nullif(current_setting('crm.audit_actor_type', true), ''), 'system');
+  if actor_type not in ('agent', 'system') then
+    raise exception using errcode = '22023', message = 'invalid crm.audit_actor_type';
+  end if;
+end;
+$$;
+
+-- The caller must hold the lock on the draft row.
+create or replace function crm_private.append_outreach_revision(
+  p_draft public.crm_outreach_drafts,
+  p_recipients jsonb,
+  p_content_hash text
+)
+returns public.crm_outreach_draft_revisions
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_actor constant record := crm_private.current_outreach_actor();
+  v_revision public.crm_outreach_draft_revisions;
+begin
+  insert into public.crm_outreach_draft_revisions (
+    draft_id, revision_number, parent_revision_id, content_hash, recipient_count,
+    actor_type, actor_id, actor_sales_id, fixture_run_id
+  ) values (
+    p_draft.id, p_draft.current_revision_number + 1, p_draft.current_revision_id, p_content_hash,
+    jsonb_array_length(p_recipients), v_actor.actor_type, v_actor.actor_id, v_actor.actor_sales_id, p_draft.fixture_run_id
+  )
+  returning * into v_revision;
+
+  -- Raised again with a fixed message, because PostgreSQL's own detail echoes the refused content.
+  begin
+    insert into public.crm_outreach_draft_recipients (
+      revision_id, contact_id, channel_scope, company_id, recipient_address, subject, body, deal_id, fixture_run_id
+    )
+    select
+      v_revision.id, entry.contact_id, entry.channel_scope, entry.company_id, entry.recipient_address,
+      entry.subject, entry.body, entry.deal_id, p_draft.fixture_run_id
+    from jsonb_populate_recordset(null::public.crm_outreach_draft_recipients, p_recipients) as entry
+    order by entry.contact_id;
+  exception when check_violation or not_null_violation or data_exception then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end;
+
+  update public.crm_outreach_drafts
+  set current_revision_id = v_revision.id, current_revision_number = v_revision.revision_number
+  where id = p_draft.id;
+
+  return v_revision;
+end;
+$$;
+
+-- SECURITY DEFINER: API roles have no write grant, so the actor and fixture run cannot be forged.
+create or replace function public.create_outreach_draft(p_draft jsonb)
+returns table (draft_id bigint, revision_id bigint, revision_number integer, content_hash text, recipient_count integer)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor constant record := crm_private.current_outreach_actor();
+  v_channel text;
+  v_parsed record;
+  v_draft public.crm_outreach_drafts;
+begin
+  if jsonb_typeof(p_draft) is distinct from 'object'
+    or p_draft - array['channel', 'recipients'] <> '{}'
+    or jsonb_typeof(p_draft -> 'channel') <> 'string'
+  then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end if;
+  v_channel := coalesce(p_draft ->> 'channel', 'email');
+  v_parsed := crm_private.parse_outreach_recipients(v_channel, p_draft -> 'recipients');
+
+  insert into public.crm_outreach_drafts (
+    channel, created_by_actor_type, created_by_actor_id, created_by_sales_id, fixture_run_id
+  ) values (
+    v_channel, v_actor.actor_type, v_actor.actor_id, v_actor.actor_sales_id,
+    case when v_actor.actor_sales_id is not null then crm_private.current_fixture_run_id()
+      else (
+        select fixture_run_id from public.contacts
+        where id = (v_parsed.recipients -> 0 ->> 'contact_id')::bigint
+      )
+    end
+  )
+  returning * into v_draft;
+
+  return query
+  select revision.draft_id, revision.id, revision.revision_number, revision.content_hash, revision.recipient_count
+  from crm_private.append_outreach_revision(v_draft, v_parsed.recipients, v_parsed.content_hash) as revision;
+end;
+$$;
+
+create or replace function public.revise_outreach_draft(
+  p_draft_id bigint,
+  p_expected_revision_id bigint,
+  p_recipients jsonb
+)
+returns table (
+  draft_id bigint,
+  revision_id bigint,
+  revision_number integer,
+  parent_revision_id bigint,
+  content_hash text,
+  recipient_count integer
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
+  v_parsed record;
+  v_draft public.crm_outreach_drafts;
+begin
+  if p_draft_id is null or p_expected_revision_id is null then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end if;
+
+  select * into v_draft
+  from public.crm_outreach_drafts as draft
+  where draft.id = p_draft_id
+    and (not v_is_member or draft.fixture_run_id is not distinct from crm_private.current_fixture_run_id())
+  for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'outreach draft not found', hint = 'crm_draft_not_found';
+  end if;
+
+  if v_draft.current_revision_id is distinct from p_expected_revision_id then
+    raise exception using errcode = '40001', message = 'stale draft revision', hint = 'crm_draft_stale_revision';
+  end if;
+
+  v_parsed := crm_private.parse_outreach_recipients(v_draft.channel, p_recipients);
+  if v_parsed.content_hash = (
+    select current_revision.content_hash
+    from public.crm_outreach_draft_revisions as current_revision
+    where current_revision.id = v_draft.current_revision_id
+  ) then
+    raise exception using errcode = '22023', message = 'outreach draft is unchanged', hint = 'crm_draft_unchanged';
+  end if;
+
+  return query
+  select
+    revision.draft_id, revision.id, revision.revision_number, revision.parent_revision_id,
+    revision.content_hash, revision.recipient_count
+  from crm_private.append_outreach_revision(v_draft, v_parsed.recipients, v_parsed.content_hash) as revision;
+end;
+$$;
+
+-- Mirrors toKey in scripts/import/resolve.ts, so the import finds the companies the preview matched.
+create or replace function crm_private.import_account_key(p_name text, p_city text, p_state text, p_zip text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_array(part.keys[1], part.keys[2], part.keys[3], left(part.keys[4], 5))::text
+  from (
+    select array_agg(
+      nullif(lower(btrim(regexp_replace(normalize(field.value, NFKC), '\s+', ' ', 'g'))), '') order by field.position
+    ) as keys
+    from unnest(array[p_name, p_city, p_state, p_zip]) with ordinality as field(value, position)
+  ) as part;
+$$;
+
+-- SECURITY INVOKER: the service_role grants keep an import from changing research edits or lifting restrictions.
+create or replace function public.apply_import_batch(p_batch jsonb)
+returns table (batch_id bigint, replayed boolean)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_prior_correlation text := coalesce(current_setting('crm.audit_correlation_id', true), '');
+  v_prior_reason text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_prior_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_prior_sub text := coalesce(current_setting('request.jwt.claim.sub', true), '');
+  v_source constant text := p_batch ->> 'source';
+  v_digest constant text := p_batch ->> 'input_digest';
+  v_fixture_run_id constant text := p_batch ->> 'fixture_run_id';
+  v_batch public.crm_import_batches;
+  v_replayed boolean;
+  v_captured_at timestamptz;
+  v_known_companies jsonb;
+  v_companies jsonb := '{}';
+  v_account record;
+  v_company_id bigint;
+  v_prospect record;
+  v_position integer := 0;
+  v_contact_id bigint;
+  v_contact_source_id bigint;
+  v_is_applied boolean;
+  v_outcome text;
+begin
+  if jsonb_typeof(p_batch) is distinct from 'object'
+    or (v_source ~ '^[a-z][a-z0-9_]{0,62}$' and v_digest ~ '^[0-9a-f]{64}$') is not true
+    or jsonb_typeof(p_batch -> 'prospects') is distinct from 'array'
+    or p_batch -> 'prospects' = '[]'
+  then
+    raise exception using errcode = '22023', message = 'invalid import batch', hint = 'crm_import_invalid';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(
+    jsonb_build_array('crm_import_batch', v_source, coalesce(v_fixture_run_id, ''))::text, 0
+  ));
+
+  select * into v_batch
+  from public.crm_import_batches as batch
+  where batch.source = v_source and batch.fixture_run_id is not distinct from v_fixture_run_id;
+  v_replayed := found;
+
+  if v_batch.input_digest <> v_digest then
+    raise exception using
+      errcode = '23505',
+      message = 'import batch conflict: this source was applied with another input digest',
+      hint = 'crm_import_digest_mismatch';
+  end if;
+
+  perform set_config('crm.audit_correlation_id', coalesce(nullif(v_prior_correlation, ''), gen_random_uuid()::text), true);
+  perform set_config('crm.audit_reason', 'import_sync', true);
+  -- The sales_id and restricted_by defaults read auth.uid() for every role, so a stale JWT would
+  -- stamp its user on the import.
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+
+  -- Cast and constraint failures are raised again with a fixed message, because PostgreSQL's own
+  -- message or detail echoes the refused row.
+  begin
+    -- An ignored misspelling of do_not_contact would lose a suppression.
+    if exists (
+      select 1
+      from (values
+        ('$', array['source', 'fixture_run_id', 'input_digest', 'approved_by', 'captured_at', 'counts', 'accounts', 'rcm_links', 'prospects']),
+        ('$.accounts[*]', array['key', 'company_id', 'name', 'city', 'state', 'zip', 'channels']),
+        ('$.rcm_links[*]', array['rcm_key', 'practice_key']),
+        ('$.prospects[*]', array[
+          'source_id', 'contact_id', 'first_name', 'last_name', 'title', 'npi', 'practice_key', 'role',
+          'in_working_sheet', 'do_not_contact', 'scores', 'sales_profile', 'relationship_flags', 'channels', 'touches'
+        ]),
+        ('$.*[*].channels[*]', array['kind', 'value']),
+        ('$.prospects[*].touches[*]', array['source_event_id', 'channel', 'direction', 'occurred_at', 'summary'])
+      ) as shape(path, fields),
+      jsonb_path_query(p_batch, shape.path::jsonpath) as item
+      where item - shape.fields <> '{}'
+    )
+      or jsonb_path_exists(p_batch, '$.prospects[*].touches[*].direction ? (@ != "outbound")')
+      or (select count(*) <> count(distinct item ->> 'source_id') from jsonb_array_elements(p_batch -> 'prospects') as item)
+      or (select count(*) <> count(distinct item ->> 'key') from jsonb_array_elements(p_batch -> 'accounts') as item)
+    then
+      raise exception using errcode = '22023', message = 'invalid import batch';
+    end if;
+
+    v_captured_at := coalesce((p_batch ->> 'captured_at')::timestamptz, now());
+
+    -- A replay writes nothing, so what sales changed or removed since the import stays that way.
+    if not v_replayed then
+      insert into public.crm_import_batches (source, fixture_run_id, input_digest, approved_by, counts)
+      values (v_source, v_fixture_run_id, v_digest, p_batch ->> 'approved_by', coalesce(p_batch -> 'counts', '{}'))
+      returning * into v_batch;
+
+      select coalesce(jsonb_object_agg(known.account_key, known.id), '{}') into v_known_companies
+      from (
+        select crm_private.import_account_key(company.name, company.city, company.state_abbr, company.zipcode) as account_key,
+          min(company.id) as id
+        from public.companies as company
+        where company.fixture_run_id is not distinct from v_fixture_run_id
+        group by 1
+      ) as known;
+
+      for v_account in
+        select account.*, crm_private.import_account_key(account.name, account.city, account.state, account.zip) as match_key
+        from jsonb_to_recordset(p_batch -> 'accounts') as account(
+          key text, company_id bigint, name text, city text, state text, zip text, channels jsonb
+        )
+      loop
+        if v_account.company_id is null then
+          v_company_id := v_known_companies ->> v_account.match_key;
+        else
+          select company.id into v_company_id
+          from public.companies as company
+          where company.id = v_account.company_id and company.fixture_run_id is not distinct from v_fixture_run_id;
+        end if;
+
+        if v_company_id is null then
+          if v_account.company_id is not null then
+            raise exception using errcode = '23503', message = 'import company not found in this scope';
+          end if;
+          -- An empty logo or avatar keeps the save triggers from fetching one over HTTP.
+          insert into public.companies (name, city, state_abbr, zipcode, logo, fixture_run_id)
+          values (v_account.name, v_account.city, v_account.state, v_account.zip, '{}', v_fixture_run_id)
+          returning id into v_company_id;
+          v_known_companies := v_known_companies || jsonb_build_object(v_account.match_key, v_company_id);
+        end if;
+        v_companies := v_companies || jsonb_build_object(v_account.key, v_company_id);
+
+        insert into public.contact_channels (company_id, kind, value)
+        select v_company_id, channel.kind, channel.value
+        from jsonb_to_recordset(v_account.channels) as channel(kind text, value text)
+        where not exists (
+          select 1 from public.contact_channels as saved
+          where saved.company_id = v_company_id
+            and saved.kind = channel.kind
+            and crm_private.channel_key(saved.kind, saved.value) = crm_private.channel_key(channel.kind, channel.value)
+        )
+        on conflict do nothing;
+      end loop;
+
+      if exists (
+        select 1
+        from jsonb_to_recordset(p_batch -> 'rcm_links') as link(rcm_key text, practice_key text)
+        where (v_companies ? link.rcm_key and v_companies ? link.practice_key) is not true
+      ) then
+        raise exception using errcode = '22023', message = 'invalid import batch';
+      end if;
+      insert into public.rcm_practice_links (rcm_company_id, practice_company_id)
+      select (v_companies ->> link.rcm_key)::bigint, (v_companies ->> link.practice_key)::bigint
+      from jsonb_to_recordset(p_batch -> 'rcm_links') as link(rcm_key text, practice_key text)
+      on conflict do nothing;
+    end if;
+
+    for v_prospect in
+      select *
+      from jsonb_to_recordset(p_batch -> 'prospects') as prospect(
+        source_id text, contact_id bigint, first_name text, last_name text, title text, npi text,
+        practice_key text, role text, in_working_sheet boolean, do_not_contact boolean,
+        scores jsonb, sales_profile text, relationship_flags jsonb, channels jsonb, touches jsonb
+      )
+    loop
+      v_position := v_position + 1;
+
+      select origin.contact_id, trace.batch_id is not null into v_contact_id, v_is_applied
+      from (values (v_prospect.source_id)) as prospect(source_id)
+      left join public.contact_sources as origin
+        on origin.source = v_source
+        and origin.source_id = prospect.source_id
+        and origin.fixture_run_id is not distinct from v_fixture_run_id
+      left join public.crm_import_batch_rows as trace
+        on trace.batch_id = v_batch.id
+        and trace.sheet = 'master'
+        and trace.source_id = prospect.source_id;
+
+      if v_replayed then
+        -- Reporting a replay would hide that this prospect, or its do_not_contact, was never stored.
+        if v_is_applied is not true then
+          raise exception using
+            errcode = '23505',
+            message = format('import batch conflict: this batch was applied without prospect %s', v_position),
+            hint = 'crm_import_prospect_not_applied';
+        end if;
+        continue;
+      end if;
+
+      if not v_companies ? v_prospect.practice_key then
+        raise exception using errcode = '22023', message = 'invalid import batch';
+      end if;
+      v_company_id := v_companies ->> v_prospect.practice_key;
+      v_outcome := 'matched';
+
+      if v_contact_id <> v_prospect.contact_id then
+        raise exception using errcode = '23505', message = 'import source is bound to another contact';
+      end if;
+
+      if v_contact_id is null and v_prospect.contact_id is not null then
+        select contact.id into v_contact_id
+        from public.contacts as contact
+        where contact.id = v_prospect.contact_id and contact.fixture_run_id is not distinct from v_fixture_run_id;
+        if not found then
+          raise exception using errcode = '23503', message = 'import contact not found in this scope';
+        end if;
+      end if;
+
+      if v_contact_id is null then
+        insert into public.contacts (
+          first_name, last_name, title, company_id, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags, fixture_run_id
+        )
+        select
+          v_prospect.first_name, v_prospect.last_name, v_prospect.title, v_company_id, '{}',
+          coalesce(jsonb_agg(jsonb_build_object('email', channel.value, 'type', 'Work')) filter (where channel.kind = 'email'), '[]'),
+          coalesce(jsonb_agg(jsonb_build_object('number', channel.value, 'type', 'Work')) filter (where channel.kind = 'phone'), '[]'),
+          now(), now(), '{}', v_fixture_run_id
+        from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
+        returning id into v_contact_id;
+        v_outcome := 'created';
+      end if;
+
+      insert into public.contact_sources (source, source_id, contact_id)
+      values (v_source, v_prospect.source_id, v_contact_id)
+      on conflict on constraint contact_sources_source_key do nothing;
+
+      select origin.id into strict v_contact_source_id
+      from public.contact_sources as origin
+      where origin.source = v_source
+        and origin.source_id = v_prospect.source_id
+        and origin.fixture_run_id is not distinct from v_fixture_run_id;
+
+      insert into public.crm_import_batch_rows (batch_id, sheet, source_id, contact_source_id, outcome)
+      select v_batch.id, sheet, v_prospect.source_id, v_contact_source_id, v_outcome
+      from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
+      where sheet is not null;
+
+      insert into public.contact_identifiers (contact_id, type, value)
+      select v_contact_id, 'npi', v_prospect.npi where v_prospect.npi is not null
+      on conflict do nothing;
+
+      insert into public.contact_company_memberships (contact_id, company_id, role)
+      select v_contact_id, v_company_id, coalesce(v_prospect.role, 'provider') where v_company_id is not null
+      on conflict do nothing;
+
+      insert into public.contact_channels (contact_id, kind, value)
+      select v_contact_id, channel.kind, channel.value
+      from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
+      where not exists (
+        select 1 from public.contact_channels as saved
+        where saved.contact_id = v_contact_id
+          and saved.kind = channel.kind
+          and crm_private.channel_key(saved.kind, saved.value) = crm_private.channel_key(channel.kind, channel.value)
+      )
+      on conflict do nothing;
+
+      insert into public.contact_research_snapshots (
+        contact_source_id, snapshot_key, captured_at, scores, sales_profile, in_working_cohort, relationship_flags
+      ) values (
+        v_contact_source_id, 'import:' || left(v_digest, 16), v_captured_at, coalesce(v_prospect.scores, '{}'),
+        v_prospect.sales_profile, v_prospect.in_working_sheet, coalesce(v_prospect.relationship_flags, '{}')
+      )
+      on conflict do nothing;
+
+      perform logged.event_id
+      from jsonb_to_recordset(v_prospect.touches) as touch(source_event_id text, channel text, occurred_at text, summary text),
+        lateral public.log_crm_activity(jsonb_build_object(
+          'source', 'workbook_import',
+          'source_event_id', v_source || ':' || coalesce(touch.source_event_id, v_prospect.source_id || ':last_outreach'),
+          'channel', touch.channel,
+          'direction', 'outbound',
+          'occurred_at', touch.occurred_at,
+          'summary', touch.summary,
+          'contact_id', v_contact_id
+        )) as logged;
+
+      insert into public.contact_restrictions (contact_id, source, reason_code)
+      select v_contact_id, 'import', 'source_flag' where v_prospect.do_not_contact
+      on conflict do nothing;
+    end loop;
+  exception when data_exception or check_violation or not_null_violation then
+    raise exception using
+      errcode = case when sqlstate like '22%' then '22023' else '23514' end,
+      message = 'invalid import batch',
+      detail = case when v_position > 0 then format('prospect %s', v_position) else '' end,
+      hint = 'crm_import_invalid';
+  end;
+
+  perform set_config('crm.audit_correlation_id', v_prior_correlation, true);
+  perform set_config('crm.audit_reason', v_prior_reason, true);
+  perform set_config('request.jwt.claims', v_prior_claims, true);
+  perform set_config('request.jwt.claim.sub', v_prior_sub, true);
+
+  return query select v_batch.id, v_replayed;
+end;
+$$;
+
+-- The approver role comes from auth.users, because a JWT outlives a revoked role.
+create or replace function crm_private.assert_outreach_decider(
+  p_draft_id bigint,
+  out user_id uuid,
+  out sales_id bigint
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_actor constant record := crm_private.current_outreach_actor();
+begin
+  if v_actor.actor_type <> 'human'
+    or auth.jwt() -> 'app_metadata' ->> 'crm_role' = 'agent'
+    or not exists (
+      select 1
+      from auth.users as account
+      where account.id = auth.uid()
+        and account.raw_app_meta_data ->> 'crm_role' = 'approver'
+        and account.raw_app_meta_data ->> 'actor_type' is distinct from 'agent'
+        and account.deleted_at is null
+        and (account.banned_until is null or account.banned_until <= now())
+    )
+    or exists (
+      select 1
+      from public.crm_outreach_draft_revisions as revision
+      where revision.draft_id = p_draft_id
+        and (revision.actor_id = v_actor.actor_id or revision.actor_sales_id = v_actor.actor_sales_id)
+    )
+  then
+    raise exception using
+      errcode = '42501',
+      message = 'only a designated human who did not prepare the draft can decide it',
+      hint = 'crm_approval_forbidden';
+  end if;
+
+  user_id := auth.uid();
+  sales_id := v_actor.actor_sales_id;
+end;
+$$;
+
+create or replace function crm_private.enforce_outreach_decision_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_decider constant record := crm_private.assert_outreach_decider(new.draft_id);
+begin
+  if new.decider_user_id is distinct from v_decider.user_id
+    or new.fixture_run_id is distinct from crm_private.current_fixture_run_id()
+    or not exists (
+      select 1
+      from public.crm_outreach_drafts as draft
+      join public.crm_outreach_draft_revisions as revision on revision.id = draft.current_revision_id
+      where draft.id = new.draft_id
+        and draft.fixture_run_id is not distinct from new.fixture_run_id
+        and revision.id = new.revision_id
+        and revision.content_hash = new.content_hash
+        and revision.recipient_count = new.recipient_count
+      for update of draft
+    )
+  then
+    raise exception using
+      errcode = '42501',
+      message = 'a decision must match its decider and the current draft revision',
+      hint = 'crm_approval_forbidden';
+  end if;
+
+  new.decider_sales_id := v_decider.sales_id;
+  new.decided_at := clock_timestamp();
+  return new;
+end;
+$$;
+
+create or replace function crm_private.reject_outreach_decision_mutation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception using errcode = '42501', message = 'outreach decisions are immutable';
+end;
+$$;
+
+create or replace function public.decide_outreach_draft(
+  p_draft_id bigint,
+  p_revision_id bigint,
+  p_content_hash text,
+  p_decision text,
+  p_reason text default null
+)
+returns public.crm_outreach_approval_decisions
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_decider record;
+  v_draft public.crm_outreach_drafts;
+  v_revision public.crm_outreach_draft_revisions;
+  v_decision public.crm_outreach_approval_decisions;
+begin
+  if p_draft_id is null
+    or p_revision_id is null
+    or p_content_hash is null
+    or p_decision is null
+    or p_decision not in ('approved', 'rejected')
+    or (p_reason is not null and (length(p_reason) > 500 or not crm_private.is_safe_outreach_text(p_reason)))
+  then
+    raise exception using errcode = '22023', message = 'invalid outreach decision', hint = 'crm_decision_invalid';
+  end if;
+
+  v_decider := crm_private.assert_outreach_decider(p_draft_id);
+
+  select * into v_draft
+  from public.crm_outreach_drafts as draft
+  where draft.id = p_draft_id
+    and draft.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'outreach draft not found', hint = 'crm_draft_not_found';
+  end if;
+
+  if v_draft.current_revision_id is distinct from p_revision_id then
+    raise exception using errcode = '40001', message = 'stale draft revision', hint = 'crm_draft_stale_revision';
+  end if;
+
+  select * into v_revision from public.crm_outreach_draft_revisions where id = p_revision_id;
+  if v_revision.content_hash <> p_content_hash then
+    raise exception using errcode = '40001', message = 'decision content mismatch', hint = 'crm_decision_content_mismatch';
+  end if;
+
+  select * into v_decision from public.crm_outreach_approval_decisions where revision_id = p_revision_id;
+  if found then
+    if (v_decision.decider_user_id, v_decision.decision, v_decision.reason)
+      is distinct from (v_decider.user_id, p_decision, p_reason)
+    then
+      raise exception using
+        errcode = '23505', message = 'this draft revision already has a decision', hint = 'crm_decision_conflict';
+    end if;
+    return v_decision;
+  end if;
+
+  insert into public.crm_outreach_approval_decisions (
+    draft_id, revision_id, content_hash, recipient_count, decision, reason,
+    decider_user_id, decider_sales_id, fixture_run_id
+  ) values (
+    p_draft_id, p_revision_id, v_revision.content_hash, v_revision.recipient_count, p_decision, p_reason,
+    v_decider.user_id, v_decider.sales_id, v_draft.fixture_run_id
+  )
+  returning * into v_decision;
+  return v_decision;
+end;
+$$;
+
+create or replace function crm_private.guard_delivery_attempt()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_settled constant text[] := array['state', 'failure_code', 'settled_at'];
+begin
+  if tg_op = 'UPDATE' then
+    if old.state = 'claimed'
+      and new.state in ('sent', 'failed', 'reconciling')
+      and to_jsonb(new) - v_settled = to_jsonb(old) - v_settled
+    then
+      return new;
+    end if;
+  end if;
+
+  raise exception using
+    errcode = '42501',
+    message = 'a delivery attempt can only be settled once',
+    hint = 'crm_delivery_attempt_immutable';
+end;
+$$;
+
+create or replace function public.claim_delivery_attempt(
+  p_draft_id bigint,
+  p_revision_id bigint,
+  p_content_hash text
+)
+returns table (attempt_id bigint, state text, is_new boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_revision public.crm_outreach_draft_revisions;
+begin
+  -- Waits for a revision in progress, so the approval read below sees the draft it leaves.
+  perform 1 from public.crm_outreach_drafts where id = p_draft_id for share;
+
+  select revision.* into v_revision
+  from public.crm_outreach_approval_state as approval
+  join public.crm_outreach_draft_revisions as revision on revision.id = approval.current_revision_id
+  where approval.draft_id = p_draft_id
+    and approval.current_revision_id = p_revision_id
+    and approval.current_content_hash = p_content_hash
+    and approval.is_approved;
+  if not found then
+    raise exception using
+      errcode = '42501',
+      message = 'only the approved current draft revision can be delivered',
+      hint = 'crm_delivery_not_approved';
+  end if;
+
+  begin
+    return query
+    insert into public.crm_delivery_attempts as attempt (draft_id, revision_id, content_hash, state, fixture_run_id)
+    values (v_revision.draft_id, v_revision.id, v_revision.content_hash, 'claimed', v_revision.fixture_run_id)
+    returning attempt.id, attempt.state, true;
+  exception when unique_violation then
+    return query
+    select attempt.id, attempt.state, false
+    from public.crm_delivery_attempts as attempt
+    where attempt.revision_id = v_revision.id and attempt.state <> 'failed';
+    -- No live attempt is visible: it failed meanwhile, or this snapshot predates it.
+    if not found then
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+create or replace function public.settle_delivery_attempt(
+  p_attempt_id bigint,
+  p_state text,
+  p_failure_code text default null
+)
+returns public.crm_delivery_attempts
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_attempt public.crm_delivery_attempts;
+begin
+  update public.crm_delivery_attempts
+  set state = p_state, failure_code = p_failure_code, settled_at = now()
+  where id = p_attempt_id
+  returning * into v_attempt;
+  if not found then
+    raise exception using
+      errcode = 'P0002', message = 'delivery attempt not found', hint = 'crm_delivery_attempt_not_found';
+  end if;
+  return v_attempt;
+end;
+$$;
+
+create or replace function crm_private.move_deal_activity(p_from_deal_id bigint, p_to_deal_id bigint, p_contact_id bigint)
+returns void
+language sql
+set search_path = ''
+as $$
+  update public.crm_activity_events
+  set deal_id = p_to_deal_id
+  where deal_id = p_from_deal_id and (p_contact_id is null or contact_id = p_contact_id);
+
+  update public.tasks
+  set deal_id = p_to_deal_id
+  where deal_id = p_from_deal_id and (p_contact_id is null or contact_id = p_contact_id);
+$$;
+
+-- Adds a contact to the deal that stands for a shared agreement. p_from_deal_id is the deal they
+-- leave: their events and follow-ups move with them, and a deal left without participants is merged
+-- into p_deal_id and deleted, because reports count every deal, archived ones included.
+-- A contact with another open deal for the same practice must name it, or one agreement would count
+-- twice. The request key makes a retry a replay, so it never undoes a later move.
+-- SECURITY DEFINER: API roles cannot write deal_id on an event.
+create or replace function public.link_deal_participant(
+  p_request_key text,
+  p_deal_id bigint,
+  p_contact_id bigint,
+  p_from_deal_id bigint default null
+)
+returns table (deal_id bigint, replayed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_operation constant text := 'link_deal_participant';
+  v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
+  v_request_hash constant text := crm_private.request_payload_hash(
+    jsonb_build_object('deal_id', p_deal_id, 'contact_id', p_contact_id, 'from_deal_id', p_from_deal_id)
+  );
+  v_claim record;
+  v_deal public.deals;
+  v_from public.deals;
+begin
+  select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
+  if v_claim.replayed then
+    return query select v_claim.result_entity_id, true;
+    return;
+  end if;
+
+  -- Same lock as log_crm_interest, so interest from this contact cannot open or pick a deal meanwhile.
+  perform from public.contacts where id = p_contact_id for no key update;
+  perform from public.deals where id in (p_deal_id, p_from_deal_id) order by id for update;
+
+  select * into v_deal from public.deals as deal
+  where deal.id = p_deal_id
+    and (not v_is_member or deal.fixture_run_id is not distinct from crm_private.current_fixture_run_id());
+  if not found then
+    raise exception using errcode = '22023', message = 'deal not found', hint = 'crm_deal_not_found';
+  end if;
+  if not exists (
+    select 1 from public.contacts as contact
+    where contact.id = p_contact_id and contact.fixture_run_id is not distinct from v_deal.fixture_run_id
+  ) then
+    raise exception using errcode = '22023', message = 'contact not found', hint = 'crm_contact_not_found';
+  end if;
+
+  select * into v_from from public.deals as deal
+  where deal.id = p_from_deal_id
+    and deal.id <> v_deal.id
+    and deal.fixture_run_id is not distinct from v_deal.fixture_run_id
+    and deal.contact_ids @> array[p_contact_id];
+
+  if v_from.id is null and v_deal.contact_ids @> array[p_contact_id] then
+    -- Nothing is written, so there is no audit event to correlate with.
+    perform crm_private.complete_request_key(
+      v_operation, p_request_key, v_request_hash, 'deals', v_deal.id, gen_random_uuid()
+    );
+    return query select v_deal.id, true;
+    return;
+  end if;
+  if v_from.id is null and p_from_deal_id is not null then
+    raise exception using
+      errcode = '22023', message = 'contact is not on the deal to move from', hint = 'crm_deal_participant_not_found';
+  end if;
+  if v_deal.archived_at is not null or v_deal.stage in ('won', 'lost')
+    or v_from.archived_at is not null or v_from.stage in ('won', 'lost')
+  then
+    raise exception using errcode = '22023', message = 'deal is closed or archived', hint = 'crm_deal_not_open';
+  end if;
+  if v_from.id is null and exists (
+    select 1 from public.deals as other
+    where other.contact_ids @> array[p_contact_id]
+      and (other.company_id = v_deal.company_id) is not false
+      and other.archived_at is null
+      and other.stage not in ('won', 'lost')
+  ) then
+    raise exception using
+      errcode = '22023',
+      message = 'contact has another open deal for this practice: name it as p_from_deal_id',
+      hint = 'crm_deal_move_required';
+  end if;
+
+  update public.deals as deal
+  set contact_ids = array_append(array_remove(deal.contact_ids, p_contact_id), p_contact_id), updated_at = now()
+  where deal.id = v_deal.id;
+
+  -- The audit trigger set the correlation id when the deal was updated.
+  perform crm_private.complete_request_key(
+    v_operation, p_request_key, v_request_hash, 'deals', v_deal.id,
+    current_setting('crm.audit_correlation_id')::uuid
+  );
+
+  if v_from.id is null then
+    return query select v_deal.id, false;
+    return;
+  end if;
+
+  if exists (select 1 from public.contacts where id = any (v_from.contact_ids) and id <> p_contact_id) then
+    perform crm_private.move_deal_activity(v_from.id, v_deal.id, p_contact_id);
+    update public.deals as deal
+    set contact_ids = array_remove(deal.contact_ids, p_contact_id), updated_at = now()
+    where deal.id = v_from.id;
+  else
+    if v_deal.onboarded_on <> v_from.onboarded_on or v_deal.first_used_on <> v_from.first_used_on then
+      raise exception using
+        errcode = '22023',
+        message = 'the deals record different onboarding or first-use dates',
+        hint = 'crm_deal_date_conflict';
+    end if;
+    perform crm_private.move_deal_activity(v_from.id, v_deal.id, null);
+    update public.deal_notes as note set deal_id = v_deal.id where note.deal_id = v_from.id;
+    update public.deals as deal
+    set amount = coalesce(deal.amount, v_from.amount),
+      expected_closing_date = coalesce(deal.expected_closing_date, v_from.expected_closing_date),
+      onboarded_on = coalesce(deal.onboarded_on, v_from.onboarded_on),
+      first_used_on = coalesce(deal.first_used_on, v_from.first_used_on),
+      categories = coalesce(nullif(deal.categories, '{}'), v_from.categories),
+      description = nullif(concat_ws(E'\n\n', nullif(deal.description, ''), nullif(v_from.description, '')), '')
+    where deal.id = v_deal.id;
+    delete from public.deals as deal where deal.id = v_from.id;
+  end if;
+
+  return query select v_deal.id, false;
+end;
+$$;
+
+-- Opens an Initial deal for one participant who decides independently of the others on p_deal_id.
+-- Their events and follow-ups move with them. The request key makes a retry return the same deal.
+-- SECURITY DEFINER: API roles cannot write deal_id on an event.
+create or replace function public.split_deal_participant(p_request_key text, p_deal_id bigint, p_contact_id bigint)
+returns table (deal_id bigint, replayed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_operation constant text := 'split_deal_participant';
+  v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
+  v_request_hash constant text := crm_private.request_payload_hash(
+    jsonb_build_object('deal_id', p_deal_id, 'contact_id', p_contact_id)
+  );
+  v_claim record;
+  v_contact public.contacts;
+  v_from public.deals;
+  v_new_deal_id bigint;
+begin
+  select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
+  if v_claim.replayed then
+    return query select v_claim.result_entity_id, true;
+    return;
+  end if;
+
+  select * into v_contact from public.contacts where id = p_contact_id for no key update;
+  select * into v_from from public.deals as deal
+  where deal.id = p_deal_id
+    and (not v_is_member or deal.fixture_run_id is not distinct from crm_private.current_fixture_run_id())
+  for update;
+  if not found then
+    raise exception using errcode = '22023', message = 'deal not found', hint = 'crm_deal_not_found';
+  end if;
+  if v_contact.id is null or (v_from.contact_ids @> array[v_contact.id]) is not true then
+    raise exception using
+      errcode = '22023', message = 'contact is not on this deal', hint = 'crm_deal_participant_not_found';
+  end if;
+  if v_from.archived_at is not null or v_from.stage in ('won', 'lost') then
+    raise exception using errcode = '22023', message = 'deal is closed or archived', hint = 'crm_deal_not_open';
+  end if;
+  if not exists (select 1 from public.contacts where id = any (v_from.contact_ids) and id <> v_contact.id) then
+    raise exception using
+      errcode = '22023', message = 'contact is the only participant on this deal', hint = 'crm_deal_split_needs_others';
+  end if;
+
+  insert into public.deals (name, stage, company_id, contact_ids, sales_id, index, fixture_run_id)
+  values (
+    concat_ws(' - ', v_from.name, nullif(btrim(concat_ws(' ', v_contact.first_name, v_contact.last_name)), '')),
+    'initial', v_from.company_id, array[v_contact.id],
+    coalesce(v_contact.sales_id, v_from.sales_id), 0, v_from.fixture_run_id
+  )
+  returning id into v_new_deal_id;
+
+  perform crm_private.move_deal_activity(v_from.id, v_new_deal_id, v_contact.id);
+  update public.deals as deal
+  set contact_ids = array_remove(deal.contact_ids, v_contact.id), updated_at = now()
+  where deal.id = v_from.id;
+
+  -- The audit trigger set the correlation id when the deal was inserted.
+  perform crm_private.complete_request_key(
+    v_operation, p_request_key, v_request_hash, 'deals', v_new_deal_id,
+    current_setting('crm.audit_correlation_id')::uuid
+  );
+
+  return query select v_new_deal_id, false;
+end;
+$$;
+
+-- A trigger, because a failed CHECK constraint echoes the refused row, which could hold sensitive text.
+create or replace function crm_private.enforce_deal_stage()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (new.onboarded_on is distinct from old.onboarded_on
+      and new.onboarded_on not between date '1900-01-01' and date '2900-12-31')
+    or (new.first_used_on is distinct from old.first_used_on
+      and new.first_used_on not between date '1900-01-01' and date '2900-12-31')
+  then
+    raise exception using errcode = '22023', message = 'invalid deal date', hint = 'crm_deal_date_invalid';
+  end if;
+
+  new.signature_evidence := btrim(new.signature_evidence, E' \t\r\n');
+  new.lost_reason := btrim(new.lost_reason, E' \t\r\n');
+
+  if tg_op = 'UPDATE'
+    and (new.stage, new.signed_on, new.signature_evidence, new.lost_reason)
+      is not distinct from (old.stage, old.signed_on, old.signature_evidence, old.lost_reason)
+  then
+    return new;
+  end if;
+
+  if (new.stage in ('initial', 'in-discussion', 'won', 'lost')) is not true then
+    raise exception using errcode = '22023', message = 'invalid deal stage', hint = 'crm_deal_stage_invalid';
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if old.stage in ('won', 'lost') then
+      raise exception using errcode = '22023', message = 'closed deal stage cannot change', hint = 'crm_deal_closed';
+    end if;
+
+    if new.stage <> old.stage and not (case old.stage
+      when 'initial' then new.stage in ('in-discussion', 'lost')
+      when 'in-discussion' then new.stage in ('won', 'lost')
+      else new.stage <> 'won'
+    end) then
+      raise exception using
+        errcode = '22023', message = 'invalid deal stage transition', hint = 'crm_deal_stage_transition';
+    end if;
+  end if;
+
+  if (case new.stage
+    when 'won' then new.signed_on between date '1900-01-01' and current_date
+      and crm_private.is_sales_summary(new.signature_evidence)
+      and new.lost_reason is null
+    when 'lost' then crm_private.is_sales_summary(new.lost_reason)
+      and num_nonnulls(new.signed_on, new.signature_evidence) = 0
+    else num_nonnulls(new.signed_on, new.signature_evidence, new.lost_reason) = 0
+  end) is not true then
+    raise exception using
+      errcode = '22023', message = 'invalid deal close evidence', hint = 'crm_deal_close_evidence';
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace function public.move_deal_stage(
+  p_deal_id bigint,
+  p_expected_stage text,
+  p_stage text,
+  p_signed_on date default null,
+  p_signature_evidence text default null,
+  p_lost_reason text default null
+)
+returns table (deal_id bigint, stage text, replayed boolean)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_prior_reason constant text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_signature_evidence constant text := btrim(p_signature_evidence, E' \t\r\n');
+  v_lost_reason constant text := btrim(p_lost_reason, E' \t\r\n');
+  v_deal public.deals;
+begin
+  select * into v_deal from public.deals as deal where deal.id = p_deal_id for update;
+  if not found then
+    raise exception using errcode = '22023', message = 'deal not found', hint = 'crm_deal_not_found';
+  end if;
+
+  if (v_deal.stage, v_deal.signed_on, v_deal.signature_evidence, v_deal.lost_reason)
+    is not distinct from (p_stage, p_signed_on, v_signature_evidence, v_lost_reason)
+  then
+    return query select v_deal.id, v_deal.stage, true;
+    return;
+  end if;
+
+  -- Not 40001, because PostgREST 14 retries that code without end:
+  -- https://supabase.com/docs/guides/troubleshooting/high-cpu-and-infinite-transaction-retries-when-using-custom-error-codes-in-rpc-functions-77326b
+  if v_deal.stage is distinct from p_expected_stage then
+    raise exception using
+      errcode = '22023', message = 'deal stage changed since it was read', hint = 'crm_deal_stage_conflict';
+  end if;
+
+  perform set_config('crm.audit_reason', 'deal_stage_change', true);
+  update public.deals as deal
+  set stage = p_stage,
+    signed_on = p_signed_on,
+    signature_evidence = v_signature_evidence,
+    lost_reason = v_lost_reason,
+    updated_at = now()
+  where deal.id = v_deal.id;
+  perform set_config('crm.audit_reason', v_prior_reason, true);
+
+  return query select v_deal.id, p_stage, false;
 end;
 $$;

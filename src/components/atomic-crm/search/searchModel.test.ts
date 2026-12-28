@@ -152,7 +152,7 @@ describe("getSearchResultUrl", () => {
     ).toBe("/deals/5/show");
   });
 
-  it("returns null for a deal on mobile, where no deal page exists", () => {
+  it("returns null for a deal on mobile, where search omits deals", () => {
     expect(
       getSearchResultUrl(
         {

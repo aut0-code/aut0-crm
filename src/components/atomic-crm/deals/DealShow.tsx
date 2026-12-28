@@ -13,7 +13,6 @@ import {
 } from "ra-core";
 import { DeleteButton } from "@/components/admin/delete-button";
 import { EditButton } from "@/components/admin/edit-button";
-import { ReferenceArrayField } from "@/components/admin/reference-array-field";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +24,9 @@ import { NoteCreate } from "../notes/NoteCreate";
 import { NotesIterator } from "../notes/NotesIterator";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
-import { ContactList } from "./ContactList";
+import { DealOutcome } from "./DealOutcome";
+import { DealParticipants } from "./DealParticipants";
+import { DealStageActions } from "./DealStageActions";
 import {
   findDealLabel,
   formatDealCategories,
@@ -64,8 +65,8 @@ const DealShowContent = () => {
       <div className="space-y-2">
         {record.archived_at ? <ArchivedTitle /> : null}
         <div className="flex-1">
-          <div className="flex justify-between items-start mb-8">
-            <div className="flex items-center gap-4">
+          <div className="flex max-md:flex-col justify-between items-start gap-4 mb-8">
+            <div className="flex items-center gap-4 max-md:pr-10">
               <ReferenceField
                 source="company_id"
                 reference="companies"
@@ -90,7 +91,7 @@ const DealShowContent = () => {
             </div>
           </div>
 
-          <div className="flex gap-8 m-4">
+          <div className="flex max-md:flex-wrap gap-8 m-4">
             <div className="flex flex-col mr-10">
               <span className="text-xs text-muted-foreground tracking-wide">
                 {translate("resources.deals.fields.expected_closing_date")}
@@ -142,27 +143,16 @@ const DealShowContent = () => {
               <span className="text-xs text-muted-foreground tracking-wide">
                 {translate("resources.deals.fields.stage")}
               </span>
-              <span className="text-sm">
-                {findDealLabel(dealStages, record.stage)}
-              </span>
+              <DealStageActions
+                deal={record}
+                stageLabel={findDealLabel(dealStages, record.stage)}
+              />
             </div>
           </div>
 
-          {!!record.contact_ids?.length && (
-            <div className="m-4">
-              <div className="flex flex-col min-h-12 mr-10">
-                <span className="text-xs text-muted-foreground tracking-wide">
-                  {translate("resources.deals.fields.contact_ids")}
-                </span>
-                <ReferenceArrayField
-                  source="contact_ids"
-                  reference="contacts_summary"
-                >
-                  <ContactList />
-                </ReferenceArrayField>
-              </div>
-            </div>
-          )}
+          <DealOutcome deal={record} />
+
+          <DealParticipants deal={record} />
 
           {record.description && (
             <div className="m-4 whitespace-pre-line">

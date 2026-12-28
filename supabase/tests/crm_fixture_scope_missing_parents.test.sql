@@ -54,7 +54,7 @@ select lives_ok(
     insert into public.contact_notes (contact_id, text, fixture_run_id) values (-1, 'Fixture note', 'run-alpha');
     insert into public.tasks (contact_id, text, fixture_run_id) values (-1, 'Fixture task', 'run-alpha');
     insert into public.deals (id, name, company_id, contact_ids, stage, fixture_run_id)
-    values (-1, 'Fixture deal', -1, '{-1}', 'opportunity', 'run-alpha');
+    values (-1, 'Fixture deal', -1, '{-1}', 'in-discussion', 'run-alpha');
     insert into public.deal_notes (deal_id, text, fixture_run_id) values (-1, 'Fixture deal note', 'run-alpha')
   $$),
   'a fixture user can reference parents created earlier in the same run'
@@ -107,7 +107,7 @@ from (values
   ),
   (
     $$insert into public.deals (name, contact_ids, stage, fixture_run_id)
-      values ('Fixture deal', '{-1,-99}', 'opportunity', 'run-alpha')$$,
+      values ('Fixture deal', '{-1,-99}', 'initial', 'run-alpha')$$,
     'public.contacts', 'a fixture deal naming a missing contact'
   ),
   (
@@ -161,8 +161,8 @@ select lives_ok(
   pg_temp.as_member($$
     insert into public.contacts (id, first_name, avatar) values (-700, 'Reused id', '{}');
     insert into public.deals (id, name, contact_ids, stage) values
-      (-701, 'Stale contact', '{-700}', 'opportunity'),
-      (-702, 'No contact', '{}', 'opportunity');
+      (-701, 'Stale contact', '{-700}', 'in-discussion'),
+      (-702, 'No contact', '{}', 'initial');
     delete from public.contacts where id = -700
   $$),
   'an ordinary deal still lists its deleted contact'
@@ -177,7 +177,7 @@ select lives_ok(
 );
 
 select lives_ok(
-  pg_temp.as_member($$update public.deals set stage = 'won' where id = -701$$),
+  pg_temp.as_member($$update public.deals set stage = 'won', signed_on = '2026-01-02', signature_evidence = 'Signed agreement on file' where id = -701$$),
   'a member can still change the stage of the ordinary deal'
 );
 
@@ -197,7 +197,7 @@ select lives_ok(
   pg_temp.as_fixture($$
     update public.deals set contact_ids = '{-1,-2}' where id = -1;
     delete from public.contacts where id = -2;
-    update public.deals set stage = 'won' where id = -1
+    update public.deals set stage = 'won', signed_on = '2026-01-02', signature_evidence = 'Signed agreement on file' where id = -1
   $$),
   'a fixture deal that lists a deleted contact can still change stage'
 );
@@ -312,7 +312,7 @@ select lives_ok(
       (-82, 'Loser', '{-1}', '{}', 'run-alpha'),
       (-83, 'Winner', null, '{}', 'run-alpha');
     insert into public.deals (id, name, contact_ids, stage, fixture_run_id)
-    values (-84, 'Merged deal', '{-81,-82}', 'opportunity', 'run-alpha');
+    values (-84, 'Merged deal', '{-81,-82}', 'initial', 'run-alpha');
     delete from public.contacts where id = -81
   $$),
   'a fixture deal lists a deleted contact and one about to be merged'

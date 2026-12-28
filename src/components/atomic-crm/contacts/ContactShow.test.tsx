@@ -200,6 +200,82 @@ describe("ContactShow", () => {
       .toHaveAttribute("href", "tel:2639636427,6649");
   });
 
+  describe.each([
+    { layout: "mobile", isMobile: true },
+    { layout: "desktop", isMobile: false },
+  ])("outreach on $layout", ({ isMobile }) => {
+    const renderContact = (channel_status: "blocked" | "direct") => {
+      mockIsMobile.mockReturnValue(isMobile);
+      return render(
+        <StoryWrapper
+          data={{ contacts: [buildReachableContact(channel_status)] }}
+          initialEntries={["/?tab=details"]}
+        >
+          <ContactShow resource="contacts" id={1} />
+        </StoryWrapper>,
+      );
+    };
+
+    it("shows a blocked contact's details without a way to reach out", async () => {
+      const screen = await renderContact("blocked");
+
+      await expect.element(screen.getByText("Blocked")).toBeVisible();
+      await expect.element(screen.getByText("ada@example.com")).toBeVisible();
+      await expect.element(screen.getByText("(263) 963-6427")).toBeVisible();
+      expect(getOutreachHrefs(screen.container)).toEqual([]);
+      expect(screen.getByRole("button", { name: "Copy" }).query()).toBeNull();
+    });
+
+    it("links a reachable contact's email and phone", async () => {
+      const screen = await renderContact("direct");
+
+      await expect.element(screen.getByText("Direct")).toBeVisible();
+      await expect
+        .poll(() => getOutreachHrefs(screen.container))
+        .toEqual(["mailto:ada@example.com", "tel:2639636427"]);
+    });
+  });
+
+  it("offers no outreach when the restriction check fails", async () => {
+    const contact = buildReachableContact("direct");
+    const baseDataProvider = createDataProvider({
+      db: createCrmDb({ contacts: [contact] }),
+      silent: true,
+    });
+    const screen = await render(
+      <StoryWrapper
+        data={{ contacts: [contact] }}
+        dataProvider={{
+          getOne: (resource, params) =>
+            params.meta?.prospect
+              ? Promise.reject(new Error("Failed to load prospects"))
+              : baseDataProvider.getOne(resource, params),
+        }}
+        initialEntries={["/?tab=details"]}
+      >
+        <ContactShow resource="contacts" id={1} />
+      </StoryWrapper>,
+    );
+
+    await expect.element(screen.getByText("ada@example.com")).toBeVisible();
+    expect(getOutreachHrefs(screen.container)).toEqual([]);
+  });
+
+  it("offers no outreach beside the edit form of a blocked contact", async () => {
+    mockIsMobile.mockReturnValue(false);
+    const screen = await render(
+      <StoryWrapper
+        data={{ contacts: [buildReachableContact("blocked")] }}
+        initialEntries={["/contacts/1"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    await expect.element(screen.getByText("ada@example.com")).toBeVisible();
+    expect(getOutreachHrefs(screen.container)).toEqual([]);
+  });
+
   it("shows an error when the contact cannot be loaded", async () => {
     const screen = await render(
       <StoryWrapper data={{ contacts: [] }}>
@@ -298,3 +374,18 @@ describe("ContactShow", () => {
     await expect.element(screen.getByRole("combobox")).toHaveTextContent("Hot");
   });
 });
+
+const buildReachableContact = (channel_status: "blocked" | "direct") => ({
+  ...buildContact({
+    id: 1,
+    email_jsonb: [{ email: "ada@example.com", type: "Work" }],
+    phone_jsonb: [{ number: "(263) 963-6427", type: "Work" }],
+  }),
+  prospect: { channel_status, outreach_channel: null },
+});
+
+const getOutreachHrefs = (container: HTMLElement) =>
+  Array.from(
+    container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
+    (link) => link.getAttribute("href"),
+  );

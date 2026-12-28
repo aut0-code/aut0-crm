@@ -34,7 +34,8 @@ const SUPABASE_STUBS = `
     id uuid primary key,
     email text,
     is_sso_user boolean not null default false,
-    raw_user_meta_data jsonb
+    raw_user_meta_data jsonb,
+    created_at timestamptz
   );
   create function auth.jwt() returns jsonb language sql stable
     as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
@@ -93,6 +94,7 @@ export function openTool<Output>(
   tool: CrmTool<never, { postgres: RlsPostgres; userId: string }>,
   pool: SqlPool,
   userId: string,
+  claims: Record<string, unknown> = {},
 ): ToolCall<Output> {
   let call: ToolCall<Output> | undefined;
   const server = {
@@ -105,6 +107,7 @@ export function openTool<Output>(
     },
   };
   const postgres = createRlsPostgres(pool, {
+    ...claims,
     role: "authenticated",
     sub: userId,
   });

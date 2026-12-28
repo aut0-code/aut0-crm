@@ -103,11 +103,19 @@ export type Contact = {
   phone_jsonb: PhoneNumberAndType[];
   nb_tasks?: number;
   company_name?: string;
-  /** Only on lists requested with `meta: { prospect: true }`. */
-  prospect?: { channel_status: ProspectChannelStatus };
+  /** Only on reads requested with `meta: { prospect: true }`. */
+  prospect?: {
+    channel_status: ProspectChannelStatus;
+    outreach_channel: ProspectOutreachChannel | null;
+  };
 } & Pick<RaRecord, "id">;
 
 export type ProspectChannelStatus = "blocked" | "direct" | "shared" | "none";
+
+export type ProspectOutreachChannel = {
+  kind: "email" | "phone";
+  value: string;
+};
 
 export type ContactNote = {
   contact_id: Identifier;
@@ -132,6 +140,11 @@ export type Deal = {
   expected_closing_date: string | null;
   sales_id: Identifier;
   index: number;
+  signed_on?: string | null;
+  signature_evidence?: string | null;
+  lost_reason?: string | null;
+  onboarded_on?: string | null;
+  first_used_on?: string | null;
 } & Pick<RaRecord, "id">;
 
 export type DealNote = {

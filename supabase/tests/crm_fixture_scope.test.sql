@@ -62,7 +62,7 @@ insert into pipeline values
   (3, 'contacts', 'first_name',
    'insert into public.contacts (id, fixture_run_id, sales_id, company_id, tags, avatar) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 1], ''{}'')'),
   (4, 'deals', 'name',
-   'insert into public.deals (id, fixture_run_id, sales_id, company_id, contact_ids, name, stage) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 3], ''Added'', ''opportunity'')'),
+   'insert into public.deals (id, fixture_run_id, sales_id, company_id, contact_ids, name, stage) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 3], ''Added'', ''initial'')'),
   (5, 'contact_notes', 'text',
    'insert into public.contact_notes (id, fixture_run_id, sales_id, contact_id, date) values (%s, %L, %3$s - 8, %3$s - 3, ''2099-01-01'')'),
   (6, 'tasks', 'text',
@@ -167,8 +167,8 @@ select is(
 from (values
     ('contact with company', 'companies', 'insert into public.contacts (fixture_run_id, id, avatar, company_id) values (%L, %s, ''{}'', %s - 2)'),
     ('contact with tag', 'tags', 'insert into public.contacts (fixture_run_id, id, avatar, tags) values (%L, %s, ''{}'', array[%s - 1])'),
-    ('deal with company', 'companies', 'insert into public.deals (fixture_run_id, id, name, stage, company_id) values (%L, %s, ''Added'', ''won'', %s - 2)'),
-    ('deal with contact', 'contacts', 'insert into public.deals (fixture_run_id, id, name, stage, contact_ids) values (%L, %s, ''Added'', ''won'', array[%s - 3])'),
+    ('deal with company', 'companies', 'insert into public.deals (fixture_run_id, id, name, stage, company_id) values (%L, %s, ''Added'', ''initial'', %s - 2)'),
+    ('deal with contact', 'contacts', 'insert into public.deals (fixture_run_id, id, name, stage, contact_ids) values (%L, %s, ''Added'', ''initial'', array[%s - 3])'),
     ('contact note', 'contacts', 'insert into public.contact_notes (fixture_run_id, id, date, contact_id) values (%L, %s, ''2099-01-01'', %s - 3)'),
     ('task', 'contacts', 'insert into public.tasks (fixture_run_id, id, contact_id) values (%L, %s, %s - 3)'),
     ('deal note', 'deals', 'insert into public.deal_notes (fixture_run_id, id, deal_id) values (%L, %s, %s - 4)'),
@@ -349,8 +349,12 @@ as $$
   select p_sales_id * 1000 - n, p_run, p_sales_id, 'ScopeProbe', '{}' from generate_series(1, p_companies) n;
   insert into public.contacts (id, fixture_run_id, sales_id, company_id, first_name, avatar)
   select p_sales_id * 1000 - n, p_run, p_sales_id, p_sales_id * 1000 - 1, 'ScopeProbe', '{}' from generate_series(1, p_contacts) n;
-  insert into public.deals (id, fixture_run_id, sales_id, company_id, name, stage, amount)
-  select p_sales_id * 1000 - n, p_run, p_sales_id, p_sales_id * 1000 - 1, 'ScopeProbe', stage, amount
+  insert into public.deals (id, fixture_run_id, sales_id, company_id, name, stage, amount, signed_on, signature_evidence, lost_reason)
+  select
+    p_sales_id * 1000 - n, p_run, p_sales_id, p_sales_id * 1000 - 1, 'ScopeProbe', stage, amount,
+    case stage when 'won' then date '2026-01-02' end,
+    case stage when 'won' then 'Signed agreement on file' end,
+    case stage when 'lost' then 'Chose another vendor' end
   from unnest(p_stages, p_amounts) with ordinality as d(stage, amount, n);
   insert into public.contact_notes (id, fixture_run_id, sales_id, contact_id, text)
   select p_sales_id * 1000 - n, p_run, p_sales_id, p_sales_id * 1000 - 1, 'ScopeProbe' from generate_series(1, p_contact_notes) n;
@@ -397,16 +401,16 @@ as $$
   ) as totals(surface, total) using (surface);
 $$;
 
-select pg_temp.seed_scope(null, -8, 2, 3, '{won,opportunity,lost}', '{1200,500,300}', 2, 1, 2, 1);
+select pg_temp.seed_scope(null, -8, 2, 3, '{won,initial,lost}', '{1200,500,300}', 2, 1, 2, 1);
 select pg_temp.ordinary_reporting_holds('before any fixture record exists');
 
-select pg_temp.seed_scope('run-alpha', -18, 1, 2, '{won,opportunity}', '{4500,700}', 3, 2, 1, 1);
+select pg_temp.seed_scope('run-alpha', -18, 1, 2, '{won,initial}', '{4500,700}', 3, 2, 1, 1);
 select pg_temp.seed_scope('run-beta', -28, 3, 1, '{won}', '{9900}', 0, 1, 1, 0);
 select pg_temp.ordinary_reporting_holds('after both runs are seeded');
 
 select is(pg_temp.outcome_as('alpha', statement), '1 rows', 'alpha changes its own run: ' || statement)
 from (values
-  ('insert into public.deals (id, fixture_run_id, sales_id, company_id, name, stage, amount) values (-18003, ''run-alpha'', -18, -18001, ''ScopeProbe'', ''won'', 800)'),
+  ('insert into public.deals (id, fixture_run_id, sales_id, company_id, name, stage, amount, signed_on, signature_evidence) values (-18003, ''run-alpha'', -18, -18001, ''ScopeProbe'', ''won'', 800, ''2026-01-02'', ''Signed agreement on file'')'),
   ('insert into public.contact_notes (id, fixture_run_id, sales_id, contact_id, text) values (-18004, ''run-alpha'', -18, -18001, ''ScopeProbe'')'),
   ('insert into public.deal_notes (id, fixture_run_id, sales_id, deal_id, text) values (-18003, ''run-alpha'', -18, -18003, ''ScopeProbe'')'),
   ('insert into public.tasks (id, fixture_run_id, sales_id, contact_id, text) values (-18003, ''run-alpha'', -18, -18001, ''ScopeProbe'')'),

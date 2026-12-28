@@ -9,7 +9,11 @@ import type { Deal } from "@/components/atomic-crm/types";
 import { createCrmDb, StoryWrapper } from "@/test/StoryWrapper";
 import type { DataProvider } from "ra-core";
 import { DataImportButton } from "./DataImportButton";
-import { AllResources, SingleResource } from "./DataImportButton.stories";
+import {
+  AllResources,
+  SingleResource,
+  WithoutDealsResource,
+} from "./DataImportButton.stories";
 import type { ImportRow, ProcessImportBatch } from "./types";
 import { useCompanyImport } from "./useCompanyImport";
 import { useDealImport } from "./useDealImport";
@@ -80,7 +84,11 @@ describe("DataImportButton", () => {
     mockIsMobile.mockReturnValue(false);
   });
 
-  it("offers every importable resource in the dialog", async () => {
+  it.each([
+    ["desktop", false],
+    ["mobile", true],
+  ])("offers every importable resource on %s", async (_layout, isMobile) => {
+    mockIsMobile.mockReturnValue(isMobile);
     const screen = await render(<AllResources />);
 
     await screen.getByRole("button", { name: "Import data" }).click();
@@ -171,10 +179,7 @@ describe("DataImportButton", () => {
   });
 
   it("hides a resource the running app does not register", async () => {
-    // The mobile app has no deals screens, so importing deals would create
-    // records the user could never see.
-    mockIsMobile.mockReturnValue(true);
-    const screen = await render(<AllResources />);
+    const screen = await render(<WithoutDealsResource />);
 
     await screen.getByRole("button", { name: "Import data" }).click();
     await screen.getByLabelText("Resource").click();
@@ -185,12 +190,16 @@ describe("DataImportButton", () => {
   });
 
   it("renders nothing for a resource the running app does not register", async () => {
-    mockIsMobile.mockReturnValue(true);
-    const screen = await render(<SingleResource resource="deals" />);
+    const screen = await render(
+      <WithoutDealsResource>
+        <DataImportButton resource="companies" />
+        <DataImportButton resource="deals" />
+      </WithoutDealsResource>,
+    );
+    const importButtons = screen.getByRole("button", { name: "Import CSV" });
 
-    await expect
-      .element(screen.getByRole("button", { name: "Import CSV" }))
-      .not.toBeInTheDocument();
+    await expect.element(importButtons.first()).toBeVisible();
+    expect(importButtons.elements()).toHaveLength(1);
   });
 
   it("imports deals, reusing one company and defaulting a missing stage", async () => {
@@ -199,7 +208,7 @@ describe("DataImportButton", () => {
         name: "New website",
         company: "Acme",
         categories: "Website design; Copywriting",
-        stage: "Proposal Sent",
+        stage: "In discussion",
         amount: "12000",
         expected_closing_date: "2026-09-30",
       },
@@ -220,13 +229,13 @@ describe("DataImportButton", () => {
       categories: ["website-design", "copywriting"],
       company_id: companies[0].id,
       name: "New website",
-      stage: "proposal-sent",
+      stage: "in-discussion",
     });
     expect(deals[0].expected_closing_date).toBe("2026-09-30");
     // Both rows name the same company, which is created once and shared
     expect(deals[1].company_id).toBe(companies[0].id);
     // stage is required, so an empty cell falls back to the first stage
-    expect(deals[1].stage).toBe("opportunity");
+    expect(deals[1].stage).toBe("initial");
   });
 
   it.each(["0226-09-30", "2026-02-31", "not a date"])(
@@ -251,13 +260,13 @@ describe("DataImportButton", () => {
     const { dataProvider, screen } = await renderImport(
       useDealImport,
       [
-        { name: "First", stage: "Opportunity" },
-        { name: "Second", stage: "Opportunity" },
-        { name: "Other column", stage: "Proposal Sent" },
+        { name: "First", stage: "Initial" },
+        { name: "Second", stage: "Initial" },
+        { name: "Other column", stage: "In discussion" },
       ],
       {
         deals: [
-          { id: 1, name: "Already there", stage: "opportunity", index: 0 },
+          { id: 1, name: "Already there", stage: "initial", index: 0 },
         ] as Deal[],
       },
     );
@@ -272,10 +281,10 @@ describe("DataImportButton", () => {
     expect(
       deals.map(({ name, stage, index }) => ({ name, stage, index })),
     ).toEqual([
-      { name: "Already there", stage: "opportunity", index: 0 },
-      { name: "First", stage: "opportunity", index: 1 },
-      { name: "Second", stage: "opportunity", index: 2 },
-      { name: "Other column", stage: "proposal-sent", index: 0 },
+      { name: "Already there", stage: "initial", index: 0 },
+      { name: "First", stage: "initial", index: 1 },
+      { name: "Second", stage: "initial", index: 2 },
+      { name: "Other column", stage: "in-discussion", index: 0 },
     ]);
   });
 
@@ -300,7 +309,7 @@ describe("DataImportButton", () => {
       .upload(
         csvFile("deals.csv", [
           "name,company,stage,amount,expected_closing_date",
-          "New website,Acme,Proposal Sent,4500.50,2026-09-30",
+          "New website,Acme,In discussion,4500.50,2026-09-30",
         ]),
       );
     await screen.getByRole("button", { name: "Start import" }).click();
@@ -316,7 +325,7 @@ describe("DataImportButton", () => {
       // A fractional amount would make the bigint column reject the row
       amount: 4501,
       sales_id: DEFAULT_USER.id,
-      stage: "proposal-sent",
+      stage: "in-discussion",
     });
     expect(deals[0].expected_closing_date).toBe("2026-09-30");
   });

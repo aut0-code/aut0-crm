@@ -220,6 +220,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/legacyDealStages.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/inheritedBranding.ts",
           "type": "registry:component"
         },
@@ -257,6 +261,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/supabase/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/deal-pipeline.ts",
           "type": "registry:component"
         },
         {
@@ -620,6 +628,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/useDealParticipants.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/stages.ts",
           "type": "registry:component"
         },
@@ -636,7 +648,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealParticipants.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealOutcome.tsx",
           "type": "registry:component"
         },
         {
@@ -769,6 +793,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/useRecentContacts.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useContactProspect.ts",
           "type": "registry:component"
         },
         {

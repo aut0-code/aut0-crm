@@ -3,7 +3,7 @@ title: MCP Server
 description: This document explains how to use MCP Server in Atomic CRM.
 ---
 
-You can find and edit prospects and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
+You can find and edit prospects, log sales activity, move deals, prepare outreach drafts and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
 
 The Atomic CRM MCP server is powered by Supabase Edge Functions and Supabase OAuth, and requires no installation. Your administrator must first enable the OAuth server on the Supabase instance (see [Enabling The OAuth Server](../../developers/supabase-configuration#enabling-the-oauth-server)).
 
@@ -139,9 +139,35 @@ A save can set names and job titles, link a provider to organizations with a rol
 
 Your assistant cannot remove a link, a channel or a do-not-contact restriction, approve outreach, or change imported scores. Research must not contain patient or dispute details: the save is refused when they are detected.
 
-Agent accounts need the `crm:read` scope to connect, find prospects and list tasks, and the `crm:edit` scope as well to save prospects and complete tasks. Without `crm:edit`, the widget is read-only.
+Teammates can also log calls, texts, notes, emails and meetings, and schedule the next step:
 
-The MCP server only gives access to prospects and tasks. To delete contacts or companies, to work with deals or notes, or to create tasks, use the Atomic CRM web app.
+- "Log that Ada Able called this morning to ask for a quote, and remind me to send it on Friday."
+- "What happened with Harbor Surgical lately?"
+
+An activity belongs to a provider, an organization or both, and can name a deal. A follow-up becomes a task on the provider, owned by you or by the teammate you name. Retrying the same request does not create a second activity or task. The timeline shows who logged each activity, where it came from, when it happened and whether it was inbound or outbound.
+
+Your assistant only logs the activity: it does not call or write to anyone. When it recognizes a provider from an email or phone number, the CRM refuses a number or address that is shared, retired or unknown, so log a call to a shared practice number on the organization. Summaries and follow-ups must not contain patient or dispute details, raw email or attachments: the request is refused when they are detected.
+
+Teammates can also manage deals, where one deal stands for one potential agreement:
+
+- "Ada Able called to ask for an agreement. Log that interest."
+- "Bo Baker shares that agreement with Ada. Put them on the same deal."
+- "Bo decides alone after all. Give them their own deal."
+- "Harbor Surgical signed on January 5, the signed copy is in the shared folder. Mark the deal as won."
+
+A deal only opens when a provider shows interest, or when you split a provider from a shared deal. It moves from Initial to In discussion, then to Won with a signature date and evidence. Any open deal can move to Lost with a reason. A closed deal is final. If someone else already made the same move with the same details, nothing is written again and your assistant gets the current stage. If they moved the deal differently, the change is refused and your assistant is told the current stage. Retrying the same request does not repeat it.
+
+Teammates can also prepare outreach drafts, for one provider or an exact batch:
+
+- "Draft an email to Ada Able that introduces our billing support."
+- "Make the draft shorter."
+- "Has the draft to Ada been approved yet?"
+
+Your assistant can write and revise a draft and read its state: pending, approved or rejected. It cannot approve, reject or send one, or choose who approves. An approval covers one exact version, so any change starts again as pending, even a change back to an approved version. The draft also shows which recipients must not be contacted, and which addresses are retired or not on file. Drafts must not contain patient or dispute details, raw email, quoted threads or attachments: the request is refused when they are detected.
+
+Agent accounts need the `crm:read` scope to connect, find prospects, list tasks, and read timelines and outreach drafts, and the `crm:edit` scope as well to save prospects, log activity, manage deals, prepare outreach drafts and complete tasks. Without `crm:edit`, the widget is read-only.
+
+The MCP server only gives access to prospects, logged activity, deal participants and stages, outreach drafts, and tasks. To delete contacts or companies, to edit other deal fields, or to work with notes, use the Atomic CRM web app.
 
 Finally, if you have other connectors set up, you can ask the AI assistant to combine your tasks with data from other sources. For example:
 

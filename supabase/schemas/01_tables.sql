@@ -229,6 +229,11 @@ create table public.deals (
     sales_id bigint,
     index smallint,
     fixture_run_id text references public.fixture_runs(run_id),
+    signed_on date,
+    signature_evidence text,
+    lost_reason text,
+    onboarded_on date,
+    first_used_on date,
     -- Rejects implausible dates, e.g. typos such as 5-digit years, plus BC dates and infinity, which the UI cannot display
     constraint deals_expected_closing_date_range check (expected_closing_date between '1900-01-01' and '2900-12-31')
 );
@@ -306,10 +311,218 @@ create table public.crm_activity_events (
   actor_id text not null,
   actor_sales_id bigint,
   fixture_run_id text references public.fixture_runs(run_id),
+  interest text
+    constraint crm_activity_events_interest_check
+    check (interest in ('expressed', 'meeting_accepted')),
+  constraint crm_activity_events_interest_source_check
+    check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),
   constraint crm_activity_events_occurred_at_check check (occurred_at <= recorded_at + interval '24 hours'),
   constraint crm_activity_events_source_event_key
     unique nulls not distinct (fixture_run_id, source, source_event_id)
+);
+
+-- The content rules of crm_private.is_sales_summary, without its length limit and unrelated-mail
+-- rule: a draft runs longer than a summary and may offer to unsubscribe. It refuses more patient labels.
+create or replace function crm_private.is_safe_outreach_text(p_text text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(p_text ~ '\S', false)
+    and p_text !~ '(?<![\w+/-])(?=[\w+/-]*[A-Z])(?=[\w+/-]*[a-z])(?=[\w+/-]*[\d+/])[\w+/-]{64}'
+    and not exists (
+      select 1
+      from unnest(array[
+        '(?<![a-z])(MRN|DOB|SSN|date of birth|birth[\s_-]?date|medical record (number|no|id|identifier)|(chart|social security) number)(?![a-z])',
+        '(?<![a-z])patient([''\u2019]s)?([\s_-]+(account|acct|first|last|full|medical))?[\s_-]*(id|identifier|identification|name|number|mrn|dob|record|chart)(?![a-z])',
+        '(?<![a-z])patient([''\u2019]s)?[\s_-]*(no|num|account|acct|ref(erence)?)(?![a-z])[\s.:#=]*\S{0,40}\d',
+        '(?<![a-z])(patient|pt)s?([''\u2019]s?)?([\s_-]+(account|acct|ref(erence)?|first|last|full|medical))?[\s_-]*(ids?|identifiers?|identifications?|names?|mrns?|dobs?|numbers?|nos?\.?|nums?\.?|records?|charts?)\s*[:#=]\s*\S',
+        '(?<![a-z])(patient|pt)s?([''\u2019]s?)?[\s_-]*(accounts?|accts?|ref(erence)?s?)\.?\s*[:#=]\s*\S{0,40}\d',
+        '(?<![a-z])(mrns?|dobs?|ssns?|dates?[\s_-]of[\s_-]birth|birth[\s_-]?dates?|(medical[\s_-]record|chart|social[\s_-]security)[\s_-](numbers?|nos?\.?|ids?|identifiers?))\s*[:#=]\s*\S',
+        '(?<![a-z])((patient|pt)\s*[:#=]\s*\S|(patients|pts)\s*[:#=]\s*[a-z])',
+        '(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})',
+        '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d',
+        '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}',
+        '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]*id(?![a-z])',
+        '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]+(no|number|code|case|ref(erence)?|details?|reason|amount|status|outcome)\.?){1,3}\s*[:#=]\s*\S',
+        '(?n)^[ \t]*(claim|dispute|appeal|denial)\s*[:#=]\s*\S',
+        '(?n)^[ \t*]*(from|to|cc|bcc|subject|sender|reply-to|in-reply-to|references|message-id|return-path|delivered-to|received|mime-version|(content|x|arc|list|resent|dkim)-[a-z\d-]+)[ \t*]*:',
+        '(?n)^[ \t*]*date[ \t*]*:[ \t*]*([a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}',
+        'data:[^,\s]{0,100};base64,',
+        '\S\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])',
+        '(?<![a-z])((see|find) attached(?![a-z])|attachments?\s*:)',
+        '(?n)^[ \t]*>',
+        '(?<![a-z])On\s.{1,200}\swrote:',
+        '--[ \t]*original message|forwarded message'
+      ]) as forbidden(pattern)
+      where translate(p_text, E'\r', E'\n') ~* forbidden.pattern
+    );
+$$;
+
+create table public.crm_outreach_drafts (
+  id bigint generated always as identity primary key,
+  channel text not null default 'email'
+    constraint crm_outreach_drafts_channel_check check (channel in ('email', 'text')),
+  current_revision_id bigint,
+  current_revision_number integer not null default 0
+    constraint crm_outreach_drafts_current_revision_number_check check (current_revision_number >= 0),
+  created_at timestamptz not null default now(),
+  created_by_actor_type text not null
+    constraint crm_outreach_drafts_actor_type_check check (created_by_actor_type in ('human', 'agent', 'system')),
+  created_by_actor_id text not null
+    constraint crm_outreach_drafts_actor_id_check check (created_by_actor_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$'),
+  created_by_sales_id bigint,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_drafts_current_revision_check
+    check ((current_revision_number = 0) = (current_revision_id is null))
+);
+
+create table public.crm_outreach_draft_revisions (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null references public.crm_outreach_drafts(id) on delete restrict,
+  revision_number integer not null
+    constraint crm_outreach_draft_revisions_number_check check (revision_number >= 1),
+  parent_revision_id bigint,
+  content_hash text not null
+    constraint crm_outreach_draft_revisions_content_hash_check check (content_hash ~ '^[0-9a-f]{64}$'),
+  recipient_count integer not null
+    constraint crm_outreach_draft_revisions_recipient_count_check check (recipient_count between 1 and 100),
+  prepared_at timestamptz not null default now(),
+  actor_type text not null
+    constraint crm_outreach_draft_revisions_actor_type_check check (actor_type in ('human', 'agent', 'system')),
+  actor_id text not null
+    constraint crm_outreach_draft_revisions_actor_id_check check (actor_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$'),
+  actor_sales_id bigint,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_draft_revisions_first_check
+    check ((revision_number = 1) = (parent_revision_id is null)),
+  constraint crm_outreach_draft_revisions_id_draft_key unique (id, draft_id),
+  constraint crm_outreach_draft_revisions_number_key unique (draft_id, revision_number),
+  constraint crm_outreach_draft_revisions_parent_key unique nulls not distinct (draft_id, parent_revision_id),
+  constraint crm_outreach_draft_revisions_parent_fkey
+    foreign key (parent_revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
+-- Contact, company and deal IDs are history, not foreign keys: the insert trigger checks that they
+-- exist in scope, and a later merge or delete of the live record must not be blocked.
+create table public.crm_outreach_draft_recipients (
+  id bigint generated always as identity primary key,
+  revision_id bigint not null references public.crm_outreach_draft_revisions(id) on delete restrict,
+  contact_id bigint not null,
+  channel_scope text not null
+    constraint crm_outreach_draft_recipients_channel_scope_check check (channel_scope in ('direct', 'shared')),
+  company_id bigint,
+  recipient_address text not null
+    constraint crm_outreach_draft_recipients_address_check
+    check (length(recipient_address) <= 320 and recipient_address ~ '^[^\s,;<>]+( [^\s,;<>]+)*$'),
+  channel_key text not null,
+  subject text
+    constraint crm_outreach_draft_recipients_subject_check
+    check (subject is null or (length(subject) <= 200 and subject !~ '[\r\n]' and crm_private.is_safe_outreach_text(subject))),
+  body text not null
+    constraint crm_outreach_draft_recipients_body_check
+    check (length(body) <= 4000 and crm_private.is_safe_outreach_text(body)),
+  deal_id bigint,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_draft_recipients_shared_company_check
+    check ((channel_scope = 'shared') = (company_id is not null)),
+  constraint crm_outreach_draft_recipients_contact_key unique (revision_id, contact_id)
+);
+
+create table public.crm_outreach_approval_decisions (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null,
+  revision_id bigint not null,
+  content_hash text not null,
+  recipient_count integer not null,
+  decision text not null
+    constraint crm_outreach_approval_decisions_decision_check check (decision in ('approved', 'rejected')),
+  reason text
+    constraint crm_outreach_approval_decisions_reason_check
+    check (reason is null or (length(reason) <= 500 and crm_private.is_safe_outreach_text(reason))),
+  decided_at timestamptz not null,
+  decider_user_id uuid not null,
+  decider_sales_id bigint not null,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_outreach_approval_decisions_revision_key unique (revision_id),
+  constraint crm_outreach_approval_decisions_revision_fkey
+    foreign key (revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
+create table public.crm_delivery_attempts (
+  id bigint generated always as identity primary key,
+  draft_id bigint not null,
+  revision_id bigint not null,
+  content_hash text not null
+    constraint crm_delivery_attempts_content_hash_check check (content_hash ~ '^[0-9a-f]{64}$'),
+  state text not null
+    constraint crm_delivery_attempts_state_check check (state in ('claimed', 'sent', 'failed', 'reconciling')),
+  failure_code text
+    constraint crm_delivery_attempts_failure_code_check check (failure_code ~ '^[a-z_]{1,40}$'),
+  claimed_at timestamptz not null default now(),
+  settled_at timestamptz,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_delivery_attempts_failure_state_check
+    check ((state in ('failed', 'reconciling')) = (failure_code is not null)),
+  constraint crm_delivery_attempts_settled_state_check
+    check ((state = 'claimed') = (settled_at is null)),
+  constraint crm_delivery_attempts_revision_fkey
+    foreign key (revision_id, draft_id)
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
+create or replace function crm_private.is_import_counts(p_counts jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_typeof(p_counts) = 'object' and not exists (
+    select 1
+    from jsonb_each(case when jsonb_typeof(p_counts) = 'object' then p_counts else '{}' end) as entry
+    where entry.key !~ '^[a-z][a-z0-9_]{0,62}$'
+      or jsonb_typeof(entry.value) <> 'number'
+      or entry.value::text !~ '^[0-9]+$'
+  );
+$$;
+
+create table public.crm_import_batches (
+  id bigint generated always as identity primary key,
+  source text not null
+    constraint crm_import_batches_source_check
+    check (source ~ '^[a-z][a-z0-9_]{0,62}$'),
+  fixture_run_id text references public.fixture_runs(run_id),
+  input_digest text not null
+    constraint crm_import_batches_input_digest_check
+    check (input_digest ~ '^[0-9a-f]{64}$'),
+  approved_by text not null
+    constraint crm_import_batches_approved_by_check
+    check (approved_by ~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$'),
+  applied_at timestamptz not null default now(),
+  counts jsonb not null default '{}'
+    constraint crm_import_batches_counts_check
+    check (crm_private.is_import_counts(counts)),
+  constraint crm_import_batches_source_scope_key unique nulls not distinct (source, fixture_run_id)
+);
+
+create table public.crm_import_batch_rows (
+  batch_id bigint not null references public.crm_import_batches(id) on delete cascade,
+  sheet text not null
+    constraint crm_import_batch_rows_sheet_check
+    check (sheet in ('master', 'working')),
+  source_id text not null
+    constraint crm_import_batch_rows_source_id_check
+    check (source_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  -- The binding follows a merge. It is null once the binding is deleted, and the row keeps its outcome.
+  contact_source_id bigint references public.contact_sources(id) on delete set null,
+  outcome text not null
+    constraint crm_import_batch_rows_outcome_check
+    check (outcome in ('created', 'matched')),
+  primary key (batch_id, sheet, source_id)
 );
 
 create table public.deal_notes (
@@ -393,8 +606,8 @@ create table public.crm_audit_events (
   correlation_id uuid not null,
   changed_fields text[] not null default '{}',
   fixture_run_id text,
-  -- One per row, kept across id changes but not id reuse. Null on events older than this column.
-  history_id uuid
+  -- One per row, kept across id changes but not id reuse.
+  history_id uuid not null
 );
 
 -- The history of each row that took an id in this transaction and has no audit event for it yet.
@@ -405,6 +618,39 @@ create table crm_private.pending_audit_histories (
   entity_id bigint not null,
   history_id uuid not null,
   primary key (transaction_id, entity_id, entity_type)
+);
+
+-- Every known contact and sales member on an activity, including the one in its contact_id.
+create table public.crm_activity_participants (
+  event_id bigint not null references public.crm_activity_events(id) on delete cascade,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint crm_activity_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint crm_activity_participants_person_key
+    unique nulls not distinct (event_id, contact_id, sales_id)
+);
+
+-- One row for each mailbox copy of a message that Gmail capture has decided on, as hashes only.
+-- A copy is ambiguous if it names no single contact or another one than the logged activity.
+-- A message with an ambiguous copy stays off the timeline unless a reviewer logs it.
+create table crm_private.gmail_message_copies (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  copy_key text not null,
+  is_ambiguous boolean not null,
+  constraint gmail_message_copies_copy_key
+    unique nulls not distinct (fixture_run_id, source_event_id, copy_key)
+);
+
+-- Every known participant of a message with an ambiguous copy. An activity that a reviewer logs takes them.
+create table crm_private.gmail_held_participants (
+  fixture_run_id text references public.fixture_runs(run_id),
+  source_event_id text not null,
+  contact_id bigint references public.contacts(id) on update cascade on delete cascade,
+  sales_id bigint references public.sales(id) on update cascade on delete cascade,
+  constraint gmail_held_participants_person_check check (num_nonnulls(contact_id, sales_id) = 1),
+  constraint gmail_held_participants_person_key
+    unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
 );
 
 --
@@ -468,6 +714,9 @@ alter table public.tasks
 alter table public.tasks
     add constraint tasks_deal_id_fkey foreign key (deal_id) references public.deals(id) on update cascade on delete set null;
 
+alter table public.crm_outreach_drafts
+    add constraint crm_outreach_drafts_current_revision_fkey foreign key (current_revision_id, id) references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict;
+
 -- Legacy primary key constraint names (from before snake_case rename)
 alter table only public.contact_notes
     add constraint "contactNotes_pkey" primary key (id);
@@ -508,9 +757,29 @@ create index crm_audit_events_entity_idx
 create index crm_audit_events_correlation_id_idx
   on public.crm_audit_events (correlation_id);
 create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
+create index crm_activity_participants_contact_id_idx
+  on public.crm_activity_participants (contact_id);
+create index gmail_held_participants_contact_id_idx
+  on crm_private.gmail_held_participants (contact_id);
 create index crm_activity_events_contact_timeline_idx
   on public.crm_activity_events (contact_id, occurred_at, id);
 create index crm_activity_events_company_timeline_idx
   on public.crm_activity_events (company_id, occurred_at, id);
 create index crm_activity_events_deal_timeline_idx
   on public.crm_activity_events (deal_id, occurred_at, id);
+create index crm_outreach_drafts_fixture_run_id_idx
+  on public.crm_outreach_drafts (fixture_run_id) where fixture_run_id is not null;
+create index crm_outreach_draft_revisions_fixture_run_id_idx
+  on public.crm_outreach_draft_revisions (fixture_run_id) where fixture_run_id is not null;
+create index crm_outreach_draft_recipients_contact_id_idx
+  on public.crm_outreach_draft_recipients (contact_id);
+create index crm_outreach_draft_recipients_fixture_run_id_idx
+  on public.crm_outreach_draft_recipients (fixture_run_id) where fixture_run_id is not null;
+create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
+create index crm_outreach_approval_decisions_fixture_run_id_idx
+  on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
+-- A reconciling attempt may have reached the recipient, so it stays live and blocks another one.
+create unique index crm_delivery_attempts_live_key
+  on public.crm_delivery_attempts (revision_id) where state <> 'failed';
+create index crm_delivery_attempts_fixture_run_id_idx
+  on public.crm_delivery_attempts (fixture_run_id) where fixture_run_id is not null;

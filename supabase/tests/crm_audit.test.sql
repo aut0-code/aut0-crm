@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(215);
+select plan(229);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -183,12 +183,13 @@ from unnest(array['anon', 'authenticated', 'service_role']) as role;
 
 select results_eq(
   $$
-    select cmd = 'SELECT', roles = '{authenticated}', position('is_crm_member' in qual) > 0
+    select cmd = 'SELECT', roles = '{authenticated}', position('is_crm_member' in qual) > 0,
+      position('current_fixture_run_id' in qual) > 0
     from pg_policies
     where schemaname = 'public' and tablename = 'crm_audit_events'
   $$,
-  $$ values (true, true, true) $$,
-  'the only audit policy is an active-member read'
+  $$ values (true, true, true, true) $$,
+  'the only audit policy is an active-member read in the member''s own run'
 );
 
 -- The first signup bootstraps the administrator; A and the agent join by invitation.
@@ -921,7 +922,7 @@ select pg_temp.exec_as_auth(
     delete from public.tasks where text = 'Synthetic Task 5b1e';
 
     insert into public.deals (name, stage, description)
-    values ('Synthetic Deal', 'opportunity', 'Synthetic Description 5b1e');
+    values ('Synthetic Deal', 'initial', 'Synthetic Description 5b1e');
     insert into public.deal_notes (deal_id, text)
     select id, 'Synthetic Deal Note 5b1e' from public.deals where name = 'Synthetic Deal';
 
@@ -1294,6 +1295,67 @@ from (values
   ('production member', 'production', '00000000-0000-4000-8000-000000000002', -32, null),
   ('service_role', 'production', null, -33, null)
 ) as writes(writer, scope, uid, contact_id, run);
+
+select pg_temp.exec_as_auth(
+  '00000000-0000-4000-8000-000000000007',
+  $$insert into public.contacts (id, first_name, avatar) values (-34, 'Scoped', '{}')$$
+);
+
+create function pg_temp.operations_read_by(p_uid uuid, p_entity_type text, p_entity_id bigint)
+returns text[]
+language plpgsql
+as $$
+declare
+  v_operations text[];
+begin
+  perform pg_temp.set_auth_jwt(p_uid);
+  set local role authenticated;
+  select coalesce(array_agg(distinct operation order by operation), '{}')
+  into v_operations
+  from public.crm_audit_events
+  where entity_type = p_entity_type and entity_id = p_entity_id;
+  reset role;
+  perform pg_temp.clear_jwt();
+  return v_operations;
+end;
+$$;
+
+create temporary view audited_rows as
+select label, entity_type, coalesce(entity_id, (select id from public.sales where user_id = uid)) as entity_id
+from (values
+  ('a production contact', 'contacts', -32::bigint, null::uuid),
+  ('a production contact written by service_role', 'contacts', -33, null),
+  ('a production member', 'sales', null, '00000000-0000-4000-8000-000000000002'),
+  ('the configuration', 'configuration', 1, null),
+  ('a contact in run-alpha', 'contacts', -30, null),
+  ('a contact in run-alpha written by service_role', 'contacts', -31, null),
+  ('a member of run-alpha', 'sales', null, '00000000-0000-4000-8000-000000000006'),
+  ('a contact in run-beta', 'contacts', -34, null)
+) as r(label, entity_type, entity_id, uid);
+
+select is(
+  pg_temp.operations_read_by(uid, entity_type, entity_id), expected,
+  format('%s reads %s of %s', reader, expected, label)
+)
+from (values
+  ('a fixture user', '00000000-0000-4000-8000-000000000006'::uuid, 'a production contact', '{}'::text[]),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a production contact written by service_role', '{}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a production member', '{}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'the configuration', '{}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a contact in run-beta', '{}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a contact in run-alpha', '{delete,insert,update}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a contact in run-alpha written by service_role',
+   '{delete,insert,update}'),
+  ('a fixture user', '00000000-0000-4000-8000-000000000006', 'a member of run-alpha', '{update}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'a contact in run-alpha', '{}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'a contact in run-alpha written by service_role', '{}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'a member of run-alpha', '{}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'a production contact', '{delete,insert,update}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'a production contact written by service_role',
+   '{delete,insert,update}'),
+  ('a production member', '00000000-0000-4000-8000-000000000002', 'the configuration', '{update}')
+) as reads(reader, uid, label, expected)
+join audited_rows using (label);
 
 select * from finish();
 

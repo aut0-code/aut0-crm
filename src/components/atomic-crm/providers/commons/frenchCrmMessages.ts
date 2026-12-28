@@ -208,8 +208,11 @@ export const frenchCrmMessages = {
       },
       prospects: {
         all: "Tous",
+        call: "Appeler",
+        clear_filters: "Effacer la recherche et les filtres",
         cohort: "Cohorte",
         count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
         priority: "Prioritaires",
         status: {
           blocked: "Bloqué",
@@ -236,6 +239,11 @@ export const frenchCrmMessages = {
         amount: "Budget",
         expected_closing_date: "Date de clôture prévue",
         stage: "Étape",
+        signed_on: "Signée le",
+        signature_evidence: "Preuve de signature",
+        lost_reason: "Motif de la perte",
+        onboarded_on: "Intégration le",
+        first_used_on: "Première utilisation le",
       },
       action: {
         back_to_deal: "Retour à l'affaire",
@@ -259,6 +267,13 @@ export const frenchCrmMessages = {
       inputs: {
         linked_to: "Lié à",
       },
+      moved: {
+        error: "Erreur : affaire non déplacée",
+        needs_evidence:
+          "Affaire non déplacée : ouvrez l'affaire, puis utilisez « Marquer comme gagnée » avec une date et une preuve de signature, ou « Marquer comme perdue » avec un motif",
+        not_allowed:
+          "Affaire non déplacée : une affaire ne peut pas revenir à une étape précédente ni être rouverte après sa clôture",
+      },
       unarchived: {
         action: "Renvoyer au tableau",
         error: "Erreur : affaire non désarchivée",
@@ -275,6 +290,57 @@ export const frenchCrmMessages = {
       },
       invalid_date: "Date invalide",
       no_closing_date: "Aucune date de clôture",
+      deal_count: "%{smart_count} affaire |||| %{smart_count} affaires",
+      partial_deal_count:
+        "%{smart_count} affaire affichée |||| %{smart_count} affaires affichées",
+      truncated:
+        "%{loaded} affaires affichées sur %{total}. Les nombres et montants par étape ne couvrent que les affaires affichées. Filtrez le tableau pour trouver les autres.",
+      load_error: "Impossible de charger les affaires.",
+      not_yet: "Pas encore",
+      stage_actions: {
+        start_discussion: "Passer en discussion",
+        mark_won: "Marquer comme gagnée",
+        mark_lost: "Marquer comme perdue",
+        final: "Une affaire clôturée ne peut pas être rouverte.",
+        future_date: "La date de signature ne peut pas être dans le futur",
+        updated: "Étape mise à jour",
+        edit_help: "Changez l'étape depuis la page de l'affaire.",
+        errors: {
+          close_evidence:
+            "Non enregistré : la date ou le texte n'a pas été accepté. Indiquez une date de signature au plus tard aujourd'hui et un texte court, sans détails de patient, de dossier ou d'e-mail.",
+          stage_conflict:
+            "Non enregistré : l'étape vient de changer. Rechargez la page pour la voir.",
+          closed:
+            "Non enregistré : cette affaire est déjà clôturée. Rechargez la page pour voir son étape actuelle.",
+          stage_transition:
+            "Non enregistré : l'affaire ne peut pas passer à cette étape. Rechargez la page pour voir son étape actuelle.",
+          not_found: "Non enregistré : cette affaire n'existe plus.",
+          unknown: "L'étape n'a pas pu être enregistrée. Réessayez.",
+        },
+      },
+      participants: {
+        title: "Participants",
+        count: "%{smart_count} participant |||| %{smart_count} participants",
+        empty: "Aucun participant pour l'instant.",
+        load_error: "Impossible de charger les participants.",
+        select_label: "Ajouter une personne de ce cabinet",
+        select_placeholder: "Sélectionnez un contact",
+        add: "Ajouter le participant",
+        help: "Si cette personne a déjà sa propre affaire en cours pour ce cabinet, elle est fusionnée dans celle-ci.",
+        nobody_left: "Il n'y a personne d'autre à ajouter dans ce cabinet.",
+        added: "Participant ajouté",
+        errors: {
+          move_required:
+            "Non ajouté : ce contact a plusieurs affaires en cours pour ce cabinet. Clôturez ou archivez d'abord celles en trop.",
+          not_open:
+            "Non ajouté : l'une des affaires est clôturée ou archivée. Rechargez la page pour voir son étape actuelle.",
+          date_conflict:
+            "Non ajouté : les deux affaires ont des dates d'intégration ou de première utilisation différentes.",
+          already_moved:
+            "Non ajouté : l'affaire de ce contact vient de changer. Rechargez la page et réessayez.",
+          unknown: "Le participant n'a pas pu être ajouté. Réessayez.",
+        },
+      },
     },
     notes: {
       name: "Note |||| Notes",

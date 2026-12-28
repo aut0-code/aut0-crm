@@ -204,8 +204,11 @@ export const englishCrmMessages = {
       },
       prospects: {
         all: "All",
+        call: "Call",
+        clear_filters: "Clear search and filters",
         cohort: "Cohort",
         count: "%{smart_count} prospect |||| %{smart_count} prospects",
+        email: "Email",
         priority: "Priority",
         status: {
           blocked: "Blocked",
@@ -232,6 +235,11 @@ export const englishCrmMessages = {
         amount: "Budget",
         expected_closing_date: "Expected closing date",
         stage: "Stage",
+        signed_on: "Signed on",
+        signature_evidence: "Signature evidence",
+        lost_reason: "Lost reason",
+        onboarded_on: "Onboarded on",
+        first_used_on: "First used on",
       },
       action: {
         back_to_deal: "Back to deal",
@@ -255,6 +263,13 @@ export const englishCrmMessages = {
       inputs: {
         linked_to: "Linked to",
       },
+      moved: {
+        error: "Error: deal not moved",
+        needs_evidence:
+          "Deal not moved: open the deal, then use Mark won with a signature date and evidence, or Mark lost with a reason",
+        not_allowed:
+          "Deal not moved: a deal cannot return to an earlier stage or reopen after it closes",
+      },
       unarchived: {
         action: "Send back to the board",
         error: "Error: deal not unarchived",
@@ -271,6 +286,57 @@ export const englishCrmMessages = {
       },
       invalid_date: "Invalid date",
       no_closing_date: "No closing date",
+      deal_count: "%{smart_count} deal |||| %{smart_count} deals",
+      partial_deal_count:
+        "%{smart_count} deal shown |||| %{smart_count} deals shown",
+      truncated:
+        "Showing %{loaded} of %{total} deals. Stage counts and amounts cover only the deals shown. Filter the board to find the others.",
+      load_error: "Deals could not be loaded.",
+      not_yet: "Not yet",
+      stage_actions: {
+        start_discussion: "Move to In discussion",
+        mark_won: "Mark won",
+        mark_lost: "Mark lost",
+        final: "A closed deal cannot be reopened.",
+        future_date: "The signature date cannot be in the future",
+        updated: "Stage updated",
+        edit_help: "Change the stage from the deal page.",
+        errors: {
+          close_evidence:
+            "Not saved: the date or text was not accepted. Use a signature date up to today, and a short text without patient, claim or email details.",
+          stage_conflict:
+            "Not saved: the stage has just changed. Reload the page to see it.",
+          closed:
+            "Not saved: this deal is already closed. Reload the page to see its current stage.",
+          stage_transition:
+            "Not saved: the deal cannot move to this stage. Reload the page to see its current stage.",
+          not_found: "Not saved: this deal no longer exists.",
+          unknown: "The stage could not be saved. Try again.",
+        },
+      },
+      participants: {
+        title: "Participants",
+        count: "%{smart_count} participant |||| %{smart_count} participants",
+        empty: "No participants yet.",
+        load_error: "Participants could not be loaded.",
+        select_label: "Add someone from this practice",
+        select_placeholder: "Select a contact",
+        add: "Add participant",
+        help: "If they already have their own open deal for this practice, it moves into this one.",
+        nobody_left: "There is no one else to add from this practice.",
+        added: "Participant added",
+        errors: {
+          move_required:
+            "Not added: this contact has several open deals for this practice. Close or archive the extra ones first.",
+          not_open:
+            "Not added: one of the deals is closed or archived. Reload the page to see its current stage.",
+          date_conflict:
+            "Not added: the two deals have different onboarding or first-use dates.",
+          already_moved:
+            "Not added: this contact's own deal has just changed. Reload the page and try again.",
+          unknown: "The participant could not be added. Try again.",
+        },
+      },
     },
     notes: {
       name: "Note |||| Notes",

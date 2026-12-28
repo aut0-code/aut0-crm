@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { parseExports } from "./parse.ts";
 import { type KnownRecords, type Reason, resolveImport } from "./resolve.ts";
 
@@ -23,7 +24,7 @@ export type Connection = {
 /** `source` is `contact_sources.source`. A null `fixtureRunId` means real records only. */
 export type RecordScope = { source: string; fixtureRunId: string | null };
 
-const KNOWN_RECORDS = `
+export const KNOWN_RECORDS = `
   select jsonb_build_object(
     'contacts', (
       select coalesce(jsonb_agg(jsonb_build_object(
@@ -56,7 +57,7 @@ const KNOWN_RECORDS = `
 const NO_ACTIVE_TRANSACTION = "25P01";
 
 /** Postgres accepts a savepoint only inside a transaction. Releasing it leaves that transaction as it was. */
-const hasOpenTransaction = async (connection: Connection) => {
+export const hasOpenTransaction = async (connection: Connection) => {
   try {
     await connection.query("savepoint preview_import");
   } catch (error) {
@@ -206,8 +207,18 @@ export const reconcileImport = (
   };
 };
 
+/** Changes when the import would accept other rows or bind one to another contact or company. */
+export const digestDecisions = (
+  resolution: Resolution,
+  { source, fixtureRunId }: RecordScope,
+) =>
+  createHash("sha256")
+    .update(JSON.stringify([source, fixtureRunId, resolution]))
+    .digest("hex");
+
 /**
  * Reports what an import would do. The database refuses any write while it reads.
+ * The operator approves the report by its `decisionDigest`.
  * Throws if the connection has an open transaction, because ending the preview would end it too.
  */
 export const previewImport = async ({
@@ -223,5 +234,9 @@ export const previewImport = async ({
 }) => {
   const staged = parseExports(paths);
   const known = await readKnownRecords(connection, scope);
-  return reconcileImport(staged, resolveImport(staged, known), expected);
+  const resolution = resolveImport(staged, known);
+  return {
+    ...reconcileImport(staged, resolution, expected),
+    decisionDigest: digestDecisions(resolution, scope),
+  };
 };
