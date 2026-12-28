@@ -1,9 +1,23 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { corsHeaders, OptionsMiddleware } from "../_shared/cors.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
-import { AuthMiddleware, UserMiddleware } from "../_shared/authentication.ts";
+import {
+  AuthMiddleware,
+  PrincipalMiddleware,
+  UserMiddleware,
+} from "../_shared/authentication.ts";
 import { getUserSale } from "../_shared/getUserSale.ts";
+import type { Principal } from "../_shared/principal.ts";
+import { isSyntheticEmail } from "../_shared/syntheticEmail.ts";
+import {
+  HumanRequiredError,
+  isAgentAccount,
+  loadWorkspaceRoster,
+  type RosterAuthUser,
+  type VisibleSale,
+} from "./roster.ts";
 import {
   findInvalidEmail,
   MAX_SECONDARY_EMAILS,
@@ -136,6 +150,22 @@ async function updateSaleAvatar(user_id: string, avatar: string) {
   return sales.at(0);
 }
 
+const refuseUndeliveredInvite = (email: unknown) => {
+  const address = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (findInvalidEmail([address]) !== undefined) {
+    return createErrorResponse(400, "A valid email is required", {
+      code: "invalid_input",
+    });
+  }
+  if (!isSyntheticEmail(address)) {
+    return createErrorResponse(
+      403,
+      "Only synthetic addresses can be invited while delivery is off",
+      { code: "invite_domain_not_allowed" },
+    );
+  }
+};
+
 async function inviteUser(req: Request, currentUserSale: any) {
   if (!isWorkspaceAdmin(currentUserSale)) {
     return createErrorResponse(401, "Not Authorized");
@@ -143,6 +173,15 @@ async function inviteUser(req: Request, currentUserSale: any) {
 
   const { email, password, first_name, last_name, disabled, administrator } =
     await req.json();
+
+  const delivery = Deno.env.get("CRM_INVITE_DELIVERY")?.trim();
+  if (delivery && delivery !== "none") {
+    return createErrorResponse(503, "Invitation delivery is not configured", {
+      code: "config_invalid",
+    });
+  }
+  const refusal = delivery === "none" && refuseUndeliveredInvite(email);
+  if (refusal) return refusal;
 
   const takenEmail = await findEmailUsedByAnotherSale(
     email ? [email.trim().toLowerCase()] : [],
@@ -243,12 +282,14 @@ async function inviteUser(req: Request, currentUserSale: any) {
       console.error("Error inviting user: undefined user");
       return createErrorResponse(500, "Internal Server Error");
     }
-    const { error: emailError } =
-      await supabaseAdmin.auth.admin.inviteUserByEmail(email);
+    if (delivery !== "none") {
+      const { error: emailError } =
+        await supabaseAdmin.auth.admin.inviteUserByEmail(email);
 
-    if (emailError) {
-      console.error(`Error inviting user, email_error=${emailError}`);
-      return createErrorResponse(500, "Failed to send invitation mail");
+      if (emailError) {
+        console.error(`Error inviting user, email_error=${emailError}`);
+        return createErrorResponse(500, "Failed to send invitation mail");
+      }
     }
   }
 
@@ -431,10 +472,68 @@ async function patchUser(req: Request, currentUserSale: any) {
   }
 }
 
+const refuseAgent = ({ status, message, code } = new HumanRequiredError()) =>
+  createErrorResponse(status, message, { code });
+
+const listSalesReadableByCaller = async (
+  req: Request,
+): Promise<VisibleSale[]> => {
+  const callerClient = createClient(
+    Deno.env.get("SUPABASE_URL") ?? "",
+    Deno.env.get("SB_PUBLISHABLE_KEY") ?? "",
+    {
+      global: {
+        headers: { Authorization: req.headers.get("Authorization") ?? "" },
+      },
+    },
+  );
+  const { data, error } = await callerClient
+    .from("sales")
+    .select(
+      "id, user_id, first_name, last_name, email, administrator, disabled",
+    )
+    .order("id");
+  if (error) throw error;
+  return data;
+};
+
+const loadAuthUser = async (userId: string): Promise<RosterAuthUser | null> => {
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (error?.code === "user_not_found") return null;
+  if (error) throw error;
+  return data.user;
+};
+
+async function listRoster(req: Request, principal: Principal) {
+  try {
+    const members = await loadWorkspaceRoster(principal, {
+      listSalesReadableByCaller: () => listSalesReadableByCaller(req),
+      loadAuthUser,
+    });
+    return new Response(JSON.stringify({ data: { members } }), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders,
+      },
+    });
+  } catch (error) {
+    if (error instanceof HumanRequiredError) return refuseAgent(error);
+    console.error("Error loading the roster:", error);
+    return createErrorResponse(500, "Internal Server Error");
+  }
+}
+
 Deno.serve(async (req: Request) =>
   OptionsMiddleware(req, async (req) =>
     AuthMiddleware(req, async (req) =>
       UserMiddleware(req, async (req, user) => {
+        if (isAgentAccount(user?.app_metadata)) return refuseAgent();
+
+        if (req.method === "GET") {
+          return PrincipalMiddleware("read")(req, user, listRoster);
+        }
+
         const currentUserSale = await getUserSale(user);
         if (!currentUserSale) {
           return createErrorResponse(401, "Unauthorized");
