@@ -58,8 +58,8 @@ const FIXTURES = `
     (null, ${PRACTICE}, 'phone', '${OFFICE_PHONE}', null),
     (${PROVIDER}, null, 'email', '${RETIRED_EMAIL}', now());
   insert into public.deals (id, name, company_id, stage, fixture_run_id) values
-    (${DEAL}, 'Synthetic deal', ${PRACTICE}, 'opportunity', null),
-    (${HIDDEN_DEAL}, 'Hidden deal', ${HIDDEN_PRACTICE}, 'opportunity', 'other-run');
+    (${DEAL}, 'Synthetic deal', ${PRACTICE}, 'initial', null),
+    (${HIDDEN_DEAL}, 'Hidden deal', ${HIDDEN_PRACTICE}, 'initial', 'other-run');
 `;
 
 const FOLLOW_UP = {
@@ -397,7 +397,7 @@ describe("log_activity", () => {
 
   it("replays the original request after its deal was deleted", async () => {
     const [{ id: deal_id }] = await rowsOf<{ id: number }>(
-      "insert into public.deals (name, company_id, stage) values ('Synthetic short deal', $1, 'opportunity') returning id",
+      "insert into public.deals (name, company_id, stage) values ('Synthetic short deal', $1, 'initial') returning id",
       [PRACTICE],
     );
     const input = touch({ deal_id, follow_up: FOLLOW_UP });

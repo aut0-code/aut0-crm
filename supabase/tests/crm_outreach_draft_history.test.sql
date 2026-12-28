@@ -17,7 +17,7 @@ insert into public.contacts (id, first_name, avatar) values
   (-11, 'Winner', '{}'),
   (-12, 'Loser', '{}'),
   (-13, 'Replacement', '{}');
-insert into public.deals (id, name, stage, contact_ids) values (-41, 'Test deal', 'lead', '{-11}');
+insert into public.deals (id, name, stage, contact_ids) values (-41, 'Test deal', 'initial', '{-11}');
 
 select set_config(
   'request.jwt.claims', '{"sub": "00000000-0000-4000-8000-000000000009", "role": "authenticated"}', true

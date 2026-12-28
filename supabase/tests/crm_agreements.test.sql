@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(75);
+select plan(82);
 
 create function pg_temp.event(p_overrides jsonb default '{}')
 returns jsonb
@@ -236,7 +236,8 @@ select is(
   pg_temp.log_interest(event), logged || '{"replayed": true}', 'that evidence repeated is a replay'
 ) from practice_interest;
 update public.deals set amount = 500, description = 'Kept terms' where id = pg_temp.deal('kept');
-update public.deals set amount = 900, description = 'Duplicate terms', categories = '{annual}', expected_closing_date = '2026-06-01'
+update public.deals set amount = 900, description = 'Duplicate terms', categories = '{annual}', expected_closing_date = '2026-06-01',
+  onboarded_on = '2026-01-01', first_used_on = '2026-01-02'
 where id = pg_temp.deal('duplicate');
 insert into public.deal_notes (id, deal_id, text) values (-1, pg_temp.deal('duplicate'), 'Synthetic note');
 insert into public.tasks (id, contact_id, deal_id, text, due_date, sales_id)
@@ -276,6 +277,11 @@ select results_eq(
     where deal.id = pg_temp.deal('kept')$$,
   $$values (500::bigint, E'Kept terms\n\nDuplicate terms', '{annual}'::text[], '2026-06-01'::date, -1::bigint, -1::bigint)$$,
   'the remaining deal keeps its own terms, fills its blanks and takes the note and follow-up'
+);
+select results_eq(
+  $$select onboarded_on, first_used_on from public.deals where id = pg_temp.deal('kept')$$,
+  $$values ('2026-01-01'::date, '2026-01-02'::date)$$,
+  'the remaining deal takes the onboarding and first-use dates of the merged one'
 );
 select is(
   pg_temp.as_member(pg_temp.link_sql('merge-1', pg_temp.deal('kept'), -5, pg_temp.deal('duplicate'))),
@@ -363,9 +369,40 @@ select set_eq(
   'moving, splitting and relinking add, drop and rewrite no activity'
 );
 
+insert into public.deals (id, name, stage, company_id, contact_ids, onboarded_on, first_used_on) values
+  (-11, 'Test Dated', 'in-discussion', -1, '{-1}', '2026-01-01', '2026-01-02'),
+  (-12, 'Test Other Onboarding', 'in-discussion', -1, '{-2}', '2026-01-05', null),
+  (-13, 'Test Other First Use', 'in-discussion', -1, '{-2}', null, '2026-01-06'),
+  (-14, 'Test Same Dates', 'in-discussion', -1, '{-2}', '2026-01-01', '2026-01-02'),
+  (-15, 'Test Shared', 'in-discussion', -1, '{-2,-3}', '2026-01-05', '2026-01-06');
+create temporary table dated_deals as select * from public.deals where id between -15 and -11;
+select is(
+  pg_temp.as_member(pg_temp.link_sql('dates-conflict', -11, -2, from_deal_id)) ->> 'hint',
+  'crm_deal_date_conflict', format('a merge that would drop %s is refused', label)
+)
+from (values (-12, 'an onboarding date'), (-13, 'a first-use date')) as conflicting(from_deal_id, label);
+select set_eq(
+  'select * from public.deals where id between -15 and -11', 'select * from dated_deals',
+  'a merge refused for its dates changes no deal'
+);
+select is(
+  pg_temp.as_member(pg_temp.link_sql('dates-' || from_deal_id, -11, -2, from_deal_id)) -> 'replayed', 'false', label
+)
+from (values
+  (-14, 'deals with the same dates still merge'),
+  (-15, 'a doctor can leave a deal that keeps its own dates')
+) as allowed(from_deal_id, label);
+select results_eq(
+  $$select id, onboarded_on, first_used_on from public.deals where id in (-11, -14, -15) order by id desc$$,
+  $$values (-11::bigint, '2026-01-01'::date, '2026-01-02'::date), (-15, '2026-01-05', '2026-01-06')$$,
+  'both remaining deals keep the dates they had'
+);
+delete from public.deals where id between -15 and -11;
+
+insert into public.deals (id, name, stage, company_id, contact_ids, signed_on, signature_evidence, lost_reason) values
+  (-1, 'Test Signed', 'won', -1, '{-1,-2}', '2026-01-02', 'Signed agreement on file', null),
+  (-2, 'Test Lost', 'lost', -1, '{-1,-2}', null, null, 'Chose another vendor');
 insert into public.deals (id, name, stage, company_id, contact_ids, archived_at, fixture_run_id) values
-  (-1, 'Test Signed', 'won', -1, '{-1,-2}', null, null),
-  (-2, 'Test Lost', 'lost', -1, '{-1,-2}', null, null),
   (-3, 'Test Archived', 'initial', -1, '{-1,-2}', now(), null),
   (-4, 'Test No Practice', 'initial', null, '{-7}', null, null),
   (-9, 'Test Fixture Deal', 'initial', -9, '{-9}', null, 'agreement-test');

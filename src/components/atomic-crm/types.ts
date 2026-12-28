@@ -140,6 +140,11 @@ export type Deal = {
   expected_closing_date: string | null;
   sales_id: Identifier;
   index: number;
+  signed_on?: string | null;
+  signature_evidence?: string | null;
+  lost_reason?: string | null;
+  onboarded_on?: string | null;
+  first_used_on?: string | null;
 } & Pick<RaRecord, "id">;
 
 export type DealNote = {

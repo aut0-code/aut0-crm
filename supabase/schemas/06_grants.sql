@@ -43,6 +43,8 @@ revoke all on function crm_private.enforce_assigned_fixture_parents() from publi
 
 revoke all on function crm_private.set_contact_source_scope() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.enforce_deal_stage() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;

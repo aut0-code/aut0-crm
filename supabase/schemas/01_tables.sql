@@ -229,6 +229,11 @@ create table public.deals (
     sales_id bigint,
     index smallint,
     fixture_run_id text references public.fixture_runs(run_id),
+    signed_on date,
+    signature_evidence text,
+    lost_reason text,
+    onboarded_on date,
+    first_used_on date,
     -- Rejects implausible dates, e.g. typos such as 5-digit years, plus BC dates and infinity, which the UI cannot display
     constraint deals_expected_closing_date_range check (expected_closing_date between '1900-01-01' and '2900-12-31')
 );
