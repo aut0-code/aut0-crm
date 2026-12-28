@@ -117,6 +117,13 @@ const withoutErrorDetails = (connection: Connection): Connection => ({
   },
 });
 
+const readConsistently = async (connection: Connection) => {
+  // Without this, a role that RLS restricts would digest and compare only the rows it can see.
+  await connection.query("set local row_security = off");
+  await connection.query("set local timezone = 'UTC'");
+  await connection.query("set local datestyle = 'ISO, YMD'");
+};
+
 const readOnly = async <T>(
   unsafeConnection: Connection,
   work: (connection: Connection) => Promise<T>,
@@ -129,13 +136,26 @@ const readOnly = async <T>(
     "begin transaction isolation level repeatable read, read only",
   );
   try {
-    // Without this, a role that RLS restricts would digest and compare only the rows it can see.
-    await connection.query("set local row_security = off");
-    await connection.query("set local timezone = 'UTC'");
-    await connection.query("set local datestyle = 'ISO, YMD'");
+    await readConsistently(connection);
     return await work(connection);
   } finally {
     await connection.query("rollback");
+  }
+};
+
+/** Rolling back to the savepoint also reverts the settings, so the caller's transaction can write again. */
+const readOnlyInTransaction = async <T>(
+  unsafeConnection: Connection,
+  work: (connection: Connection) => Promise<T>,
+) => {
+  const connection = withoutErrorDetails(unsafeConnection);
+  await connection.query("savepoint cutover_compare");
+  try {
+    await connection.query("set local transaction_read_only = on");
+    await readConsistently(connection);
+    return await work(connection);
+  } finally {
+    await connection.query("rollback to savepoint cutover_compare");
   }
 };
 
@@ -400,11 +420,11 @@ export const verifyRestorePoint = async ({
         tables[table].rows !== point.tables[table].rows ||
         tables[table].digest !== point.tables[table].digest,
     );
-    if (changed.length > 0) {
-      throw new CutoverGuardError("restore_point_stale", changed);
-    }
     if (await findBatch(connection, scope)) {
       throw new CutoverGuardError("already_applied");
+    }
+    if (changed.length > 0) {
+      throw new CutoverGuardError("restore_point_stale", changed);
     }
 
     const { isOn, providers } = await readDelivery(connection, scope, env);
@@ -567,30 +587,27 @@ const compareProspect = (
   ];
 };
 
-/**
- * Compares the applied batch of `scope` with the exports it came from. The database refuses any write meanwhile.
- * The report holds only digests, counts, check names and positions. `checked` counts the comparisons made.
- * `position` counts the batch's prospects from 1, like `ImportApplyError`. Null means the batch as a whole.
- * A field that sales edited by hand is not compared. Run it right after the import: later CRM work shows as a mismatch.
- */
-export const compareAppliedBatch = async ({
+type Comparison = CutoverAccess & {
+  paths: Record<"master" | "working", string>;
+  scope: RecordScope;
+  revision: string;
+};
+
+const compareBatch = async ({
   target,
   env = process.env,
   connection: unsafeConnection,
   paths,
   scope,
   revision,
-}: CutoverAccess & {
-  paths: Record<"master" | "working", string>;
-  scope: RecordScope;
-  revision: string;
-}) => {
+  read,
+}: Comparison & { read: typeof readOnly }) => {
   assertLocalTarget(target, env);
   assertRevision(revision);
   const staged = parseExports(paths);
   const inputDigest = digestExports(paths);
 
-  return readOnly(unsafeConnection, async (connection) => {
+  return read(unsafeConnection, async (connection) => {
     const batch = await findBatch(connection, scope);
     if (!batch) throw new CutoverGuardError("batch_missing");
     if (batch.inputDigest !== inputDigest) {
@@ -650,3 +667,16 @@ export const compareAppliedBatch = async ({
     };
   });
 };
+
+/**
+ * Compares the applied batch of `scope` with the exports it came from. The database refuses any write meanwhile.
+ * The report holds only digests, counts, check names and positions. `checked` counts the comparisons made.
+ * `position` counts the batch's prospects from 1, like `ImportApplyError`. Null means the batch as a whole.
+ * A field that sales edited by hand is not compared. Run it right after the import: later CRM work shows as a mismatch.
+ */
+export const compareAppliedBatch = (input: Comparison) =>
+  compareBatch({ ...input, read: readOnly });
+
+/** `compareAppliedBatch` for a batch that the open transaction of `connection` has not committed yet. */
+export const compareUncommittedBatch = (input: Comparison) =>
+  compareBatch({ ...input, read: readOnlyInTransaction });
