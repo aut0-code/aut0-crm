@@ -39,7 +39,10 @@ type CurrentSale = Pick<
   | "user_id"
 >;
 
-const LOOPBACK_HOST = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
+// Matches hostnames as URL serializes them: a final dot stays on "localhost.", and
+// [::ffff:127.0.0.1] becomes [::ffff:7f00:1].
+const LOOPBACK_HOST =
+  /^((.+\.)?localhost\.?|127(\.\d+){3}|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]+\])$/;
 
 export function isHostedSupabase(url: string | undefined): boolean {
   if (!url) return false;

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, required, useLogin, useNotify, useTranslate } from "ra-core";
 import type { SubmitHandler, FieldValues } from "react-hook-form";
+import { AlertCircleIcon } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/admin/text-input";
 import { Notification } from "@/components/admin/notification";
@@ -16,7 +18,7 @@ import {
  * Login page displayed when authentication is enabled and the user is not authenticated.
  *
  * Automatically shown when an unauthenticated user tries to access a protected route.
- * Handles login via authProvider.login() and displays error notifications on failure.
+ * Handles login via authProvider.login() and displays an access alert on failure.
  *
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/loginpage LoginPage documentation}
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/security Security documentation}
@@ -25,6 +27,7 @@ export const LoginPage = (props: { redirectTo?: string }) => {
   const { darkModeLogo, lightModeLogo, title } = useConfigurationContext();
   const { redirectTo } = props;
   const [loading, setLoading] = useState(false);
+  const [signInFailed, setSignInFailed] = useState(false);
   const hasDisplayedRecoveryNotification = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -60,31 +63,15 @@ export const LoginPage = (props: { redirectTo?: string }) => {
   }, [location.pathname, location.search, navigate, notify]);
 
   const handleSubmit: SubmitHandler<FieldValues> = (values) => {
+    setSignInFailed(false);
     setLoading(true);
     login(values, redirectTo)
       .then(() => {
         setLoading(false);
       })
-      .catch((error) => {
+      .catch(() => {
         setLoading(false);
-        notify(
-          typeof error === "string"
-            ? error
-            : typeof error === "undefined" || !error.message
-              ? "ra.auth.sign_in_error"
-              : error.message,
-          {
-            type: "error",
-            messageArgs: {
-              _:
-                typeof error === "string"
-                  ? error
-                  : error && error.message
-                    ? error.message
-                    : undefined,
-            },
-          },
-        );
+        setSignInFailed(true);
       });
   };
 
@@ -118,6 +105,16 @@ export const LoginPage = (props: { redirectTo?: string }) => {
                 {translate("ra.auth.sign_in")}
               </h1>
             </div>
+            {signInFailed ? (
+              <Alert variant="destructive">
+                <AlertCircleIcon />
+                <AlertDescription>
+                  {translate("crm.auth.access_denied", {
+                    _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
+                  })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {disableEmailPasswordAuthentication ? null : (
               <Form className="space-y-8" onSubmit={handleSubmit}>
                 <TextInput
