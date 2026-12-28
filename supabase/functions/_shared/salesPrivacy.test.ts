@@ -20,6 +20,8 @@ const RECORD_FIELDS = [
   "summary",
 ];
 
+const SCREENING_BUDGET_MS = 100;
+
 const buildInput = (overrides: Record<string, unknown> = {}) => ({
   direction: "inbound",
   occurred_at: "2026-01-01T10:00:00+02:00",
@@ -352,6 +354,16 @@ const forbidden: [
   ],
   [
     "raw_mail",
+    "header after a line separator",
+    { summary: `\u2028X-Mailer: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "header with a line separator before the colon",
+    { summary: `X-Mailer\u2028: ${MARKER}` },
+  ],
+  [
+    "raw_mail",
     "header with a braille pattern blank before the colon",
     { summary: `X-Mailer\u2800: ${MARKER}` },
   ],
@@ -376,6 +388,11 @@ const forbidden: [
     "raw_mail",
     "Date header spaced with byte order marks",
     { summary: `Date: Thu, 1\ufeffJan\ufeff2026\n${MARKER}` },
+  ],
+  [
+    "raw_mail",
+    "Date header with a paragraph separator before the colon",
+    { summary: `Date\u2029: Thu, 1 Jan 2026\n${MARKER}` },
   ],
   ...[
     ["body", `?view=cm&body=${MARKER}`],
@@ -867,6 +884,23 @@ describe("forbidden content", () => {
   ])("accepts %s", (_description, overrides) => {
     expect(validate(buildInput(overrides)).status).toBe("accepted");
   });
+
+  it.each([
+    ["line separators", "\u2028"],
+    ["paragraph separators", "\u2029"],
+  ])(
+    "screens a long run of %s without quadratic backtracking",
+    (_description, separator) => {
+      const input = buildInput({ summary: `${separator.repeat(4000)}!` });
+
+      const startedAt = performance.now();
+      const result = validateAccepted(input);
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(result.record.summary).toBe("!");
+      expect(elapsedMs).toBeLessThan(SCREENING_BUDGET_MS);
+    },
+  );
 
   it.each([
     ["summary", REJECTED_INPUT],
