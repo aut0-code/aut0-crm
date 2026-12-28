@@ -63,6 +63,19 @@ const createMockIntake = () => {
   return { intake, created };
 };
 
+/** Applies the decode rule that the ticket's Goal section states. */
+const decodeQuotes = (body: string) =>
+  body
+    .split("\n")
+    .filter((line) => line.startsWith("| "))
+    .map((line) =>
+      line
+        .slice(2)
+        .replace(/\\u([0-9a-f]{4})/g, (_escape, hex) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        ),
+    );
+
 const dryRunTicket = async (report: unknown): Promise<Ticket> => {
   const result = await submit(report);
   if (result.status !== "disabled") {
@@ -127,6 +140,56 @@ describe("defect intake", () => {
 
     expect(result).toMatchObject({ status: "created", issueId: "mock-2" });
     expect(new Set(created.map((ticket) => ticket.key)).size).toBe(2);
+  });
+
+  it.each([
+    ["backticks", "Review `draft`", "Review 'draft'"],
+    ["angle brackets", "a < b > c", "a \u2039 b \u203a c"],
+    ["an at sign", "casey@example.invalid", "casey(at)example.invalid"],
+    ["a marker prefix", "orch:v1", "orch-v1"],
+    ["an escape sequence", "\\u0040", "@"],
+    ["a backslash", "C:\\users", "C:/users"],
+    ["a ligature", "\ufb01le", "file"],
+    ["a no-break space", "10\u00a0mg", "10 mg"],
+    ["a tab", "a\tb", "a b"],
+    ["repeated spaces", "a  b", "a b"],
+    ["a trailing space", "draft ", "draft"],
+    ["a leading space", " draft", "draft"],
+    ["letter case", "aut0 CRM", "Aut0 CRM"],
+  ])(
+    "files a defect about %s with its literal text",
+    async (_name, expected, actual) => {
+      const { intake, created } = createMockIntake();
+      const step = `Save a task named ${expected}`;
+      const evidence = [{ label: "Title", excerpt: actual }];
+
+      const result = await submit(
+        { ...REPORT, expected, actual, steps: [step], evidence },
+        intake,
+      );
+
+      expect(result.status).toBe("created");
+      expect(decodeQuotes(created[0].body)).toEqual([
+        REPORT.behavior,
+        expected,
+        actual,
+        `1. ${step}`,
+        "[Title]",
+        actual,
+      ]);
+    },
+  );
+
+  it("marks a trailing space so the two results look different", async () => {
+    const { body } = await dryRunTicket({
+      ...REPORT,
+      expected: "draft",
+      actual: "draft ",
+    });
+
+    expect(body.split("\n")).toEqual(
+      expect.arrayContaining(["| draft", "| draft\\u0020"]),
+    );
   });
 
   it("default adapter never creates", async () => {
@@ -271,10 +334,12 @@ describe("holds for a human", () => {
     ],
     ["missing-proof", "no steps", { ...REPORT, steps: [] }],
     ["missing-proof", "absent actual result", without("actual")],
+    ["missing-proof", "blank actual result", { ...REPORT, actual: "  " }],
+    ["missing-proof", "blank step", { ...REPORT, steps: ["Open", " "] }],
     [
       "missing-proof",
       "actual equals expected",
-      { ...REPORT, actual: REPORT.expected.toUpperCase() },
+      { ...REPORT, actual: REPORT.expected },
     ],
     ["unclear-scope", "declared", { ...REPORT, scope: "unclear" }],
     ["unclear-scope", "absent scope", without("scope")],
@@ -321,6 +386,59 @@ describe("holds for a human", () => {
 
     expect(result).toMatchObject({ status: "held", reasons: [reason] });
     expect(created).toHaveLength(0);
+  });
+
+  it.each<[string, string]>([
+    ["policy:sending", "do not contact flag is ignored"],
+    ["policy:sending", "do  not  contact flag is ignored"],
+    ["policy:sending", "do\u00a0not\tcontact flag is ignored"],
+    ["policy:sending", "Do-Not-Contact flag is ignored"],
+    ["policy:sending", "do/not/contact flag is ignored"],
+    ["policy:sending", "doNotContact flag is ignored"],
+    ["policy:sending", "Opted-out contact gets a reminder"],
+    ["policy:sending", "Undelivered reminder shows as complete"],
+    ["policy:privacy", "Unredacted note is visible in the list"],
+    ["policy:access", "Unauthenticated visitors can view contacts"],
+    ["policy:access", "Non-authenticated browser can view contacts"],
+    ["policy:access", "Signed  out browser can view contacts"],
+    ["policy:access", "Anonymous visitors can view contacts"],
+    ["policy:access", "Anyone with the link can view contacts"],
+    ["policy:access", "Unprivileged teammate can edit settings"],
+    ["policy:access", "Disabled teammate can view contacts"],
+    ["new-feature", "Feature request: add recurring tasks"],
+    ["new-feature", "feature-request  add recurring tasks"],
+    ["new-feature", "Enhancement: recurring tasks"],
+    ["new-feature", "Request: add recurring tasks"],
+    ["new-feature", "Please add recurring tasks"],
+    ["new-feature", "It would be nice to have recurring tasks"],
+    ["new-feature", "Recurring tasks are not supported yet"],
+    ["unclear-scope", "Out of scope: the task editor is slow"],
+    ["unclear-scope", "Not sure if this is a bug or a feature"],
+  ])("holds %s when the behavior says: %s", async (reason, behavior) => {
+    const { intake, created } = createMockIntake();
+
+    const result = await submit({ ...REPORT, behavior }, intake);
+
+    expect(result).toMatchObject({
+      status: "held",
+      reasons: expect.arrayContaining([reason]),
+    });
+    expect(created).toHaveLength(0);
+  });
+
+  it.each([
+    "Add contact button does nothing",
+    "Request count is wrong after reload",
+    "Contact page is blank after reload",
+    "Featured note is listed twice",
+    "Contacted date is missing after reload",
+  ])("still files a plain bug: %s", async (behavior) => {
+    const { intake, created } = createMockIntake();
+
+    const result = await submit({ ...REPORT, behavior }, intake);
+
+    expect(result.status).toBe("created");
+    expect(created).toHaveLength(1);
   });
 
   it("reports every reason that applies", async () => {

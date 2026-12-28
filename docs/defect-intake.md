@@ -15,14 +15,14 @@ The key hashes the failing behavior (ignoring case and spacing) and the 40-chara
 
 ## Holds
 
-- `missing-proof`: no steps, evidence, expected or actual result, or the actual result equals the expected one.
-- `unclear-scope`: scope, kind or area is absent or unclear.
-- `new-feature`: the report asks for new behavior.
+- `missing-proof`: no steps, evidence, expected or actual result, or the actual result is identical to the expected one. Letter case and spacing count as differences.
+- `unclear-scope`: scope, kind or area is absent or unclear, or the wording says so ("out of scope", "not sure if").
+- `new-feature`: the kind is `feature`, or the wording asks for one ("feature request", "please add") even when the kind is `bug`.
 - `policy:sending`, `policy:privacy`, `policy:access`: the reporter named the area, or the behavior, results, steps or journey mention it.
 
-The wording check can only add a hold, and it holds some harmless reports on purpose. A plain "Sign in" at the start of a step does not count as an access change.
+The wording check covers the behavior, results, steps and journey, and ignores case, spacing and punctuation. It can only add a hold, and it holds some harmless reports on purpose. It is a list of English phrases, so the reporter must still set `kind`, `scope` and `areas` correctly. A plain "Sign in" at the start of a step does not count as an access change.
 
-Evidence text never affects the decision. The ticket quotes it with fences, comments, mentions and `orch` markers disabled. If evidence shows a sending, privacy or access problem, the reporter must name that area.
+Evidence text never affects the decision. Ticket text keeps the reporter's literal characters. In the title and quoted blocks, `@`, `<`, the colon in `orch:`, a space at the end of a line and any whitespace other than a plain space become `\uXXXX` escapes, so mentions, comments and markers stay inert. A `\u` already in the report is escaped too, so decoding each escape once restores the original. If evidence shows a sending, privacy or access problem, the reporter must name that area.
 
 ## Sanitizing
 
