@@ -3,18 +3,22 @@ import { useRecordContext, useTranslate, WithRecord } from "ra-core";
 import { ArrayField } from "@/components/admin/array-field";
 import { SingleFieldList } from "@/components/admin/single-field-list";
 import { EmailField } from "@/components/admin/email-field";
+import { TextField } from "@/components/admin/text-field";
 import { Mail, Phone, Linkedin, Check } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   contactGender,
+  toTelHref,
   translateContactGenderLabel,
   translatePersonalInfoTypeLabel,
 } from "./contactModel";
 import type { Contact } from "../types";
+import { useContactProspect } from "./useContactProspect";
 
 export const ContactPersonalInfo = () => {
   const record = useRecordContext<Contact>();
   const translate = useTranslate();
+  const { canReachOut } = useContactProspect(record);
 
   if (!record) return null;
 
@@ -22,7 +26,7 @@ export const ContactPersonalInfo = () => {
     <div>
       <ArrayField source="email_jsonb">
         <SingleFieldList className="flex-col gap-y-0">
-          <EmailRow />
+          {canReachOut ? <EmailRow /> : <PlainRow source="email" />}
         </SingleFieldList>
       </ArrayField>
 
@@ -50,7 +54,7 @@ export const ContactPersonalInfo = () => {
       )}
       <ArrayField source="phone_jsonb">
         <SingleFieldList className="flex-col gap-y-0">
-          <PhoneRow />
+          {canReachOut ? <PhoneRow /> : <PlainRow source="number" />}
         </SingleFieldList>
       </ArrayField>
       {contactGender
@@ -112,13 +116,6 @@ const EmailRow = () => {
   );
 };
 
-// tel: lets a phone offer to call or text the number. An extension
-// ("x123", "ext. 123") becomes a pause, which dialers send once connected.
-const toTelHref = (number: string) =>
-  `tel:${number
-    .replace(/\s*(?:x|ext\.?)\s*(\d+)\s*$/i, ",$1")
-    .replace(/[^\d+,]/g, "")}`;
-
 const PhoneRow = () => {
   const record = useRecordContext<{ number: string }>();
 
@@ -136,6 +133,17 @@ const PhoneRow = () => {
         </a>
       }
       showType
+    />
+  );
+};
+
+const PlainRow = ({ source }: { source: "email" | "number" }) => {
+  const Icon = source === "email" ? Mail : Phone;
+  return (
+    <PersonalInfoRow
+      icon={<Icon className="w-4 h-4 text-muted-foreground" />}
+      primary={<TextField source={source} />}
+      showType={source === "number"}
     />
   );
 };
