@@ -1,5 +1,6 @@
 import jsonExport from "jsonexport/dist";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   downloadCSV,
   InfiniteListBase,
@@ -62,22 +63,43 @@ export const ContactList = () => {
   );
 };
 
+const useClearAllFilters = () => {
+  const { setFilters } = useListContext();
+  const [clearCount, setClearCount] = useState(0);
+
+  const clearAllFilters = () => {
+    // FilterLiveForm applies a pending edit when it unmounts. Remount the filters
+    // first, so that the edit cannot land after the clear.
+    flushSync(() => setClearCount((count) => count + 1));
+    setFilters({}, []);
+  };
+  return { clearCount, clearAllFilters };
+};
+
 const ContactListLayoutDesktop = () => {
-  const { data, error, isPending, filterValues } = useListContext();
+  const { data, error, isPending, isPlaceholderData, filterValues } =
+    useListContext();
+  const { clearCount, clearAllFilters } = useClearAllFilters();
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (!isPending && !error && !data?.length && !hasFilters) {
+  if (
+    !isPending &&
+    !isPlaceholderData &&
+    !error &&
+    !data?.length &&
+    !hasFilters
+  ) {
     return <ContactEmpty />;
   }
 
   return (
     <div className="flex flex-row gap-8">
-      <ContactListFilter />
+      <ContactListFilter key={clearCount} />
       <div className="w-full flex flex-col gap-4">
         <ProspectCohortSwitch />
         <Card className="py-0">
-          <ContactListContent />
+          <ContactListContent onClearFilters={clearAllFilters} />
         </Card>
       </div>
       <BulkActionsToolbar>
@@ -123,8 +145,16 @@ export const ContactListMobile = () => {
 
 const ContactListLayoutMobile = () => {
   const translate = useTranslate();
-  const { isPending, data, error, filterValues, displayedFilters, setFilters } =
-    useListContext();
+  const {
+    isPending,
+    isPlaceholderData,
+    data,
+    error,
+    filterValues,
+    displayedFilters,
+    setFilters,
+  } = useListContext();
+  const { clearCount, clearAllFilters } = useClearAllFilters();
 
   // No search box here to show or clear a name search set on desktop or in a URL
   const { q, ...filtersWithoutSearch } = filterValues ?? {};
@@ -136,7 +166,13 @@ const ContactListLayoutMobile = () => {
 
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
-  if (!isPending && !error && !data?.length && !hasFilters) {
+  if (
+    !isPending &&
+    !isPlaceholderData &&
+    !error &&
+    !data?.length &&
+    !hasFilters
+  ) {
     return <ContactEmpty />;
   }
 
@@ -148,7 +184,7 @@ const ContactListLayoutMobile = () => {
           <h1 className="text-xl font-semibold">
             {translate("resources.contacts.name", { smart_count: 2 })}
           </h1>
-          <ContactListFilter />
+          <ContactListFilter key={clearCount} />
         </div>
       </MobileHeader>
       <MobileContent>
@@ -156,7 +192,7 @@ const ContactListLayoutMobile = () => {
           <ProspectCohortSwitch />
         </div>
         <ContactListFilterSummary />
-        <ContactListContentMobile />
+        <ContactListContentMobile onClearFilters={clearAllFilters} />
         {!error && (
           <div className="flex justify-center">
             <InfinitePagination />
