@@ -12,6 +12,7 @@ alter table public.contact_company_memberships enable row level security;
 alter table public.contact_channels enable row level security;
 alter table public.contact_restrictions enable row level security;
 alter table public.contact_research_snapshots enable row level security;
+alter table public.crm_activity_events enable row level security;
 alter table public.contact_research_edits enable row level security;
 alter table public.contact_notes enable row level security;
 alter table public.deals enable row level security;
@@ -145,6 +146,16 @@ create policy "CRM members manage research edits" on public.contact_research_edi
   for all to authenticated
   using (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id))
   with check (exists (select 1 from public.contacts c where c.id = contact_research_edits.contact_id));
+
+-- Activity events
+create policy "CRM members read activity events" on public.crm_activity_events
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members reassign activity events" on public.crm_activity_events
+  for update to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()))
+  with check (exists (select 1 from public.contacts c where c.id = crm_activity_events.contact_id));
 
 -- Contact Notes
 create policy "Enable read access for authenticated users" on public.contact_notes for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
