@@ -33,6 +33,13 @@ const REFUSALS_BY_HINT: Record<string, string> = {
   crm_deal_stage_transition:
     "A deal moves from initial to in-discussion, then to won. Any open deal can move to lost.",
   crm_deal_close_evidence: CLOSE_EVIDENCE_INVALID,
+  crm_draft_invalid:
+    "The CRM does not accept this draft. Check each address, and remove patient or dispute details, quoted mail and attachments.",
+  crm_draft_not_found: "The draft was not found, or you cannot access it.",
+  crm_draft_stale_revision:
+    "The draft has a newer revision. Read it with read_outreach_draft, then revise its current_revision_id with a new request_key.",
+  crm_draft_unchanged:
+    "The draft already has exactly this content, so no new revision is needed.",
 };
 
 export function hintOf(error: unknown): string | undefined {

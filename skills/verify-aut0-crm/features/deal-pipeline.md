@@ -1,0 +1,68 @@
+# Deal pipeline
+
+## Source paths
+
+- `src/components/atomic-crm/deals/DealList.tsx`, `DealListContent.tsx`, `DealColumn.tsx`, `DealCard.tsx`
+- `src/components/atomic-crm/deals/DealShow.tsx`, `DealParticipants.tsx`, `useDealParticipants.ts`
+- `src/components/atomic-crm/providers/supabase/deal-pipeline.ts`
+- `public.link_deal_participant` in `supabase/schemas/02_functions.sql`
+- `e2e/deal-pipeline.spec.ts`
+
+## How to get to it
+
+Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. Open `http://127.0.0.1:<app_port>/` and sign up a synthetic operator with a unique address at example.invalid. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
+
+Run the seed from the checkout before each screen size. It deletes every deal in the lane, then adds one practice with three doctors. Logged interest opens one Initial deal each for Avery and Blake. Casey has no deal.
+
+```sh
+node --env-file=.env.e2e --input-type=module <<'SEED'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+const add = (table, row) => run(db.from(table).insert(row).select("id").single());
+const marker = crypto.randomUUID().slice(0, 8);
+const now = new Date().toISOString();
+await run(db.from("deals").delete().not("id", "is", null));
+const { id: sales_id } = await run(db.from("sales").select("id").limit(1).single());
+const { id: company_id } = await add("companies", { name: `Harbor ${marker}`, sales_id });
+const doctor = (first_name) =>
+  add("contacts", { first_name, last_name: `Doctor-${marker}`, title: "", company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb: [] });
+const logInterest = async ({ id }) => {
+  const event = { source: "manual", source_event_id: `interest-${id}`, channel: "call", direction: "inbound", occurred_at: now, summary: "Asked for an agreement", contact_id: id, interest: "expressed" };
+  return (await run(db.rpc("log_crm_interest", { p_event: event }).single())).deal_id;
+};
+const [avery, blake, casey] = [await doctor("Avery"), await doctor("Blake"), await doctor("Casey")];
+console.log({ marker, contacts: { avery: avery.id, blake: blake.id, casey: casey.id }, averyDeal: await logInterest(avery), blakeDeal: await logInterest(blake) });
+SEED
+```
+
+Run every step at 1280×800 and 390×844. On mobile, the navigation has no Deals link, so open the address. The board scrolls sideways.
+
+1. Open `http://127.0.0.1:<app_port>/#/deals`. Initial reads `2 deals`, and each card reads `1 participant`. In discussion, Won and Lost read `0 deals`.
+2. Open Avery's deal at `/#/deals/<averyDeal>/show`. It reads `Participants (1)`. Under **Add someone from this practice**, select Blake and press **Add participant**. It now reads `Participants (2)`, with a link for Avery and one for Blake.
+3. Close the dialog. Initial reads `1 deal`, and its card reads `2 participants`. Blake's separate card is gone.
+4. Press **New Deal**. Name it `Casey agreement`, select the Harbor company and the contact Casey, and save. Initial reads `2 deals`.
+5. Move the card with `2 participants` to In discussion with only the keyboard: Tab to it, then press Space, the right arrow and Space. Focus stays visible.
+6. Reload. In discussion reads `1 deal`, with the `2 participants` card. Initial reads `1 deal`, with Casey's `1 participant` card.
+7. Open both cards. The first links to Avery and Blake and the second to Casey. Each link opens `/#/contacts/<id>/show` for that doctor.
+8. Read the saved deals outside the browser. There are two rows: `averyDeal` in `in-discussion` with Avery's and Blake's ids, and Casey's in `initial`. `blakeDeal` is gone.
+
+   ```sh
+   node --env-file=.env.e2e --input-type=module -e '
+   import { createClient } from "@supabase/supabase-js";
+   const db = createClient(process.env.VITE_SUPABASE_URL, process.env.SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+   console.log((await db.from("deals").select("id, name, stage, contact_ids").order("id")).data);'
+   ```
+
+9. Log out, from the user menu on desktop and from `/#/settings` on mobile. This empties the records that the mobile app saves for offline use. Block requests to `/rest/v1/deals` in the browser, sign in again as the same operator and open `/#/deals`. The page shows `Deals could not be loaded.` and **Retry**, not the empty board. Unblock them and press **Retry**: both cards come back.
+10. On mobile only, wait two seconds for the app to save the loaded board, then block `/rest/v1/deals` again and reload. Both cards stay on the board, from the saved records, and **Retry** does not appear. On desktop nothing is saved, so the same reload shows the error from step 9. Unblock the requests.
+
+## Teardown and evidence
+
+Keep sanitized desktop and mobile screenshots of the first board, Avery's deal before and after adding Blake, the board after the reload, and both open deals. Keep the saved rows, the fixture marker and the tested commit. Discard the lane. The Playwright fixtures reset data, so run `e2e/deal-pipeline.spec.ts` in a separate test instance from the observation session.
