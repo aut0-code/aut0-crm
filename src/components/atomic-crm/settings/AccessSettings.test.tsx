@@ -80,9 +80,9 @@ const fakeUsersFunction = async (
   if (method === "GET") return reply(200, { data: { members } });
 
   const body = JSON.parse(String(init?.body));
-  if (typeof body.administrator !== "boolean") return reply(500, {});
   const { administrator, disabled } = body;
   if (method === "POST") {
+    if (typeof administrator !== "boolean") return reply(500, {});
     members = [
       ...members,
       buildMember({
@@ -102,7 +102,7 @@ const fakeUsersFunction = async (
             firstName: body.first_name ?? member.firstName,
             lastName: body.last_name ?? member.lastName,
             email: body.email ?? member.email,
-            administrator,
+            administrator: administrator ?? member.administrator,
             status: disabled ? "revoked" : "active",
           }
         : member,
@@ -358,6 +358,34 @@ describe("managing members", () => {
       await expect
         .element(accessSection(screen).getByRole("heading", { name: "Access" }))
         .toHaveFocus();
+    },
+  );
+
+  it.each(SIZES)(
+    "keeps profile and role changes made after the roster loaded when revoking on $size",
+    async (size) => {
+      const { screen } = await renderSettings(size);
+      await expect
+        .element(revokeButton(screen, "Avery Approver"))
+        .toBeVisible();
+      members = members.map((member) =>
+        member.saleId === approver.saleId
+          ? {
+              ...member,
+              firstName: "Updated",
+              lastName: "Name",
+              email: "updated@example.invalid",
+              administrator: true,
+            }
+          : member,
+      );
+
+      await revokeButton(screen, "Avery Approver").click();
+
+      const updated = memberRow(screen, "updated@example.invalid");
+      await expect.element(updated).toMatchTextContent("Revoked");
+      await expect.element(updated).toMatchTextContent("Updated Name");
+      await expect.element(updated).toMatchTextContent("Admin");
     },
   );
 

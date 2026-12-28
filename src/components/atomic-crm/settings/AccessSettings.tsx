@@ -201,14 +201,9 @@ const RevokeButton = ({
   const dataProvider = useDataProvider<CrmDataProvider>();
   const refreshRoster = useRefreshRoster();
   const { error, isPending, mutate } = useMutation({
+    // The roster may be stale, so send nothing from it but the member's id.
     mutationFn: () =>
-      dataProvider.salesUpdate(member.saleId, {
-        email: member.email,
-        first_name: member.firstName,
-        last_name: member.lastName,
-        administrator: member.administrator,
-        disabled: true,
-      }),
+      dataProvider.salesUpdate(member.saleId, { disabled: true }),
     onSuccess: () => {
       onRevoked();
       notify("crm.settings.access.revoke_success", { messageArgs: { name } });
