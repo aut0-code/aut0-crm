@@ -3,17 +3,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = Record<string, unknown>;
 
-const { store, supabaseAdmin } = vi.hoisted(() => {
+const { store, supabaseAdmin, createSalesRlsClient } = vi.hoisted(() => {
   const store = {
     actorUserId: "",
+    lookedUpUserIds: [] as string[],
     sales: [] as Row[],
     user_invitations: [] as Row[],
     authUsers: {} as Record<string, Row>,
     invitedEmails: [] as string[],
   };
 
-  const from = (table: "sales" | "user_invitations") => {
-    const filters: ((row: Row) => boolean)[] = [];
+  const from = (
+    table: "sales" | "user_invitations",
+    isVisible: (row: Row) => boolean = () => true,
+  ) => {
+    const filters: ((row: Row) => boolean)[] = [isVisible];
     let patch: Row | undefined;
     const run = () => {
       const isMatch = (row: Row) => filters.every((filter) => filter(row));
@@ -54,6 +58,8 @@ const { store, supabaseAdmin } = vi.hoisted(() => {
         store[table] = [...store[table], row];
         return { data: null, error: null };
       },
+      order: () => query,
+      maybeSingle: () => query.single(),
       single: async () => ({ data: run().data[0] ?? null, error: null }),
       then: (resolve: (result: ReturnType<typeof run>) => unknown) =>
         Promise.resolve(run()).then(resolve),
@@ -77,9 +83,38 @@ const { store, supabaseAdmin } = vi.hoisted(() => {
     ];
   };
 
+  const createSalesRlsClient = (
+    _url: string,
+    key: string,
+    options: { global: { headers: { Authorization: string } } },
+  ) => {
+    const { Authorization } = options.global.headers;
+    const caller = store.sales.find(
+      ({ user_id }) =>
+        key === "publishable-key" && Authorization === `Bearer ${user_id}`,
+    );
+    return {
+      from: (table: "sales") =>
+        from(
+          table,
+          (row) =>
+            caller !== undefined &&
+            (row.user_id === caller.user_id ||
+              (row.fixture_run_id ?? null) === (caller.fixture_run_id ?? null)),
+        ),
+    };
+  };
+
   const admin = {
+    getUserById: async (id: string) => {
+      store.lookedUpUserIds = [...store.lookedUpUserIds, id];
+      const user = store.authUsers[id];
+      return user
+        ? { data: { user }, error: null }
+        : { data: { user: null }, error: { code: "user_not_found" } };
+    },
     createUser: async ({ id, email, user_metadata }: Row) => {
-      const user = { id, email };
+      const user = { id, email, app_metadata: {} };
       store.authUsers = { ...store.authUsers, [id as string]: user };
       runOnAuthUserCreatedTrigger(user, user_metadata as Row);
       return { data: { user }, error: null };
@@ -95,18 +130,44 @@ const { store, supabaseAdmin } = vi.hoisted(() => {
     },
   };
 
-  return { store, supabaseAdmin: { from, auth: { admin } } };
+  return {
+    store,
+    createSalesRlsClient,
+    supabaseAdmin: {
+      from: (table: "sales" | "user_invitations") => from(table),
+      auth: { admin },
+    },
+  };
 });
 
 vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
 vi.mock("../_shared/supabaseAdmin.ts", () => ({ supabaseAdmin }));
-vi.mock("../_shared/authentication.ts", () => ({
-  AuthMiddleware: (req: Request, next: (req: Request) => unknown) => next(req),
-  UserMiddleware: (
-    req: Request,
-    next: (req: Request, user: { id: string }) => unknown,
-  ) => next(req, { id: store.actorUserId }),
+vi.mock("jsr:@supabase/supabase-js@2", () => ({
+  createClient: createSalesRlsClient,
 }));
+vi.mock("../_shared/authentication.ts", async () => {
+  const { createMembershipLookup, respondWithPrincipal } =
+    await import("../_shared/principal.ts");
+  type Next = (req: Request, extra?: unknown) => Promise<Response>;
+  const lookup = createMembershipLookup({
+    findSale: async (userId) =>
+      (store.sales.find(({ user_id }) => user_id === userId) as never) ?? null,
+    findAuthUser: async (userId) => (store.authUsers[userId] as never) ?? null,
+  });
+  return {
+    AuthMiddleware: (req: Request, next: Next) => next(req),
+    UserMiddleware: (req: Request, next: Next) =>
+      next(req, store.authUsers[store.actorUserId]),
+    PrincipalMiddleware:
+      (action: "read") => (req: Request, user: { id: string }, next: Next) =>
+        respondWithPrincipal(
+          { userId: user.id, client: "web" },
+          lookup,
+          action,
+          (principal) => next(req, principal),
+        ),
+  };
+});
 
 const buildSale = (id: number, overrides: Row = {}): Row => ({
   id,
@@ -141,14 +202,18 @@ const NON_WORKSPACE_ADMINS = [
 ];
 
 let handler: (req: Request) => Promise<Response>;
+let env: Record<string, string>;
 
-const send = (actor: Row, method: "POST" | "PATCH", body: Row) => {
+const send = (actor: Row, method: "GET" | "POST" | "PATCH", body?: Row) => {
   store.actorUserId = actor.user_id as string;
   return handler(
     new Request("http://localhost/functions/v1/users", {
       method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${actor.user_id}`,
+      },
+      body: body && JSON.stringify(body),
     }),
   );
 };
@@ -156,7 +221,11 @@ const send = (actor: Row, method: "POST" | "PATCH", body: Row) => {
 const findSale = (id: unknown) => store.sales.find((sale) => sale.id === id);
 
 const readRecords = () => {
-  const { actorUserId: _actorUserId, ...records } = store;
+  const {
+    actorUserId: _actorUserId,
+    lookedUpUserIds: _lookedUpUserIds,
+    ...records
+  } = store;
   return structuredClone(records);
 };
 
@@ -173,13 +242,24 @@ describe("users", () => {
     ];
     store.user_invitations = [];
     store.invitedEmails = [];
+    store.lookedUpUserIds = [];
     store.authUsers = Object.fromEntries(
       store.sales.map(({ user_id, email }) => [
         user_id as string,
-        { id: user_id, email },
+        {
+          id: user_id,
+          email,
+          app_metadata: {},
+          last_sign_in_at: "2026-12-01T00:00:00Z",
+        },
       ]),
     );
+    env = {
+      SUPABASE_URL: "http://127.0.0.1:54341",
+      SB_PUBLISHABLE_KEY: "publishable-key",
+    };
     vi.stubGlobal("Deno", {
+      env: { get: (name: string) => env[name] },
       serve: (serveHandler: typeof handler) => {
         handler = serveHandler;
       },
@@ -300,5 +380,183 @@ describe("users", () => {
       disabled: false,
     });
     expect(store.authUsers["user-12"].ban_duration).toBe("none");
+  });
+
+  const setMetadata = (sale: Row, app_metadata: Row) => {
+    const id = sale.user_id as string;
+    store.authUsers = {
+      ...store.authUsers,
+      [id]: { ...store.authUsers[id], app_metadata },
+    };
+  };
+
+  const AGENT_METADATA = {
+    crm_role: "agent",
+    crm_agent_id: "synthetic-agent",
+    crm_scopes: ["crm:read", "crm:edit"],
+  };
+
+  describe("roster", () => {
+    it("shows an ordinary member the visible people with their status and approver flag", async () => {
+      setMetadata(ORDINARY_OWNER, { crm_role: "approver" });
+      store.sales = store.sales.map((sale) =>
+        sale.id === ORDINARY_ADMIN.id ? { ...sale, disabled: true } : sale,
+      );
+
+      const response = await send(ORDINARY_MEMBER, "GET");
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const { members } = (await response.json()).data;
+      expect(
+        members.map(({ saleId, status, isApprover }: Row) => [
+          saleId,
+          status,
+          isApprover,
+        ]),
+      ).toEqual([
+        [10, "revoked", false],
+        [11, "active", true],
+        [12, "active", false],
+        [44, "active", false],
+      ]);
+    });
+
+    it("lists and looks up only the rows the caller's own token can read", async () => {
+      const response = await send(FIXTURE_MEMBER, "GET");
+
+      const { members } = (await response.json()).data;
+      expect(members.map(({ saleId }: Row) => saleId)).toEqual([42, 43]);
+      expect(store.lookedUpUserIds.toSorted()).toEqual(["user-42", "user-43"]);
+    });
+
+    it("shows a person invited without delivery as invited", async () => {
+      env.CRM_INVITE_DELIVERY = "none";
+      await send(ORDINARY_ADMIN, "POST", {
+        ...invitation,
+        email: "invitee@example.invalid",
+        disabled: false,
+      });
+
+      const response = await send(ORDINARY_MEMBER, "GET");
+
+      const { members } = (await response.json()).data;
+      expect(members).toContainEqual({
+        saleId: 100,
+        firstName: "New",
+        lastName: "Invitee",
+        email: "invitee@example.invalid",
+        administrator: true,
+        isApprover: false,
+        status: "invited",
+      });
+    });
+
+    it("refuses a disabled member", async () => {
+      store.sales = store.sales.map((sale) =>
+        sale.id === ORDINARY_MEMBER.id ? { ...sale, disabled: true } : sale,
+      );
+
+      const response = await send(ORDINARY_MEMBER, "GET");
+
+      expect(response.status).toBe(403);
+      expect(store.lookedUpUserIds).toEqual([]);
+    });
+  });
+
+  it.each([
+    { method: "GET" as const, metadata: AGENT_METADATA },
+    { method: "GET" as const, metadata: { actor_type: "agent" } },
+    { method: "POST" as const, metadata: AGENT_METADATA },
+    { method: "PATCH" as const, metadata: AGENT_METADATA },
+  ])(
+    "refuses $method from an agent account with $metadata and changes nothing",
+    async ({ method, metadata }) => {
+      setMetadata(ORDINARY_ADMIN, metadata);
+      const before = readRecords();
+
+      const response = await send(
+        ORDINARY_ADMIN,
+        method,
+        {
+          GET: undefined,
+          POST: invitation,
+          PATCH: { sales_id: ORDINARY_ADMIN.id, first_name: "Renamed" },
+        }[method],
+      );
+
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "human_required" });
+      expect(readRecords()).toEqual(before);
+      expect(store.lookedUpUserIds).toEqual([]);
+    },
+  );
+
+  describe("without invitation delivery", () => {
+    const syntheticInvitation = {
+      ...invitation,
+      email: "invitee@example.invalid",
+    };
+
+    beforeEach(() => {
+      env.CRM_INVITE_DELIVERY = "none";
+    });
+
+    it("creates the invitation and the account but sends no mail", async () => {
+      const response = await send(ORDINARY_ADMIN, "POST", syntheticInvitation);
+
+      expect(response.status).toBe(200);
+      const sale = findSale(100)!;
+      expect(sale).toMatchObject({
+        email: syntheticInvitation.email,
+        administrator: true,
+        disabled: true,
+      });
+      expect(store.user_invitations).toEqual([{ user_id: sale.user_id }]);
+      expect(store.authUsers[sale.user_id as string]).toMatchObject({
+        email: syntheticInvitation.email,
+      });
+      expect(store.invitedEmails).toEqual([]);
+    });
+
+    it.each([
+      ["another domain", "invitee@example.test", 403],
+      ["a subdomain", "invitee@sub.example.invalid", 403],
+      ["a longer domain", "invitee@example.invalid.example.test", 403],
+      ["a malformed address", "@example.invalid", 400],
+      ["two addresses", "a@example.test,b@example.invalid", 400],
+      ["no address", undefined, 400],
+      ["a non-text address", ["invitee@example.invalid"], 400],
+    ])("refuses %s and creates nothing", async (_case, email, status) => {
+      const before = readRecords();
+
+      const response = await send(ORDINARY_ADMIN, "POST", {
+        ...invitation,
+        email,
+      });
+
+      expect(response.status).toBe(status);
+      expect(readRecords()).toEqual(before);
+    });
+
+    it("refuses an unknown delivery setting and creates nothing", async () => {
+      env.CRM_INVITE_DELIVERY = "off";
+      const before = readRecords();
+
+      const response = await send(ORDINARY_ADMIN, "POST", syntheticInvitation);
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ code: "config_invalid" });
+      expect(readRecords()).toEqual(before);
+    });
+
+    it("still refuses a non-administrator and creates nothing", async () => {
+      const before = readRecords();
+
+      const response = await send(ORDINARY_MEMBER, "POST", syntheticInvitation);
+
+      expect(response.status).toBe(401);
+      expect(readRecords()).toEqual(before);
+    });
   });
 });
