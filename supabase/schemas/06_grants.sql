@@ -27,6 +27,9 @@ revoke all on function crm_private.retire_removed_channels() from public, anon, 
 revoke all on function crm_private.copy_contact_reach(bigint, bigint) from public, anon;
 grant execute on function crm_private.copy_contact_reach(bigint, bigint) to authenticated, service_role;
 
+revoke all on function crm_private.is_restricted_channel(text, text) from public, anon;
+grant execute on function crm_private.is_restricted_channel(text, text) to authenticated, service_role;
+
 revoke all on function crm_private.current_fixture_run_id() from public, anon;
 grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
 
@@ -169,6 +172,7 @@ revoke all on
   public.contact_channel_entries,
   public.contact_reachable_channels,
   public.contact_reachability,
+  public.contact_outreach_eligibility,
   public.email_reply_matches
 from public, anon, authenticated, service_role;
 revoke all on sequence public.contact_channels_id_seq from public, anon, authenticated, service_role;
@@ -177,8 +181,13 @@ grant select on
   public.contact_channel_entries,
   public.contact_reachable_channels,
   public.contact_reachability,
+  public.contact_outreach_eligibility,
   public.email_reply_matches
 to authenticated, service_role;
+
+revoke all on public.contact_restrictions from public, anon, authenticated, service_role;
+revoke all on sequence public.contact_restrictions_id_seq from public, anon, authenticated, service_role;
+grant select, insert (contact_id, source, reason_code) on public.contact_restrictions to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;

@@ -342,6 +342,44 @@ begin
 end;
 $$;
 
+-- SECURITY DEFINER: a restriction outside the caller's fixture scope still denies the channel.
+create or replace function crm_private.is_restricted_channel(kind text, channel_key text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_kind text := kind;
+  v_key text := crm_private.channel_key(kind, channel_key);
+begin
+  if (current_setting('role', true) = 'authenticated' or session_user = 'authenticated')
+    and not crm_private.is_crm_member() then
+    raise exception 'CRM membership required' using errcode = '42501';
+  end if;
+
+  return exists (
+    select 1
+    from public.contact_channel_entries entry
+    where entry.kind = v_kind
+      and entry.channel_key = v_key
+      and (
+        entry.contact_id = any (array(select contact_id from public.contact_restrictions))
+        or entry.company_id = any (array(
+          select link.company_id
+          from public.contact_restrictions restriction
+          join (
+            select id as contact_id, company_id from public.contacts
+            union all
+            select contact_id, company_id from public.contact_company_memberships
+          ) as link on link.contact_id = restriction.contact_id
+        ))
+      )
+  );
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "crm_private"."assert_fixture_scope"("parent_table" "regclass", "parent_ids" bigint[], "run_id" "text") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
