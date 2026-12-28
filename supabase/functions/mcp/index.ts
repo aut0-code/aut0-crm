@@ -29,7 +29,12 @@ import {
   type SqlPool,
 } from "./rlsPostgres.ts";
 import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
-import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
+import {
+  errorMessage,
+  logToolCall,
+  logToolError,
+  toolError,
+} from "./toolErrors.ts";
 import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
 import { logActivity } from "./tools/logActivity.ts";
@@ -137,8 +142,7 @@ const listTasks: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async ({ include_done, limit }) => {
-        // eslint-disable-next-line no-console
-        console.log(`[MCP list_tasks] user=${userId} limit=${limit}`);
+        logToolCall("list_tasks", userId, `limit=${limit}`);
         try {
           const tasks = await postgres.query(
             `
@@ -199,10 +203,7 @@ Each task should include at least: id (required), text, type, due_date, done_dat
         },
       },
       ({ tasks }) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP display_task_list] user=${userId} count=${tasks.length}`,
-        );
+        logToolCall("display_task_list", userId, `count=${tasks.length}`);
         // content carries the display text (used by Claude's guest HTML);
         // structuredContent carries the typed data (used by ChatGPT's Apps SDK
         // convention). Supplying both keeps the guest host-agnostic.

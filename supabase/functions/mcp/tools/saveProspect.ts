@@ -8,7 +8,7 @@ import {
 import { revisionsSql } from "../prospectRevision.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
-import { logToolError, toolError } from "../toolErrors.ts";
+import { logToolCall, logToolError, toolError } from "../toolErrors.ts";
 import {
   emailAddress,
   phoneNumber,
@@ -429,9 +429,10 @@ It cannot remove a link, a channel or a do-not-contact restriction, approve outr
         annotations: { destructiveHint: true, idempotentHint: true },
       },
       async (input) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP save_prospect] user=${userId} type=${input.type} id=${input.id ?? "new"}`,
+        logToolCall(
+          "save_prospect",
+          userId,
+          `type=${input.type} id=${input.id ?? "new"}`,
         );
         try {
           const saved = await postgres.transaction((query) =>

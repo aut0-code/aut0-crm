@@ -3,7 +3,7 @@ import { z } from "npm:zod@^4.3.6";
 import { revisionsSql } from "../prospectRevision.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres } from "../rlsPostgres.ts";
-import { logToolError, toolError } from "../toolErrors.ts";
+import { logToolCall, logToolError, toolError } from "../toolErrors.ts";
 
 export type ProspectType = "organization" | "provider";
 
@@ -313,9 +313,10 @@ An empty result means that no record the user can access matches.`,
       },
       async (input) => {
         const field = SEARCH_FIELDS.find((name) => input[name] !== undefined)!;
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP find_prospects] user=${userId} by=${field} limit=${input.limit}`,
+        logToolCall(
+          "find_prospects",
+          userId,
+          `by=${field} limit=${input.limit}`,
         );
         try {
           const page = await searchProspects(postgres, field, input);

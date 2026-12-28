@@ -15,7 +15,12 @@ import {
 } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
-import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
+import {
+  logToolCall,
+  logToolError,
+  toolAnswer,
+  toolError,
+} from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import {
   activitySchema,
@@ -406,9 +411,10 @@ Never include patient or dispute details, raw mail, quoted threads or attachment
         annotations: { destructiveHint: true, idempotentHint: true },
       },
       async ({ request_key, operation }) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP manage_opportunity] user=${userId} operation=${operation.type}`,
+        logToolCall(
+          "manage_opportunity",
+          userId,
+          `operation=${operation.type}`,
         );
         try {
           const command = commandOf(operation, request_key, userId);

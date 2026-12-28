@@ -8,7 +8,12 @@ import {
 import { RefusedRequest, refusalOf } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
-import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
+import {
+  logToolCall,
+  logToolError,
+  toolAnswer,
+  toolError,
+} from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import { writeOnce } from "./manageOpportunity.ts";
 import { channelSchema, requestKey } from "./saveProspect.ts";
@@ -495,9 +500,10 @@ Never include patient or dispute details, raw mail, quoted threads or attachment
         annotations: { destructiveHint: false, idempotentHint: true },
       },
       async ({ request_key, operation }) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP prepare_outreach] user=${userId} operation=${operation.type} recipients=${operation.recipients.length}`,
+        logToolCall(
+          "prepare_outreach",
+          userId,
+          `operation=${operation.type} recipients=${operation.recipients.length}`,
         );
         try {
           return toolAnswer(
@@ -540,10 +546,7 @@ ${RESTRICTIONS_HELP}`,
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP read_outreach_draft] user=${userId} draft=${input.draft_id}`,
-        );
+        logToolCall("read_outreach_draft", userId, `draft=${input.draft_id}`);
         try {
           return toolAnswer(
             await postgres.transaction((query) => readDraft(query, input), {

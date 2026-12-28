@@ -2,7 +2,12 @@ import type { McpServer } from "npm:@modelcontextprotocol/server@2.3.1";
 import { z } from "npm:zod@^4.3.6";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres } from "../rlsPostgres.ts";
-import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
+import {
+  logToolCall,
+  logToolError,
+  toolAnswer,
+  toolError,
+} from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 
 export interface TimelineEntry {
@@ -86,8 +91,7 @@ export const readTimeline: CrmTool<
         annotations: { readOnlyHint: true },
       },
       async ({ provider_id, organization_id, deal_id, before_id, limit }) => {
-        // eslint-disable-next-line no-console
-        console.log(`[MCP read_timeline] user=${userId} limit=${limit}`);
+        logToolCall("read_timeline", userId, `limit=${limit}`);
         try {
           const latest = (await postgres.query(
             TIMELINE_SQL,

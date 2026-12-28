@@ -9,7 +9,12 @@ import {
 } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
-import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
+import {
+  logToolCall,
+  logToolError,
+  toolAnswer,
+  toolError,
+} from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import { requestKey } from "./saveProspect.ts";
 
@@ -61,8 +66,7 @@ export const completeTask: CrmTool<
         },
       },
       async ({ id, request_key }) => {
-        // eslint-disable-next-line no-console
-        console.log(`[MCP complete_task] user=${userId} id=${id}`);
+        logToolCall("complete_task", userId, `id=${id}`);
         try {
           return toolAnswer(
             await postgres.transaction((query) =>

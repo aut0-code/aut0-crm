@@ -16,7 +16,12 @@ import {
 } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
-import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
+import {
+  logToolCall,
+  logToolError,
+  toolAnswer,
+  toolError,
+} from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import { channelSchema, requestKey } from "./saveProspect.ts";
 
@@ -345,9 +350,10 @@ Never include patient or dispute details, raw mail, quoted threads or attachment
         annotations: { destructiveHint: false, idempotentHint: true },
       },
       async (input) => {
-        // eslint-disable-next-line no-console
-        console.log(
-          `[MCP log_activity] user=${userId} channel=${input.channel} direction=${input.direction}`,
+        logToolCall(
+          "log_activity",
+          userId,
+          `channel=${input.channel} direction=${input.direction}`,
         );
         try {
           const content = checkContent(input);
