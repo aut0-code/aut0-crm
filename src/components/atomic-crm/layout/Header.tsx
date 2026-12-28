@@ -32,24 +32,24 @@ const Header = () => {
   return (
     <>
       <nav className="grow">
-        <header className="bg-secondary">
+        <header className="bg-secondary border-b border-border">
           <div className="px-4">
-            <div className="flex justify-between items-center flex-1">
+            <div className="flex justify-between items-center gap-3 flex-1">
               <Link
                 to="/"
-                className="flex items-center gap-2 text-secondary-foreground no-underline"
+                className="flex min-w-0 items-center gap-2 text-secondary-foreground no-underline"
               >
                 <img
-                  className="[.light_&]:hidden h-6"
+                  className="[.light_&]:hidden h-6 shrink-0"
                   src={darkModeLogo}
                   alt={title}
                 />
                 <img
-                  className="[.dark_&]:hidden h-6"
+                  className="[.dark_&]:hidden h-6 shrink-0"
                   src={lightModeLogo}
                   alt={title}
                 />
-                <h1 className="text-xl font-semibold">{title}</h1>
+                <h1 className="truncate text-xl font-semibold">{title}</h1>
               </Link>
               <div>
                 <nav className="flex">
@@ -81,7 +81,7 @@ const Header = () => {
                   />
                 </nav>
               </div>
-              <div className="flex items-center">
+              <div className="flex shrink-0 items-center">
                 <GlobalSearchButton />
                 <ThemeModeToggle />
                 <RefreshButton />
@@ -116,10 +116,11 @@ const NavigationTab = ({
 }) => (
   <Link
     to={to}
-    className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${
+    aria-current={isActive ? "page" : undefined}
+    className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 focus-visible:-outline-offset-2 ${
       isActive
-        ? "text-secondary-foreground border-secondary-foreground"
-        : "text-secondary-foreground/70 border-transparent hover:text-secondary-foreground/80"
+        ? "text-secondary-foreground border-primary"
+        : "text-muted-foreground border-transparent hover:text-secondary-foreground"
     }`}
   >
     {label}

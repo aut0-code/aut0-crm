@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as Authentication from "./authentication.ts";
 import {
   authorizePrincipal,
   derivePrincipal,
@@ -6,6 +7,7 @@ import {
   withAuthorizedAction,
   type ClientChannel,
   type MembershipLookup,
+  type Principal,
   type PrincipalAction,
   type TrustedMembershipRecord,
   type VerifiedIdentity,
@@ -383,4 +385,352 @@ describe("withAuthorizedAction", () => {
       ),
     ).rejects.toThrow("SYNTH-WRITE-FAILED");
   });
+});
+
+vi.mock("jsr:@panva/jose@6", () => ({ createRemoteJWKSet: vi.fn() }));
+
+const { findSale, getUserById } = vi.hoisted(() => ({
+  findSale: vi.fn(),
+  getUserById: vi.fn(),
+}));
+
+vi.mock("./supabaseAdmin.ts", () => ({
+  supabaseAdmin: {
+    from: () => ({
+      select: () => ({
+        eq: (column: string, id: string) => ({
+          maybeSingle: () => findSale(column, id),
+        }),
+      }),
+    }),
+    auth: { admin: { getUserById } },
+  },
+}));
+
+describe.each(CLIENTS)("%s membership boundary", (client) => {
+  let auth: typeof Authentication;
+  const userId = "SYNTH-USER-0001";
+  const sale = { id: 1, user_id: userId, administrator: true, disabled: false };
+  const agent = {
+    crm_role: "agent",
+    crm_agent_id: "SYNTH-AGENT-0001",
+    crm_scopes: ["crm:read"],
+  };
+  const untrusted = {
+    crm_role: "approver",
+    crm_scopes: ["crm:edit", "crm:approve"],
+    client: client === "web" ? "mcp" : "web",
+    userId: "SYNTH-OTHER",
+  };
+
+  beforeAll(async () => {
+    vi.stubGlobal("Deno", { env: { get: () => "http://localhost" } });
+    try {
+      auth = await import("./authentication.ts");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  const respond = (
+    action: PrincipalAction,
+    handle: (principal: Principal) => Promise<Response>,
+    id = userId,
+  ) => {
+    const claims = {
+      sub: id,
+      user_metadata: untrusted,
+      app_metadata: untrusted,
+      ...untrusted,
+    };
+    if (client === "mcp")
+      return auth.respondForMcpClaims(claims, action, handle);
+    const req = new Request("http://localhost", {
+      method: "POST",
+      body: JSON.stringify(untrusted),
+    });
+    const user = { id, ...claims };
+    return auth.PrincipalMiddleware(action)(req, user, (_, principal) =>
+      handle(principal),
+    );
+  };
+
+  const setAuthUser = (
+    app_metadata: Record<string, unknown>,
+    overrides: Record<string, unknown> = {},
+  ) =>
+    getUserById.mockResolvedValue({
+      data: {
+        user: {
+          id: userId,
+          app_metadata,
+          user_metadata: untrusted,
+          ...overrides,
+        },
+      },
+      error: null,
+    });
+
+  beforeEach(() => {
+    findSale.mockReset().mockResolvedValue({ data: sale, error: null });
+    getUserById.mockReset();
+    setAuthUser({});
+  });
+
+  const handle = async (principal: Principal) => Response.json(principal);
+
+  it.each([
+    ["active teammate", sale, {}, ["allowed", "allowed", "approval_forbidden"]],
+    [
+      "designated approver",
+      { ...sale, administrator: false },
+      { crm_role: "approver" },
+      ["allowed", "allowed", "allowed"],
+    ],
+    [
+      "scoped agent",
+      sale,
+      agent,
+      ["allowed", "scope_denied", "approval_forbidden"],
+    ],
+    [
+      "revoked member",
+      { ...sale, disabled: true },
+      { crm_role: "approver" },
+      Array(3).fill("membership_revoked"),
+    ],
+    [
+      "unknown principal",
+      null,
+      { crm_role: "approver" },
+      Array(3).fill("membership_missing"),
+    ],
+    [
+      "another user's sale",
+      { ...sale, user_id: "SYNTH-OTHER" },
+      { crm_role: "approver" },
+      Array(3).fill("membership_missing"),
+    ],
+    [
+      "agent without an id",
+      sale,
+      { ...agent, crm_agent_id: " " },
+      Array(3).fill("membership_missing"),
+    ],
+  ] as const)(
+    "checks read, edit and approve for %s",
+    async (_, row, metadata, decisions) => {
+      findSale.mockResolvedValue({ data: row, error: null });
+      setAuthUser(metadata);
+      for (const [i, action] of ACTIONS.entries()) {
+        const execute = vi.fn(handle);
+        const response = await respond(action, execute);
+        if (decisions[i] === "allowed") {
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({ userId, client });
+          expect(execute).toHaveBeenCalledOnce();
+        } else {
+          expect(response.status).toBe(403);
+          expect(await response.json()).toMatchObject({ code: decisions[i] });
+          expect(execute).not.toHaveBeenCalled();
+        }
+      }
+      expect(findSale).toHaveBeenCalledWith("user_id", userId);
+      expect(getUserById).toHaveBeenCalledWith(userId);
+    },
+  );
+
+  it.each([
+    [
+      "banned approver",
+      { crm_role: "approver" },
+      { banned_until: "2099-01-01T00:00:00Z" },
+    ],
+    ["banned agent", agent, { banned_until: "2099-01-01T00:00:00Z" }],
+    [
+      "deleted approver",
+      { crm_role: "approver" },
+      { deleted_at: "2026-12-01T00:00:00Z" },
+    ],
+    ...[
+      "not-a-date",
+      "",
+      "none",
+      "banned 1",
+      "2000-13-45T00:00:00Z",
+      "2021-02-29T01:02:03Z",
+      "2025-02-29T12:00:00Z",
+      "2000-02-30T00:00:00Z",
+      "2024-04-31T00:00:00.5+02:00",
+      "2024-01-01T24:00:00Z",
+      "2024-01-01T00:00:00+24:00",
+      12345,
+      {},
+    ].map(
+      (banned_until) =>
+        [
+          `approver with malformed banned_until ${JSON.stringify(banned_until)}`,
+          { crm_role: "approver" },
+          { banned_until },
+        ] as const,
+    ),
+  ] as const)(
+    "revokes read, edit and approve while the sale is enabled: %s",
+    async (_, metadata, authState) => {
+      setAuthUser(metadata, authState);
+      for (const action of ACTIONS) {
+        const execute = vi.fn(handle);
+        const response = await respond(action, execute);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          code: "membership_revoked",
+        });
+        expect(execute).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    ["the ban and deletion are null", { banned_until: null, deleted_at: null }],
+    ["the ban has expired", { banned_until: "2000-01-01T00:00:00Z" }],
+    [
+      "the expired ban has microseconds",
+      { banned_until: "2000-01-01T00:00:00.123456Z" },
+    ],
+    [
+      "the expired ban fell on a leap day in another offset",
+      { banned_until: "2024-02-29T23:59:59-05:00" },
+    ],
+  ])("keeps granted permissions when %s", async (_, authState) => {
+    setAuthUser({ crm_role: "approver" }, authState);
+    const execute = vi.fn(handle);
+
+    const response = await respond("approve", execute);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      permissions: { read: true, edit: true, approve: true },
+    });
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["2030-01-01T00:00:00Z", 0, 403],
+    ["2030-01-01T00:00:00Z", 1, 200],
+    ["2030-01-01T00:00:00.000500Z", 0, 403],
+    ["2030-01-01T00:00:00.000500Z", 1, 200],
+    ["2030-01-01T02:00:00.000500+02:00", 0, 403],
+    ["2030-01-01T02:00:00.000500+02:00", 1, 200],
+    ["2030-01-01T00:00:00.001000Z", 0, 403],
+  ])(
+    "ends a ban until %s only once it is strictly past: %i ms after 2030 gives %i",
+    async (banned_until, elapsedMs, status) => {
+      setAuthUser({ crm_role: "approver" }, { banned_until });
+      const now = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2030, 0, 1) + elapsedMs);
+      const execute = vi.fn(handle);
+
+      const response = await respond("approve", execute).finally(() =>
+        now.mockRestore(),
+      );
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject(
+        status === 200
+          ? { permissions: { approve: true } }
+          : { code: "membership_revoked" },
+      );
+      expect(execute).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
+
+  it("limits agent scopes and refuses claimed approval even after a role change", async () => {
+    setAuthUser({ crm_role: "approver" });
+    expect((await respond("approve", handle)).status).toBe(200);
+    setAuthUser({
+      ...agent,
+      crm_scopes: ["crm:read", "crm:edit", "crm:approve", "admin"],
+      isApprover: true,
+      administrator: true,
+    });
+    const approve = vi.fn(handle);
+    const denial = await respond("approve", approve);
+    expect(denial.status).toBe(403);
+    expect(await denial.json()).toMatchObject({ code: "approval_forbidden" });
+    expect(approve).not.toHaveBeenCalled();
+
+    const read = await respond("read", handle);
+    expect(await read.json()).toMatchObject({
+      kind: "agent",
+      agentId: agent.crm_agent_id,
+      scopes: ["crm:read", "crm:edit"],
+      permissions: { read: true, edit: true, approve: false },
+    });
+  });
+
+  it.each(["missing", "mismatched"])(
+    "denies a sale with a %s Auth user",
+    async (state) => {
+      if (state === "missing") {
+        getUserById.mockResolvedValue({
+          data: { user: null },
+          error: { code: "user_not_found" },
+        });
+      } else {
+        setAuthUser({ crm_role: "approver" }, { id: "SYNTH-OTHER" });
+      }
+      const write = vi.fn(handle);
+      const response = await respond("edit", write);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "membership_missing",
+      });
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves missing membership unchanged on edit", async () => {
+    const writes: (typeof sale)[] = [];
+    findSale.mockImplementation(async (_, id) => ({
+      data: writes.find((row) => row.user_id === id) ?? null,
+      error: null,
+    }));
+    const write = vi.fn(async () => {
+      writes.push(sale);
+      return new Response();
+    });
+    const response = await respond("edit", write);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "membership_missing" });
+    expect(write).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    expect((await findSale("user_id", userId)).data).toBeNull();
+  });
+
+  it("denies an empty subject before lookup", async () => {
+    const response = await respond("edit", handle, "");
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "unauthenticated" });
+    expect(findSale).not.toHaveBeenCalled();
+    expect(getUserById).not.toHaveBeenCalled();
+  });
+
+  it.each(["sales", "auth", "rejection"])(
+    "fails closed on %s lookup failure",
+    async (source) => {
+      const error = new Error(LOOKUP_ERROR_TEXT);
+      if (source === "sales") findSale.mockResolvedValue({ data: null, error });
+      if (source === "auth")
+        getUserById.mockResolvedValue({ data: { user: null }, error });
+      if (source === "rejection") getUserById.mockRejectedValue(error);
+      const write = vi.fn(handle);
+      const response = await respond("edit", write);
+      expect(response.status).toBe(503);
+      const body = await response.json();
+      expect(body.code).toBe("membership_lookup_failed");
+      expect(JSON.stringify(body)).not.toContain(LOOKUP_ERROR_TEXT);
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
 });

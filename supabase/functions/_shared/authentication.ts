@@ -1,6 +1,13 @@
 // Based on https://github.com/supabase/supabase/blob/master/examples/edge-functions/supabase/functions/_shared/jwt/default.ts
 import * as jose from "jsr:@panva/jose@6";
 import { createClient, type User } from "jsr:@supabase/supabase-js@2";
+import {
+  createMembershipLookup,
+  respondWithPrincipal,
+  type Principal,
+  type PrincipalAction,
+} from "./principal.ts";
+import { supabaseAdmin } from "./supabaseAdmin.ts";
 import { createErrorResponse } from "./utils.ts";
 
 const SUPABASE_JWT_ISSUER =
@@ -78,3 +85,49 @@ export const UserMiddleware = async (
     return createErrorResponse(401, err?.toString() || "Unauthorized");
   }
 };
+
+const trustedMembershipLookup = createMembershipLookup({
+  async findSale(userId) {
+    const { data, error } = await supabaseAdmin
+      .from("sales")
+      .select("id, user_id, administrator, disabled")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data;
+  },
+  async findAuthUser(userId) {
+    const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+    if (error?.code === "user_not_found") return null;
+    if (error) throw error;
+    return data.user.id === userId ? data.user : null;
+  },
+});
+
+export const PrincipalMiddleware =
+  (action: PrincipalAction) =>
+  (
+    req: Request,
+    user: Pick<User, "id"> | undefined,
+    next: (req: Request, principal: Principal) => Promise<Response>,
+  ) =>
+    respondWithPrincipal(
+      user ? { userId: user.id, client: "web" } : null,
+      trustedMembershipLookup,
+      action,
+      (principal) => next(req, principal),
+    );
+
+export const respondForMcpClaims = (
+  jwtClaims: Record<string, unknown> | null | undefined,
+  action: PrincipalAction,
+  handle: (principal: Principal) => Promise<Response>,
+) =>
+  respondWithPrincipal(
+    typeof jwtClaims?.sub === "string"
+      ? { userId: jwtClaims.sub, client: "mcp" }
+      : null,
+    trustedMembershipLookup,
+    action,
+    handle,
+  );

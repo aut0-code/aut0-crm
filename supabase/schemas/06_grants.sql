@@ -16,8 +16,18 @@ grant usage on schema crm_private to authenticated, service_role;
 revoke all on function crm_private.is_crm_member() from public, anon;
 grant execute on function crm_private.is_crm_member() to authenticated, service_role;
 
+revoke all on function crm_private.current_fixture_run_id() from public, anon;
+grant execute on function crm_private.current_fixture_run_id() to authenticated, service_role;
+
+revoke all on function crm_private.assert_fixture_scope(regclass, bigint[], text) from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.enforce_fixture_scope() from public, anon, authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
+
+revoke all on function public.find_or_create_lead(text, text, text, text) from public, anon;
+grant execute on function public.find_or_create_lead(text, text, text, text) to authenticated, service_role;
 
 revoke all on function public.get_avatar_for_email(text) from public, anon;
 grant all on function public.get_avatar_for_email(text) to authenticated;
@@ -118,6 +128,13 @@ grant all on table public.companies to service_role;
 grant all on table public.contacts to authenticated;
 grant all on table public.contacts to service_role;
 
+revoke all on public.contact_sources, public.contact_identifiers, public.contact_identifier_conflicts
+  from public, anon, authenticated, service_role;
+grant select, insert, delete on public.contact_sources, public.contact_identifiers
+  to authenticated, service_role;
+grant update (contact_id) on public.contact_sources to authenticated, service_role;
+grant select on public.contact_identifier_conflicts to authenticated, service_role;
+
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
 
@@ -142,8 +159,25 @@ grant all on table public.configuration to service_role;
 grant all on table public.favicons_excluded_domains to authenticated;
 grant all on table public.favicons_excluded_domains to service_role;
 
+-- TRUNCATE bypasses RLS and the row-level crm_audit_* triggers, so no API role
+-- may use it on an audited table.
+revoke truncate on table
+    public.companies,
+    public.contacts,
+    public.contact_notes,
+    public.deals,
+    public.deal_notes,
+    public.tasks,
+    public.tags,
+    public.sales,
+    public.configuration
+from authenticated, service_role;
+
 revoke all on table public.user_invitations from anon, authenticated;
 grant all on table public.user_invitations to service_role;
+
+revoke all on table public.fixture_runs from public, anon, authenticated;
+grant all on table public.fixture_runs to service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;

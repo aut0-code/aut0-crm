@@ -1,3 +1,5 @@
+import { createErrorResponse } from "./utils.ts";
+
 const CLIENT_CHANNELS = ["web", "mcp"] as const;
 const AGENT_SCOPES = ["crm:read", "crm:edit"] as const;
 
@@ -29,6 +31,90 @@ export type TrustedMembershipRecord =
 export type MembershipLookup = (
   userId: string,
 ) => Promise<TrustedMembershipRecord | null>;
+
+type SaleMembership = {
+  id: number;
+  user_id: string;
+  administrator: boolean;
+  disabled: boolean;
+};
+
+type AuthUser = {
+  app_metadata: Record<string, unknown>;
+  banned_until?: unknown;
+  deleted_at?: unknown;
+};
+
+const RFC3339_TIMESTAMP =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+// Date.parse rolls dates such as Feb 30 or hour 24 forward instead of rejecting them.
+const isRealDateTime = (dateTime: string): boolean => {
+  const time = Date.parse(`${dateTime}Z`);
+  return (
+    !Number.isNaN(time) && new Date(time).toISOString().startsWith(dateTime)
+  );
+};
+
+// Date.parse drops submillisecond digits, so a tie may still be in the future.
+const isPastTimestamp = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  const dateTime = RFC3339_TIMESTAMP.exec(value)?.[1];
+  return (
+    dateTime !== undefined &&
+    isRealDateTime(dateTime) &&
+    Date.parse(value) < Date.now()
+  );
+};
+
+const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
+  deleted_at != null ||
+  (banned_until != null && !isPastTimestamp(banned_until));
+
+const membershipFromTrustedSources = (
+  userId: string,
+  sale: SaleMembership | null,
+  authUser: AuthUser | null,
+): TrustedMembershipRecord | null => {
+  if (sale?.user_id !== userId || !authUser?.app_metadata) return null;
+  const metadata = authUser.app_metadata;
+  const status =
+    sale.disabled === false && !isAuthAccessRevoked(authUser)
+      ? "active"
+      : "revoked";
+  if (metadata.crm_role === "agent") {
+    const agentId = metadata.crm_agent_id;
+    if (typeof agentId !== "string" || !agentId.trim()) return null;
+    return {
+      kind: "agent",
+      userId,
+      status,
+      agentId,
+      scopes: Array.isArray(metadata.crm_scopes) ? metadata.crm_scopes : [],
+    };
+  }
+  return {
+    kind: "human",
+    userId,
+    status,
+    saleId: sale.id,
+    administrator: sale.administrator,
+    isApprover: metadata.crm_role === "approver",
+  };
+};
+
+export const createMembershipLookup =
+  (sources: {
+    findSale: (userId: string) => Promise<SaleMembership | null>;
+    findAuthUser: (userId: string) => Promise<AuthUser | null>;
+  }): MembershipLookup =>
+  async (userId) => {
+    const [sale, authUser] = await Promise.all([
+      sources.findSale(userId),
+      sources.findAuthUser(userId),
+    ]);
+    return membershipFromTrustedSources(userId, sale, authUser);
+  };
 
 export type HumanPrincipal = {
   kind: "human";
@@ -180,4 +266,16 @@ export const withAuthorizedAction = async <T>(
   return result.ok
     ? { ok: true, value: await execute(result.principal) }
     : result;
+};
+
+export const respondWithPrincipal = async (
+  identity: VerifiedIdentity | null,
+  lookup: MembershipLookup,
+  action: PrincipalAction,
+  handle: (principal: Principal) => Promise<Response>,
+): Promise<Response> => {
+  const result = await withAuthorizedAction(identity, lookup, action, handle);
+  if (result.ok) return result.value;
+  const { status, message, code } = result.denial;
+  return createErrorResponse(status, message, { code });
 };

@@ -5,10 +5,26 @@ set -eu
 cd "$(dirname "$0")/.."
 test -f dist/index.html || { echo "Missing build. Run the lane setup first." >&2; exit 1; }
 lane=$(sh scripts/factory-setup.sh --preflight)
-echo "$lane"
 eval "$lane"
+. scripts/factory-claim.sh
+own_claim=
+if ! holds_lane "${LANE_CLAIM:-}"; then
+    own_claim=boot-$(node -p 'crypto.randomUUID()')
+    trap 'release_lane "$own_claim"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    claim_lane "$own_claim"
+    # Another run may have booted and released its claims since the first guards.
+    sh scripts/factory-setup.sh --preflight >/dev/null
+fi
+echo "$lane"
 api_url=http://127.0.0.1:$api_port
 
+# check-local-crm.sh deletes the workdir only after the first line below, and
+# stops the stack only after the second. A signal cannot split the first line
+# from its mkdir.
+(trap '' HUP INT TERM; mkdir .supabase-e2e && echo lane_workdir=created)
 target=.supabase-e2e/supabase
 mkdir -p "$target"
 node -e '
@@ -23,6 +39,7 @@ process.stdout.write(
 cp -R supabase/migrations supabase/schemas supabase/functions supabase/templates "$target/"
 cp supabase/seed.sql supabase/signing_keys.json "$target/"
 sed "s|^SB_JWT_ISSUER=.*|SB_JWT_ISSUER=$api_url/auth/v1|" supabase/functions/.env > "$target/functions/.env"
+echo lane_stack=starting
 npx --no-install supabase start --workdir .supabase-e2e >/dev/null ||
     { echo "Supabase failed to start for $project_id." >&2; exit 1; }
 # --env-file keeps a value that is already set, so the lane URL wins over .env.e2e.
@@ -33,4 +50,6 @@ require("node:vm").runInThisContext(require("node:fs").readFileSync("dist/config
 const { supabaseUrl, supabasePublishableKey } = window._atomicCrmConfig;
 if (supabaseUrl !== process.argv[1] || !supabasePublishableKey) throw Error("Nonlocal API");
 ' "$api_url"
+# exec skips the EXIT trap. The guards see the running stack from here on.
+[ -z "$own_claim" ] || release_lane "$own_claim"
 exec npm run preview -- --host 127.0.0.1 --port "$app_port" --strictPort
