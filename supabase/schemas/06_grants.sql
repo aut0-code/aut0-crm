@@ -176,6 +176,10 @@ grant select on
   public.email_reply_matches
 to authenticated, service_role;
 
+revoke all on public.contact_restrictions from public, anon, authenticated, service_role;
+revoke all on sequence public.contact_restrictions_id_seq from public, anon, authenticated, service_role;
+grant select, insert (contact_id, source, reason_code) on public.contact_restrictions to authenticated, service_role;
+
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
 
