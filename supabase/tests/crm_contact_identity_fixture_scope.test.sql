@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(41);
+select plan(45);
 
 create function pg_temp.exec_as(p_actor text, p_sql text)
 returns bigint
@@ -143,9 +143,30 @@ select throws_ok(
   '42501', null, 'alpha cannot move a source to an ordinary contact'
 );
 
+select is(
+  pg_temp.exec_as('ordinary', format('delete from public.%I where contact_id = -3', name)),
+  expected, format('ordinary deletes every seeded row in %s on ordinary contact -3', name)
+)
+from (values ('contact_identifiers', 2::bigint), ('contact_sources', 1)) as seeded(name, expected);
+
+select bag_eq(
+  format('select * from public.%I', name),
+  format('select * from %I where contact_id <> -3', seed),
+  format('owner sees %s gone from contact -3 and untouched elsewhere', name)
+)
+from (values ('contact_identifiers', 'seeded_identifiers'), ('contact_sources', 'seeded_sources')) as tables(name, seed);
+
 select ok(
-  qual like '%contacts c%' and with_check like '%contacts c%',
-  format('%s policy checks the parent contact', tablename)
+  qual like '%contacts c%' and with_check like '%contacts c%' and exists (
+    select 1
+    from pg_policy
+    join pg_depend on classid = 'pg_policy'::regclass and objid = pg_policy.oid
+    where polname = policyname
+      and polrelid = format('%I.%I', schemaname, tablename)::regclass
+      and refclassid = 'pg_class'::regclass
+      and refobjid = 'public.contacts'::regclass
+  ),
+  format('%s policy "%s" checks public.contacts', tablename, policyname)
 )
 from pg_policies
 where schemaname = 'public'
