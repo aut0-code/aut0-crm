@@ -33,7 +33,11 @@ The release gate covers P1 to P7. It needs the release revision deployed and, fo
 
 The cutover gate covers P8 only. It needs the release gate complete, approved P8 work, and `cleanup`, `reconciliation`, `restore-point`, `readback` and `delivery-off`. P8 never counts toward the seven release outcomes, and a gap in P8 does not change the release gate.
 
-Evidence counts only when it ran on the release revision. Otherwise its state is `stale`. It is also stale when it came too early: `readback` and `grok` must follow the deployment, and P8 evidence must follow the last Grok result. The latest result wins, so a failure after a pass reopens the gate. A builder cannot record `qa`, `readback` or `grok` for an outcome they built, and a reviewer cannot record its `grok` result.
+Evidence counts only when it ran on the release revision. Otherwise its state is `stale`. It is also stale when it came too early: `readback` and `grok` must follow the deployment, and P8 evidence must follow the last Grok result on the release revision. The latest result wins, so a failure after a pass reopens the gate.
+
+Grok accepts an outcome only after Factory has proved it. Every ticket approval and every other required check of that outcome must already be valid when Grok records its PASS. Otherwise `grok` is `stale` and Grok must accept again, then P8 evidence must follow that. This also applies when a check fails after the acceptance and passes later. Repeating a check that already passes changes nothing. An approval with an unknown finish time cannot prove the order, so it leaves `grok` stale.
+
+A builder cannot record `qa`, `readback` or `grok` for an outcome they built, and a reviewer cannot record its `grok` result.
 
 An outcome that is missing, blocked or abandoned stays in the denominator.
 
@@ -46,6 +50,8 @@ An outcome that is missing, blocked or abandoned stays in the denominator.
 - Use `null` for an unknown cost or time. The report prints `unknown` with the known subtotal, never zero.
 - Put work done outside Factory in `outsideWork`, human help in `interventions` and project setup in `setupWork`.
 - Free text is not allowed. Values are commits, UTC times, numbers, fixed words or short lowercase slugs, and unknown keys are refused. Never encode a person, address or message in a slug.
+
+The summary totals cover P1 to P7 only. The same totals for P8 follow with a `cutover_` prefix, and `setup_work` stays on its own line.
 
 Queue time runs from queued to started, active time from started to finished. Elapsed time runs from the first queued attempt to the last finished one.
 

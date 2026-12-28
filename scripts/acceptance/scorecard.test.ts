@@ -64,6 +64,8 @@ const BEFORE_DEPLOY = "2026-01-06T09:00:00Z";
 const DEPLOYED = "2026-01-06T10:00:00Z";
 const ACCEPTANCE = "2026-01-06T11:00:00Z";
 const LATER = "2026-01-06T12:00:00Z";
+const RECOVERED = "2026-01-06T13:00:00Z";
+const REACCEPTED = "2026-01-06T14:00:00Z";
 
 const outcome = (
   id: OutcomeId,
@@ -352,6 +354,195 @@ describe("gates", () => {
 
     expect(status).toBe(3);
     expect(section(stdout, "P1")).toContain("work=unapproved");
+  });
+});
+
+describe("acceptance order", () => {
+  const withReadbackRecovery = (...extra: Evidence[]) =>
+    changeOutcome("P1", (current) => ({
+      evidence: [
+        ...current.evidence.filter(({ kind }) => kind !== "readback"),
+        evidence("readback", DEPLOYED, { result: "FAIL" }),
+        evidence("readback", RECOVERED),
+        ...extra,
+      ],
+    }));
+
+  it.each<[string, OutcomeId, EvidenceKind, Evidence[]]>([
+    [
+      "readback was failing",
+      "P1",
+      "readback",
+      [
+        evidence("readback", DEPLOYED, { result: "FAIL" }),
+        evidence("readback", RECOVERED),
+      ],
+    ],
+    [
+      "readback was not recorded yet",
+      "P1",
+      "readback",
+      [evidence("readback", RECOVERED)],
+    ],
+    [
+      "the only readback was the builder's",
+      "P1",
+      "readback",
+      [
+        evidence("readback", DEPLOYED, { recordedBy: "claude-bot" }),
+        evidence("readback", RECOVERED),
+      ],
+    ],
+    ["QA had not passed yet", "P6", "qa", [evidence("qa", RECOVERED)]],
+    [
+      "the import was not reconciled yet",
+      "P2",
+      "reconciliation",
+      [evidence("reconciliation", RECOVERED)],
+    ],
+    [
+      "readback failed again afterwards",
+      "P1",
+      "readback",
+      [
+        evidence("readback", DEPLOYED),
+        evidence("readback", LATER, { result: "FAIL" }),
+        evidence("readback", RECOVERED),
+      ],
+    ],
+  ])(
+    "keeps both gates incomplete when Grok accepted and %s",
+    (_, id, kind, replacements) => {
+      const ledger = write(replaceEvidence(id, kind, ...replacements));
+
+      const release = run("release", ledger);
+
+      expect(release.status).toBe(3);
+      expect(section(release.stdout, id)).toContain(`${kind}=pass`);
+      expect(section(release.stdout, id)).toContain("grok=stale");
+      expect(run("cutover", ledger).status).toBe(3);
+    },
+  );
+
+  it.each([
+    ["after Grok accepted", RECOVERED],
+    ["at an unknown time", null],
+  ])("does not accept work approved %s", (_, finishedAt) => {
+    const { status, stdout } = report(
+      "release",
+      changeOutcome("P1", ({ tickets }) => ({
+        tickets: tickets.map((ticket) => ({
+          ...ticket,
+          attempts: ticket.attempts.map((attempt) => ({
+            ...attempt,
+            finishedAt,
+          })),
+        })),
+      })),
+    );
+
+    expect(status).toBe(3);
+    expect(section(stdout, "P1")).toContain("grok=stale");
+  });
+
+  it("completes the release once Grok accepts again, but not an earlier cutover", () => {
+    const ledger = write(withReadbackRecovery(evidence("grok", REACCEPTED)));
+
+    const cutover = run("cutover", ledger);
+
+    expect(run("release", ledger).status).toBe(0);
+    expect(cutover.status).toBe(3);
+    expect(section(cutover.stdout, "P8")).toContain("cleanup=stale");
+  });
+
+  it("still shows a Grok failure recorded before the readback passed", () => {
+    const { stdout } = report(
+      "release",
+      withReadbackRecovery(evidence("grok", LATER, { result: "FAIL" })),
+    );
+
+    expect(section(stdout, "P1")).toContain("grok=fail");
+  });
+
+  it("keeps the acceptance when a passing readback is repeated later", () => {
+    const { status } = report(
+      "cutover",
+      replaceEvidence(
+        "P1",
+        "readback",
+        evidence("readback", DEPLOYED),
+        evidence("readback", RECOVERED),
+      ),
+    );
+
+    expect(status).toBe(0);
+  });
+
+  it.each([
+    ["ignores a later Grok result on another revision", OTHER, 0, "pass"],
+    ["reopens after a later Grok result on the release", RELEASE, 3, "stale"],
+  ])("cutover %s", (_, revision, status, cleanup) => {
+    const result = report(
+      "cutover",
+      changeOutcome("P1", (current) => ({
+        evidence: [
+          ...current.evidence,
+          evidence("grok", RECOVERED, { revision }),
+        ],
+      })),
+    );
+
+    expect(result.status).toBe(status);
+    expect(result.stdout).toContain("release_gate=COMPLETE");
+    expect(section(result.stdout, "P8")).toContain(`cleanup=${cleanup}`);
+  });
+});
+
+describe("work totals", () => {
+  const summary = (ledger: Ledger) =>
+    report("release", ledger).stdout.split("\n\n")[0].split("\n");
+  const withEffort = changeOutcome("P8", () => ({
+    interventions: [{ what: "confirm-import", minutes: 5 }],
+    outsideWork: [{ what: "restore-drill", minutes: 15 }],
+  }));
+
+  it("keeps P8 work out of the product build totals", () => {
+    const withoutCutover = {
+      ...withEffort,
+      outcomes: withEffort.outcomes.filter(({ id }) => id !== "P8"),
+    };
+    const buildLines = (ledger: Ledger) =>
+      summary(ledger).filter(
+        (line) => !/^(ledger_sha256|cutover_\w+)=/.test(line),
+      );
+
+    const lines = buildLines(withEffort);
+
+    expect(lines).toEqual(buildLines(withoutCutover));
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "tickets=issues:7 splits:0 defects:0",
+        "first_pass=7/7 reviewed tickets",
+        "queue=1h10m",
+        "spend=$3.50",
+        "outside_work=entries:0 time:0h00m",
+      ]),
+    );
+  });
+
+  it("reports P8 work in its own totals", () => {
+    expect(summary(withEffort)).toEqual(
+      expect.arrayContaining([
+        "cutover_tickets=issues:1 splits:0 defects:0",
+        "cutover_first_pass=1/1 reviewed tickets",
+        "cutover_attempts=1",
+        "cutover_queue=0h10m",
+        "cutover_active=0h30m",
+        "cutover_spend=$0.50",
+        "cutover_interventions=entries:1 time:0h05m",
+        "cutover_outside_work=entries:1 time:0h15m",
+      ]),
+    );
   });
 });
 
