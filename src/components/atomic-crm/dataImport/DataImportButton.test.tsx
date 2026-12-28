@@ -9,7 +9,11 @@ import type { Deal } from "@/components/atomic-crm/types";
 import { createCrmDb, StoryWrapper } from "@/test/StoryWrapper";
 import type { DataProvider } from "ra-core";
 import { DataImportButton } from "./DataImportButton";
-import { AllResources, SingleResource } from "./DataImportButton.stories";
+import {
+  AllResources,
+  SingleResource,
+  WithoutDealsResource,
+} from "./DataImportButton.stories";
 import type { ImportRow, ProcessImportBatch } from "./types";
 import { useCompanyImport } from "./useCompanyImport";
 import { useDealImport } from "./useDealImport";
@@ -80,7 +84,11 @@ describe("DataImportButton", () => {
     mockIsMobile.mockReturnValue(false);
   });
 
-  it("offers every importable resource in the dialog", async () => {
+  it.each([
+    ["desktop", false],
+    ["mobile", true],
+  ])("offers every importable resource on %s", async (_layout, isMobile) => {
+    mockIsMobile.mockReturnValue(isMobile);
     const screen = await render(<AllResources />);
 
     await screen.getByRole("button", { name: "Import data" }).click();
@@ -171,10 +179,7 @@ describe("DataImportButton", () => {
   });
 
   it("hides a resource the running app does not register", async () => {
-    // The mobile app has no deals screens, so importing deals would create
-    // records the user could never see.
-    mockIsMobile.mockReturnValue(true);
-    const screen = await render(<AllResources />);
+    const screen = await render(<WithoutDealsResource />);
 
     await screen.getByRole("button", { name: "Import data" }).click();
     await screen.getByLabelText("Resource").click();
@@ -185,12 +190,16 @@ describe("DataImportButton", () => {
   });
 
   it("renders nothing for a resource the running app does not register", async () => {
-    mockIsMobile.mockReturnValue(true);
-    const screen = await render(<SingleResource resource="deals" />);
+    const screen = await render(
+      <WithoutDealsResource>
+        <DataImportButton resource="companies" />
+        <DataImportButton resource="deals" />
+      </WithoutDealsResource>,
+    );
+    const importButtons = screen.getByRole("button", { name: "Import CSV" });
 
-    await expect
-      .element(screen.getByRole("button", { name: "Import CSV" }))
-      .not.toBeInTheDocument();
+    await expect.element(importButtons.first()).toBeVisible();
+    expect(importButtons.elements()).toHaveLength(1);
   });
 
   it("imports deals, reusing one company and defaulting a missing stage", async () => {
