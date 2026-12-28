@@ -1272,6 +1272,8 @@ begin
   end;
 
   return query select v_event.id, v_event.deal_id, false;
+end;
+$$;
 
 -- Mirrors toKey in scripts/import/resolve.ts, so the import finds the companies the preview matched.
 create or replace function crm_private.import_account_key(p_name text, p_city text, p_state text, p_zip text)
