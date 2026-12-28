@@ -11,6 +11,7 @@ import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Sale } from "../types";
+import { AccountLinks } from "./AccountLinks";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
 import { sizes } from "./sizes";
 
@@ -29,6 +30,7 @@ const isUrl = (url: string) => {
 
 export const CompanyInputs = () => {
   const isMobile = useIsMobile();
+  const record = useRecordContext<Company>();
 
   return (
     <div className="flex flex-col gap-4 p-1">
@@ -44,6 +46,7 @@ export const CompanyInputs = () => {
           <CompanyAdditionalInformationInputs />
         </div>
       </div>
+      {record?.id != null && <AccountLinks companyId={record.id} />}
     </div>
   );
 };
