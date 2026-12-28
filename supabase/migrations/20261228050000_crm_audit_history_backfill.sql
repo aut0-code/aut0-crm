@@ -38,21 +38,33 @@ begin
 
   -- Numbers the rows that held each id. An insert or a move to the id brings the next one.
   create temporary table legacy_events as
-  select id, entity_type, entity_id, operation, correlation_id, occurred_at, is_arrival, 'id' = any(changed_fields) as is_move,
+  select id, entity_type, entity_id, operation, changed_fields, correlation_id, occurred_at, is_arrival,
+    'id' = any(changed_fields) as is_move,
     count(*) filter (where is_arrival) over (partition by entity_type, entity_id order by id) as occupant
   from public.crm_audit_events
   cross join lateral (select operation = 'insert' or 'id' = any(changed_fields) as is_arrival) a
   where history_id is null;
 
-  -- Writes nested in an arrival are logged before it, in the same transaction. The earlier row could have
-  -- made such a write only if it left the id after it. Then the log fits both rows, so the write keeps its own history.
+  -- Writes nested in an arrival are logged before it, in the same transaction. Only triggers and cascading
+  -- keys make them, so an update of any other field belongs to the earlier row. That row could also have made
+  -- a trigger's write if it left the id after it. Then the log fits both rows, so the write keeps its own history.
   update legacy_events e
   set occupant = case
     when exists (
       select from legacy_events d
       where d.entity_type = e.entity_type and d.entity_id = e.entity_id and d.occupant = e.occupant
         and d.operation = 'delete' and d.id < e.id
-    ) or not exists (
+    ) then a.occupant
+    when not e.changed_fields <@ case e.entity_type
+      when 'sales' then array['first_name', 'last_name', 'email']
+      when 'contacts' then array['company_id', 'last_seen', 'tags']
+      when 'contact_notes' then array['contact_id', 'sales_id']
+      when 'deals' then array['company_id']
+      when 'deal_notes' then array['deal_id']
+      when 'tasks' then array['contact_id']
+      else '{}'
+    end then e.occupant
+    when not exists (
       select from legacy_events d
       where d.correlation_id = e.correlation_id and d.occurred_at = e.occurred_at and d.entity_type = e.entity_type
         and d.id > e.id and d.id < a.id

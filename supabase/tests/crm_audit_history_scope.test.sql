@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(20);
+select plan(22);
 
 create function pg_temp.sign_up_users(p_is_dated boolean)
 returns void
@@ -260,6 +260,31 @@ select pg_temp.history_numbers_in_log_order('sales', array[:first_id, :second_id
   pg_temp.runs_at_sales_id(-1) as replaced_user_runs \gset
 rollback to savepoint before_scenario;
 
+-- Triggers write only some fields, so the log shows that the moved row, not the one that took its id, got these updates.
+insert into auth.users (id, email, is_sso_user, created_at) values
+  ('00000000-0000-4000-8000-000000000001', 'first@example.invalid', false, '2026-01-01');
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000002');
+insert into auth.users (id, email, is_sso_user, created_at) values
+  ('00000000-0000-4000-8000-000000000002', 'second@example.invalid', false, '2026-01-02');
+insert into public.fixture_runs (run_id) values ('run-new'), ('run-old');
+select id as first_id from public.sales where email = 'first@example.invalid' \gset
+select id as second_id from public.sales where email = 'second@example.invalid' \gset
+update public.sales set id = -1 where id = :first_id;
+update public.sales set fixture_run_id = 'run-new' where id = -1;
+update public.sales set disabled = true where id = -1;
+update public.sales set id = -2 where id = -1;
+update public.sales set id = -1 where id = :second_id;
+select pg_temp.make_log_untracked() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration();
+\else
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\endif
+select pg_temp.history_numbers_in_log_order('sales', array[:first_id, :second_id, -1, -2]) as updated_between_moves \gset
+update public.sales set fixture_run_id = 'run-old' where id = -2;
+select pg_temp.runs_at_sales_id(-1) as updated_between_moves_runs \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -290,6 +315,10 @@ select is(:'replaced_user'::text, '1,2,1,1,3,2,3,2,3',
   'when a user''s sales row is deleted and inserted again, each move stays with its own insert');
 select is(:'replaced_user_runs'::text[], array[null, null]::text[],
   'assigning a run to the replacement leaves the deleted row''s events alone');
+select is(:'updated_between_moves'::text, '1,2,1,1,1,1,2',
+  'a run assignment and another direct update between two id changes stay with the original insert');
+select is(:'updated_between_moves_runs'::text[], array['run-old', 'run-old', 'run-old', null],
+  'a later run assignment reaches the moved row''s earlier events, not those of the row that took its id');
 select ok(:'is_history_required'::boolean, 'every event must have a history');
 
 select * from finish();
