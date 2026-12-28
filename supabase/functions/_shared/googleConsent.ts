@@ -248,6 +248,15 @@ export const toClientConnection = (
       : null,
 });
 
+const deleteStates = async (
+  tx: GoogleConsentTransaction,
+  shouldDelete: (state: PendingConsentState) => boolean,
+) => {
+  for (const { key, value } of await tx.list("state")) {
+    if (shouldDelete(value)) await tx.delete("state", key);
+  }
+};
+
 export const startConnection = async (
   principal: Principal,
   input: { accountEmail: string; redirectUri: string },
@@ -264,11 +273,10 @@ export const startConnection = async (
   const startedAt = now().getTime();
   const expiresAt = new Date(startedAt + STATE_TTL_MS).toISOString();
   await store.transact(async (tx) => {
-    for (const { key, value } of await tx.list("state")) {
-      if (Date.parse(value.expiresAt) <= startedAt) {
-        await tx.delete("state", key);
-      }
-    }
+    await deleteStates(
+      tx,
+      (pending) => Date.parse(pending.expiresAt) <= startedAt,
+    );
     await tx.put("state", stateHash, {
       accountEmail,
       initiatedByUserId: approver.userId,
@@ -294,11 +302,10 @@ export const startConnection = async (
 };
 
 const consumeState = async (
-  state: string,
+  stateHash: string,
   userId: string,
   { store, now }: StoreDeps,
 ): Promise<PendingConsentState> => {
-  const stateHash = await sha256Hex(state);
   const pending = await store.transact(async (tx) => {
     const found = await tx.get("state", stateHash);
     if (found && !found.isConsumed) {
@@ -339,6 +346,7 @@ const assertExpectedExchange = (
 const bindConnection = async (
   exchange: GoogleExchange,
   owner: ConnectionOwner,
+  stateHash: string,
   store: GoogleConsentStore,
 ): Promise<ConnectedRecord> => {
   const connection: ConnectedRecord = {
@@ -349,6 +357,10 @@ const bindConnection = async (
     scopes: GOOGLE_READ_SCOPES,
   };
   await store.transact(async (tx) => {
+    // A disconnect during the code exchange deletes the consumed state.
+    if (!(await tx.get("state", stateHash))) {
+      throw new GoogleConsentError("invalid_state");
+    }
     for (const { value: bound } of await tx.list("connection")) {
       if (bound.status === "disconnected") continue;
       const isSameAccount = bound.accountId === connection.accountId;
@@ -377,7 +389,8 @@ export const completeConnection = async (
 ): Promise<GoogleConnectionSummary> => {
   const { config, store, provider, now } = deps;
   const approver = requireApprover(principal);
-  const pending = await consumeState(input.state, approver.userId, deps);
+  const stateHash = await sha256Hex(input.state);
+  const pending = await consumeState(stateHash, approver.userId, deps);
   const accountEmail = requireDesignated(pending.accountEmail, config);
 
   const exchange = await callProviderRedacted(() =>
@@ -396,7 +409,9 @@ export const completeConnection = async (
       connectedByUserId: approver.userId,
       connectedAt: now().toISOString(),
     };
-    return toClientConnection(await bindConnection(exchange, owner, store));
+    return toClientConnection(
+      await bindConnection(exchange, owner, stateHash, store),
+    );
   } catch (error) {
     await callProviderRedacted(() => provider.revokeGrant(exchange.grant));
     throw error;
@@ -487,11 +502,13 @@ export const disconnectConnection = async (
   providerRevocation: "confirmed" | "unconfirmed" | "no_grant";
 }> => {
   requireApprover(principal);
-  const accountId = await toAccountId(requireAccountEmail(rawAccountEmail));
+  const accountEmail = requireAccountEmail(rawAccountEmail);
+  const accountId = await toAccountId(accountEmail);
 
   const { connection, grant } = await store.transact(async (tx) => {
     const current = await tx.get("connection", accountId);
     if (!current) throw new GoogleConsentError("connection_missing");
+    await deleteStates(tx, (pending) => pending.accountEmail === accountEmail);
     if (current.status === "disconnected") {
       return { connection: current, grant: null };
     }

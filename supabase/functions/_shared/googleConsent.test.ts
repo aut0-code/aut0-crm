@@ -639,6 +639,80 @@ describe("guarded reads, revocation and disconnect", () => {
     },
   );
 
+  it("refuses a callback whose code exchange was running during a disconnect", async () => {
+    await connect();
+    const lateGrant = { ...buildExchange().grant, accessToken: "SYNTH-LATE" };
+    provider.exchangeCode.mockImplementationOnce(async () => {
+      await disconnect();
+      return buildExchange({ grant: lateGrant });
+    });
+
+    const late = await connect();
+    const read = await verifyRead();
+
+    expect(late.body.code).toBe("invalid_state");
+    expect(provider.revokeGrant).toHaveBeenLastCalledWith(lateGrant);
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+    expect(readVault("credential")).toEqual([]);
+    expect(read.body.code).toBe("connection_disconnected");
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unused consent request started before a disconnect", async () => {
+    await connect();
+    const { state } = await start();
+    await disconnect();
+    provider.exchangeCode.mockClear();
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("invalid_state");
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
+  it("cancels a pending consent request when an account is disconnected again", async () => {
+    await connect();
+    await disconnect();
+    const { state } = await start();
+    await disconnect();
+
+    const response = await callback(state);
+
+    expect(response.body.code).toBe("invalid_state");
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
+  it("keeps a fresh connection when a callback from before the disconnect finishes late", async () => {
+    await connect();
+    provider.exchangeCode.mockImplementationOnce(async () => {
+      await disconnect();
+      expect((await connect()).status).toBe(200);
+      return buildExchange();
+    });
+    const { state } = await start();
+
+    const late = await callback(state);
+
+    expect(late.body.code).toBe("invalid_state");
+    expect(await readStatus()).toMatchObject({ status: "connected" });
+    expect(readVault("credential")).toHaveLength(1);
+    expect((await verifyRead()).status).toBe(200);
+  });
+
+  it("keeps another account's pending consent request when one account disconnects", async () => {
+    await connect();
+    const { state } = await start(EVENTS);
+    await disconnect();
+    useEventsIdentity();
+
+    const response = await callback(state);
+
+    expect(response.status).toBe(200);
+    expect(await readStatus(EVENTS)).toMatchObject({ status: "connected" });
+    expect(await readStatus()).toMatchObject({ status: "disconnected" });
+  });
+
   it("refuses to read or disconnect an account that never connected", async () => {
     const responses = [await verifyRead(), await disconnect()];
 
