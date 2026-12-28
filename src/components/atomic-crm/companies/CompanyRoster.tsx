@@ -19,6 +19,8 @@ import { useCompanyRoster, type RosterContact } from "./useCompanyRoster";
 
 const ROSTER_SORT: SortPayload = { field: "last_name", order: "ASC" };
 
+// The keys drop the previous company's contacts, which both lists otherwise keep
+// while the next roster loads or after it fails.
 export const CompanyRoster = ({
   companyId,
   children,
@@ -27,9 +29,12 @@ export const CompanyRoster = ({
   children: ReactNode;
 }) =>
   isSupabaseBackend() ? (
-    <AccountRoster companyId={companyId}>{children}</AccountRoster>
+    <AccountRoster key={companyId} companyId={companyId}>
+      {children}
+    </AccountRoster>
   ) : (
     <ReferenceManyField
+      key={companyId}
       reference="contacts_summary"
       target="company_id"
       sort={ROSTER_SORT}
