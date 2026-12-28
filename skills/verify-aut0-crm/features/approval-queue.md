@@ -113,7 +113,7 @@ Run steps 1 to 7 at 1280×800, then seed again and repeat them at 390×844, each
    ```
 
 6. Open `/#/approvals` and reload. That draft is now under **Decided** with `Approved`, `Version 1`, `Decided by Avery Approver` and `Reason: Checked the synthetic copy and the recipient list`. **Pending** lists the other two. Open the decided draft: **Decision history** shows the same four facts.
-7. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
+7. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
 8. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.
 
 ## Teardown and evidence
