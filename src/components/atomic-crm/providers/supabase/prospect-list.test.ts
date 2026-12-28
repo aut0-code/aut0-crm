@@ -1,0 +1,164 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { getDataProvider } from "./dataProvider";
+
+const MAX_ROWS = 1000;
+
+type Row = Record<string, unknown>;
+
+const { fetchMock } = vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://localhost:54321",
+    supabasePublishableKey: "test-key",
+  };
+  return { fetchMock: vi.fn() };
+});
+
+vi.mock("./supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://localhost:54321", "test-key", {
+    auth: { persistSession: false },
+    global: { fetch: fetchMock },
+  });
+  return { getSupabaseClient: () => client };
+});
+
+// Answers like PostgREST: offset and limit apply, and max_rows caps every response.
+const serveTables = (tables: Record<string, Row[]>, failingView?: string) => {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const table = url.pathname.split("/").pop()!;
+    if (table === failingView) {
+      return Response.json({ message: "JWT expired" }, { status: 401 });
+    }
+    const rows = ["id", "contact_id"].reduce((matching, column) => {
+      const idFilter = url.searchParams.get(column);
+      if (!idFilter) return matching;
+      const ids = idFilter.match(/\d+/g)?.map(Number) ?? [];
+      return matching.filter(
+        (row) =>
+          ids.includes(row[column] as number) !== idFilter.startsWith("not.in"),
+      );
+    }, tables[table] ?? []);
+    const scope = url.searchParams.get("scope")?.replace("eq.", "");
+    const scopedRows = rows.filter((row) => !scope || row.scope === scope);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? MAX_ROWS);
+    return Response.json(
+      scopedRows.slice(offset, offset + Math.min(limit, MAX_ROWS)),
+      { headers: { "content-range": `0-0/${scopedRows.length}` } },
+    );
+  });
+};
+
+const listContacts = (filter: Row = {}) =>
+  getDataProvider().getList("contacts", {
+    filter,
+    meta: { prospect: true },
+    pagination: { page: 1, perPage: 25 },
+    sort: { field: "id", order: "ASC" },
+  });
+
+const cohort = (ids: number[]) => ({
+  contact_research: ids.map((contact_id) => ({ contact_id })),
+  contact_research_snapshots: ids.map((contact_id) => ({
+    contact_sources: { contact_id },
+  })),
+});
+
+const contacts = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({ id: index + 1 }));
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  return () => vi.unstubAllGlobals();
+});
+
+describe("prospect list", () => {
+  it.each([
+    ["contact_research", { prospect_cohort: "priority" }],
+    ["contact_outreach_eligibility", { prospect_contactable: true }],
+    ["contact_restrictions", {}],
+  ])(
+    "rejects the contact list when a prospect view read fails: %s",
+    async (view, filter) => {
+      serveTables(
+        {
+          contacts_summary: contacts(1),
+          contact_reachability: [{ contact_id: 1 }],
+          ...cohort([1]),
+        },
+        view,
+      );
+
+      await expect(listContacts(filter)).rejects.toMatchObject({ status: 401 });
+    },
+  );
+
+  it("reports blocked before direct, direct before shared, and no channel last", async () => {
+    serveTables({
+      contacts_summary: contacts(5),
+      contact_restrictions: [{ contact_id: 1 }],
+      contact_outreach_eligibility: [
+        { contact_id: 1, scope: "direct", is_eligible: true },
+        { contact_id: 2, scope: "shared", is_eligible: false },
+        { contact_id: 3, scope: "shared", is_eligible: true },
+        { contact_id: 3, scope: "direct", is_eligible: true },
+        { contact_id: 4, scope: "direct", is_eligible: false },
+        { contact_id: 4, scope: "shared", is_eligible: true },
+      ],
+    });
+
+    const { data } = await listContacts();
+
+    expect(data.map(({ prospect }) => prospect.channel_status)).toEqual([
+      "blocked",
+      "blocked",
+      "direct",
+      "shared",
+      "none",
+    ]);
+  });
+
+  it("keeps cohort members listed after the first 1,000 rows", async () => {
+    serveTables({
+      contacts_summary: contacts(1300),
+      ...cohort(contacts(1200).map(({ id }) => id)),
+    });
+
+    const { total } = await listContacts({ prospect_cohort: "priority" });
+
+    expect(total).toBe(1200);
+  });
+
+  it("returns no contact when the priority cohort is empty", async () => {
+    serveTables({ contacts_summary: contacts(3), ...cohort([]) });
+
+    await expect(
+      listContacts({ prospect_cohort: "priority" }),
+    ).resolves.toMatchObject({ data: [], total: 0 });
+  });
+
+  it.each([
+    [{ prospect_contactable: true }, [1, 2]],
+    [{ prospect_contactable: false }, [3]],
+    [{ prospect_cohort: "priority", prospect_contactable: true }, [2]],
+    [{ prospect_cohort: "priority", prospect_contactable: false }, [3]],
+  ])("lists only the contacts matching %o", async (filter, expectedIds) => {
+    serveTables({
+      contacts_summary: contacts(3),
+      contact_reachability: contacts(3).map(({ id }) => ({ contact_id: id })),
+      ...cohort([2, 3]),
+      contact_outreach_eligibility: [
+        { contact_id: 1, scope: "direct", is_eligible: true },
+        { contact_id: 2, scope: "shared", is_eligible: true },
+        { contact_id: 3, scope: "direct", is_eligible: false },
+      ],
+    });
+
+    const { data } = await listContacts(filter);
+
+    expect(data.map(({ id }) => id)).toEqual(expectedIds);
+  });
+});

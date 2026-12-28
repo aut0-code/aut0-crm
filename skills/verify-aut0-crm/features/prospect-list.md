@@ -1,0 +1,70 @@
+# Prospect list
+
+## Source paths
+
+- `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`, `ContactListFilter.tsx`
+- `src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx`, `ProspectFilters.tsx`, `ProspectStatusBadge.tsx`
+- `src/components/atomic-crm/providers/supabase/prospect-list.ts`
+- `e2e/prospect-list.spec.ts`
+
+## How to get to it
+
+Setup: a fresh isolated lane from the skill's Launch section. Open `http://127.0.0.1:5175/` and sign up a synthetic operator with a unique address at example.invalid. Then seed three synthetic prospects from the checkout. On a shifted lane slot, export `VITE_SUPABASE_URL` with that lane's API first.
+
+```sh
+node --env-file=.env.e2e --input-type=module <<'SEED'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+const add = (table, row) => run(db.from(table).insert(row).select("id").single());
+const marker = crypto.randomUUID().slice(0, 8);
+const { id: sales_id } = await run(db.from("sales").select("id").limit(1).single());
+const now = new Date().toISOString();
+const practice = (name) => add("companies", { name: `${name} ${marker}`, sales_id });
+const prospect = (first_name, title, company_id) =>
+  add("contacts", { first_name, last_name: `Prospect-${marker}`, title, company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb: [] });
+const harbor = await practice("Harbor");
+const northside = await practice("Northside");
+const avery = await prospect("Avery", "Dermatology", harbor.id);
+const blake = await prospect("Blake", "Cardiology", harbor.id);
+const casey = await prospect("Casey", "Dermatology", northside.id);
+await add("contact_channels", { company_id: harbor.id, kind: "phone", value: "+1 555 010 0100" });
+await add("contact_channels", { contact_id: avery.id, kind: "email", value: `avery-${marker}@example.invalid` });
+await add("contact_channels", { contact_id: casey.id, kind: "email", value: `casey-${marker}@example.invalid` });
+await run(db.from("contact_restrictions").insert({ contact_id: casey.id, source: "manual", reason_code: "requested" }));
+for (const { id } of [avery, blake]) {
+  const source = await add("contact_sources", { source: "prospect-list", source_id: `${marker}-${id}`, contact_id: id });
+  await run(db.from("contact_research_snapshots").insert({ contact_source_id: source.id, snapshot_key: marker, captured_at: now, in_working_cohort: true }));
+}
+console.log({ marker, contacts: await run(db.from("contacts").select("id, first_name, title").like("last_name", `%${marker}`)) });
+SEED
+```
+
+Avery and Blake are in the working cohort. Casey is restricted and sits in a separate practice, because a restriction also blocks the channels of the contact's practice.
+
+Run every step at 1280×800 and 390×844. On mobile, the filters are in the sheet behind the filter button in the header, and **Confirm** closes it.
+
+1. Open `http://127.0.0.1:5175/#/contacts`. **All** is pressed and the list reads `3 prospects`. Avery shows `Direct`, Blake `Shared` and Casey `Blocked`, each with its own icon and text.
+2. Apply one filter at a time and press **Priority**, then **All**. The filter stays on and the count and rows match this table. Remove the filter before the next one.
+
+   | Filter | All | Priority |
+   | --- | --- | --- |
+   | None | 3 | 2 |
+   | Practice Harbor | 2 | 2 |
+   | Specialty Dermatology | 2 | 1 |
+   | Contactable | 2 | 2 |
+   | Not contactable | 1 | 0 |
+
+3. With Not contactable and Priority on, the list says `No contacts found` and the switch and filters stay on screen.
+4. Repeat Priority, Practice, Specialty and Contactable with only the keyboard. Focus stays visible.
+5. At 1280×800, block requests to `/rest/v1/contact_outreach_eligibility` in the browser and reload. After a few automatic retries, the list shows `Error loading contacts` and **Retry**. Unblock them and press **Retry**: the three prospects come back.
+
+## Teardown and evidence
+
+Keep sanitized desktop and mobile screenshots of the three badges and of each count, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/prospect-list.spec.ts` in a separate test instance from the observation session. `--project=prospect-list --no-deps` runs that spec alone.

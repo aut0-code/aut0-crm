@@ -10,6 +10,8 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, ".env.e2e") });
 
+const PROSPECT_LIST_SPEC = "**/prospect-list.spec.ts";
+
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
@@ -41,6 +43,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testIgnore: PROSPECT_LIST_SPEC,
       use: {
         ...devices["Desktop Chrome"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
@@ -50,8 +53,20 @@ export default defineConfig({
     /* Test against mobile viewports. */
     {
       name: "Mobile Chrome",
+      testIgnore: PROSPECT_LIST_SPEC,
       use: {
         ...devices["Pixel 5"],
+        ...(process.env.CI && { channel: "chromium-headless-shell" }),
+      },
+    },
+    /* Runs last: its restricted contact cannot be deleted, so resetDb leaves it behind.
+       The spec sets the desktop and mobile viewports itself. */
+    {
+      name: "prospect-list",
+      testMatch: PROSPECT_LIST_SPEC,
+      dependencies: ["chromium", "Mobile Chrome"],
+      use: {
+        ...devices["Desktop Chrome"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
       },
     },

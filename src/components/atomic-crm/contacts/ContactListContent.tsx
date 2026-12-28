@@ -21,6 +21,7 @@ import { Status } from "../misc/Status";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
+import { ProspectStatusBadge } from "./ProspectStatusBadge";
 import { TagsList } from "./TagsList";
 
 export const ContactListContent = () => {
@@ -72,7 +73,7 @@ export const ContactListContent = () => {
   }
 
   if (error) {
-    return null;
+    return <ContactListError />;
   }
 
   return (
@@ -128,8 +129,9 @@ const ContactItemContent = ({
       >
         <Avatar />
         <div className="flex-1 min-w-0">
-          <div className="font-medium">
-            {`${contact.first_name} ${contact.last_name ?? ""}`}
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <span>{`${contact.first_name} ${contact.last_name ?? ""}`}</span>
+            <ProspectStatusBadge contact={contact} />
           </div>
           {contact.title || contact.company_id != null || contact.nb_tasks ? (
             <div className="text-sm text-muted-foreground">
@@ -175,14 +177,31 @@ const ContactItemContent = ({
   );
 };
 
+const ContactListError = () => {
+  const translate = useTranslate();
+  const { refetch } = useListContext<Contact>();
+  return (
+    <div role="alert" className="p-4">
+      <div className="text-center text-muted-foreground mb-4">
+        {translate("resources.contacts.list.error_loading")}
+      </div>
+      <div className="text-center mt-2">
+        <Button
+          onClick={() => {
+            refetch();
+          }}
+        >
+          <RotateCcw />
+          {translate("crm.common.retry")}
+        </Button>
+      </div>
+    </div>
+  );
+};
+
 export const ContactListContentMobile = () => {
   const translate = useTranslate();
-  const {
-    data: contacts,
-    error,
-    isPending,
-    refetch,
-  } = useListContext<Contact>();
+  const { data: contacts, error, isPending } = useListContext<Contact>();
   const oneSecondHasPassed = useTimeout(1000);
 
   if (isPending) {
@@ -210,23 +229,7 @@ export const ContactListContentMobile = () => {
   }
 
   if (error && !contacts) {
-    return (
-      <div className="p-4">
-        <div className="text-center text-muted-foreground mb-4">
-          {translate("resources.contacts.list.error_loading")}
-        </div>
-        <div className="text-center mt-2">
-          <Button
-            onClick={() => {
-              refetch();
-            }}
-          >
-            <RotateCcw />
-            {translate("crm.common.retry")}
-          </Button>
-        </div>
-      </div>
-    );
+    return <ContactListError />;
   }
 
   return (
@@ -288,6 +291,7 @@ const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
                   })}
                 </span>
               ) : null}
+              <ProspectStatusBadge contact={contact} />
             </div>
           </div>
         </div>
