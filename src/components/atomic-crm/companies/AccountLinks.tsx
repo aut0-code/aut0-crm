@@ -36,6 +36,7 @@ import {
 } from "../providers/supabase/account-roster";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import {
+  isSupabaseBackend,
   useAccountLinks,
   useChangeLink,
   useLinkableCompanies,
@@ -52,10 +53,11 @@ const DIRECTIONS: { value: Direction; label: string; option: string }[] = [
   },
 ];
 
-export const AccountLinks = ({ companyId }: { companyId: Identifier }) => (
-  // The key drops the selected company when a link leads to another account.
-  <AccountLinksCard key={companyId} companyId={companyId} />
-);
+export const AccountLinks = ({ companyId }: { companyId: Identifier }) =>
+  isSupabaseBackend() ? (
+    // The key drops the selected company when a link leads to another account.
+    <AccountLinksCard key={companyId} companyId={companyId} />
+  ) : null;
 
 const AccountLinksCard = ({ companyId }: { companyId: Identifier }) => {
   const translate = useTranslateLinks();
@@ -118,7 +120,7 @@ const AccountLinksCard = ({ companyId }: { companyId: Identifier }) => {
   );
 };
 
-const LoadError = ({
+export const LoadError = ({
   message,
   onRetry,
 }: {

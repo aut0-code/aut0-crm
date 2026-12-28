@@ -17,6 +17,7 @@ import {
   type AccountLinks,
   type linkRcmPractice,
 } from "../providers/supabase/account-roster";
+import { config } from "../root/config";
 
 export type Direction = keyof AccountLinks;
 
@@ -25,6 +26,9 @@ const getAccountLinksKey = (companyId: Identifier): QueryKey => [
   "account-links",
   String(companyId),
 ];
+
+export const isSupabaseBackend = () =>
+  Boolean(config.supabaseUrl) && !config.isDemo;
 
 export const useTranslateLinks = () => {
   const translate = useTranslate();
@@ -36,7 +40,7 @@ export const useTranslateLinks = () => {
  * Signs out when the session has expired. A 403 only means that the server
  * refused this link, but authProvider.checkError would sign out on it too.
  */
-const useRejectExpiredSession = () => {
+export const useRejectExpiredSession = () => {
   const logoutIfAccessDenied = useLogoutIfAccessDenied();
   return async (error: unknown): Promise<never> => {
     if (error instanceof HttpError && error.status === 401) {

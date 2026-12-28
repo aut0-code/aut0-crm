@@ -34,7 +34,8 @@ import { MobileBackButton } from "../misc/MobileBackButton";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { Status } from "../misc/Status";
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Company, Contact, Deal } from "../types";
+import type { Company, Deal } from "../types";
+import { AccountLinks } from "./AccountLinks";
 import {
   AdditionalInfo,
   AddressInfo,
@@ -44,6 +45,12 @@ import {
 } from "./CompanyAside";
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyContactsMobile } from "./CompanyContactsMobile";
+import {
+  CompanyRoster,
+  CompanyRosterStatus,
+  MembershipRole,
+} from "./CompanyRoster";
+import { useCompanyRoster, type RosterContact } from "./useCompanyRoster";
 
 export const CompanyShow = (props: ShowBaseProps = {}) => {
   const isMobile = useIsMobile();
@@ -84,6 +91,9 @@ const CompanyShowContentMobile = () => {
         </div>
         <CompanyInfo record={record} />
         <CompanyContactsMobile record={record} />
+        <div className="mb-6 empty:hidden">
+          <AccountLinks companyId={record.id} />
+        </div>
         <AddressInfo record={record} />
         <ContextInfo record={record} />
         <AdditionalInfo record={record} />
@@ -95,6 +105,7 @@ const CompanyShowContentMobile = () => {
 const CompanyShowContent = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Company>();
+  const { data: roster } = useCompanyRoster(record?.id);
   const navigate = useNavigate();
 
   // Get tab from URL or default to "activity"
@@ -112,9 +123,11 @@ const CompanyShowContent = () => {
 
   if (isPending || !record) return null;
 
+  const contactCount = roster?.length ?? record.nb_contacts ?? 0;
+
   return (
     <div className="mt-2 flex pb-2 gap-8">
-      <div className="flex-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
         <Card>
           <CardContent>
             <div className="flex mb-3">
@@ -129,10 +142,10 @@ const CompanyShowContent = () => {
                   {translate("crm.common.activity")}
                 </TabsTrigger>
                 <TabsTrigger value="contacts">
-                  {record.nb_contacts === 0
+                  {contactCount === 0
                     ? translate("resources.companies.no_contacts")
                     : translate("resources.companies.nb_contacts", {
-                        smart_count: record.nb_contacts ?? 0,
+                        smart_count: contactCount,
                       })}
                 </TabsTrigger>
                 {record.nb_deals ? (
@@ -147,31 +160,22 @@ const CompanyShowContent = () => {
                 <ActivityLog companyId={record.id} context="company" />
               </TabsContent>
               <TabsContent value="contacts">
-                {record.nb_contacts ? (
-                  <ReferenceManyField
-                    reference="contacts_summary"
-                    target="company_id"
-                    sort={{ field: "last_name", order: "ASC" }}
-                  >
-                    <div className="flex flex-col gap-4">
-                      <div className="flex flex-row justify-end space-x-2 mt-1">
-                        {!!record.nb_contacts && (
-                          <SortButton
-                            fields={["last_name", "first_name", "last_seen"]}
-                          />
-                        )}
-                        <CreateRelatedContactButton />
-                      </div>
-                      <ContactsIterator />
-                    </div>
-                  </ReferenceManyField>
-                ) : (
+                <CompanyRoster companyId={record.id}>
                   <div className="flex flex-col gap-4">
                     <div className="flex flex-row justify-end space-x-2 mt-1">
+                      {contactCount > 0 && (
+                        <SortButton
+                          fields={["last_name", "first_name", "last_seen"]}
+                        />
+                      )}
                       <CreateRelatedContactButton />
                     </div>
+                    <div>
+                      <CompanyRosterStatus />
+                      <ContactsIterator />
+                    </div>
                   </div>
-                )}
+                </CompanyRoster>
               </TabsContent>
               <TabsContent value="deals">
                 {record.nb_deals ? (
@@ -187,6 +191,7 @@ const CompanyShowContent = () => {
             </Tabs>
           </CardContent>
         </Card>
+        <AccountLinks companyId={record.id} />
       </div>
       <CompanyAside />
     </div>
@@ -197,9 +202,9 @@ const ContactsIterator = () => {
   const translate = useTranslate();
   const [locale = "en"] = useLocaleState();
   const location = useLocation();
-  const { data: contacts, error, isPending } = useListContext<Contact>();
+  const { data: contacts } = useListContext<RosterContact>();
 
-  if (isPending || error) return null;
+  if (!contacts) return null;
 
   return (
     <div className="pt-0">
@@ -228,6 +233,7 @@ const ContactsIterator = () => {
                   &nbsp; &nbsp;
                   <TagsList />
                 </div>
+                <MembershipRole contact={contact} />
               </div>
               {contact.last_seen && (
                 <div className="text-right">
