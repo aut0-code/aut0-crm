@@ -154,9 +154,9 @@ let consent: typeof GoogleConsent;
 const fetchSpy = vi.fn();
 
 const buildDeps = () => ({
-  loadConfig: () => google.loadGoogleConsentConfig((name) => env[name]),
+  getEnv: (name: string) => env[name],
   store: google.createVaultConsentStore(),
-  provider,
+  providers: { disabled: provider, test: provider },
   now: () => now,
 });
 
@@ -525,7 +525,8 @@ describe("guarded reads, revocation and disconnect", () => {
 
     const result = await consent.executeGoogleRead(SALES, {
       ...buildDeps(),
-      config: buildDeps().loadConfig(),
+      config: google.loadGoogleConsentConfig((name) => env[name]),
+      provider,
     });
 
     expect(result.data).toEqual([MAILBOX_MARKER]);
@@ -829,5 +830,238 @@ describe("confidentiality boundary", () => {
     expect(response.status).toBe(400);
     expect(response.body.code).toBe("invalid_input");
     expect(vault.secrets.size).toBe(0);
+  });
+});
+
+describe("simulated Google identity in test mode", () => {
+  const TEST_SALES = "sales@example.invalid";
+  const TEST_REDIRECT = "http://127.0.0.1:5175/#/settings";
+  const CONSENT_URL =
+    "http://127.0.0.1:54341/functions/v1/google-connect/simulated-consent";
+  const TEST_ENV = {
+    GOOGLE_CONNECT_MODE: "test",
+    GOOGLE_DESIGNATED_ACCOUNTS: `${TEST_SALES},events@example.invalid`,
+    GOOGLE_ALLOWED_REDIRECT_URIS: `${TEST_REDIRECT},http://localhost:5175/#/settings`,
+    GOOGLE_OAUTH_CLIENT_ID: "synthetic-local-client",
+    GOOGLE_OAUTH_AUTH_URL: CONSENT_URL,
+  };
+
+  const sendDeployed = (body?: unknown, user = "approver") =>
+    send(user, body, deployed);
+
+  const startTest = () =>
+    sendDeployed({
+      action: "start",
+      accountEmail: TEST_SALES,
+      redirectUri: TEST_REDIRECT,
+    });
+
+  const openConsent = (url: string | URL, method = "GET") =>
+    deployed(new Request(url, { method }));
+
+  const consentUrl = (overrides: Record<string, string> = {}) => {
+    const url = new URL(CONSENT_URL);
+    url.search = new URLSearchParams({
+      client_id: TEST_ENV.GOOGLE_OAUTH_CLIENT_ID,
+      redirect_uri: TEST_REDIRECT,
+      response_type: "code",
+      scope: `${GMAIL} ${CALENDAR}`,
+      state: "synthetic-state",
+      login_hint: TEST_SALES,
+      ...overrides,
+    }).toString();
+    return url;
+  };
+
+  beforeEach(() => {
+    env = { ...TEST_ENV };
+  });
+
+  it("stores a connected then a disconnected account without exposing the synthetic grant", async () => {
+    const started = await startTest();
+    const consented = await openConsent(started.body.data.authorizationUrl);
+    const landing = new URL(consented.headers.get("location")!);
+    const state = landing.searchParams.get("state")!;
+    const code = landing.searchParams.get("code")!;
+
+    expect(consented.status).toBe(302);
+    expect(consented.headers.get("cache-control")).toBe("no-store");
+    expect(landing.origin).toBe("http://127.0.0.1:5175");
+    expect(landing.hash).toBe("#/settings");
+
+    const connected = await sendDeployed({ action: "callback", state, code });
+    const [grant] = readVault("credential");
+
+    expect(connected.status).toBe(200);
+    expect(readVault("connection")).toEqual([
+      expect.objectContaining({
+        accountEmail: TEST_SALES,
+        status: "connected",
+        scopes: [GMAIL, CALENDAR],
+      }),
+    ]);
+
+    const read = await sendDeployed({
+      action: "verify_read",
+      accountEmail: TEST_SALES,
+    });
+    const listed = await sendDeployed(undefined, "admin");
+    const disconnected = await sendDeployed({
+      action: "disconnect",
+      accountEmail: TEST_SALES,
+    });
+
+    expect(read.status).toBe(200);
+    expect(disconnected.body.data.providerRevocation).toBe("confirmed");
+    expect(readVault("connection")).toEqual([
+      expect.objectContaining({
+        accountEmail: TEST_SALES,
+        status: "disconnected",
+      }),
+    ]);
+    expect(readVault("credential")).toEqual([]);
+
+    const afterConsent = [connected, read, listed, disconnected]
+      .map(({ text }) => text)
+      .join("\n");
+    const logged = logs.join("\n");
+    expect(grant.accessToken).toBeTruthy();
+    for (const secret of [grant.accessToken, grant.refreshToken, code, state]) {
+      expect(afterConsent).not.toContain(secret);
+      expect(logged).not.toContain(secret);
+    }
+    expect(started.text).not.toContain(grant.accessToken);
+    expect(logged).toContain("simulated_consent");
+    expect(logged).not.toContain(TEST_SALES);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the provider and the simulated consent unavailable when the mode is unset", async () => {
+    env.GOOGLE_CONNECT_MODE = "";
+    const { body } = await startTest();
+    const url = new URL(body.data.authorizationUrl);
+
+    const consented = await openConsent(url);
+    const response = await sendDeployed({
+      action: "callback",
+      state: url.searchParams.get("state"),
+      code: `simulated:${TEST_SALES}`,
+    });
+
+    expect(consented.status).toBe(404);
+    expect(consented.headers.get("location")).toBeNull();
+    expect(response.status).toBe(502);
+    expect(response.body.code).toBe("provider_error");
+    expect(readVault("connection")).toEqual([]);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it.each([
+    ["GOOGLE_CONNECT_MODE", "live"],
+    ["GOOGLE_DESIGNATED_ACCOUNTS", `${TEST_SALES},${SALES}`],
+    ["GOOGLE_DESIGNATED_ACCOUNTS", "sales@sub.example.invalid"],
+    ["GOOGLE_DESIGNATED_ACCOUNTS", "sales@example.invalid.example.test"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", `${TEST_REDIRECT},${REDIRECT}`],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "http://127.0.0.1.example.test/"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "http://127.0.0.1@example.test/"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "http://user:pass@127.0.0.1:5175/"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "javascript://127.0.0.1/%0Aalert(1)"],
+    ["GOOGLE_OAUTH_AUTH_URL", "https://accounts.example.test/authorize"],
+  ])("refuses unguarded test mode when %s is %j", async (name, value) => {
+    env[name] = value;
+
+    const started = await startTest();
+    const consented = await openConsent(consentUrl());
+
+    expect(started.status).toBe(503);
+    expect(started.body.code).toBe("config_invalid");
+    expect(consented.status).toBe(503);
+    expect(consented.headers.get("location")).toBeNull();
+    expect(vault.secrets.size).toBe(0);
+  });
+
+  it.each([
+    ["client_id", "another-client", 400],
+    ["response_type", "token", 400],
+    ["redirect_uri", "http://127.0.0.1:5175/#/elsewhere", 400],
+    ["login_hint", "", 400],
+    ["login_hint", "other@example.invalid", 403],
+    ["state", "", 400],
+    ["state", "a".repeat(5000), 400],
+    ["scope", GMAIL, 400],
+    ["scope", `${GMAIL} ${CALENDAR} https://mail.google.com/`, 400],
+  ])(
+    "refuses a simulated consent request with %s %j",
+    async (name, value, status) => {
+      const response = await openConsent(consentUrl({ [name]: value }));
+
+      expect(response.status).toBe(status);
+      expect(response.headers.get("location")).toBeNull();
+      expect(vault.secrets.size).toBe(0);
+    },
+  );
+
+  it("only answers a simulated consent page load", async () => {
+    const response = await openConsent(consentUrl(), "POST");
+
+    expect(response.status).toBe(405);
+  });
+
+  it.each(["SYNTH-CODE", "simulated:", `simulated:${SALES}`])(
+    "refuses the authorization code %j and stores no connection",
+    async (code) => {
+      const { body } = await startTest();
+      const state = new URL(body.data.authorizationUrl).searchParams.get(
+        "state",
+      );
+
+      const response = await sendDeployed({ action: "callback", state, code });
+
+      expect(response.body.code).toBe("provider_error");
+      expect(readVault("connection")).toEqual([]);
+      expect(readVault("credential")).toEqual([]);
+    },
+  );
+
+  it("still removes the stored grant on disconnect once the test guard fails", async () => {
+    const { body } = await startTest();
+    const { headers } = await openConsent(body.data.authorizationUrl);
+    const landing = new URL(headers.get("location")!);
+    await sendDeployed({
+      action: "callback",
+      state: landing.searchParams.get("state"),
+      code: landing.searchParams.get("code"),
+    });
+    env.GOOGLE_DESIGNATED_ACCOUNTS = SALES;
+
+    const response = await sendDeployed({
+      action: "disconnect",
+      accountEmail: TEST_SALES,
+    });
+
+    expect(response.body.data.providerRevocation).toBe("unconfirmed");
+    expect(readVault("credential")).toEqual([]);
+    expect(readVault("connection")).toEqual([
+      expect.objectContaining({ status: "disconnected" }),
+    ]);
+  });
+
+  it("does not report a grant it never issued as revoked", async () => {
+    env = { ...ENV, GOOGLE_DESIGNATED_ACCOUNTS: TEST_SALES };
+    provider.exchangeCode.mockResolvedValue(
+      buildExchange({
+        identity: { email: TEST_SALES, emailVerified: true, subject: "real" },
+      }),
+    );
+    await connect(TEST_SALES);
+    env = { ...TEST_ENV };
+
+    const response = await sendDeployed({
+      action: "disconnect",
+      accountEmail: TEST_SALES,
+    });
+
+    expect(response.body.data.providerRevocation).toBe("unconfirmed");
+    expect(readVault("credential")).toEqual([]);
   });
 });

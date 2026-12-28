@@ -24,8 +24,25 @@ import {
 } from "../_shared/googleConsent.ts";
 import type { Principal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
+import {
+  createTestGoogleProvider,
+  isSimulationConfig,
+  simulateConsent,
+} from "./testProvider.ts";
 
 const MAX_INPUT_LENGTH = 4096;
+const SIMULATED_CONSENT_PATH = "/google-connect/simulated-consent";
+
+type GetEnv = (name: string) => string | undefined;
+
+type GoogleConnectMode = "disabled" | "test";
+
+const parseConnectMode = (getEnv: GetEnv): GoogleConnectMode => {
+  const mode = getEnv("GOOGLE_CONNECT_MODE")?.trim();
+  if (!mode) return "disabled";
+  if (mode !== "test") throw new GoogleConsentError("config_invalid");
+  return mode;
+};
 
 const splitList = (raw: string | undefined) =>
   (raw ?? "")
@@ -34,8 +51,9 @@ const splitList = (raw: string | undefined) =>
     .filter(Boolean);
 
 export const loadGoogleConsentConfig = (
-  getEnv: (name: string) => string | undefined,
+  getEnv: GetEnv,
 ): GoogleConsentConfig => {
+  const mode = parseConnectMode(getEnv);
   const accounts = splitList(getEnv("GOOGLE_DESIGNATED_ACCOUNTS"));
   const designatedAccounts = accounts
     .map(parseAccountEmail)
@@ -53,12 +71,16 @@ export const loadGoogleConsentConfig = (
   ) {
     throw new GoogleConsentError("config_invalid");
   }
-  return {
+  const config = {
     designatedAccounts,
     allowedRedirectUris,
     clientId,
     authorizationEndpoint,
   };
+  if (mode === "test" && !isSimulationConfig(config)) {
+    throw new GoogleConsentError("config_invalid");
+  }
+  return config;
 };
 
 const secretPrefix = (kind: RestrictedKind) => `crm_google_${kind}:`;
@@ -160,19 +182,42 @@ const parseCommand = async (req: Request): Promise<ConsentCommand> => {
   }
 };
 
-type GoogleConnectDeps = Omit<GoogleConsentDeps, "config"> & {
-  loadConfig: () => GoogleConsentConfig;
+type GoogleConnectDeps = Pick<GoogleConsentDeps, "store" | "now"> & {
+  getEnv: GetEnv;
+  providers: Record<GoogleConnectMode, GoogleOAuthProvider>;
+};
+
+const loadConsentDeps = ({
+  getEnv,
+  providers,
+  ...deps
+}: GoogleConnectDeps): GoogleConsentDeps => ({
+  ...deps,
+  config: loadGoogleConsentConfig(getEnv),
+  provider: providers[parseConnectMode(getEnv)],
+});
+
+const loadDepsDespiteBrokenConfig = (deps: GoogleConnectDeps) => {
+  try {
+    return loadConsentDeps(deps);
+  } catch {
+    return { ...deps, provider: deps.providers.disabled };
+  }
 };
 
 const runCommand = async (
   command: ConsentCommand,
   principal: Principal,
-  { loadConfig, ...deps }: GoogleConnectDeps,
+  deps: GoogleConnectDeps,
 ) => {
   if (command.action === "disconnect") {
-    return disconnectConnection(principal, command.accountEmail, deps);
+    return disconnectConnection(
+      principal,
+      command.accountEmail,
+      loadDepsDespiteBrokenConfig(deps),
+    );
   }
-  const consentDeps = { ...deps, config: loadConfig() };
+  const consentDeps = loadConsentDeps(deps);
   switch (command.action) {
     case "list":
       return { connections: await listConnections(principal, consentDeps) };
@@ -239,11 +284,51 @@ const respond = async (
   }
 };
 
+const respondToSimulatedConsent = async (
+  req: Request,
+  { getEnv, now }: GoogleConnectDeps,
+): Promise<Response> => {
+  const event: Record<string, string> = {
+    action: "simulated_consent",
+    occurredAt: now().toISOString(),
+  };
+  try {
+    if (parseConnectMode(getEnv) === "disabled") {
+      return createErrorResponse(404, "Not Found");
+    }
+    if (req.method !== "GET") {
+      return createErrorResponse(405, "Method Not Allowed");
+    }
+    const { accountEmail, location } = simulateConsent(
+      new URL(req.url).searchParams,
+      loadGoogleConsentConfig(getEnv),
+      MAX_INPUT_LENGTH,
+    );
+    event.accountId = await toAccountId(accountEmail);
+    console.warn("google-connect", JSON.stringify({ ...event, outcome: "ok" }));
+    return new Response(null, {
+      status: 302,
+      headers: { Location: location, "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    const { status, message, code } = toRedactedError(error);
+    console.error(
+      "google-connect",
+      JSON.stringify({ ...event, outcome: "refused", code }),
+    );
+    return createErrorResponse(status, message, { code });
+  }
+};
+
 export const createGoogleConnectHandler =
   (deps: GoogleConnectDeps) =>
   async (req: Request): Promise<Response> =>
-    OptionsMiddleware(req, (req) =>
-      AuthMiddleware(req, (req) =>
+    OptionsMiddleware(req, async (req) => {
+      // A browser navigation carries no Authorization header.
+      if (new URL(req.url).pathname.endsWith(SIMULATED_CONSENT_PATH)) {
+        return respondToSimulatedConsent(req, deps);
+      }
+      return AuthMiddleware(req, (req) =>
         UserMiddleware(req, async (req, user) => {
           if (req.method !== "GET" && req.method !== "POST") {
             return createErrorResponse(405, "Method Not Allowed");
@@ -254,14 +339,19 @@ export const createGoogleConnectHandler =
             (req, principal) => respond(req, principal, deps),
           );
         }),
-      ),
-    );
+      );
+    });
+
+const now = () => new Date();
 
 Deno.serve(
   createGoogleConnectHandler({
-    loadConfig: () => loadGoogleConsentConfig((name) => Deno.env.get(name)),
+    getEnv: (name) => Deno.env.get(name),
     store: createVaultConsentStore(),
-    provider: unavailableProvider,
-    now: () => new Date(),
+    providers: {
+      disabled: unavailableProvider,
+      test: createTestGoogleProvider(now),
+    },
+    now,
   }),
 );

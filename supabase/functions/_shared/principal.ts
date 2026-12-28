@@ -39,7 +39,7 @@ type SaleMembership = {
   disabled: boolean;
 };
 
-type AuthUser = {
+export type AuthUser = {
   app_metadata: Record<string, unknown>;
   banned_until?: unknown;
   deleted_at?: unknown;
@@ -67,7 +67,7 @@ const isPastTimestamp = (value: unknown): boolean => {
   );
 };
 
-const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
+export const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
   deleted_at != null ||
   (banned_until != null && !isPastTimestamp(banned_until));
 

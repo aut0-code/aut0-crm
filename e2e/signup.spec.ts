@@ -42,11 +42,11 @@ test("an administrator can still create users", async ({
   await page.getByRole("link", { name: "New user" }).click();
   await page.getByLabel("First name").fill("Marie");
   await page.getByLabel("Last name").fill("Curie");
-  await page.getByLabel("Email").fill("marie@curie.com");
+  await page.getByLabel("Email").fill("marie@example.invalid");
   await page.getByRole("button", { name: "Save" }).click();
 
   await expect(page.getByText(/^User created/)).toBeVisible();
   await expect(
-    page.getByRole("cell", { name: "marie@curie.com" }),
+    page.getByRole("cell", { name: "marie@example.invalid" }),
   ).toBeVisible();
 });
