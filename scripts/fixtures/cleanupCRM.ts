@@ -197,20 +197,46 @@ const EXIT_REFUSED = 4;
 
 const APPEND_ONLY_AUDIT_TABLE = "public.crm_audit_events";
 
-const ARRAY_EDGES: Edge[] = [
-  {
-    child: "public.deals",
-    parent: "public.contacts",
-    joinSql: "parent.id = any(child.contact_ids)",
-    isCascade: false,
-  },
-  {
-    child: "public.contacts",
-    parent: "public.tags",
-    joinSql: "parent.id = any(child.tags)",
-    isCascade: false,
-  },
-];
+// References between planned tables that have no foreign key for the catalog to list.
+const UNCONSTRAINED_EDGES: Edge[] = [
+  ["public.deals", "any(child.contact_ids)", "public.contacts"],
+  ["public.contacts", "any(child.tags)", "public.tags"],
+  ["public.tasks", "child.sales_id", "public.sales"],
+  ["public.crm_activity_events", "child.actor_sales_id", "public.sales"],
+  ["public.crm_outreach_drafts", "child.created_by_sales_id", "public.sales"],
+  [
+    "public.crm_outreach_draft_revisions",
+    "child.actor_sales_id",
+    "public.sales",
+  ],
+  [
+    "public.crm_outreach_approval_decisions",
+    "child.decider_sales_id",
+    "public.sales",
+  ],
+  [
+    "public.crm_outreach_approval_decisions",
+    "child.decider_user_id",
+    "auth.users",
+  ],
+  [
+    "public.crm_outreach_draft_recipients",
+    "child.contact_id",
+    "public.contacts",
+  ],
+  [
+    "public.crm_outreach_draft_recipients",
+    "child.company_id",
+    "public.companies",
+  ],
+  ["public.crm_outreach_draft_recipients", "child.deal_id", "public.deals"],
+  ["public.contact_restrictions", "child.restricted_by", "auth.users"],
+].map(([child, reference, parent]) => ({
+  child,
+  parent,
+  joinSql: `parent.id = ${reference}`,
+  isCascade: false,
+}));
 
 const CATALOG_STATEMENT = `
 select jsonb_build_object(
@@ -274,7 +300,7 @@ const edgesOf = ({ foreignKeys }: Catalog): Edge[] => [
   ...foreignKeys
     .filter(({ child, parent }) => PLANNED.has(child) && PLANNED.has(parent))
     .map((key) => ({ ...key, joinSql: joinSqlOf(key) })),
-  ...ARRAY_EDGES,
+  ...UNCONSTRAINED_EDGES,
 ];
 
 const refusalQueries = (runId: string, catalog: Catalog) => {

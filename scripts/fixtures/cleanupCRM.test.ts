@@ -122,6 +122,16 @@ const ORDINARY_COMPANY =
 const ORDINARY_TAG = "(select id from public.tags where name = 'Ordinary tag')";
 const memberOf = (runId: string) =>
   `(select id from public.sales where user_id = '${identitiesOf(runId)[0].userId}')`;
+const ORDINARY_MEMBER = `(select id from public.sales where user_id = '${ORDINARY_USER}')`;
+
+const addDecision = (salesId: string, userId: string) => `
+  insert into public.crm_outreach_approval_decisions (
+    draft_id, revision_id, content_hash, recipient_count, decision, decided_at,
+    decider_user_id, decider_sales_id, fixture_run_id
+  )
+  select draft_id, id, content_hash, recipient_count, 'approved', now(), '${userId}', ${salesId}, '${RUN}'
+  from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
+`;
 
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
@@ -246,6 +256,7 @@ describe("previewCleanup", () => {
       insert into crm_private.gmail_held_participants values ('${RUN}', 'message', ${contactOf(RUN)}, null);
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
+      ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       `,
       () => previewUnchanged(RUN),
     );
@@ -253,6 +264,7 @@ describe("previewCleanup", () => {
     expect(refusals).toEqual([]);
     expect(counts).toEqual({
       ...EXPECTED_PREVIEW,
+      "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
       "public.contact_research_edits": 1,
       "public.contact_research_snapshots": 1,
@@ -415,6 +427,73 @@ describe("refusals", () => {
       name: "an ordinary company assigned to a run member",
       plant: `update public.companies set sales_id = ${memberOf(RUN)} where id = ${ORDINARY_COMPANY}`,
       refusals: [crossRun("public.companies")],
+    },
+    {
+      name: "an ordinary task assigned to a run member",
+      plant: `update public.tasks set sales_id = ${memberOf(RUN)} where text = 'Ordinary task'`,
+      refusals: [crossRun("public.tasks")],
+    },
+    {
+      name: "a run task assigned to an ordinary member",
+      plant: `update public.tasks set sales_id = ${ORDINARY_MEMBER} where fixture_run_id = '${RUN}'`,
+      refusals: [crossRun("public.tasks")],
+    },
+    {
+      name: "another run's task assigned to a run member",
+      plant: `update public.tasks set sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.tasks")],
+    },
+    {
+      name: "a run task assigned to another run's member",
+      plant: `update public.tasks set sales_id = ${memberOf(OTHER_RUN)} where fixture_run_id = '${RUN}'`,
+      refusals: [crossRun("public.tasks")],
+    },
+    {
+      name: "another run's activity logged by a run member",
+      plant: `update public.crm_activity_events set actor_sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_activity_events")],
+    },
+    {
+      name: "another run's draft created by a run member",
+      plant: `update public.crm_outreach_drafts set created_by_sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_outreach_drafts")],
+    },
+    {
+      name: "another run's draft revision prepared by a run member",
+      plant: `update public.crm_outreach_draft_revisions set actor_sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_outreach_draft_revisions")],
+    },
+    {
+      name: "a run decision by an ordinary member",
+      plant: addDecision(ORDINARY_MEMBER, identitiesOf(RUN)[0].userId),
+      refusals: [crossRun("public.crm_outreach_approval_decisions")],
+    },
+    {
+      name: "a run decision by an ordinary account",
+      plant: addDecision(memberOf(RUN), ORDINARY_USER),
+      refusals: [crossRun("public.crm_outreach_approval_decisions")],
+    },
+    {
+      name: "another run's draft addressed to a run contact",
+      plant: `update public.crm_outreach_draft_recipients set contact_id = ${contactOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_outreach_draft_recipients")],
+    },
+    {
+      name: "another run's draft addressed to a run company inbox",
+      plant: `update public.crm_outreach_draft_recipients set channel_scope = 'shared', company_id = ${companyOf(RUN)}
+        where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_outreach_draft_recipients")],
+    },
+    {
+      name: "another run's draft about a run deal",
+      plant: `update public.crm_outreach_draft_recipients set deal_id = ${dealOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
+      refusals: [crossRun("public.crm_outreach_draft_recipients")],
+    },
+    {
+      name: "a run contact restricted by an ordinary account",
+      plant: `update public.contact_restrictions set restricted_by = '${ORDINARY_USER}' where contact_id in
+        (select id from public.contacts where fixture_run_id = '${RUN}')`,
+      refusals: [crossRun("public.contact_restrictions")],
     },
   ])("refuses $name", async ({ plant, refusals }) => {
     const preview = await withPlanted(plant, () => previewUnchanged(RUN));
