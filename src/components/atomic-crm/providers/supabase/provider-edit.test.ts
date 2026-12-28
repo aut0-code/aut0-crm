@@ -157,6 +157,23 @@ describe("createProvider", () => {
       provider_revision: NEXT_REVISION,
     });
   });
+
+  it("refuses a phone number padded to 41 characters without a request", async () => {
+    const value = "202-555-0101".padEnd(41, " ");
+
+    await expect(
+      createProvider({
+        data: {
+          first_name: "Test",
+          channels_to_add: [{ scope: "direct", kind: "phone", value }],
+        },
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { hint: "crm_channel_invalid" },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("updateProvider", () => {
@@ -196,6 +213,11 @@ describe("updateProvider", () => {
     ["a phone number of 21 digits", "phone", "202555010120255501012"],
     ["a phone number with letters", "phone", "202-555-0101 ext"],
     ["a phone number of 41 characters", "phone", `2025550${"-".repeat(33)}1`],
+    [
+      "a phone number padded to 41 characters",
+      "phone",
+      "202-555-0101".padEnd(41, " "),
+    ],
   ] as const)("refuses %s without a request", async (_, kind, value) => {
     const invalid = { scope: "direct", kind, value };
 
@@ -212,6 +234,7 @@ describe("updateProvider", () => {
     ["email", `${"a".repeat(238)}@example.invalid`],
     ["phone", "555-0101"],
     ["phone", "+1 (202) 555.0101"],
+    ["phone", "202-555-0101".padEnd(40, " ")],
   ] as const)("accepts the %s %s", async (kind, value) => {
     await update({ channels_to_add: [{ scope: "direct", kind, value }] });
 

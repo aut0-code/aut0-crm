@@ -57,7 +57,7 @@ const isValidChannel = ({ kind, value }: ProviderChannelDraft) => {
   }
   const digits = text.replace(/\D/g, "").length;
   return (
-    text.length <= MAX_PHONE_LENGTH &&
+    value.length <= MAX_PHONE_LENGTH &&
     /^[\d\s()+.-]+$/.test(text) &&
     digits >= PHONE_DIGITS.min &&
     digits <= PHONE_DIGITS.max

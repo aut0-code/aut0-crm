@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(111);
+select plan(116);
 
 create function pg_temp.run_as(p_name text, p_sql text)
 returns text
@@ -272,6 +272,7 @@ from (values
   ('a phone number of 21 digits is refused', '{"scope": "direct", "kind": "phone", "value": "202555010120255501012"}'),
   ('a phone number with letters is refused', '{"scope": "direct", "kind": "phone", "value": "202-555-0101 ext"}'),
   ('a phone number of 41 characters is refused', jsonb_build_object('scope', 'direct', 'kind', 'phone', 'value', '2025550' || repeat('-', 33) || '1')),
+  ('a phone number padded to 41 characters is refused', jsonb_build_object('scope', 'direct', 'kind', 'phone', 'value', rpad('202-555-0101', 41))),
   ('an unknown kind is refused', '{"scope": "direct", "kind": "fax", "value": "202-555-0101"}'),
   ('an unknown scope is refused', '{"scope": "other", "kind": "phone", "value": "202-555-0101"}'),
   ('a missing scope is refused', '{"kind": "phone", "value": "202-555-0101"}'),
@@ -290,6 +291,12 @@ select pg_temp.refuses(
   '22023 invalid provider channel crm_channel_invalid', 'one invalid channel refuses the whole creation'
 );
 select pg_temp.refuses(
+  '{"first_name": "Test", "last_name": "Not Created"}' || pg_temp.adding(
+    jsonb_build_object('scope', 'direct', 'kind', 'phone', 'value', rpad('202-555-0101', 41))
+  ),
+  '22023 invalid provider channel crm_channel_invalid', 'a phone number padded to 41 characters refuses the creation'
+);
+select pg_temp.refuses(
   pg_temp.edit(-1, jsonb_build_object('channels_to_add', channels)),
   '22023 invalid provider channel crm_channel_invalid', label
 )
@@ -299,6 +306,15 @@ from (values
     select jsonb_agg(jsonb_build_object('scope', 'direct', 'kind', 'email', 'value', n || '@example.invalid')) from generate_series(1, 51) as n
   ))
 ) as invalid(label, channels);
+
+select is(
+  pg_temp.outreach((pg_temp.save(
+    '{"first_name": "Test", "last_name": "Padded"}' || pg_temp.adding(
+      jsonb_build_object('scope', 'direct', 'kind', 'phone', 'value', rpad('202-555-0140', 40))
+    )
+  )::jsonb ->> 'id')::bigint)::jsonb,
+  '[["direct", null, "phone", "202-555-0140", true]]', 'a phone number padded to 40 characters is saved without the padding'
+);
 
 -- Shared channels need a linked practice
 

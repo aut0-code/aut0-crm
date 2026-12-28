@@ -14,7 +14,7 @@ as $$
     end
     and case p_channel ->> 'kind'
       when 'email' then length(channel.value) <= 254 and channel.value ~ '^[^[:space:]@]+@[^[:space:]@]+$'
-      when 'phone' then length(channel.value) <= 40 and channel.value ~ '^[0-9[:space:]()+.-]+$'
+      when 'phone' then length(p_channel ->> 'value') <= 40 and channel.value ~ '^[0-9[:space:]()+.-]+$'
     end
     and crm_private.channel_key(p_channel ->> 'kind', channel.value) is not null,
     false
