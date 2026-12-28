@@ -289,8 +289,8 @@ begin
 end;
 $$;
 
--- Gives the winner of a merge the practice links and channels of the loser. Both merge
--- paths call it before they update the winner and delete the loser.
+-- Gives the winner of a merge the practice links, channels and research edits of the loser. Both
+-- merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
 language plpgsql
@@ -339,6 +339,18 @@ begin
   select p_winner_id, kind, value, created_at, retired_at, removed_from_record
   from public.contact_channels
   where contact_id = p_loser_id and retired_at is not null;
+
+  -- Guarded because service_role cannot write edits but can merge contacts that have none.
+  if exists (select 1 from public.contact_research_edits where contact_id = p_loser_id) then
+    insert into public.contact_research_edits as winner (contact_id, sales_profile, in_working_cohort, relationship_flags)
+    select p_winner_id, sales_profile, in_working_cohort, relationship_flags
+    from public.contact_research_edits
+    where contact_id = p_loser_id
+    on conflict (contact_id) do update set
+      sales_profile = coalesce(winner.sales_profile, excluded.sales_profile),
+      in_working_cohort = coalesce(winner.in_working_cohort, excluded.in_working_cohort),
+      relationship_flags = excluded.relationship_flags || winner.relationship_flags;
+  end if;
 end;
 $$;
 
