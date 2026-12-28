@@ -67,7 +67,6 @@ jobs:
               run: CI=1 npm run test:unit:app -- --run --shard=${{ matrix.shard }}/4
 
     e2e-test:
-        if: github.event_name == 'push'
         timeout-minutes: 10
         runs-on: ubuntu-latest
         needs: build
