@@ -836,6 +836,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/directChannels.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/contactModel.ts",
           "type": "registry:component"
         },

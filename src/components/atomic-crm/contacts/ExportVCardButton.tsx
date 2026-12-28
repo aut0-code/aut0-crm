@@ -1,12 +1,14 @@
 import { Download } from "lucide-react";
-import { useGetOne, useRecordContext, useTranslate } from "ra-core";
+import { useGetOne, useNotify, useRecordContext, useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
 import type { Contact, Company } from "../types";
 import { exportToVCard } from "./contactModel";
+import { withDirectChannels } from "./directChannels";
 
 export const ExportVCardButton = () => {
   const contact = useRecordContext<Contact>();
   const translate = useTranslate();
+  const notify = useNotify();
 
   // Fetch the company data on mount
   const { data: company } = useGetOne<Company>(
@@ -17,6 +19,15 @@ export const ExportVCardButton = () => {
 
   const handleExport = async () => {
     if (!contact) return;
+
+    let exportedContact: Contact;
+    try {
+      [exportedContact] = await withDirectChannels([contact]);
+    } catch (error) {
+      console.error("Failed to load the contact channels:", error);
+      notify("ra.notification.http_error", { type: "error" });
+      return;
+    }
 
     // Fetch and convert avatar to base64 if it exists
     let photoData: { base64: string; mimeType: string } | undefined = undefined;
@@ -48,7 +59,7 @@ export const ExportVCardButton = () => {
     }
 
     // Generate vCard content
-    const vCardContent = exportToVCard(contact, company, photoData);
+    const vCardContent = exportToVCard(exportedContact, company, photoData);
 
     // Create blob and download
     const blob = new Blob([vCardContent], {

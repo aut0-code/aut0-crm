@@ -25,6 +25,8 @@ type EligibilityRow = ContactRow &
     is_eligible: boolean;
   };
 
+export type DirectChannel = ContactRow & ProspectOutreachChannel;
+
 type ProspectRead = {
   view: string;
   columns: string;
@@ -126,6 +128,13 @@ const RESTRICTIONS: ProspectRead = {
   orderBy: ["contact_id", "id"],
 };
 
+const DIRECT_CHANNELS: ProspectRead = {
+  view: "contact_reachable_channels",
+  columns: "contact_id, kind, value",
+  orderBy: ["contact_id", "kind", "value"],
+  match: { scope: "direct" },
+};
+
 const toContactIds = (rows: ContactRow[]) => [
   ...new Set(rows.map(({ contact_id }) => contact_id)),
 ];
@@ -218,6 +227,12 @@ const withProspect = async (contacts: RaRecord[]) => {
     ),
   }));
 };
+
+/** Reads the emails and numbers in use that are the contacts' own, not their practice's. */
+export const fetchDirectChannels = (
+  contactIds: Identifier[],
+): Promise<DirectChannel[]> =>
+  readRowsOf<DirectChannel>(contactIds, DIRECT_CHANNELS);
 
 /** Lists contacts with the prospect filters, plus each row's outreach status when `meta.prospect` is set. */
 export const getProspectList = async (

@@ -58,6 +58,11 @@ alter table public.contacts add column fts tsvector generated always as (
     )
 ) stored;
 
+-- Direct channels are not on the contact row, so global_search() adds them to its document.
+alter table public.contact_channels add column fts tsvector generated always as (
+    public.search_document(value)
+) stored;
+
 alter table public.deals add column fts tsvector generated always as (
     setweight(public.search_document(name), 'A')
     || public.search_document(variadic array[description] || categories)
@@ -78,6 +83,7 @@ alter table public.deal_notes add column fts tsvector generated always as (
 -- Partial indexes mirror what global_search() returns: open tasks, live deals.
 create index companies_fts_idx on public.companies using gin (fts);
 create index contacts_fts_idx on public.contacts using gin (fts);
+create index contact_channels_fts_idx on public.contact_channels using gin (fts) where contact_id is not null and retired_at is null;
 create index deals_fts_idx on public.deals using gin (fts) where archived_at is null;
 create index tasks_fts_idx on public.tasks using gin (fts) where done_date is null;
 create index contact_notes_fts_idx on public.contact_notes using gin (fts);
@@ -110,6 +116,11 @@ alter table public.deal_notes alter column fts set statistics 10000;
 -- `content` carries the searched fields in their original form, so the client
 -- can show and highlight where the words matched.
 --
+-- A contact is also found by its active direct channels. The words of a query can
+-- be split between the contact and its channels, so the channels with any of them
+-- join the contact's document, which must match them all. A shared channel
+-- belongs to the practice, so it never finds a person.
+--
 -- force_custom_plan plans each call with the actual query: with a generic plan
 -- the planner could not tell a rare word (use the GIN index) from a common one
 -- (walk the date index), and could not skip the resources left out.
@@ -121,6 +132,7 @@ CREATE OR REPLACE FUNCTION "public"."global_search"("query" "text", "resources" 
 #variable_conflict use_column
 declare
     tsq tsquery := public.search_query(query);
+    any_word constant tsquery := replace(tsq::text, '&', '|')::tsquery;
     row_limit constant integer := least(coalesce(max_results, 50), 200);
 begin
     if tsq is null or row_limit < 1 then
@@ -143,10 +155,21 @@ begin
             (select cc.name from public.companies cc where cc.id = co.company_id), co.id, null::bigint, co.first_seen,
             concat_ws(' · ', co.title, co.background,
                 (select string_agg(e ->> 'email', ' ') from jsonb_array_elements(co.email_jsonb) e),
-                (select string_agg(p ->> 'number', ' ') from jsonb_array_elements(co.phone_jsonb) p)),
-            ts_rank(co.fts, tsq) as rank
+                (select string_agg(p ->> 'number', ' ') from jsonb_array_elements(co.phone_jsonb) p),
+                (select string_agg(saved.value, ' ' order by saved.id) from public.contact_channels saved
+                where saved.contact_id = co.id and saved.retired_at is null and not exists (
+                    select 1 from crm_private.record_channels(to_jsonb(co)) listed
+                    where listed.kind = saved.kind and listed.value = saved.value
+                ))),
+            ts_rank(co.fts || coalesce(direct.fts, ''), tsq) as rank
         from public.contacts co
-        where (resources is null or 'contacts' = any(resources)) and co.fts @@ tsq
+        left join (
+            select saved.contact_id as owner_id, public.search_document(string_agg(saved.value, ' ')) as fts
+            from public.contact_channels saved
+            where saved.contact_id is not null and saved.retired_at is null and saved.fts @@ any_word
+            group by saved.contact_id
+        ) direct on direct.owner_id = co.id
+        where (resources is null or 'contacts' = any(resources)) and (co.fts || coalesce(direct.fts, '')) @@ tsq
         order by rank desc, co.first_seen desc nulls last
         limit row_limit)
         union all
