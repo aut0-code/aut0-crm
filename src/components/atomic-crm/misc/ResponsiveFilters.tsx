@@ -1,3 +1,5 @@
+import { Fragment, useState } from "react";
+import { flushSync } from "react-dom";
 import { FilterLiveForm, useListContext, useTranslate } from "ra-core";
 import { SearchInput, type SearchInputProps } from "@/components/admin";
 import {
@@ -33,6 +35,7 @@ export const ResponsiveFilters = ({
   } = searchInput || {};
   const isMobile = useIsMobile();
   const { setFilters, filterValues } = useListContext();
+  const [clearCount, setClearCount] = useState(0);
 
   // Count active filters excluding the search filter
   const activeFiltersCount = Object.entries(filterValues || {}).filter(
@@ -40,6 +43,9 @@ export const ResponsiveFilters = ({
   ).length;
 
   const handleClearFilters = () => {
+    // FilterLiveForm applies a pending edit when it unmounts. Remount the filters
+    // first, so that the edit cannot land after the clear.
+    flushSync(() => setClearCount((count) => count + 1));
     // Preserve only the search filter
     const searchValue = filterValues[source];
     const preservedFilters = searchValue ? { [source]: searchValue } : {};
@@ -89,7 +95,7 @@ export const ResponsiveFilters = ({
               </SheetTitle>
             </SheetHeader>
             <div className="flex-1 overflow-y-auto flex flex-col gap-3 pb-4">
-              {children}
+              <Fragment key={clearCount}>{children}</Fragment>
             </div>
             <SheetFooter className="-p-4 relative">
               <div className="absolute -top-12 left-0 right-0 h-8 bg-gradient-to-t from-background to-transparent pointer-events-none" />
