@@ -93,6 +93,7 @@ select is(
       contact_id::text, company_id::text, deal_id::text
     ] order by occurred_at, id)
     from public.crm_activity_events
+    where contact_id = -1 or company_id = -1
   $$),
   '[
     ["meeting", "outbound", "01-01 09:00", "Introductory meeting", null, "-1", null],
@@ -105,7 +106,8 @@ select is(
 );
 
 select is(
-  (select to_jsonb(array_agg(distinct array[actor_type, actor_id, actor_sales_id::text])) from public.crm_activity_events),
+  (select to_jsonb(array_agg(distinct array[actor_type, actor_id, actor_sales_id::text])) from public.crm_activity_events
+    where contact_id = -1 or company_id = -1),
   (select jsonb_build_array(jsonb_build_array('human', user_id, id::text)) from public.sales where user_id = '00000000-0000-4000-8000-000000000171'),
   'each event names the member who logged it'
 );
