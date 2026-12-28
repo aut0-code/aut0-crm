@@ -74,7 +74,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.0.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.1.0"]);
   });
 
   it.each([
