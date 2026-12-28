@@ -122,7 +122,7 @@ export const SettingsPageMobile = () => {
             <Button
               variant="destructive"
               className="w-full h-12 text-base"
-              onClick={() => logout()}
+              onClick={() => logout({}, undefined, false)}
             >
               <LogOut className="size-5 mr-3" />
               <Translate i18nKey="ra.auth.logout">Log out</Translate>

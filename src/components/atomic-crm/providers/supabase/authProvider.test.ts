@@ -138,6 +138,11 @@ describe("Supabase session isolation", () => {
 
   it.each([
     { name: "loopback", url: LOOPBACK_URL, redirectTo: "/sign-up" },
+    {
+      name: "absolute localhost",
+      url: "http://localhost.:54341",
+      redirectTo: "/sign-up",
+    },
     { name: "hosted", url: HOSTED_URL, redirectTo: "/login" },
   ])(
     "preserves other sessions when redirecting an uninitialized $name CRM to $redirectTo",
@@ -570,8 +575,11 @@ describe("isHostedSupabase", () => {
     "http://127.0.0.1:54341",
     "http://127.1.2.3:54341",
     "http://localhost:54321",
+    "http://localhost.:54321",
     "http://api.localhost",
+    "http://api.localhost.",
     "http://[::1]:54321",
+    "http://[::ffff:127.0.0.1]:54321",
   ])("treats %s as local", (url) => {
     expect(isHostedSupabase(url)).toBe(false);
   });
@@ -581,6 +589,8 @@ describe("isHostedSupabase", () => {
     "http://10.0.0.5:8000",
     "https://127.0.0.1.example.invalid",
     "https://localhost.example.invalid",
+    "https://localhost.example.invalid.",
+    "http://[::ffff:10.0.0.5]:8000",
     "not a url",
   ])("treats %s as hosted", (url) => {
     expect(isHostedSupabase(url)).toBe(true);
