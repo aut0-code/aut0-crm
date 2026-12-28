@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(54);
+select plan(76);
 
 insert into public.user_invitations (user_id)
 values ('00000000-0000-4000-8000-000000000009');
@@ -177,6 +177,118 @@ select results_eq(
   'the winner keeps its one restriction'
 );
 
+create function pg_temp.eligibility_of(p_contact_id bigint)
+returns setof text
+language sql
+as $$
+  select pg_temp.read_as_member(format(
+    'select scope, value, is_eligible, denial from public.contact_outreach_eligibility where contact_id = %s',
+    p_contact_id
+  ));
+$$;
+
+insert into public.companies (id, name, logo, phone_number) values
+  (-10, 'Test Shared Practice', '{}', '555-010-0010'),
+  (-11, 'Test Unrelated Practice', '{}', '555-010-0011'),
+  (-12, 'Test Second Practice', '{}', '555-010-0012');
+insert into public.contacts (id, first_name, last_name, company_id, phone_jsonb) values
+  (-10, 'Test', 'Provider A', -10, '[{"number": "555-010-0100"}, {"number": "555-010-0101"}]'),
+  (-11, 'Test', 'Colleague B', -10, '[{"number": "555-010-0110"}]'),
+  (-12, 'Test', 'Contact C', null, '[{"number": "+1 (555) 010-0100"}, {"number": "555.010.0101"}, {"number": "555 010 0019"}, {"number": "555-010-0120"}]'),
+  (-13, 'Test', 'Provider D', -11, '[{"number": "555-010-0130"}]'),
+  (-14, 'Test', 'Contact E', null, '[{"number": "555-010-0080"}, {"number": "555-010-0140"}]');
+insert into public.contact_company_memberships (contact_id, company_id, role) values
+  (-10, -12, 'provider'),
+  (-11, -12, 'provider');
+insert into public.contact_channels (contact_id, company_id, kind, value, retired_at) values
+  (-10, null, 'email', 'provider-a@example.invalid', null),
+  (null, -10, 'phone', '555-010-0019', now()),
+  (-8, null, 'phone', '555-010-0080', null);
+
+select is(
+  pg_temp.run_as('authenticated', $$update public.contacts set phone_jsonb = '[{"number": "555-010-0100"}]' where id = -10$$),
+  1::bigint, 'a member removes one of provider A''s numbers, which retires it'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-10)',
+  array[
+    '(direct,555-010-0100,t,)', '(direct,provider-a@example.invalid,t,)',
+    '(shared,555-010-0010,t,)', '(shared,555-010-0012,t,)'
+  ],
+  'before the flag, provider A''s direct and shared channels are eligible'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-14)', array['(direct,555-010-0080,t,)', '(direct,555-010-0140,t,)'],
+  'a number shared with an unrestricted contact in another fixture scope is eligible'
+);
+
+select is(
+  pg_temp.run_as('authenticated', $$insert into public.contact_restrictions (contact_id, source, reason_code) values (-10, 'manual', 'requested')$$),
+  1::bigint, 'a member flags provider A'
+);
+
+insert into public.contact_restrictions (contact_id, source, reason_code) values (-8, 'import', 'source_flag');
+
+select set_eq(
+  'select pg_temp.eligibility_of(-10)',
+  array[
+    '(direct,555-010-0100,f,contact_restricted)', '(direct,provider-a@example.invalid,f,contact_restricted)',
+    '(shared,555-010-0010,f,channel_restricted)', '(shared,555-010-0012,f,channel_restricted)'
+  ],
+  'after the flag, provider A''s direct and shared channels are denied'
+);
+
+select set_eq(
+  $$select pg_temp.read_as_member('select is_contactable from public.contact_reachability where contact_id = -10')$$,
+  array['(t)'], 'provider A still reads as contactable'
+);
+
+select set_eq(
+  $$select pg_temp.read_as_member('select source, reason_code, restricted_at is not null, restricted_by from public.contact_restrictions where contact_id = -10')$$,
+  array['(manual,requested,t,00000000-0000-4000-8000-000000000009)'],
+  'provider A''s restriction reads back with its source, reason and time'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-11)',
+  array[
+    '(direct,555-010-0110,t,)',
+    '(shared,555-010-0010,f,channel_restricted)', '(shared,555-010-0012,f,channel_restricted)'
+  ],
+  'colleague B keeps a direct channel but loses the channels of both practices shared with provider A'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-12)',
+  array[
+    '(direct,"+1 (555) 010-0100",f,channel_restricted)', '(direct,555.010.0101,f,channel_restricted)',
+    '(direct,"555 010 0019",f,channel_restricted)', '(direct,555-010-0120,t,)'
+  ],
+  'contact C is denied the current and retired numbers of provider A and the practice, in any format'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-13)', array['(direct,555-010-0130,t,)', '(shared,555-010-0011,t,)'],
+  'provider D at an unrelated practice stays eligible'
+);
+
+select set_eq(
+  'select pg_temp.eligibility_of(-14)', array['(direct,555-010-0080,f,channel_restricted)', '(direct,555-010-0140,t,)'],
+  'a restriction in another fixture scope denies the number it shares'
+);
+
+select is_empty(
+  $$select pg_temp.read_as_member('select contact_id from public.contact_outreach_eligibility where contact_id = -8 union all select contact_id from public.contact_restrictions where contact_id = -8')$$,
+  'the member cannot see the contact or restriction behind that denial'
+);
+
+select table_privs_are('public', 'contact_outreach_eligibility', api_role, privileges, api_role || ' has the expected access to eligibility')
+from (values ('anon', array[]::text[]), ('authenticated', array['SELECT']), ('service_role', array['SELECT'])) as expected (api_role, privileges);
+select function_privs_are('crm_private', 'is_restricted_channel', array['text', 'text'], api_role, privileges, api_role || ' has the expected access to the channel check')
+from (values ('public', array[]::text[]), ('anon', array[]::text[]), ('authenticated', array['EXECUTE']), ('service_role', array['EXECUTE'])) as expected (api_role, privileges);
+
 update public.sales set disabled = true where user_id = '00000000-0000-4000-8000-000000000009';
 
 select is_empty(
@@ -190,6 +302,16 @@ select throws_ok(
   'a disabled member cannot flag a contact'
 );
 
+select is_empty(
+  $$select pg_temp.read_as_member('select contact_id from public.contact_outreach_eligibility')$$,
+  'a disabled member reads no eligibility'
+);
+
+select throws_ok(
+  $$select pg_temp.run_as('authenticated', $q$select crm_private.is_restricted_channel('phone', '555-010-0100')$q$)$$,
+  '42501', 'CRM membership required', 'a disabled member cannot probe for restricted channels'
+);
+
 set local request.jwt.claim.sub = '';
 
 select is(
@@ -201,6 +323,11 @@ select results_eq(
   'select source, reason_code, restricted_by from public.contact_restrictions where contact_id = -4',
   $$values ('import', 'source_flag', null::uuid)$$,
   'an import without a signed-in user records no actor'
+);
+
+select is(
+  pg_temp.run_as('service_role', 'select 1 from public.contact_outreach_eligibility where contact_id = -11 and not is_eligible'),
+  2::bigint, 'the service role reads denied channels without a signed-in user'
 );
 
 select * from finish();
