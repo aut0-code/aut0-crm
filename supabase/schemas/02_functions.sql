@@ -243,24 +243,33 @@ $$;
 CREATE OR REPLACE FUNCTION "crm_private"."assert_fixture_scope"("parent_table" "regclass", "parent_ids" bigint[], "run_id" "text") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
-    AS $$
+    AS $_$
 declare
-  mismatched boolean;
+  expected_ids bigint[] := array(select distinct id from unnest(parent_ids) as id where id is not null);
+  found_count bigint;
+  in_scope_count bigint;
 begin
-  if parent_ids is null or cardinality(parent_ids) = 0 then
+  if cardinality(expected_ids) = 0 then
     return;
   end if;
 
+  -- Foreign keys are checked after this trigger. The key share lock keeps each parent
+  -- from being deleted and recreated in another scope before then.
   execute format(
-    'select exists (select 1 from %s where id = any($1) and fixture_run_id is distinct from $2)',
+    'select count(*), count(*) filter (where fixture_run_id is not distinct from $2)
+     from (select fixture_run_id from %s where id = any($1) for key share) as parents',
     parent_table
-  ) into mismatched using parent_ids, run_id;
+  ) into found_count, in_scope_count using expected_ids, run_id;
 
-  if mismatched then
+  if in_scope_count < found_count then
     raise exception 'Cross-scope reference to %', parent_table using errcode = '42501';
   end if;
+
+  if found_count < cardinality(expected_ids) then
+    raise exception 'Missing parent reference to %', parent_table using errcode = '23503';
+  end if;
 end;
-$$;
+$_$;
 
 CREATE OR REPLACE FUNCTION "crm_private"."current_fixture_run_id"() RETURNS "text"
     LANGUAGE "sql" STABLE SECURITY DEFINER
@@ -269,6 +278,23 @@ CREATE OR REPLACE FUNCTION "crm_private"."current_fixture_run_id"() RETURNS "tex
   select fixture_run_id
   from public.sales
   where user_id = (select auth.uid()) and not disabled;
+$$;
+
+CREATE OR REPLACE FUNCTION "crm_private"."enforce_assigned_fixture_parents"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+begin
+  if tg_table_name = 'contacts' then
+    perform crm_private.assert_fixture_scope('public.tags', new.tags, new.fixture_run_id);
+  elsif tg_table_name = 'deals' then
+    perform crm_private.assert_fixture_scope('public.contacts', new.contact_ids, new.fixture_run_id);
+  elsif tg_table_name = 'tasks' then
+    perform crm_private.assert_fixture_scope('public.sales', array[new.sales_id], new.fixture_run_id);
+  end if;
+
+  return new;
+end;
 $$;
 
 CREATE OR REPLACE FUNCTION "crm_private"."enforce_fixture_scope"() RETURNS "trigger"
@@ -280,22 +306,29 @@ begin
     raise exception 'Cannot change fixture_run_id' using errcode = '42501';
   end if;
 
+  -- OLD is null on insert, so every id counts as added.
   if tg_table_name <> 'tags' then
-    perform crm_private.assert_fixture_scope('public.sales', array[new.sales_id], new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.sales', array(select new.sales_id except select old.sales_id), new.fixture_run_id);
   end if;
 
   if tg_table_name in ('contacts', 'deals') then
-    perform crm_private.assert_fixture_scope('public.companies', array[new.company_id], new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.companies', array(select new.company_id except select old.company_id), new.fixture_run_id);
   end if;
 
   if tg_table_name = 'contacts' then
-    perform crm_private.assert_fixture_scope('public.tags', new.tags, new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.tags', array(select unnest(new.tags) except select unnest(old.tags)), new.fixture_run_id);
   elsif tg_table_name = 'deals' then
-    perform crm_private.assert_fixture_scope('public.contacts', new.contact_ids, new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.contacts', array(select unnest(new.contact_ids) except select unnest(old.contact_ids)), new.fixture_run_id);
   elsif tg_table_name in ('contact_notes', 'tasks') then
-    perform crm_private.assert_fixture_scope('public.contacts', array[new.contact_id], new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.contacts', array(select new.contact_id except select old.contact_id), new.fixture_run_id);
   elsif tg_table_name = 'deal_notes' then
-    perform crm_private.assert_fixture_scope('public.deals', array[new.deal_id], new.fixture_run_id);
+    perform crm_private.assert_fixture_scope(
+      'public.deals', array(select new.deal_id except select old.deal_id), new.fixture_run_id);
   end if;
 
   return new;
