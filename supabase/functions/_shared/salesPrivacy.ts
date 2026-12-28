@@ -125,7 +125,9 @@ const MAIL_HEADER_FAMILIES =
   "ARC|BIMI|CFBL|Content|Discarded-X400|Disposition-Notification|Downgraded|List|MMHS|Resent|TLS-Report|X|X400";
 const MAIL_HEADER_FIELD = String.raw`(?:${MAIL_HEADER_NAMES}|(?:${MAIL_HEADER_FAMILIES})-[a-z\d-]+)`;
 const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
-const HEADER_PADDING = String.raw`[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Z}\t\v\f*]*`;
+const INVISIBLE_CLASSES = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}`;
+const INVISIBLE_CHARS = new RegExp(`[${INVISIBLE_CLASSES}]`, "gu");
+const HEADER_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Z}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
   `^${HEADER_PADDING}${MAIL_HEADER_FIELD}${HEADER_PADDING}:`,
   "imu",
@@ -134,6 +136,7 @@ const DATE_HEADER_LINE = new RegExp(
   String.raw`^${HEADER_PADDING}Date${HEADER_PADDING}:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}`,
   "imu",
 );
+const HEADER_RULES = new Set([MAIL_HEADER_LINE, DATE_HEADER_LINE]);
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
@@ -209,10 +212,15 @@ const findKeyReasons = (key: string): ReasonCode[] => {
 const findTextReasons = (
   text: string,
   shouldTest: (pattern: RegExp) => boolean = () => true,
-): ReasonCode[] =>
-  FORBIDDEN_RULES.filter(({ content }) =>
-    content.some((pattern) => shouldTest(pattern) && pattern.test(text)),
+): ReasonCode[] => {
+  const visibleText = text.replace(INVISIBLE_CHARS, "");
+  const matches = (pattern: RegExp) =>
+    pattern.test(text) ||
+    (HEADER_RULES.has(pattern) && pattern.test(visibleText));
+  return FORBIDDEN_RULES.filter(({ content }) =>
+    content.some((pattern) => shouldTest(pattern) && matches(pattern)),
   ).map(({ reason }) => reason);
+};
 
 const decodeUrlText = (url: string): string =>
   new URLSearchParams(`url=${url.replaceAll("&", "%26")}`).get("url") ?? url;

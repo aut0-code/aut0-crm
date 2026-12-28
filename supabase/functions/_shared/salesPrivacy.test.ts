@@ -342,6 +342,27 @@ const forbidden: [
     { summary: `X-Mailer\ufe0f: ${MARKER}` },
   ],
   ...[
+    ["a combining grapheme joiner", `X-\u034fMailer: ${MARKER}`],
+    [
+      "a combining grapheme joiner on a later line",
+      `Hello\nX-\u034fMailer: ${MARKER}`,
+    ],
+    ["a zero-width space", `Sub\u200bject: ${MARKER}`],
+    [
+      "a combining grapheme joiner in Date",
+      `Da\u034fte: Thu, 1 Jan 2026 10:00:00 +0000\n${MARKER}`,
+    ],
+  ].map(([splitter, summary]): [string, string, Record<string, unknown>] => [
+    "raw_mail",
+    `header split by ${splitter}`,
+    { summary },
+  ]),
+  [
+    "raw_mail",
+    "Date header spaced with byte order marks",
+    { summary: `Date: Thu, 1\ufeffJan\ufeff2026\n${MARKER}` },
+  ],
+  ...[
     ["body", `?view=cm&body=${MARKER}`],
     ["encoded body key", `?view=cm&b%6Fdy=${MARKER}`],
     ["subject", `?view=cm&su=${MARKER}`],
@@ -722,6 +743,10 @@ describe("forbidden content", () => {
     [
       "prose with a zero-width joiner",
       { summary: "Team \u{1f469}\u200d\u{1f4bb} wants a demo" },
+    ],
+    [
+      "prose with a combining grapheme joiner",
+      { summary: "Team\u034f wants a demo" },
     ],
     [
       "a long run of byte order marks with no header",
