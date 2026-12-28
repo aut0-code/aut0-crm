@@ -128,6 +128,7 @@ const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
 // U+2800 renders blank but is category So, so no Unicode property here covers it.
 const INVISIBLE_CLASSES = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}\u2800`;
 const INVISIBLE_CHARS = new RegExp(`[${INVISIBLE_CLASSES}]`, "gu");
+const VISIBLE_CHAR = new RegExp(`[^${INVISIBLE_CLASSES}\\p{Z}\\p{C}]`, "u");
 const HEADER_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Z}\t\v\f*]*`;
 const LINE_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Zs}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
@@ -210,6 +211,9 @@ export const findKeyReasons = (key: string): ReasonCode[] => {
     ({ reason }) => reason,
   );
 };
+
+export const hasVisibleText = (text: string): boolean =>
+  VISIBLE_CHAR.test(text);
 
 export const findTextReasons = (
   text: string,

@@ -10,6 +10,7 @@ import {
 import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
 import { logActivity } from "./tools/logActivity.ts";
+import { manageOpportunity } from "./tools/manageOpportunity.ts";
 import { readTimeline } from "./tools/readTimeline.ts";
 import { saveProspect } from "./tools/saveProspect.ts";
 
@@ -79,7 +80,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.3.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.4.0"]);
   });
 
   it.each([
@@ -114,6 +115,7 @@ describe("MCP tool registry", () => {
         "find_prospects",
         "save_prospect",
         "log_activity",
+        "manage_opportunity",
         "read_timeline",
         "complete_task",
       ],
@@ -126,14 +128,21 @@ describe("MCP tool registry", () => {
     [
       "an edit-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:edit"] }),
-      ["save_prospect", "log_activity", "complete_task"],
+      ["save_prospect", "log_activity", "manage_opportunity", "complete_task"],
     ],
   ])("offers %s the CRM tools they may use", (_label, principal, names) => {
     const server = { registerTool: vi.fn() };
 
     registerCrmTools(
       server as never,
-      [findProspects, saveProspect, logActivity, readTimeline, completeTask],
+      [
+        findProspects,
+        saveProspect,
+        logActivity,
+        manageOpportunity,
+        readTimeline,
+        completeTask,
+      ],
       principal,
       { postgres: {} as never, userId: principal.userId },
     );
