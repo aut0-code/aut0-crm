@@ -167,7 +167,7 @@ test.describe("MCP tools", () => {
     const { result } = await send(request, token, INITIALIZE);
 
     expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.3.0" });
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.4.0" });
   });
 
   test("gives a teammate the read and edit tools", async ({ request }) => {
@@ -179,6 +179,7 @@ test.describe("MCP tools", () => {
       "find_prospects",
       "list_tasks",
       "log_activity",
+      "manage_opportunity",
       "read_timeline",
       "save_prospect",
     ]);
