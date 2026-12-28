@@ -1,10 +1,15 @@
 import { z } from "npm:zod@^4.3.6";
 import {
-  sha256Hex,
-  type GoogleSyncSink,
-  type SyncEvent,
-  type SyncStream,
-} from "./googleSync.ts";
+  addParticipants,
+  loadMessageStates,
+  lockCapture,
+  logActivity,
+  recordCopies,
+  removeActivity,
+  type MessageState,
+  type Query,
+} from "./gmailCaptureStore.ts";
+import { sha256Hex, type SyncEvent, type SyncStream } from "./googleSync.ts";
 import {
   MAX_FUTURE_SKEW_MS,
   type Direction,
@@ -12,11 +17,18 @@ import {
   type SalesSummaryRecord,
 } from "./salesPrivacy.ts";
 
-const ACTIVITY_SOURCE = "gmail";
-const ACTIVITY_CHANNEL = "email";
 const MESSAGE_URL_PREFIX = "https://mail.google.com/mail/u/0/#all/";
 const SENT_LABEL = "SENT";
-const EXCLUDED_LABELS = ["DRAFT", "SPAM", "TRASH"];
+const EXCLUDED_LABELS = [
+  "DRAFT",
+  "SPAM",
+  "TRASH",
+  "CATEGORY_PROMOTIONS",
+  "CATEGORY_SOCIAL",
+  "CATEGORY_FORUMS",
+];
+const MAILING_LIST_HEADERS = ["list-id", "list-unsubscribe"];
+const BULK_PRECEDENCE = /^(?:bulk|list|junk)$/i;
 
 const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\((?:[^()\\]|\\.)*\)/g;
 const GROUP_LABEL = /^[^@<>]*:/;
@@ -49,24 +61,25 @@ const gmailHeadersOnlySchema = z.object({
 
 type GmailMessage = z.infer<typeof gmailHeadersOnlySchema>;
 
-type Query = Parameters<GoogleSyncSink["processPage"]>[2];
-
 type Envelope = Pick<SalesSummaryRecord, "occurred_at" | "source_url"> & {
   source_event_id: string;
+  copyKey: string;
   isSent: boolean;
   isReply: boolean;
   from: string;
   recipients: string[];
 };
 
-type SkipReason = "duplicate" | "unrelated" | "invalid";
-type SkipCounts = Record<SkipReason, number>;
+type SkipReason = "unrelated" | "invalid";
+type SkipCounts = Record<SkipReason | "duplicate", number>;
 
 type Directory = {
   internal: ReadonlySet<string>;
-  saleIds: ReadonlyMap<string, number>;
+  saleIds: ReadonlyMap<string, number | null>;
   contactIds: ReadonlyMap<string, number | null>;
 };
+
+type MessageCopy = { copyKey: string; activity: EmailActivity };
 
 export type GmailPage = {
   stream: SyncStream;
@@ -85,13 +98,14 @@ export type EmailActivity = SalesSummaryRecord & {
 
 /**
  * Must store the activities through `query`, once per `source_event_id`: the
- * sync cursor moves past them, and a replayed page delivers them again.
+ * sync cursor moves past them, and a held message is not delivered again.
  */
 export type HoldForReview = (
   activities: readonly EmailActivity[],
   query: Query,
 ) => Promise<void>;
 
+/** Counts messages. `held` also counts those that an earlier page handed to review. */
 export type GmailCaptureReport = {
   logged: number;
   already_logged: number;
@@ -120,12 +134,16 @@ const isExcluded = (message: GmailMessage): boolean =>
   message.labelIds.some((label) => EXCLUDED_LABELS.includes(label)) ||
   headerValues(message, "auto-submitted").some(
     (value) => value.toLowerCase() !== "no",
+  ) ||
+  MAILING_LIST_HEADERS.some((name) => headerValues(message, name).length > 0) ||
+  headerValues(message, "precedence").some((value) =>
+    BULK_PRECEDENCE.test(value),
   );
 
-const readEnvelope = async ({
-  eventKey,
-  payload,
-}: SyncEvent): Promise<Envelope | SkipReason> => {
+const readEnvelope = async (
+  { eventKey, payload }: SyncEvent,
+  accountId: string,
+): Promise<Envelope | SkipReason> => {
   const parsed = gmailHeadersOnlySchema.safeParse(payload);
   if (!parsed.success) return "invalid";
   const message = parsed.data;
@@ -136,6 +154,7 @@ const readEnvelope = async ({
   const [messageId] = headerValues(message, "message-id");
   return {
     source_event_id: messageId ? await sha256Hex(messageId) : eventKey,
+    copyKey: await sha256Hex(`${accountId}:${message.id}`),
     occurred_at: new Date(message.internalDate).toISOString(),
     source_url: `${MESSAGE_URL_PREFIX}${message.id}`,
     isSent: message.labelIds.includes(SENT_LABEL),
@@ -147,36 +166,54 @@ const readEnvelope = async ({
   };
 };
 
+const toIdMap = (
+  entries: [string, number | bigint | null][],
+): Map<string, number | null> =>
+  new Map(
+    entries.map(([email, id]) => [email, id === null ? null : Number(id)]),
+  );
+
 const loadDirectory = async (
   addresses: string[],
   designatedAccounts: readonly string[],
   query: Query,
 ): Promise<Directory> => {
   const sales = await query(
-    `select lower(btrim(email)) as email, id from public.sales
-     where lower(btrim(email)) = any($1::text[])`,
+    `select address.email,
+       coalesce(
+         min(sale.id) filter (where address.is_primary),
+         case when count(distinct sale.id) = 1 then min(sale.id) end
+       ) as id
+     from public.sales sale
+     cross join lateral (
+       select lower(btrim(sale.email)) as email, true as is_primary
+       union all
+       select lower(btrim(alias)), false
+       from jsonb_array_elements_text(sale.secondary_emails) as alias
+     ) as address
+     where address.email = any($1::text[])
+       and sale.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+     group by address.email`,
     [addresses],
   );
   const contacts = await query(
     `select email, contact_id from public.email_reply_matches
-     where email = any($1::text[])`,
+     where email = any($1::text[])
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
     [addresses],
   );
-  const saleIds = new Map(
-    (sales.rows as { email: string; id: number | bigint }[]).map(
-      ({ email, id }) => [email, Number(id)],
+  const saleIds = toIdMap(
+    (sales.rows as { email: string; id: number | bigint | null }[]).map(
+      ({ email, id }) => [email, id],
     ),
   );
   return {
     internal: new Set([...designatedAccounts, ...saleIds.keys()]),
     saleIds,
-    contactIds: new Map(
+    contactIds: toIdMap(
       (
         contacts.rows as { email: string; contact_id: number | bigint | null }[]
-      ).map(({ email, contact_id }) => [
-        email,
-        contact_id === null ? null : Number(contact_id),
-      ]),
+      ).map(({ email, contact_id }) => [email, contact_id]),
     ),
   };
 };
@@ -188,7 +225,7 @@ const toRefs = (
   [...new Set(ids)].flatMap((id) => (id == null ? [] : [{ kind, id }]));
 
 const toActivity = (
-  { isSent, isReply, from, recipients, ...record }: Envelope,
+  { copyKey: _copyKey, isSent, isReply, from, recipients, ...record }: Envelope,
   accountEmail: string,
   { internal, saleIds, contactIds }: Directory,
 ): EmailActivity | "unrelated" => {
@@ -225,97 +262,152 @@ const toActivity = (
   };
 };
 
-/** Turns each eligible message into one activity that holds none of its text or addresses. */
-export const translateGmailPage = async (
+/** Names a contact only if every copy does: a recipient in Bcc shows only on the sender's copy. */
+const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
+  const [first, ...others] = copies.map(({ activity }) => activity);
+  return others.reduce(
+    (merged, { contact_id, participant_ids }) => ({
+      ...merged,
+      contact_id: merged.contact_id === contact_id ? contact_id : null,
+      participant_ids: [
+        ...merged.participant_ids,
+        ...participant_ids.filter(
+          ({ kind, id }) =>
+            !merged.participant_ids.some(
+              (known) => known.kind === kind && known.id === id,
+            ),
+        ),
+      ],
+    }),
+    first,
+  );
+};
+
+/** Groups the page's eligible copies by message. A message with no eligible copy counts as unrelated. */
+const readMessages = async (
   { stream, events, designatedAccounts }: GmailPage,
   query: Query,
-): Promise<{ activities: EmailActivity[]; skipped: SkipCounts }> => {
-  const envelopes = await Promise.all(events.map(readEnvelope));
+): Promise<{ messages: MessageCopy[][]; skipped: SkipCounts }> => {
+  if (
+    stream.source !== "gmail" ||
+    !designatedAccounts.includes(stream.accountEmail)
+  ) {
+    throw new Error("Not a Gmail page of a designated account");
+  }
+  const results = await Promise.all(
+    events.map((event) => readEnvelope(event, stream.accountId)),
+  );
+  const envelopes = results.filter((result) => typeof result !== "string");
   const directory = await loadDirectory(
     [
       stream.accountEmail,
-      ...envelopes.flatMap((envelope) =>
-        typeof envelope === "string"
-          ? []
-          : [envelope.from, ...envelope.recipients],
-      ),
+      ...envelopes.flatMap(({ from, recipients }) => [from, ...recipients]),
     ],
     designatedAccounts,
     query,
   );
-  const seen = new Set<string>();
-  const results = envelopes.map((envelope) => {
-    if (typeof envelope === "string") return envelope;
-    if (seen.has(envelope.source_event_id)) return "duplicate";
-    seen.add(envelope.source_event_id);
-    return toActivity(envelope, stream.accountEmail, directory);
-  });
+  const messageIds = [
+    ...new Set(envelopes.map(({ source_event_id }) => source_event_id)),
+  ];
+  const messages = messageIds
+    .map((id) =>
+      envelopes
+        .filter(({ source_event_id }) => source_event_id === id)
+        .flatMap((envelope) => {
+          const activity = toActivity(envelope, stream.accountEmail, directory);
+          return activity === "unrelated"
+            ? []
+            : [{ copyKey: envelope.copyKey, activity }];
+        }),
+    )
+    .filter((copies) => copies.length > 0);
   const countOf = (reason: SkipReason) =>
     results.filter((result) => result === reason).length;
   return {
-    activities: results.filter((result) => typeof result !== "string"),
+    messages,
     skipped: {
-      duplicate: countOf("duplicate"),
-      unrelated: countOf("unrelated"),
+      duplicate: envelopes.length - messageIds.length,
+      unrelated: countOf("unrelated") + messageIds.length - messages.length,
       invalid: countOf("invalid"),
     },
   };
 };
 
-const listLoggedIds = async (
-  activities: EmailActivity[],
+/** Turns each eligible message into one activity that holds none of its text or addresses. */
+export const translateGmailPage = async (
+  page: GmailPage,
   query: Query,
-): Promise<Set<string>> => {
-  const { rows } = await query(
-    `select source_event_id from public.crm_activity_events
-     where source = $1 and source_event_id = any($2::text[])`,
-    [ACTIVITY_SOURCE, activities.map(({ source_event_id }) => source_event_id)],
-  );
-  return new Set(
-    (rows as { source_event_id: string }[]).map(
-      ({ source_event_id }) => source_event_id,
-    ),
-  );
+): Promise<{ activities: EmailActivity[]; skipped: SkipCounts }> => {
+  const { messages, skipped } = await readMessages(page, query);
+  return { activities: messages.map(mergeCopies), skipped };
 };
 
-const logActivity = (
-  { participant_ids: _participants, ...event }: EmailActivity,
+const captureMessage = async (
+  copies: MessageCopy[],
+  state: MessageState | undefined,
   query: Query,
-) =>
-  query("select * from public.log_crm_activity($1::text::jsonb)", [
-    JSON.stringify({
-      ...event,
-      source: ACTIVITY_SOURCE,
-      channel: ACTIVITY_CHANNEL,
-    }),
-  ]);
+): Promise<"logged" | "already_logged" | "held" | EmailActivity> => {
+  const eventId = state?.eventId ?? null;
+  const wasHeld = state?.hasAmbiguousCopy ?? false;
+  // A replayed copy cannot change a decision, or an address that became shared would undo it.
+  const evidence =
+    wasHeld || eventId !== null
+      ? copies.filter(({ copyKey }) => !state?.copyKeys.has(copyKey))
+      : copies;
+  if (evidence.length === 0)
+    return wasHeld && eventId === null ? "held" : "already_logged";
+
+  const activity = mergeCopies(evidence);
+  await recordCopies(
+    activity.source_event_id,
+    evidence.map(({ copyKey }) => copyKey),
+    activity.contact_id === null,
+    query,
+  );
+  // An activity for a held message was logged by whoever reviewed it, so it stays.
+  if (wasHeld) return eventId === null ? "held" : "already_logged";
+  if (activity.contact_id === null) {
+    if (eventId !== null) await removeActivity(eventId, query);
+    return activity;
+  }
+  if (eventId !== null) {
+    await addParticipants(eventId, activity.participant_ids, query);
+    return "already_logged";
+  }
+  await logActivity(activity, query);
+  return "logged";
+};
 
 const capturePage = async (
   page: GmailPage,
   query: Query,
   holdForReview: HoldForReview,
 ): Promise<GmailCaptureReport> => {
-  if (page.stream.source !== "gmail") throw new Error("Not a Gmail page");
-  const { activities, skipped } = await translateGmailPage(page, query);
-  // log_crm_activity refuses a known message with another time, and each account's copy has its own.
-  const loggedIds = await listLoggedIds(activities, query);
-  const fresh = activities.filter(
-    ({ source_event_id }) => !loggedIds.has(source_event_id),
-  );
-  const resolved = fresh.filter(({ contact_id }) => contact_id !== null);
-  const unresolved = fresh.filter(({ contact_id }) => contact_id === null);
-  for (const activity of resolved) await logActivity(activity, query);
+  const { messages, skipped } = await readMessages(page, query);
+  await lockCapture(query);
+  const messageIdOf = ([{ activity }]: MessageCopy[]) =>
+    activity.source_event_id;
+  const states = await loadMessageStates(messages.map(messageIdOf), query);
+  const outcomes: Awaited<ReturnType<typeof captureMessage>>[] = [];
+  for (const copies of messages) {
+    const state = states.get(messageIdOf(copies));
+    outcomes.push(await captureMessage(copies, state, query));
+  }
+  const unresolved = outcomes.filter((outcome) => typeof outcome !== "string");
   if (unresolved.length > 0) await holdForReview(unresolved, query);
+  const countOf = (name: "logged" | "already_logged" | "held") =>
+    outcomes.filter((outcome) => outcome === name).length;
   return {
-    logged: resolved.length,
-    already_logged: activities.length - fresh.length,
-    held: unresolved.length,
+    logged: countOf("logged"),
+    already_logged: countOf("already_logged"),
+    held: countOf("held") + unresolved.length,
     skipped,
   };
 };
 
 /**
  * Logs each message that identifies one contact and hands the rest to `holdForReview`.
+ * A later copy that does not identify that contact moves the message from the timeline to review.
  * Run it in the sync sink's transaction, so a failure leaves no part of the page.
  */
 export const captureGmailPage = async (
