@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(14);
+select plan(20);
 
 create function pg_temp.sign_up_users(p_is_dated boolean)
 returns void
@@ -49,6 +49,15 @@ create function pg_temp.make_log_untracked()
 returns void
 language sql
 as $$ update public.crm_audit_events set history_id = null, fixture_run_id = null $$;
+
+create function pg_temp.runs_at_sales_id(p_sales_id bigint)
+returns text[]
+language sql
+as $$
+  select array_agg(fixture_run_id order by id)
+  from public.crm_audit_events
+  where entity_type = 'sales' and entity_id = p_sales_id
+$$;
 
 create function pg_temp.moved_users_insert_owners()
 returns text[]
@@ -181,6 +190,76 @@ select pg_temp.moved_users_insert_owners() as deleted_user_owners,
   (select count(*) from recorded_events join public.crm_audit_events using (id, history_id)) as unchanged_count \gset
 rollback to savepoint before_scenario;
 
+-- The profile sync writes to the arriving sales row before that row's own audit trigger fires.
+select pg_temp.sign_up_users(true) \g /dev/null
+select id as bootstrap_id from public.sales where email = 'bootstrap@example.invalid' \gset
+select id as alpha_id from public.sales where email = 'alpha@example.invalid' \gset
+select id as disabled_id from public.sales where email = 'disabled-alpha@example.invalid' \gset
+with freed as (update public.sales set id = -1 where id = :bootstrap_id)
+delete from public.sales where email = 'ordinary@example.invalid';
+with synced as (
+  update auth.users set raw_user_meta_data = '{"first_name":"New"}'
+  where email = 'ordinary@example.invalid' returning id, email
+)
+insert into public.sales (id, user_id, email, administrator) select :bootstrap_id, id, email, false from synced;
+update public.sales set id = -3 where id = :alpha_id;
+with synced as (
+  update auth.users set raw_user_meta_data = '{"first_name":"New"}'
+  where email = 'beta@example.invalid' returning id
+)
+update public.sales set id = :alpha_id from synced where user_id = synced.id;
+with synced as (
+  update auth.users set raw_user_meta_data = '{"first_name":"Newer"}'
+  where email = 'ordinary@example.invalid' returning id
+), freed as (
+  update public.sales set id = -5 from synced where sales.id = :disabled_id returning synced.id
+)
+update public.sales set id = :disabled_id from freed where user_id = freed.id;
+select pg_temp.make_log_untracked() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration();
+\else
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\endif
+insert into public.fixture_runs (run_id) values ('run-old');
+update public.sales set fixture_run_id = 'run-old' where id = -1;
+select pg_temp.history_numbers_in_log_order('sales', array[:bootstrap_id]) as nested_in_insert,
+  pg_temp.history_numbers_in_log_order('sales', array[:alpha_id]) as nested_in_move,
+  pg_temp.history_numbers_in_log_order('sales', array[:disabled_id]) as nested_or_earlier,
+  pg_temp.runs_at_sales_id(:bootstrap_id) as nested_in_insert_runs \gset
+rollback to savepoint before_scenario;
+
+insert into auth.users (id, email, is_sso_user, created_at) values
+  ('00000000-0000-4000-8000-000000000001', 'first@example.invalid', false, '2026-01-01');
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000002');
+insert into auth.users (id, email, is_sso_user, created_at) values
+  ('00000000-0000-4000-8000-000000000002', 'second@example.invalid', false, '2026-01-02');
+insert into public.fixture_runs (run_id) values ('run-second'), ('run-first');
+select id as first_id from public.sales where email = 'first@example.invalid' \gset
+select id as second_id from public.sales where email = 'second@example.invalid' \gset
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000001', true) \g /dev/null
+set local role authenticated;
+insert into public.tags (id, name, color) values (600, 'Written by first', '#000');
+reset role;
+select set_config('request.jwt.claim.sub', '', true) \g /dev/null
+update public.sales set id = -1 where id = :first_id;
+delete from public.sales where id = -1;
+insert into public.sales (id, user_id, email, administrator)
+values (:first_id, '00000000-0000-4000-8000-000000000001', 'first@example.invalid', true);
+update public.sales set id = -2 where id = :second_id;
+update public.sales set id = -3 where id = :first_id;
+update public.sales set fixture_run_id = 'run-second' where id = -2;
+select pg_temp.make_log_untracked() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration();
+\else
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\endif
+update public.sales set fixture_run_id = 'run-first' where id = -3;
+select pg_temp.history_numbers_in_log_order('sales', array[:first_id, :second_id, -1, -2, -3]) as replaced_user,
+  pg_temp.runs_at_sales_id(-1) as replaced_user_runs \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -199,6 +278,18 @@ select is(:'moved_then_reused'::text, '1,1,2,2', 'a row keeps its history after 
 select is(:'moved_later'::text, '1,1', 'a legacy insert joins the history of an id change recorded later');
 select is(:recorded_count, 5, 'the scenario records events before the backfill');
 select is(:unchanged_count, :recorded_count, 'recorded histories are unchanged');
+select is(:'nested_in_insert'::text, '1,2,2',
+  'a write nested in the insert that reuses an id freed by a move belongs to the inserted row');
+select is(:'nested_in_insert_runs'::text[], array['run-old', null, null],
+  'assigning a run to the moved row leaves the events of the row that took its id alone');
+select is(:'nested_in_move'::text, '1,2,2',
+  'a write nested in the id change that reuses an id freed by a move belongs to the arriving row');
+select is(:'nested_or_earlier'::text, '1,2,3',
+  'a write that either the leaving or the arriving row could have made has its own history');
+select is(:'replaced_user'::text, '1,2,1,1,3,2,3,2,3',
+  'when a user''s sales row is deleted and inserted again, each move stays with its own insert');
+select is(:'replaced_user_runs'::text[], array[null, null]::text[],
+  'assigning a run to the replacement leaves the deleted row''s events alone');
 select ok(:'is_history_required'::boolean, 'every event must have a history');
 
 select * from finish();
