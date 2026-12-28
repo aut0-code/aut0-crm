@@ -12,7 +12,7 @@ export type ExpectedCounts = Record<Cohort, number>;
 type DifferenceReason =
   Reason | "count_below_expected" | "count_above_expected" | "unaccounted_row";
 
-/** One database connection. A pool could run each statement on a different one. */
+/** One idle database connection. A pool could run each statement on a different one. */
 export type Connection = {
   query: (
     sql: string,
@@ -53,10 +53,29 @@ const KNOWN_RECORDS = `
     )
   ) as known`;
 
+const NO_ACTIVE_TRANSACTION = "25P01";
+
+/** Postgres accepts a savepoint only inside a transaction. Releasing it leaves that transaction as it was. */
+const hasOpenTransaction = async (connection: Connection) => {
+  try {
+    await connection.query("savepoint preview_import");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === NO_ACTIVE_TRANSACTION) {
+      return false;
+    }
+    throw error;
+  }
+  await connection.query("release savepoint preview_import");
+  return true;
+};
+
 const readKnownRecords = async (
   connection: Connection,
   { source, fixtureRunId }: RecordScope,
 ) => {
+  if (await hasOpenTransaction(connection)) {
+    throw new Error("The preview connection already has an open transaction");
+  }
   await connection.query("begin transaction read only");
   try {
     const { rows } = await connection.query(KNOWN_RECORDS, [
@@ -187,7 +206,10 @@ export const reconcileImport = (
   };
 };
 
-/** Reports what an import would do. The database refuses any write while it reads. */
+/**
+ * Reports what an import would do. The database refuses any write while it reads.
+ * Throws if the connection has an open transaction, because ending the preview would end it too.
+ */
 export const previewImport = async ({
   paths,
   expected,

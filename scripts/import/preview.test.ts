@@ -397,6 +397,38 @@ describe("database access", () => {
     expect(await readTables()).toEqual(before);
   });
 
+  it("refuses a connection with an open transaction and keeps its pending work", async () => {
+    await database.query("begin");
+    try {
+      await database.query(
+        "insert into public.companies (name) values ('Pending')",
+      );
+      const before = await readTables();
+
+      const refused = preview(generateWorkbook(SMALL), SMALL);
+      await Promise.allSettled([refused]);
+
+      expect(before["public.companies"].count).toBe(1);
+      expect(await readTables()).toEqual(before);
+      await expect(refused).rejects.toThrow("open transaction");
+      await database.query(
+        "insert into public.companies (name) values ('Still writable')",
+      );
+    } finally {
+      await database.query("rollback");
+    }
+  });
+
+  it("previews on a connection whose earlier transaction has ended", async () => {
+    await database.query("begin");
+    await database.query("select 1");
+    await database.query("commit");
+
+    const report = await preview(generateWorkbook(SMALL), SMALL);
+
+    expect(report.differences).toEqual([]);
+  });
+
   it("ignores contacts of a fixture run outside the scope", async () => {
     const { master, working } = generateWorkbook(SMALL);
 
