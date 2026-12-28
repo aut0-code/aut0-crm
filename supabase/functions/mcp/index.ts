@@ -28,6 +28,9 @@ import {
   type SqlPool,
 } from "./rlsPostgres.ts";
 import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
+import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
+import { findProspects } from "./tools/findProspects.ts";
+import { saveProspect } from "./tools/saveProspect.ts";
 
 const CRM_BASE_URL = (Deno.env.get("CRM_BASE_URL") ?? "").replace(/\/$/, "");
 
@@ -65,10 +68,6 @@ function getPool(): Promise<SqlPool> {
   return pool;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 interface ToolContext {
   postgres: RlsPostgres;
   userId: string;
@@ -76,14 +75,6 @@ interface ToolContext {
 }
 
 type McpTool = CrmTool<McpServer, ToolContext>;
-
-function logToolError(tool: string, userId: string, error: unknown) {
-  console.error(`[MCP ${tool}] user=${userId} failed: ${errorMessage(error)}`);
-}
-
-function toolError(text: string) {
-  return { content: [{ type: "text" as const, text }], isError: true };
-}
 
 const taskSchema = z.object({
   id: z.number().int().describe("Task id"),
@@ -271,7 +262,13 @@ const completeTask: McpTool = {
   },
 };
 
-const TOOLS = [listTasks, displayTaskList, completeTask];
+const TOOLS: McpTool[] = [
+  listTasks,
+  displayTaskList,
+  completeTask,
+  findProspects,
+  saveProspect,
+];
 
 // --- MCP Server Factory ---
 

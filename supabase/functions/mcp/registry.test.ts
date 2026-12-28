@@ -7,6 +7,8 @@ import {
   type CrmTool,
   type ToolAction,
 } from "./registry.ts";
+import { findProspects } from "./tools/findProspects.ts";
+import { saveProspect } from "./tools/saveProspect.ts";
 
 type Handler = () => string;
 
@@ -74,7 +76,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.0.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.2.0"]);
   });
 
   it.each([
@@ -100,6 +102,31 @@ describe("MCP tool registry", () => {
     expect(names).toEqual(expected);
     expect([...handlers.keys()]).toEqual(expected);
   });
+
+  it.each([
+    ["a teammate", TEAMMATE, ["find_prospects", "save_prospect"]],
+    [
+      "a read-only agent",
+      createPrincipal({ kind: "agent", scopes: ["crm:read"] }),
+      ["find_prospects"],
+    ],
+  ])(
+    "offers %s the prospect tools they may use",
+    (_label, principal, names) => {
+      const server = { registerTool: vi.fn() };
+
+      registerCrmTools(
+        server as never,
+        [findProspects, saveProspect],
+        principal,
+        { postgres: {} as never, userId: principal.userId },
+      );
+
+      expect(server.registerTool.mock.calls.map(([name]) => name)).toEqual(
+        names,
+      );
+    },
+  );
 
   it("passes the request context to the tools", () => {
     const { handlers } = register(TOOLS, TEAMMATE);

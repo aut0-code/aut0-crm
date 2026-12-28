@@ -167,7 +167,7 @@ test.describe("MCP tools", () => {
     const { result } = await send(request, token, INITIALIZE);
 
     expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.0.0" });
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.2.0" });
   });
 
   test("gives a teammate the read and edit tools", async ({ request }) => {
@@ -176,7 +176,9 @@ test.describe("MCP tools", () => {
     expect(await listToolNames(request, token)).toEqual([
       "complete_task",
       "display_task_list",
+      "find_prospects",
       "list_tasks",
+      "save_prospect",
     ]);
 
     const listed = await send(request, token, callOf("list_tasks"));
@@ -207,6 +209,7 @@ test.describe("MCP tools", () => {
 
     expect(await listToolNames(request, token)).toEqual([
       "display_task_list",
+      "find_prospects",
       "list_tasks",
     ]);
     expect(
@@ -216,6 +219,36 @@ test.describe("MCP tools", () => {
     const listed = await send(request, token, callOf("list_tasks"));
     expect(listed.result.structuredContent.tasks).toEqual([
       expect.objectContaining({ id: taskId, done_date: null }),
+    ]);
+  });
+
+  test("saves a prospect once and finds it again", async ({ request }) => {
+    const token = await signIn("john@example.com");
+    const input = {
+      request_key: "synthetic-save-1",
+      type: "provider",
+      first_name: "Nia",
+      channels: [{ kind: "email", value: "nia@example.invalid" }],
+      research: { relationship_flags: { known_client: null } },
+    };
+
+    const saved = await send(request, token, callOf("save_prospect", input));
+    const replayed = await send(request, token, callOf("save_prospect", input));
+    const found = await send(
+      request,
+      token,
+      callOf("find_prospects", { email: "nia@example.invalid" }),
+    );
+
+    const { id, revision } = saved.result.structuredContent;
+    expect(replayed.result.structuredContent).toEqual({
+      type: "provider",
+      id,
+      revision: null,
+      replayed: true,
+    });
+    expect(found.result.structuredContent.candidates).toEqual([
+      expect.objectContaining({ type: "provider", id, revision, name: "Nia" }),
     ]);
   });
 

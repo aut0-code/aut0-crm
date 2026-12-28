@@ -1,7 +1,7 @@
 import type { Principal, PrincipalAction } from "../_shared/principal.ts";
 
 export const SERVER_NAME = "aut0-crm";
-export const CATALOG_VERSION = "2.0.0";
+export const CATALOG_VERSION = "2.2.0";
 
 export const GENERIC_SQL_TOOL_NAMES: readonly string[] = [
   "query",

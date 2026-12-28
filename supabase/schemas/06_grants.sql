@@ -53,6 +53,14 @@ revoke all on function crm_private.reserve_audit_history() from public, anon, au
 
 revoke all on function crm_private.record_crm_audit_event() from public, anon, authenticated;
 
+revoke all on function crm_private.is_sales_summary(text) from public, anon, authenticated, service_role;
+grant execute on function crm_private.is_sales_summary(text) to authenticated, service_role;
+
+revoke all on function crm_private.enforce_activity_scope() from public, anon, authenticated, service_role;
+
+revoke all on function public.log_crm_activity(jsonb) from public, anon;
+grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;
+
 revoke all on function public.cleanup_note_attachments() from public, anon, authenticated;
 grant all on function public.cleanup_note_attachments() to service_role;
 
@@ -200,6 +208,10 @@ grant select on public.contact_research_snapshots, public.contact_research_edits
 grant insert (contact_source_id, snapshot_key, captured_at, scores, sales_profile, in_working_cohort, relationship_flags)
   on public.contact_research_snapshots to service_role;
 grant insert, update, delete on public.contact_research_edits to authenticated;
+
+revoke all on table public.crm_activity_events from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_activity_events_id_seq from public, anon, authenticated, service_role;
+grant select, update (contact_id) on table public.crm_activity_events to authenticated, service_role;
 
 grant all on table public.contact_notes to authenticated;
 grant all on table public.contact_notes to service_role;
