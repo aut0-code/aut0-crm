@@ -112,6 +112,18 @@ create or replace trigger zz_enforce_fixture_scope
     before insert or update on public.tags
     for each row execute function crm_private.enforce_fixture_scope();
 
+create or replace trigger set_contact_source_scope
+    before insert or update on public.contact_sources
+    for each row execute function crm_private.set_contact_source_scope();
+
+alter table public.companies alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.contacts alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.contact_notes alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.deals alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.deal_notes alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.tasks alter column fixture_run_id set default crm_private.current_fixture_run_id();
+alter table public.tags alter column fixture_run_id set default crm_private.current_fixture_run_id();
+
 create or replace trigger retire_removed_channels
     after update on public.contacts
     for each row
