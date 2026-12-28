@@ -260,11 +260,11 @@ const findValueIssues = <S extends SheetName>(
 const mapSheet = <S extends SheetName>(
   name: S,
   sheet: Sheet,
-): { rows: MappedRow<S>[]; issues: Issue[] } => {
+): { rows: MappedRow<S>[]; issues: Issue[]; isRejected: boolean } => {
   const columns: readonly Column[] = SOURCE_MAPPING[name];
   const columnIssues = findColumnIssues(name, columns, sheet);
   if (columnIssues.some(({ code }) => code !== "unknown_column")) {
-    return { rows: [], issues: columnIssues };
+    return { rows: [], issues: columnIssues, isRejected: true };
   }
 
   const headers = sheet[0].map((header) => header.trim());
@@ -282,6 +282,7 @@ const mapSheet = <S extends SheetName>(
   return {
     rows,
     issues: [...columnIssues, ...findValueIssues(name, columns, rows)],
+    isRejected: false,
   };
 };
 
@@ -297,7 +298,9 @@ export const mapWorkbook = (workbook: Record<SheetName, Sheet>) => {
   const workingIds = new Set(
     listSourceIds(working.rows).filter((id) => masterIds.has(id)),
   );
-  const unmatched = working.rows
+  // A rejected master has no known IDs, so no working ID can be called unmatched.
+  const checkableRows = master.isRejected ? [] : working.rows;
+  const unmatched = checkableRows
     .filter(
       ({ values: { sourceId } }) =>
         sourceId !== null && !masterIds.has(sourceId),

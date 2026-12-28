@@ -6,6 +6,10 @@ const [masterHeaders, ...masterRows] = fixture.master;
 const findRow = (row: number) =>
   mapWorkbook(fixture).master.find((mapped) => mapped.row === row);
 const withMaster = (master: string[][]) => mapWorkbook({ ...fixture, master });
+const listUnmatchedRows = ({ issues }: ReturnType<typeof mapWorkbook>) =>
+  issues.flatMap((issue) =>
+    issue.code === "unmatched_working_id" ? [issue.row] : [],
+  );
 
 describe("source mapping version 1", () => {
   it("maps every business field of a complete row", () => {
@@ -165,6 +169,12 @@ describe("reported issues", () => {
       sheet: "master",
       field: "doNotContact",
     });
+    expect(result.issues).toContainEqual({
+      code: "unknown_column",
+      sheet: "master",
+      column: masterHeaders.indexOf("Do Not Contact") + 1,
+    });
+    expect(listUnmatchedRows(result)).toEqual([]);
   });
 
   it("maps nothing when two columns claim the same field", () => {
@@ -204,6 +214,27 @@ describe("working membership", () => {
 
     expect(workingIds).toEqual(["SYN-0002", "SYN-0004", "SYN-0001"]);
     expect(workingIds).not.toHaveLength(Number(summaryCount));
+  });
+
+  it.each([
+    ["has no rows", []],
+    ["has no header row", masterRows],
+    [
+      "repeats a mapped column",
+      fixture.master.map((cells) => [...cells, cells[0]]),
+    ],
+  ])("is not checked against a master that %s", (_, master) => {
+    const result = withMaster(master);
+
+    expect(result.master).toEqual([]);
+    expect(result.workingIds).toEqual([]);
+    expect(listUnmatchedRows(result)).toEqual([]);
+  });
+
+  it("reports every working ID when a valid master lists no prospects", () => {
+    expect(listUnmatchedRows(withMaster([masterHeaders]))).toEqual([
+      2, 3, 4, 5, 6,
+    ]);
   });
 
   it("does not change when the summary is wrong in a different way", () => {
