@@ -31,7 +31,7 @@ export const getDealsByStage = (
   return dealsByStage;
 };
 
-const CLOSED_STAGES = ["won", "lost"];
+export const CLOSED_STAGES = ["won", "lost"];
 
 /**
  * Why the board cannot save a move, as a translation key. The board cannot

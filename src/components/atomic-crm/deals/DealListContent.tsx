@@ -92,7 +92,7 @@ export const DealListContent = () => {
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
-      <div className="flex gap-4">
+      <div className="flex gap-4 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4">
         {dealStages.map((stage) => (
           <DealColumn
             stage={stage.value}

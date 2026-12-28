@@ -285,6 +285,31 @@ export const frenchCrmMessages = {
       },
       invalid_date: "Date invalide",
       no_closing_date: "Aucune date de clôture",
+      deal_count: "%{smart_count} affaire |||| %{smart_count} affaires",
+      load_error: "Impossible de charger les affaires.",
+      participants: {
+        title: "Participants",
+        count: "%{smart_count} participant |||| %{smart_count} participants",
+        empty: "Aucun participant pour l'instant.",
+        load_error: "Impossible de charger les participants.",
+        select_label: "Ajouter une personne de ce cabinet",
+        select_placeholder: "Sélectionnez un contact",
+        add: "Ajouter le participant",
+        help: "Si cette personne a déjà sa propre affaire en cours pour ce cabinet, elle est fusionnée dans celle-ci.",
+        nobody_left: "Il n'y a personne d'autre à ajouter dans ce cabinet.",
+        added: "Participant ajouté",
+        errors: {
+          move_required:
+            "Non ajouté : ce contact a plusieurs affaires en cours pour ce cabinet. Clôturez ou archivez d'abord celles en trop.",
+          not_open:
+            "Non ajouté : l'une des affaires est clôturée ou archivée. Rechargez la page pour voir son étape actuelle.",
+          date_conflict:
+            "Non ajouté : les deux affaires ont des dates d'intégration ou de première utilisation différentes.",
+          already_moved:
+            "Non ajouté : l'affaire de ce contact vient de changer. Rechargez la page et réessayez.",
+          unknown: "Le participant n'a pas pu être ajouté. Réessayez.",
+        },
+      },
     },
     notes: {
       name: "Note |||| Notes",

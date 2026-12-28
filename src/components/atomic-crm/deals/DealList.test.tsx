@@ -27,6 +27,7 @@ import {
   NonAdminAccountManagerFilter,
   RequiredFieldsOnly,
 } from "./DealList.stories";
+import { WithDeletedContact } from "./DealShow.stories";
 
 describe("DealList", () => {
   beforeAll(() => {
@@ -65,6 +66,51 @@ describe("DealList", () => {
       await expect.element(screen.getByText(/Acme deal/).first()).toBeVisible();
     },
   );
+
+  it("shows the number of deals per stage and of existing participants per deal", async () => {
+    const screen = await render(<WithDeletedContact path="/deals" />);
+
+    const initial = screen.getByRole("region", { name: "Initial" });
+    await expect.element(initial.getByText("1 deal")).toBeVisible();
+    await expect.element(initial.getByText("2 participants")).toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "Won" }).getByText("0 deals"))
+      .toBeVisible();
+  });
+
+  it("offers Retry instead of the empty board when the deals do not load", async () => {
+    const dataProvider = createDataProvider({
+      db: createCrmDb({ companies: [buildCompany()], deals: [buildDeal()] }),
+      latency: 0,
+      silent: true,
+    });
+    let isOffline = true;
+    const getList = ((resource, params) =>
+      isOffline && resource === "deals"
+        ? Promise.reject(new Error("Offline"))
+        : dataProvider.getList(resource, params)) as DataProvider["getList"];
+    const screen = await render(
+      <StoryWrapper
+        dataProvider={{ ...dataProvider, getList }}
+        initialEntries={["/deals"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+    const alert = screen
+      .getByRole("alert")
+      .filter({ hasText: "Deals could not be loaded." });
+    await expect.element(alert).toBeVisible();
+    await expect
+      .element(screen.getByText("No deals found"))
+      .not.toBeInTheDocument();
+
+    isOffline = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(screen.getByText(/Acme deal/)).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
 
   it("keeps the only-mine switch for a user who is not an admin", async () => {
     const screen = await render(<NonAdminAccountManagerFilter />);
@@ -214,6 +260,26 @@ describe("moving a card on the board", () => {
       [2, "initial", 0],
     ]);
     expect(readBoard()).toMatchObject({ initial: [2], "in-discussion": [1] });
+  });
+
+  it("saves a card dropped with the pointer on an empty column at phone width", async () => {
+    const { screen, readStoredDeals } = await renderBoard([
+      buildDeal({ id: 1, stage: "initial", index: 0 }),
+    ]);
+    await page.viewport(390, 844);
+    await expect.element(screen.getByText("0 participants")).toBeVisible();
+
+    await userEvent.dragAndDrop(
+      screen.getByRole("button", { name: /Acme deal/ }),
+      screen.getByRole("region", { name: "In discussion" }),
+      {
+        sourcePosition: { x: 130, y: 20 },
+        targetPosition: { x: 10, y: 100 },
+        steps: 10,
+      },
+    );
+
+    await expect.poll(readStoredDeals).toEqual([[1, "in-discussion", 1]]);
   });
 
   it("shows migrated deals under their own stage when the browser cached the old stages and the settings do not load", async () => {

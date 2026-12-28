@@ -281,6 +281,31 @@ export const englishCrmMessages = {
       },
       invalid_date: "Invalid date",
       no_closing_date: "No closing date",
+      deal_count: "%{smart_count} deal |||| %{smart_count} deals",
+      load_error: "Deals could not be loaded.",
+      participants: {
+        title: "Participants",
+        count: "%{smart_count} participant |||| %{smart_count} participants",
+        empty: "No participants yet.",
+        load_error: "Participants could not be loaded.",
+        select_label: "Add someone from this practice",
+        select_placeholder: "Select a contact",
+        add: "Add participant",
+        help: "If they already have their own open deal for this practice, it moves into this one.",
+        nobody_left: "There is no one else to add from this practice.",
+        added: "Participant added",
+        errors: {
+          move_required:
+            "Not added: this contact has several open deals for this practice. Close or archive the extra ones first.",
+          not_open:
+            "Not added: one of the deals is closed or archived. Reload the page to see its current stage.",
+          date_conflict:
+            "Not added: the two deals have different onboarding or first-use dates.",
+          already_moved:
+            "Not added: this contact's own deal has just changed. Reload the page and try again.",
+          unknown: "The participant could not be added. Try again.",
+        },
+      },
     },
     notes: {
       name: "Note |||| Notes",
