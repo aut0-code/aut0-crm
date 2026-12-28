@@ -134,12 +134,10 @@ begin
   where h.history_id = e.history_id and h.user_id is null;
 
   -- The log gives a move only its new id. A stay without a known end ended in one of the moves from an unknown
-  -- id before the next arrival. Another user's history can't continue it, nor can one that outlasts the
-  -- user's next insert, because a user has one sales row at a time.
+  -- id before the next arrival. Another user's history can't continue it, nor can one with an event after
+  -- the user's next insert, because a user has one sales row at a time. A history that just stops may have moved again.
   create temporary table unsourced_moves as
-  select history_id,
-    min(id) filter (where 'id' = any(changed_fields)) as event_id,
-    min(id) filter (where operation = 'delete') as delete_event_id
+  select history_id, min(id) filter (where 'id' = any(changed_fields)) as event_id
   from public.crm_audit_events e
   where entity_type = 'sales'
     and not exists (select from stay_events o where o.history_id = e.history_id and o.arrival_id = 0)
@@ -158,7 +156,7 @@ begin
         select from row_histories r
         join public.crm_audit_events i using (history_id)
         where r.user_id = m.user_id and i.operation = 'insert' and i.id > m.last_event_id
-          and coalesce(c.delete_event_id > i.id, true)
+          and h.last_event_id > i.id
       );
 
   loop
@@ -213,6 +211,26 @@ begin
     where e.history_id = any(s.history_ids) and 'fixture_run_id' = any(e.changed_fields)
   );
 
+  create temporary table stay_ranges as
+  select sales_id, arrival_id, int8range(arrival_id, max(id), '[]') as event_ids
+  from stay_events
+  group by sales_id, arrival_id;
+
+  -- A history can have a gap where a move was not linked, so only its stays show which id its user held.
+  create temporary table known_stays as
+  select distinct h.user_id, s.event_ids
+  from row_histories h
+  join stay_events e using (history_id)
+  join stay_ranges s using (sales_id, arrival_id)
+  where h.user_id is not null
+  union all
+  select user_id, int8range(arrival_id, last_event_id, '[]') from member_stays
+  union all
+  select r.user_id, int8range(coalesce(max(s.arrival_id), 0), null)
+  from public.sales r
+  left join sales_stays s on s.sales_id = r.id
+  group by r.user_id;
+
   create temporary table joined_histories as
   select distinct history_id, latest_id
   from (
@@ -240,13 +258,18 @@ begin
   delete from row_histories h using joined_histories j where h.history_id = j.history_id;
 
   -- The log dates each change of a user's run but not its value, so number the periods between changes. A delete
-  -- also ends one, because the user's next insert may not be linked to them.
+  -- also ends one, because the user's next insert may not be linked to them. A change to a row of unknown user
+  -- counts for every user not known to have held another id during that row's stay.
   create temporary table run_periods as
   with run_changes as materialized (
-    select h.user_id, case when e.operation = 'delete' then e.id + 1 else e.id end as event_id
-    from row_histories h
-    join public.crm_audit_events e using (history_id)
-    where h.user_id is not null and (e.operation <> 'update' or 'fixture_run_id' = any(e.changed_fields))
+    select u.user_id, case when e.operation = 'delete' then e.id + 1 else e.id end as event_id
+    from public.crm_audit_events e
+    join row_histories h using (history_id)
+    left join stay_ranges s on s.sales_id = e.entity_id and s.event_ids @> e.id
+    join (select distinct user_id from known_stays) u on u.user_id = h.user_id or (h.user_id is null and not exists (
+      select from known_stays k where k.user_id = u.user_id and k.event_ids && s.event_ids
+    ))
+    where e.entity_type = 'sales' and (e.operation <> 'update' or 'fixture_run_id' = any(e.changed_fields))
   ), evidence as (
     select history_id, user_id, event_id from user_writes
     union all
@@ -285,8 +308,8 @@ begin
   where e.history_id = h.history_id and e.fixture_run_id is null and h.fixture_run_id is not null;
 
   drop view possible_moves;
-  drop table run_periods, joined_histories, unsourced_moves, member_stays, stay_events, sales_stays, user_writes,
-    row_histories;
+  drop table run_periods, joined_histories, known_stays, stay_ranges, unsourced_moves, member_stays, stay_events,
+    sales_stays, user_writes, row_histories;
 
   alter policy "Active members read audit events" on public.crm_audit_events using (
     (select crm_private.is_crm_member())

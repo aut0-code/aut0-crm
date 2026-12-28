@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(83);
+select plan(92);
 
 create function pg_temp.sign_up_users(
   p_is_dated boolean,
@@ -169,6 +169,14 @@ as $$
   select array_agg(name order by position)
   from unnest(array['ordinary', 'alpha', 'beta']) with ordinality as readers(name, position)
   where 'insert' = any(pg_temp.operations_read_by(name, 'sales', p_sales_id));
+$$;
+
+create function pg_temp.reads(p_entity_type text, p_entity_id bigint)
+returns text[]
+language sql
+as $$
+  select array_agg(pg_temp.operations_read_by(name, p_entity_type, p_entity_id)::text order by position)
+  from unnest(array['ordinary', 'alpha', 'beta']) with ordinality as readers(name, position);
 $$;
 
 create function pg_temp.add_and_delete_tag(p_id bigint)
@@ -543,6 +551,93 @@ select pg_temp.operations_read_by('ordinary', 'sales', -49) || pg_temp.operation
     as interleaved_alpha_reads \gset
 rollback to savepoint before_scenario;
 
+-- Moves in pairs leave each member's run change, or delete and insert, in a history that no user can be linked to.
+select pg_temp.sign_up_run_members() \g /dev/null
+select pg_temp.write_as('joins-alpha', pg_temp.add_and_delete_tag(713)),
+  pg_temp.write_as('returns-alpha', pg_temp.add_and_delete_tag(714)),
+  pg_temp.write_as('leaves-alpha', $$insert into public.tags (id, name, color) values (715, 'Kept', '#000')$$),
+  pg_temp.write_as('leaves-alpha', pg_temp.add_and_delete_tag(716)),
+  pg_temp.write_as('bootstrap', pg_temp.add_and_delete_tag(717)),
+  pg_temp.write_as('alpha', pg_temp.add_and_delete_tag(718)) \g /dev/null
+update public.sales set id = -69 where id = -68;
+update public.sales set id = -79 where id = -78;
+update public.sales set id = -99 where id = -98;
+update public.sales set id = -1 where email = 'bootstrap@example.invalid';
+update public.sales set fixture_run_id = 'run-alpha' where id = -69;
+update public.sales set fixture_run_id = 'run-beta' where id in (-79, -99);
+delete from public.sales where id = -1;
+insert into public.sales (id, user_id, email, administrator, fixture_run_id)
+select -2, id, email, false, 'run-alpha' from auth.users where email = 'bootstrap@example.invalid';
+update public.sales set id = -70 where id = -69;
+update public.sales set id = -80 where id = -79;
+update public.sales set id = -100 where id = -99;
+update public.sales set id = -3 where id = -2;
+update public.sales set first_name = 'Stayed' where id = -18;
+select pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.reads('tags', 713) as joined_run_reads, pg_temp.reads('tags', 714) as changed_run_reads,
+  pg_temp.reads('tags', 716) as changed_run_kept_tag_reads, pg_temp.reads('tags', 717) as recreated_in_run_reads,
+  pg_temp.reads('tags', 718) as stayed_in_run_reads \gset
+rollback to savepoint before_scenario;
+
+-- Here the first and last moves are linked to joins-alpha, but not the one between them.
+select pg_temp.sign_up_run_members() \g /dev/null
+select pg_temp.write_as('joins-alpha', pg_temp.add_and_delete_tag(721)) \g /dev/null
+update public.sales set id = -69 where id = -68;
+update public.sales set id = -1 where email = 'bootstrap@example.invalid';
+update public.sales set fixture_run_id = 'run-alpha' where id = -69;
+update public.sales set id = -70 where id = -69;
+update public.sales set id = -2 where id = -1;
+select pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.reads('tags', 721) as joined_run_in_gap_reads \gset
+rollback to savepoint before_scenario;
+
+-- The first move made while returns-alpha was away can't be theirs, because that row outlasts their next insert.
+-- The two made while renamed-alpha was away both fit, because either row could have moved again and been deleted.
+select pg_temp.sign_up_run_members() \g /dev/null
+select pg_temp.write_as('returns-alpha', $$insert into public.tags (id, name, color) values (719, 'Kept', '#000')$$) \g /dev/null
+update public.sales set id = -99 where id = -98;
+update public.sales set id = -1 where email = 'bootstrap@example.invalid';
+delete from public.sales where id = -99;
+select pg_temp.recreate_in_production('returns-alpha', -98) \g /dev/null
+delete from public.sales where id = -1;
+select pg_temp.write_as('renamed-alpha', $$insert into public.tags (id, name, color) values (720, 'Kept', '#000')$$) \g /dev/null
+update public.sales set id = -89 where id = -88;
+update public.sales set id = -69 where id = -68;
+delete from public.sales where id = -69;
+update public.sales set id = -88 where id = -78;
+update public.sales set id = -90 where id = -89;
+update public.sales set id = -49 where id = -48;
+delete from public.sales where id = -90;
+select pg_temp.recreate_in_production('renamed-alpha', -101) \g /dev/null
+select pg_temp.undo_audit_scope_migrations() \g /dev/null
+\if :is_cli_database
+select pg_temp.replay_recorded_migration(version)
+from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+\else
+\ir ../migrations/20261227190200_crm_audit_row_history.sql
+\ir ../migrations/20261228050000_crm_audit_history_backfill.sql
+\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\endif
+select pg_temp.reads('sales', -99) as only_fitting_move_reads, pg_temp.reads('sales', -1) as outlasting_move_reads,
+  pg_temp.reads('sales', -69) as other_user_move_reads \gset
+rollback to savepoint before_scenario;
+
 select is(:'signed_in_owners'::text[], '{ordinary,alpha,beta}',
   'after a sign-in, each original sales insert joins the history of its own user');
 select is(:'not_signed_in_owners'::text[], '{ordinary,alpha,beta}',
@@ -718,6 +813,28 @@ select is(:'interleaved_alpha_reads'::text[], '{update,delete,update,delete}',
 
 select ok(not 'delete' = any(:'rejoined_alpha_reads'::text[]),
   'when a deleted production member is recreated in a run, that run does not read the member''s earlier events');
+
+select is(reads::text[], expected, format('ordinary, alpha and beta read %s of %s', expected, label))
+from (values
+  ('a production tag whose writer joined a run after an unlinked move',
+    :'joined_run_reads', array['{insert,delete}', '{}', '{}']),
+  ('a production tag whose writer joined a run in a gap between linked moves',
+    :'joined_run_in_gap_reads', array['{insert,delete}', '{}', '{}']),
+  ('a run member''s tag whose writer changed run after an unlinked move, but kept a tag from the first run',
+    :'changed_run_kept_tag_reads', array['{}', '{insert,delete}', '{}']),
+  ('a production tag whose writer was deleted and recreated in a run between unlinked moves',
+    :'recreated_in_run_reads', array['{insert,delete}', '{}', '{}']),
+  ('a run member''s tag whose writer stayed at one sales id during those changes',
+    :'stayed_in_run_reads', array['{}', '{insert,delete}', '{}']),
+  ('the only move that fits a run member',
+    :'only_fitting_move_reads', array['{}', '{update,delete}', '{}']),
+  ('a production member''s move that outlasts that run member''s next insert',
+    :'outlasting_move_reads', array['{update,delete}', '{}', '{}']),
+  ('a production member''s move when a run member''s own move also fits',
+    :'other_user_move_reads', array['{update,delete}', '{}', '{}'])
+) as histories(label, reads, expected);
+select is((:'changed_run_reads'::text[])[3], '{}',
+  'a run does not read a tag that a member deleted in another run before an unlinked move');
 
 select * from finish();
 
