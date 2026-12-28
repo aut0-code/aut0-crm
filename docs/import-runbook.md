@@ -19,7 +19,7 @@ Each run does this, in order:
 1. **Target.** Refuse a nonlocal target before the first query.
 2. **Restore point.** `captureRestorePoint` recorded a count and digest of every table the import writes. Check that it is at most 30 minutes old, unedited, of this revision and scope, and that the database still matches it. Delivery must be off, and a scope of real records must hold no marked fixtures.
 3. **Preview.** Resolve every row read-only and list how each cohort differs from its expected count.
-4. **Apply.** Write the batch in one transaction, bound to the exports and decisions of the preview.
+4. **Apply.** Write the batch in one transaction, bound to the exports and decisions of the preview. For a scope of real records, refuse it if marked fixtures arrived since step 2.
 5. **Compare.** Before the commit, compare batch, priority, profile, suppression, eligibility and delivery with the workbook. The database refuses writes during the comparison.
 6. **Commit or roll back.** Commit only if everything matches. Otherwise roll the whole batch back and check the restore point again.
 
@@ -36,7 +36,9 @@ The evidence holds only digests, counts, codes, check names, table names and pos
 | `rolled_back`     | The batch did not match and was never committed.                             | Check `restoreVerified`, then fix the defect behind `mismatches`.        |
 | `replay_mismatch` | The scope already held this batch and it differs now. Nothing was written.   | Look for CRM work since the import. Do not apply again or undo the batch. |
 
-`restoreVerified: false` after a rollback means the database no longer matches the restore point, and `restoreRefusal` names the reason and any tables. The usual cause is somebody else's edit during the run. That edit is kept. Find it, then capture a new restore point.
+`restoreVerified: false` after a rollback means the database no longer matches the restore point, and `restoreRefusal` names the reason and any tables. The usual cause is somebody else's edit during the run. That edit is kept. Find it, then capture a new restore point. For any other code, follow its row under Exceptions.
+
+A `delivery` mismatch without a position means that delivery is on. Follow the `delivery_enabled` row.
 
 A manual research edit counts as an override, not as a mismatch.
 
@@ -49,11 +51,19 @@ A refusal throws an error with a `code`, and nothing from that run is stored. If
 | `nonlocal_target`                                                               | Stop. Unset the named variable or fix the named argument. Never work around it.                                                                       |
 | `restore_point_missing`, `restore_point_invalid`, `restore_point_tampered`      | Capture a new restore point. Never edit one.                                                                                                          |
 | `restore_point_stale`                                                           | It is too old, of another revision or scope, or the named tables changed. Find out what changed, then capture again.                                  |
-| `delivery_enabled`                                                              | Remove the named mail or SMS variable. If no variable is named, an outreach draft is approved, so ask its approver.                                    |
+| `delivery_enabled`                                                              | Follow the steps below this table.                                                                                                                    |
 | `dirty_fixtures`                                                                | Clean up the marked fixture runs, then capture again.                                                                                                 |
 | `input_digest_mismatch`, `decisions_changed`                                    | The exports or the CRM changed after the preview. Preview and review again.                                                                           |
 | `crm_import_digest_mismatch`                                                    | This scope was applied from other exports. Import once only: treat the difference as CRM edits, not as a second batch.                                |
 | `no_accepted_rows`, `incomplete_batch`, `crm_import_invalid`, a five-character SQLSTATE | A defect in the exports or the import. Report the code, the position and the revision.                                                        |
+
+`delivery_enabled` has three causes, and more than one can apply:
+
+- The error names a mail or SMS variable: that variable is set now. Remove it.
+- An outreach draft in the scope is approved now. `public.crm_outreach_approval_state` lists it with `is_approved`. A decision is final, so nobody can withdraw it. Ask the draft's owner to revise the draft: the new revision starts without an approval.
+- The restore point holds `"delivery": "on"`: delivery was on at its capture. It stays refused after delivery is off, and no variable is named.
+
+Confirm that delivery is off, capture a new restore point, check that it holds `"delivery": "off"`, then run again.
 
 Rows that the import cannot place are quarantined and never guessed. `differences` counts them by cohort and reason, and the `rejected` list of `previewImport` gives their row numbers:
 

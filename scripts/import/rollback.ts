@@ -7,6 +7,7 @@ import {
 } from "./preview.ts";
 import {
   assertLocalTarget,
+  assertNoMarkedFixtures,
   compareUncommittedBatch,
   CutoverGuardError,
   type CutoverTarget,
@@ -106,6 +107,7 @@ export const rehearseCutover = async ({
         if (isSecondRun && !replayed) {
           throw new CutoverGuardError("restore_point_stale");
         }
+        if (!replayed) await assertNoMarkedFixtures(connection, scope);
         isReplay = replayed;
         comparison = await compareUncommittedBatch({ ...access, paths });
         if (!comparison.ok) throw new ImportApplyError(BATCH_MISMATCH);

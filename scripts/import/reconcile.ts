@@ -269,6 +269,15 @@ const countFixtureRows = async (connection: Connection) => {
   return rows[0].count as number;
 };
 
+const refuseMarkedFixtures = (
+  { fixtureRunId }: RecordScope,
+  markedRows: number,
+) => {
+  if (fixtureRunId === null && markedRows > 0) {
+    throw new CutoverGuardError("dirty_fixtures");
+  }
+};
+
 const DELIVERY_VARIABLES =
   /^(MAILGUN_API_KEY|POSTMARK_(API|SERVER)_TOKEN|(RESEND|SENDGRID)_API_KEY|SMTP_(HOST|URL)|TWILIO_AUTH_TOKEN)$/;
 
@@ -431,16 +440,20 @@ export const verifyRestorePoint = async ({
     if (isOn || point.delivery === "on") {
       throw new CutoverGuardError("delivery_enabled", providers);
     }
-    const fixtureRows = await countFixtureRows(connection);
-    if (
-      scope.fixtureRunId === null &&
-      (fixtureRows > 0 || point.markedFixtureRows > 0)
-    ) {
-      throw new CutoverGuardError("dirty_fixtures");
-    }
+    refuseMarkedFixtures(scope, point.markedFixtureRows);
+    refuseMarkedFixtures(scope, await countFixtureRows(connection));
     return point;
   });
 };
+
+/** Repeats the fixture check of `verifyRestorePoint` in the open transaction of `connection`. */
+export const assertNoMarkedFixtures = (
+  connection: Connection,
+  scope: RecordScope,
+) =>
+  readOnlyInTransaction(connection, async (reader) =>
+    refuseMarkedFixtures(scope, await countFixtureRows(reader)),
+  );
 
 const CHECKS = [
   "batch",

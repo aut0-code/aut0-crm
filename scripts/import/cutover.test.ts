@@ -758,6 +758,11 @@ const APPLY_BEGIN = "begin isolation level repeatable read";
 const ADD_COMPANY =
   "insert into public.companies (id, name, logo) values (902, 'Manual Company', '{}')";
 
+const ADD_FIXTURE_RUN =
+  "insert into public.fixture_runs (run_id) values ('synthetic-run')";
+const ADD_FIXTURE =
+  "insert into public.tags (id, name, color, fixture_run_id) values (901, 'Fixture', 'red', 'synthetic-run')";
+
 const corruptApply = () =>
   connectionThat({
     after: APPLY_CALL,
@@ -927,6 +932,49 @@ describe("rehearsing the cutover", () => {
       "select id from public.crm_import_batches",
     );
     expect(rows).toEqual([]);
+  });
+
+  it.each([
+    ["the preview", "begin transaction read only"],
+    ["the import transaction", APPLY_BEGIN],
+  ])(
+    "imports nothing when a marked fixture arrives before %s",
+    async (_, before) => {
+      await database.exec(ADD_FIXTURE_RUN);
+      const point = await capture();
+      const connection = connectionThat({ before, sql: ADD_FIXTURE });
+
+      const refused = rehearse(point, { connection });
+
+      await expectRefusal(refused, "dirty_fixtures");
+      const tables = await readTables();
+      expect(tables.get("public.crm_import_batches")).toEqual([]);
+      expect(tables.get("public.contacts")).toEqual([]);
+      expect(tables.get("public.tags")).toHaveLength(1);
+    },
+  );
+
+  it("replays a second run after a marked fixture arrives", async () => {
+    const point = await capture();
+    const { batchId } = await rehearse(point);
+    await database.exec(`${ADD_FIXTURE_RUN}; ${ADD_FIXTURE}`);
+
+    const second = await rehearse(point);
+
+    expect(second).toMatchObject({ outcome: "replayed", batchId });
+  });
+
+  it("needs a new restore point when the old one was captured with delivery on", async () => {
+    const point = await capture({ env: { SMTP_HOST: "localhost" } });
+    const refused = rehearse(point);
+    await expect(refused).rejects.toMatchObject({
+      code: "delivery_enabled",
+      names: [],
+    });
+
+    const evidence = await rehearse(await capture());
+
+    expect(evidence).toMatchObject({ outcome: "applied" });
   });
 
   it("rejects a write smuggled into the comparison and imports nothing", async () => {
