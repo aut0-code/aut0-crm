@@ -63,6 +63,21 @@ declare
   v_is_taken boolean;
 begin
   if tg_op = 'UPDATE' then
+    -- A row and its reservation are always written together, so their xmin match. When they differ, the
+    -- insert that reserved this id was skipped and the id belongs to a concurrent transaction's row.
+    delete from crm_private.pending_audit_histories
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = old.id
+      and xmin <> old.xmin;
+
+    -- Keeps the xmin equal when this update runs in another subtransaction.
+    update crm_private.pending_audit_histories
+    set history_id = history_id
+    where transaction_id = pg_current_xact_id()
+      and entity_type = tg_table_name
+      and entity_id = old.id;
+
     if new.id = old.id then
       return new;
     end if;
@@ -191,7 +206,7 @@ begin
     'tasks', 'tags', 'sales', 'configuration'
   ] loop
     execute format(
-      'create or replace trigger zzz_reserve_audit_history before insert or update of id on public.%I '
+      'create or replace trigger zzz_reserve_audit_history before insert or update on public.%I '
       'for each row execute function crm_private.reserve_audit_history()',
       v_table
     );

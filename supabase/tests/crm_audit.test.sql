@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(214);
+select plan(215);
 
 create function pg_temp.set_auth_jwt(p_uid uuid, p_app_metadata jsonb default '{}'::jsonb)
 returns void
@@ -119,10 +119,11 @@ select set_eq(
     select tgrelid from pg_trigger
     where tgfoid = 'crm_private.reserve_audit_history()'::regprocedure
       and tgtype = 23 -- row-level, before, insert + update
+      and tgattr = '' -- any column
       and tgenabled = 'O'
   $$,
   $$ select tgrelid from pg_trigger where tgfoid = 'crm_private.record_crm_audit_event()'::regprocedure $$,
-  'every audited table reserves a history before a row takes an id'
+  'every audited table checks its reserved history before each insert and update'
 );
 
 select is(
@@ -1219,6 +1220,35 @@ select is(
   ),
   '{insert,update,1}'::text[],
   'an insert skipped by a conflict leaves the existing row in its own history'
+);
+
+-- RETURNING runs before the new row's own audit trigger, and each exception block is a subtransaction.
+create function pg_temp.recolor_tag_in_subtransactions(p_id bigint)
+returns void
+language plpgsql
+as $$
+begin
+  for shade in 1..2 loop
+    begin
+      update public.tags set color = 'shade-' || shade where id = p_id;
+    exception when check_violation then
+      raise;
+    end;
+  end loop;
+end;
+$$;
+
+insert into public.tags (id, name, color) values (-41, 'Nested', 'red')
+returning pg_temp.recolor_tag_in_subtransactions(id);
+
+select is(
+  (
+    select array_agg(operation order by id) || count(distinct history_id)::text
+    from public.crm_audit_events
+    where entity_type = 'tags' and entity_id = -41
+  ),
+  '{update,update,insert,1}'::text[],
+  'writes to a new row from separate subtransactions join the history of its insert'
 );
 
 create function pg_temp.contact_event_runs(p_uid uuid, p_contact_id bigint, p_seed_run text default null)

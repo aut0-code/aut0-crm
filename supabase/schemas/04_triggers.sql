@@ -196,37 +196,37 @@ create or replace trigger crm_audit_configuration
 
 -- "zzz_" runs after every other BEFORE trigger, so the id is final.
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.companies
+    before insert or update on public.companies
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.contacts
+    before insert or update on public.contacts
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.contact_notes
+    before insert or update on public.contact_notes
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.deals
+    before insert or update on public.deals
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.deal_notes
+    before insert or update on public.deal_notes
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.tasks
+    before insert or update on public.tasks
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.tags
+    before insert or update on public.tags
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.sales
+    before insert or update on public.sales
     for each row execute function crm_private.reserve_audit_history();
 
 create or replace trigger zzz_reserve_audit_history
-    before insert or update of id on public.configuration
+    before insert or update on public.configuration
     for each row execute function crm_private.reserve_audit_history();
