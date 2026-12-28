@@ -225,7 +225,8 @@ beforeEach(async () => {
   vault.queue = Promise.resolve();
   env = { ...ENV };
   now = START_TIME;
-  vi.setSystemTime(START_TIME);
+  // The deployed handler reads the system clock, not buildDeps().now.
+  vi.useFakeTimers({ toFake: ["Date"], now: START_TIME });
   logs = [];
   provider.exchangeCode.mockReset().mockResolvedValue(buildExchange());
   provider.revokeGrant.mockReset().mockResolvedValue({ ok: true });

@@ -7,7 +7,10 @@ import {
   type CrmTool,
   type ToolAction,
 } from "./registry.ts";
+import { completeTask } from "./tools/completeTask.ts";
 import { findProspects } from "./tools/findProspects.ts";
+import { logActivity } from "./tools/logActivity.ts";
+import { readTimeline } from "./tools/readTimeline.ts";
 import { saveProspect } from "./tools/saveProspect.ts";
 
 type Handler = () => string;
@@ -76,7 +79,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.2.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.3.0"]);
   });
 
   it.each([
@@ -104,29 +107,39 @@ describe("MCP tool registry", () => {
   });
 
   it.each([
-    ["a teammate", TEAMMATE, ["find_prospects", "save_prospect"]],
+    [
+      "a teammate",
+      TEAMMATE,
+      [
+        "find_prospects",
+        "save_prospect",
+        "log_activity",
+        "read_timeline",
+        "complete_task",
+      ],
+    ],
     [
       "a read-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:read"] }),
-      ["find_prospects"],
+      ["find_prospects", "read_timeline"],
     ],
-  ])(
-    "offers %s the prospect tools they may use",
-    (_label, principal, names) => {
-      const server = { registerTool: vi.fn() };
+    [
+      "an edit-only agent",
+      createPrincipal({ kind: "agent", scopes: ["crm:edit"] }),
+      ["save_prospect", "log_activity", "complete_task"],
+    ],
+  ])("offers %s the CRM tools they may use", (_label, principal, names) => {
+    const server = { registerTool: vi.fn() };
 
-      registerCrmTools(
-        server as never,
-        [findProspects, saveProspect],
-        principal,
-        { postgres: {} as never, userId: principal.userId },
-      );
+    registerCrmTools(
+      server as never,
+      [findProspects, saveProspect, logActivity, readTimeline, completeTask],
+      principal,
+      { postgres: {} as never, userId: principal.userId },
+    );
 
-      expect(server.registerTool.mock.calls.map(([name]) => name)).toEqual(
-        names,
-      );
-    },
-  );
+    expect(server.registerTool.mock.calls.map(([name]) => name)).toEqual(names);
+  });
 
   it("passes the request context to the tools", () => {
     const { handlers } = register(TOOLS, TEAMMATE);

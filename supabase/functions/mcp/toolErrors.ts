@@ -9,3 +9,10 @@ export function logToolError(tool: string, userId: string, error: unknown) {
 export function toolError(text: string) {
   return { content: [{ type: "text" as const, text }], isError: true };
 }
+
+export function toolAnswer(output: object) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(output) }],
+    structuredContent: { ...output },
+  };
+}
