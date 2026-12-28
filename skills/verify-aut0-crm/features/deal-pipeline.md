@@ -3,16 +3,16 @@
 ## Source paths
 
 - `src/components/atomic-crm/deals/DealList.tsx`, `DealListContent.tsx`, `DealColumn.tsx`, `DealCard.tsx`
-- `src/components/atomic-crm/deals/DealShow.tsx`, `DealParticipants.tsx`, `useDealParticipants.ts`
+- `src/components/atomic-crm/deals/DealShow.tsx`, `DealStageActions.tsx`, `DealOutcome.tsx`, `DealInputs.tsx`, `stages.ts`, `DealParticipants.tsx`, `useDealParticipants.ts`
 - `src/components/atomic-crm/providers/supabase/deal-pipeline.ts`
-- `public.link_deal_participant` in `supabase/schemas/02_functions.sql`
+- `public.link_deal_participant` and `public.move_deal_stage` in `supabase/schemas/02_functions.sql`
 - `e2e/deal-pipeline.spec.ts`
 
 ## How to get to it
 
 Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. Open `http://127.0.0.1:<app_port>/` and sign up a synthetic operator with a unique address at example.invalid. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
 
-Run the seed from the checkout before each screen size. It deletes every deal in the lane, then adds one practice with three doctors. Logged interest opens one Initial deal each for Avery and Blake. Casey has no deal.
+Run the seed from the checkout before each screen size. It deletes every deal in the lane, then adds one practice with three doctors. Logged interest opens one Initial deal each for Avery and Blake. Casey has no deal. It also replaces the lane's saved task types with a set that includes a custom `Site visit`.
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'SEED'
@@ -29,6 +29,7 @@ const add = (table, row) => run(db.from(table).insert(row).select("id").single()
 const marker = crypto.randomUUID().slice(0, 8);
 const now = new Date().toISOString();
 await run(db.from("deals").delete().not("id", "is", null));
+await run(db.from("configuration").upsert({ id: 1, config: { taskTypes: [{ value: "none", label: "None" }, { value: "call", label: "Call" }, { value: "site-visit", label: "Site visit" }] } }));
 const { id: sales_id } = await run(db.from("sales").select("id").limit(1).single());
 const { id: company_id } = await add("companies", { name: `Harbor ${marker}`, sales_id });
 const doctor = (first_name) =>
@@ -63,6 +64,23 @@ Run every step at 1280×800 and 390×844. On mobile, the navigation has no Deals
 9. Log out, from the user menu on desktop and from `/#/settings` on mobile. This empties the records that the mobile app saves for offline use. Block requests to `/rest/v1/deals` in the browser, sign in again as the same operator and open `/#/deals`. The page shows `Deals could not be loaded.` and **Retry**, not the empty board. Unblock them and press **Retry**: both cards come back.
 10. On mobile only, wait two seconds for the app to save the loaded board, then block `/rest/v1/deals` again and reload. Both cards stay on the board, from the saved records, and **Retry** does not appear. On desktop nothing is saved, so the same reload shows the error from step 9. Unblock the requests.
 
+Then close both deals, at the same two sizes. `<caseyDeal>` is the id of Casey's row from step 8.
+
+11. Open Avery's deal at `/#/deals/<averyDeal>/show`. Press **Mark won**, then **Save** with both fields empty. **Signed on** and **Signature evidence** each read `Required`. Close the form. The stage still reads In discussion.
+12. Close the deal. Move its card to Won with the keyboard, as in step 5. At 390px, first scroll the board until Won is in view. The card goes back to In discussion, and a notice says to open the deal and use **Mark won**. The read in step 14 shows `in-discussion` and no signature at this point.
+13. Open Avery's deal and press **Mark won**. Enter the date 2026-01-15 and `Countersigned agreement on file`, and save. Open Casey's deal at `/#/deals/<caseyDeal>/show`, press **Mark lost**, enter `Chose another vendor` and save. Reload each deal. Avery's reads Won with `Jan 15, 2026`, the evidence, and `Not yet` for **Onboarded on** and **First used on**. Casey's reads Lost with the reason. Neither offers another stage.
+14. On Avery's deal, press **Edit**. The stage is text, not a menu. Set only **Onboarded on** to 2026-02-10 and save: **First used on** still reads `Not yet`. Edit again, set **First used on** to 2026-03-05 and save. Both dates show, and the stage is still Won. Read the saved rows outside the browser:
+
+    ```sh
+    node --env-file=.env.e2e --input-type=module -e '
+    import { createClient } from "@supabase/supabase-js";
+    const db = createClient(process.env.VITE_SUPABASE_URL, process.env.SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    console.log((await db.from("deals").select("id, stage, signed_on, signature_evidence, lost_reason, onboarded_on, first_used_on").order("id")).data);
+    console.log((await db.from("configuration").select("config").single()).data.config.taskTypes);'
+    ```
+
+15. Open Avery's contact at `/#/contacts/<avery>/show`. Press **Add task** on desktop, or **Create** then **Task** on mobile. **Type** still offers `Site visit`, and the saved task types still include it.
+
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the first board, Avery's deal before and after adding Blake, the board after the reload, and both open deals. Keep the saved rows, the fixture marker and the tested commit. Discard the lane. The Playwright fixtures reset data, so run `e2e/deal-pipeline.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the first board, Avery's deal before and after adding Blake, the board after the reload, both open deals, the refused unsigned win, the reloaded Won and Lost deals, both adoption dates and the task types. Keep the saved rows, the fixture marker and the tested commit. Discard the lane. The Playwright fixtures reset data, so run `e2e/deal-pipeline.spec.ts` in a separate test instance from the observation session.

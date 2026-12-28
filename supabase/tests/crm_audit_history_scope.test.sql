@@ -448,11 +448,11 @@ select id as beta_id from public.sales where email = 'beta@example.invalid' \gse
 select pg_temp.move_users(), pg_temp.sign_in(), pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.readers_of_sales_insert(:ordinary_id) as signed_in_ordinary_readers,
   pg_temp.readers_of_sales_insert(:alpha_id) as signed_in_alpha_readers,
@@ -466,11 +466,11 @@ select id as beta_id from public.sales where email = 'beta@example.invalid' \gse
 select pg_temp.move_users(), pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.readers_of_sales_insert(:ordinary_id) as not_signed_in_ordinary_readers,
   pg_temp.readers_of_sales_insert(:alpha_id) as not_signed_in_alpha_readers,
@@ -481,11 +481,11 @@ select pg_temp.sign_up_run_members() \g /dev/null
 select pg_temp.write_as_run_members(), pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.run_member_reads() as logged_member_reads \gset
 rollback to savepoint before_scenario;
@@ -496,11 +496,11 @@ delete from public.crm_audit_events;
 select pg_temp.write_as_run_members(), pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.run_member_reads() as unlogged_member_reads \gset
 rollback to savepoint before_scenario;
@@ -518,11 +518,11 @@ update public.sales set id = -9 where id = -8;
 select pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.operations_read_by('alpha', 'tags', 710) || pg_temp.operations_read_by('alpha', 'sales', -8)
     as rejoined_alpha_reads \gset
@@ -539,11 +539,11 @@ select pg_temp.recreate_in_production('gone-alpha', -48), pg_temp.recreate_in_pr
   pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.operations_read_by('ordinary', 'sales', -49) || pg_temp.operations_read_by('ordinary', 'sales', -59)
     as interleaved_ordinary_reads,
@@ -576,11 +576,11 @@ update public.sales set first_name = 'Stayed' where id = -18;
 select pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.reads('tags', 713) as joined_run_reads, pg_temp.reads('tags', 714) as changed_run_reads,
   pg_temp.reads('tags', 716) as changed_run_kept_tag_reads, pg_temp.reads('tags', 717) as recreated_in_run_reads,
@@ -598,11 +598,11 @@ update public.sales set id = -2 where id = -1;
 select pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.reads('tags', 721) as joined_run_in_gap_reads \gset
 rollback to savepoint before_scenario;
@@ -628,11 +628,11 @@ select pg_temp.recreate_in_production('renamed-alpha', -101) \g /dev/null
 select pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 select pg_temp.reads('sales', -99) as only_fitting_move_reads, pg_temp.reads('sales', -1) as outlasting_move_reads,
   pg_temp.reads('sales', -69) as other_user_move_reads \gset
@@ -731,11 +731,11 @@ select pg_temp.write_as('service_role',
 select pg_temp.undo_audit_scope_migrations() \g /dev/null
 \if :is_cli_database
 select pg_temp.replay_recorded_migration(version)
-from unnest(array['20261227190200', '20261228050000', '20261228160000']) as version;
+from unnest(array['20261227190200', '20261228050000', '20261228155000']) as version;
 \else
 \ir ../migrations/20261227190200_crm_audit_row_history.sql
 \ir ../migrations/20261228050000_crm_audit_history_backfill.sql
-\ir ../migrations/20261228160000_crm_audit_fixture_scope.sql
+\ir ../migrations/20261228155000_crm_audit_fixture_scope.sql
 \endif
 
 select is(

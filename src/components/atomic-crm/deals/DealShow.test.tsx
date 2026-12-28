@@ -1,6 +1,6 @@
 import { render } from "vitest-browser-react";
 
-import { ClosingDate, WithDeletedContact } from "./DealShow.stories";
+import { ClosingDate, Lost, WithDeletedContact, Won } from "./DealShow.stories";
 
 describe("DealShow", () => {
   it("flags a past closing date", async () => {
@@ -27,6 +27,46 @@ describe("DealShow", () => {
 
     await expect.element(screen.getByText("No closing date")).toBeVisible();
     await expect.element(screen.getByText("Past")).not.toBeInTheDocument();
+  });
+
+  it("shows a win with its evidence, and onboarding apart from first use", async () => {
+    const screen = await render(<Won />);
+
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Signed on" })
+          .getByText("Jan 15, 2026"),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("Countersigned agreement on file"))
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Onboarded on" })
+          .getByText("Feb 10, 2026"),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "First used on" })
+          .getByText("Not yet"),
+      )
+      .toBeVisible();
+  });
+
+  it("shows why a deal was lost, without adoption dates", async () => {
+    const screen = await render(<Lost />);
+
+    await expect
+      .element(screen.getByText("Chose another vendor"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("group", { name: "Onboarded on" }))
+      .not.toBeInTheDocument();
   });
 
   it("counts and lists only the participants that still exist", async () => {
