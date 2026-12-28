@@ -1,0 +1,306 @@
+begin;
+
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+
+select plan(362);
+
+create function pg_temp.outcome_as(p_user text, p_sql text)
+returns text
+language plpgsql
+as $$
+declare
+  v_count bigint;
+begin
+  perform set_config('request.jwt.claim.sub', (
+    select id::text from auth.users where email = p_user || '@example.invalid'
+  ), true);
+  set local role authenticated;
+  execute p_sql;
+  get diagnostics v_count = row_count;
+  reset role;
+  return v_count || ' rows';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end;
+$$;
+
+create function pg_temp.rows_of(p_table text)
+returns setof jsonb
+language plpgsql
+as $$
+begin
+  return query execute format('select to_jsonb(t) from public.%I t', p_table);
+end;
+$$;
+
+insert into public.user_invitations (user_id)
+select ('00000000-0000-4000-8000-00000000000' || n)::uuid from generate_series(2, 5) as n;
+
+insert into auth.users (id, email, is_sso_user) values
+  ('00000000-0000-4000-8000-000000000001', 'bootstrap@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000002', 'ordinary@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000003', 'alpha@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000004', 'beta@example.invalid', false),
+  ('00000000-0000-4000-8000-000000000005', 'disabled-alpha@example.invalid', false);
+
+insert into public.fixture_runs (run_id) values ('run-alpha'), ('run-beta');
+update public.sales set id = -8 where email = 'ordinary@example.invalid';
+update public.sales set id = -18, fixture_run_id = 'run-alpha', administrator = true
+where email = 'alpha@example.invalid';
+update public.sales set id = -28, fixture_run_id = 'run-beta' where email = 'beta@example.invalid';
+update public.sales set fixture_run_id = 'run-alpha', disabled = true
+where email = 'disabled-alpha@example.invalid';
+
+-- Row ids are scope_base - id_offset. Offset 8 is the scope's sales row and offset 9 is free for new rows.
+create temporary table pipeline (id_offset int, name text, label text, insert_sql text);
+insert into pipeline values
+  (1, 'tags', 'name',
+   'insert into public.tags (id, fixture_run_id, name, color) values (%s, %L, ''Added'', ''#%s'')'),
+  (2, 'companies', 'name',
+   'insert into public.companies (id, fixture_run_id, sales_id, name, logo) values (%s, %L, %s - 8, ''Added'', ''{}'')'),
+  (3, 'contacts', 'first_name',
+   'insert into public.contacts (id, fixture_run_id, sales_id, company_id, tags, avatar) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 1], ''{}'')'),
+  (4, 'deals', 'name',
+   'insert into public.deals (id, fixture_run_id, sales_id, company_id, contact_ids, name, stage) values (%s, %L, %3$s - 8, %3$s - 2, array[%3$s - 3], ''Added'', ''opportunity'')'),
+  (5, 'contact_notes', 'text',
+   'insert into public.contact_notes (id, fixture_run_id, sales_id, contact_id, date) values (%s, %L, %3$s - 8, %3$s - 3, ''2099-01-01'')'),
+  (6, 'tasks', 'text',
+   'insert into public.tasks (id, fixture_run_id, sales_id, contact_id) values (%s, %L, %3$s - 8, %3$s - 3)'),
+  (7, 'deal_notes', 'text',
+   'insert into public.deal_notes (id, fixture_run_id, sales_id, deal_id) values (%s, %L, %3$s - 8, %3$s - 4)');
+
+do $$
+declare
+  v_sql text;
+begin
+  for v_sql in
+    select format(insert_sql, scope_base - id_offset, run, scope_base)
+    from pipeline, (values (null, 0), ('run-alpha', -10), ('run-beta', -20)) as scopes(run, scope_base)
+    order by id_offset
+  loop
+    execute v_sql;
+  end loop;
+end;
+$$;
+update public.contacts set last_seen = '2020-01-01';
+insert into public.configuration (id) values (1) on conflict do nothing;
+insert into public.favicons_excluded_domains (id, domain) values (-1, 'ordinary.example.invalid');
+
+create temporary table seeded as
+select name, pg_temp.rows_of(name) as content from (table pipeline) as p
+union all
+select 'sales', pg_temp.rows_of('sales');
+
+select is(
+  pg_temp.outcome_as(actor, format(statement, name, scope_base - id_offset, label)), '0 rows',
+  format('%s cannot %s %s row in %s', actor, verb, coalesce(run, 'ordinary'), name)
+)
+from pipeline,
+  (values
+    ('alpha', null, 0), ('alpha', 'run-beta', -20), ('ordinary', 'run-alpha', -10),
+    ('disabled-alpha', 'run-alpha', -10), ('disabled-alpha', null, 0)
+  ) as targets(actor, run, scope_base),
+  (values
+    (1, 'read', 'select 1 from public.%I where id = %s'),
+    (2, 'update', 'update public.%I set %3$I = ''changed'' where id = %2$s'),
+    (3, 'delete', 'delete from public.%I where id = %s')
+  ) as statements(step, verb, statement)
+order by step, id_offset desc;
+
+select is(
+  pg_temp.outcome_as(actor, format(insert_sql, scope_base - 9, run, scope_base)),
+  format('42501 new row violates row-level security policy for table "%s"', name),
+  format('%s cannot insert %s row in %s', actor, coalesce(run, 'ordinary'), name)
+)
+from pipeline,
+  (values
+    ('alpha', null, 0), ('alpha', 'run-beta', -20), ('ordinary', 'run-alpha', -10),
+    ('disabled-alpha', 'run-alpha', -10), ('disabled-alpha', null, 0)
+  ) as targets(actor, run, scope_base)
+order by id_offset;
+
+select is(
+  pg_temp.outcome_as(actor, format('update public.%I set fixture_run_id = %L where id = %s', name, new_run, scope_base - id_offset)),
+  expected,
+  format('%s cannot re-tag %s row %s to %s', actor, name, scope_base - id_offset, coalesce(new_run, 'ordinary'))
+)
+from pipeline,
+  (values
+    ('alpha', -10, null, '42501 Cannot change fixture_run_id'),
+    ('alpha', -10, 'run-beta', '42501 Cannot change fixture_run_id'),
+    ('ordinary', 0, 'run-alpha', '42501 Cannot change fixture_run_id'),
+    ('alpha', 0, 'run-alpha', '0 rows'),
+    ('alpha', -20, 'run-alpha', '0 rows')
+  ) as targets(actor, scope_base, new_run, expected);
+
+select is(
+  pg_temp.outcome_as(actor, format(
+    'update public.%I set %I = ' || value || ' where id = %3$s', name, link, scope_base - id_offset, scope_base, foreign_base
+  )),
+  '42501 Cross-scope reference to public.' || parent,
+  format('%s cannot point %s.%s at scope %s', actor, name, link, foreign_base)
+)
+from (values
+    ('contacts', 'company_id', 'companies', '%5$s - 2'),
+    ('contacts', 'tags', 'tags', 'array[%4$s - 1, %5$s - 1]'),
+    ('deals', 'company_id', 'companies', '%5$s - 2'),
+    ('deals', 'contact_ids', 'contacts', 'array[%4$s - 3, %5$s - 3]'),
+    ('contact_notes', 'contact_id', 'contacts', '%5$s - 3'),
+    ('tasks', 'contact_id', 'contacts', '%5$s - 3'),
+    ('deal_notes', 'deal_id', 'deals', '%5$s - 4'),
+    ('companies', 'sales_id', 'sales', '%5$s - 8'),
+    ('contacts', 'sales_id', 'sales', '%5$s - 8'),
+    ('deals', 'sales_id', 'sales', '%5$s - 8'),
+    ('contact_notes', 'sales_id', 'sales', '%5$s - 8'),
+    ('tasks', 'sales_id', 'sales', '%5$s - 8'),
+    ('deal_notes', 'sales_id', 'sales', '%5$s - 8')
+  ) as links(name, link, parent, value)
+  join pipeline using (name),
+  (values ('alpha', -10, 0), ('alpha', -10, -20), ('ordinary', 0, -10)) as targets(actor, scope_base, foreign_base);
+
+select is(
+  pg_temp.outcome_as(actor, format(statement, run, scope_base - 9, foreign_base)),
+  '42501 Cross-scope reference to public.' || parent,
+  format('%s cannot insert %s linked to scope %s', actor, name, foreign_base)
+)
+from (values
+    ('contact with company', 'companies', 'insert into public.contacts (fixture_run_id, id, avatar, company_id) values (%L, %s, ''{}'', %s - 2)'),
+    ('contact with tag', 'tags', 'insert into public.contacts (fixture_run_id, id, avatar, tags) values (%L, %s, ''{}'', array[%s - 1])'),
+    ('deal with company', 'companies', 'insert into public.deals (fixture_run_id, id, name, stage, company_id) values (%L, %s, ''Added'', ''won'', %s - 2)'),
+    ('deal with contact', 'contacts', 'insert into public.deals (fixture_run_id, id, name, stage, contact_ids) values (%L, %s, ''Added'', ''won'', array[%s - 3])'),
+    ('contact note', 'contacts', 'insert into public.contact_notes (fixture_run_id, id, date, contact_id) values (%L, %s, ''2099-01-01'', %s - 3)'),
+    ('task', 'contacts', 'insert into public.tasks (fixture_run_id, id, contact_id) values (%L, %s, %s - 3)'),
+    ('deal note', 'deals', 'insert into public.deal_notes (fixture_run_id, id, deal_id) values (%L, %s, %s - 4)'),
+    ('company with owner', 'sales', 'insert into public.companies (fixture_run_id, id, name, logo, sales_id) values (%L, %s, ''Added'', ''{}'', %s - 8)')
+  ) as links(name, parent, statement),
+  (values ('alpha', 'run-alpha', -10, 0), ('alpha', 'run-alpha', -10, -20), ('ordinary', null, 0, -10))
+    as targets(actor, run, scope_base, foreign_base);
+
+select is(pg_temp.outcome_as('alpha', statement), expected, 'run-alpha administrator is refused: ' || statement)
+from (values
+  ('select 1 from public.fixture_runs', '42501 permission denied for table fixture_runs'),
+  ('insert into public.fixture_runs (run_id) values (''run-gamma'')', '42501 permission denied for table fixture_runs'),
+  ('update public.fixture_runs set created_at = now()', '42501 permission denied for table fixture_runs'),
+  ('delete from public.fixture_runs', '42501 permission denied for table fixture_runs'),
+  ('insert into public.configuration (id) values (1)', '42501 new row violates row-level security policy for table "configuration"'),
+  ('update public.configuration set config = ''{"title": "changed"}''', '0 rows'),
+  ('insert into public.favicons_excluded_domains (domain) values (''alpha.example.invalid'')', '42501 new row violates row-level security policy for table "favicons_excluded_domains"'),
+  ('update public.favicons_excluded_domains set domain = ''changed''', '0 rows'),
+  ('delete from public.favicons_excluded_domains', '0 rows'),
+  ('insert into storage.objects (bucket_id, name) values (''attachments'', ''alpha.txt'')', '42501 new row violates row-level security policy for table "objects"'),
+  ('select 1 from public.sales where fixture_run_id is distinct from ''run-alpha''', '0 rows'),
+  ('update public.sales set first_name = ''changed''', '0 rows'),
+  ('update public.sales set fixture_run_id = null where id = -18', '0 rows'),
+  ('select 1 where public.is_active_sale() or public.is_admin()', '0 rows')
+) as statements(statement, expected);
+
+select throws_ok(
+  format('update public.%I set fixture_run_id = ''run-beta'' where id = %s', name, -10 - id_offset),
+  '42501', 'Cannot change fixture_run_id', 'table owner cannot re-tag ' || name
+)
+from pipeline;
+
+select throws_ok(statement, code, message, 'table owner is refused: ' || statement)
+from (values
+  ('insert into public.contact_notes (contact_id, date, fixture_run_id) values (-3, ''2099-01-01'', ''run-alpha'')',
+   '42501', 'Cross-scope reference to public.contacts'),
+  ('insert into public.fixture_runs (run_id) values (''Not A Run'')', '23514', null),
+  ('insert into public.tags (name, color, fixture_run_id) values (''Added'', ''#fff'', ''run-unregistered'')', '23503', null)
+) as statements(statement, code, message);
+
+select is(
+  (select last_seen from public.contacts where id = -3), '2020-01-01'::timestamptz,
+  'refused notes leave the ordinary contact last_seen unchanged'
+);
+select bag_eq(
+  format('select pg_temp.rows_of(%L)', name),
+  format('select content from seeded where name = %L', name),
+  'refused statements leave every row unchanged in ' || name
+)
+from (select name from pipeline union all select 'sales') as tables;
+
+select is(
+  array[
+    pg_temp.outcome_as(actor, format(insert_sql, scope_base - 9, run, scope_base)),
+    pg_temp.outcome_as(actor, format('select 1 from public.%I where id = %s', name, scope_base - 9)),
+    pg_temp.outcome_as(actor, format('update public.%I set %I = ''changed'' where id = %s', name, label, scope_base - 9)),
+    pg_temp.outcome_as(actor, format('delete from public.%I where id = %s', name, scope_base - 9))
+  ],
+  array['1 rows', '1 rows', '1 rows', '1 rows'],
+  format('%s inserts, reads, updates and deletes linked rows of its own scope in %s', actor, name)
+)
+from pipeline, (values ('alpha', 'run-alpha', -10), ('ordinary', null, 0)) as actors(actor, run, scope_base)
+order by id_offset;
+
+select is(
+  (select last_seen from public.contacts where id = -13), '2099-01-01'::timestamptz,
+  'a permitted note still moves last_seen on its own run contact'
+);
+
+-- With no WHERE clause Postgres skips the SELECT policy, so only the UPDATE or DELETE policy limits these.
+select is(
+  pg_temp.outcome_as(actor, format(statement, name, label)), expected,
+  format('unfiltered %s by %s touches only its own scope in %s', verb, actor, name)
+)
+from pipeline,
+  (values (1, 'update', 'update public.%I set %I = ''swept'''), (2, 'delete', 'delete from public.%I'))
+    as statements(step, verb, statement),
+  (values ('alpha', '1 rows'), ('ordinary', '1 rows'), ('disabled-alpha', '0 rows')) as actors(actor, expected)
+order by step, id_offset desc;
+
+select is(pg_temp.outcome_as(actor, statement), '1 rows', actor || ' is allowed: ' || statement)
+from (values
+  ('bootstrap', 'update public.configuration set config = ''{"title": "changed"}'''),
+  ('ordinary', 'insert into public.favicons_excluded_domains (domain) values (''added.example.invalid'')'),
+  ('ordinary', 'insert into storage.objects (bucket_id, name) values (''attachments'', ''ordinary.txt'')')
+) as statements(actor, statement);
+
+select ok(
+  prosecdef and proowner = 'postgres'::regrole and proconfig = array['search_path=""'],
+  proname || ' runs as postgres with an empty search path'
+)
+from unnest(array[
+  'crm_private.current_fixture_run_id()',
+  'crm_private.assert_fixture_scope(regclass, bigint[], text)',
+  'crm_private.enforce_fixture_scope()'
+]::regprocedure[]) as f(id) join pg_proc on pg_proc.oid = f.id;
+
+select ok(
+  not has_function_privilege(role, function, 'execute'), format('%s cannot execute %s', role, function)
+)
+from (values
+  ('public', 'crm_private.current_fixture_run_id()'),
+  ('anon', 'crm_private.current_fixture_run_id()'),
+  ('public', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('anon', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('authenticated', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('service_role', 'crm_private.assert_fixture_scope(regclass, bigint[], text)'),
+  ('public', 'crm_private.enforce_fixture_scope()'),
+  ('anon', 'crm_private.enforce_fixture_scope()'),
+  ('authenticated', 'crm_private.enforce_fixture_scope()'),
+  ('service_role', 'crm_private.enforce_fixture_scope()')
+) as grants(role, function);
+
+select ok(
+  not has_table_privilege(role, 'public.fixture_runs', 'select, insert, update, delete, truncate, references, trigger'),
+  role || ' holds no privilege on fixture_runs'
+)
+from (values ('anon'), ('authenticated')) as roles(role);
+
+select ok(
+  (select relrowsecurity from pg_class where oid = format('public.%I', name)::regclass),
+  'row level security is enabled on ' || name
+)
+from (select name from pipeline union all values ('sales'), ('fixture_runs')) as tables;
+
+select is(
+  (select tgenabled::text || ' ' || pg_get_triggerdef(oid) from pg_trigger
+   where tgrelid = format('public.%I', name)::regclass and tgname = 'zz_enforce_fixture_scope'),
+  format('O CREATE TRIGGER zz_enforce_fixture_scope BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION crm_private.enforce_fixture_scope()', name),
+  'the scope trigger guards every insert and update on ' || name
+)
+from pipeline;
+
+select * from finish();
+rollback;

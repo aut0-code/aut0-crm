@@ -122,6 +122,7 @@ export const getOrCreateContactFromEmailInfo = async ({
       .from("contacts")
       .select("*")
       .contains("email_jsonb", JSON.stringify([{ email }]))
+      .is("fixture_run_id", null)
       .order("id", { ascending: true });
   if (fetchContactError) {
     throw new Error(
