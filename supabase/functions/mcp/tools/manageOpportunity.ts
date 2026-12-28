@@ -140,10 +140,10 @@ interface WrittenDeal {
   replayed: boolean;
 }
 
-async function writeOnce(
+export async function writeOnce(
   query: SqlQuery,
   request: { operation: string; key: string; payload: object },
-  entityType: "crm_activity_events" | "deals",
+  entityType: "crm_activity_events" | "deals" | "crm_outreach_draft_revisions",
   write: () => Promise<Written>,
 ): Promise<Written> {
   const params = [
