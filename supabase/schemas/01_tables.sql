@@ -255,7 +255,9 @@ create table public.crm_audit_events (
   reason text not null check (crm_private.is_valid_audit_reason(reason)),
   correlation_id uuid not null,
   changed_fields text[] not null default '{}',
-  fixture_run_id text
+  fixture_run_id text,
+  -- Shared by all events of one row, including across id changes. A reused entity_id gets a new one.
+  history_id uuid not null
 );
 
 --
@@ -351,3 +353,4 @@ create index crm_audit_events_entity_idx
   on public.crm_audit_events (entity_type, entity_id, occurred_at desc);
 create index crm_audit_events_correlation_id_idx
   on public.crm_audit_events (correlation_id);
+create index crm_audit_events_history_id_idx on public.crm_audit_events using btree (history_id);
