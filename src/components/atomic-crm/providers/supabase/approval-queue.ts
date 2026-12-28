@@ -1,0 +1,286 @@
+import type { PostgrestError } from "@supabase/supabase-js";
+import { HttpError, type Identifier } from "ra-core";
+
+import type { Contact, Sale } from "../../types";
+import { getSupabaseClient } from "./supabase";
+
+export type ApprovalDecision = {
+  id: Identifier;
+  decision: "approved" | "rejected";
+  reason: string | null;
+  decidedAt: string;
+  approver: string;
+  versionNumber: number;
+};
+
+type ApprovalVersion = {
+  versionNumber: number;
+  recipientCount: number;
+  preparedAt: string;
+  preparer: string;
+};
+
+export type ApprovalQueueItem = ApprovalVersion & {
+  draftId: Identifier;
+  addressPreview: string[];
+  subject: string | null;
+  decision: ApprovalDecision | null;
+};
+
+export type ApprovalQueueData = {
+  pending: ApprovalQueueItem[];
+  decided: ApprovalQueueItem[];
+};
+
+export type ApprovalRecipient = {
+  id: Identifier;
+  contactName: string | null;
+  address: string;
+  channelScope: "direct" | "shared";
+  subject: string | null;
+  body: string;
+};
+
+export type ApprovalDraft = ApprovalVersion & {
+  channel: "email" | "text";
+  decision: ApprovalDecision | null;
+  recipients: ApprovalRecipient[];
+  history: ApprovalDecision[];
+};
+
+type DecisionRow = {
+  id: Identifier;
+  decision: ApprovalDecision["decision"];
+  reason: string | null;
+  decided_at: string;
+  decider_user_id: string;
+  decider_sales_id: Identifier;
+};
+
+type RevisionRow = {
+  id: Identifier;
+  draft_id: Identifier;
+  revision_number: number;
+  recipient_count: number;
+  prepared_at: string;
+  actor_id: string;
+  actor_sales_id: Identifier | null;
+  decisions: DecisionRow[];
+};
+
+type RecipientRow = {
+  id: Identifier;
+  contact_id: Identifier;
+  channel_scope: ApprovalRecipient["channelScope"];
+  recipient_address: string;
+  subject: string | null;
+  body: string;
+};
+
+type QueueRevisionRow = RevisionRow & {
+  recipients: Pick<RecipientRow, "recipient_address" | "subject">[];
+};
+
+type Names = Map<Identifier, string>;
+
+export const QUEUE_SECTION_LIMIT = 50;
+const ADDRESS_PREVIEW_COUNT = 3;
+
+const REVISION_COLUMNS =
+  "id, draft_id, revision_number, recipient_count, prepared_at, actor_id, actor_sales_id, decisions:crm_outreach_approval_decisions(id, decision, reason, decided_at, decider_user_id, decider_sales_id)";
+
+const readRows = async <Row>(
+  query: PromiseLike<{
+    data: unknown;
+    error: PostgrestError | null;
+    status: number;
+  }>,
+): Promise<Row[]> => {
+  const { data, error, status } = await query;
+  if (error) throw new HttpError(error.message, status, error);
+  return data as Row[];
+};
+
+const readNames = async (
+  table: "sales" | "contacts",
+  ids: (Identifier | null)[],
+): Promise<Names> => {
+  const uniqueIds = [...new Set(ids.filter((id) => id !== null))];
+  if (uniqueIds.length === 0) return new Map();
+  const people = await readRows<
+    Pick<Sale | Contact, "id" | "first_name" | "last_name">
+  >(
+    getSupabaseClient()
+      .from(table)
+      .select("id, first_name, last_name")
+      .in("id", uniqueIds),
+  );
+  return new Map(
+    people.map(({ id, first_name, last_name }) => [
+      id,
+      [first_name, last_name].filter(Boolean).join(" "),
+    ]),
+  );
+};
+
+const readMemberNames = (revisions: RevisionRow[]) =>
+  readNames(
+    "sales",
+    revisions.flatMap(({ actor_sales_id, decisions }) => [
+      actor_sales_id,
+      ...decisions.map(({ decider_sales_id }) => decider_sales_id),
+    ]),
+  );
+
+const toVersion = (revision: RevisionRow, names: Names): ApprovalVersion => ({
+  versionNumber: revision.revision_number,
+  recipientCount: revision.recipient_count,
+  preparedAt: revision.prepared_at,
+  preparer:
+    (revision.actor_sales_id !== null && names.get(revision.actor_sales_id)) ||
+    revision.actor_id,
+});
+
+const toDecision = (
+  { revision_number, decisions: [row] }: RevisionRow,
+  names: Names,
+): ApprovalDecision | null =>
+  row
+    ? {
+        id: row.id,
+        decision: row.decision,
+        reason: row.reason,
+        decidedAt: row.decided_at,
+        approver: names.get(row.decider_sales_id) || row.decider_user_id,
+        versionNumber: revision_number,
+      }
+    : null;
+
+const sortNewestFirst = (
+  items: ApprovalQueueItem[],
+  getDate: (item: ApprovalQueueItem) => string,
+) =>
+  [...items].sort(
+    (a, b) =>
+      Date.parse(getDate(b)) - Date.parse(getDate(a)) ||
+      Number(b.draftId) - Number(a.draftId),
+  );
+
+export const fetchApprovalQueue = async (): Promise<ApprovalQueueData> => {
+  const supabase = getSupabaseClient();
+  const readCurrentRevisions = () =>
+    supabase.from("crm_outreach_approval_state").select("current_revision_id");
+  const states = await Promise.all([
+    readRows<{ current_revision_id: Identifier }>(
+      readCurrentRevisions()
+        .is("decision_id", null)
+        .order("current_revision_id", { ascending: false })
+        .limit(QUEUE_SECTION_LIMIT),
+    ),
+    readRows<{ current_revision_id: Identifier }>(
+      readCurrentRevisions()
+        .not("decision_id", "is", null)
+        .order("decided_at", { ascending: false })
+        .limit(QUEUE_SECTION_LIMIT),
+    ),
+  ]);
+  // A draft decided between the two reads is in both.
+  const revisionIds = [
+    ...new Set(states.flat().map((state) => state.current_revision_id)),
+  ];
+  if (revisionIds.length === 0) return { pending: [], decided: [] };
+
+  const revisions = await readRows<QueueRevisionRow>(
+    supabase
+      .from("crm_outreach_draft_revisions")
+      .select(
+        `${REVISION_COLUMNS}, recipients:crm_outreach_draft_recipients(recipient_address, subject)`,
+      )
+      .in("id", revisionIds)
+      .order("id", { referencedTable: "recipients" })
+      .limit(ADDRESS_PREVIEW_COUNT, { referencedTable: "recipients" }),
+  );
+  const names = await readMemberNames(revisions);
+  const items = revisions.map((revision): ApprovalQueueItem => ({
+    ...toVersion(revision, names),
+    draftId: revision.draft_id,
+    addressPreview: revision.recipients.map(
+      ({ recipient_address }) => recipient_address,
+    ),
+    subject: revision.recipients[0]?.subject ?? null,
+    decision: toDecision(revision, names),
+  }));
+  return {
+    pending: sortNewestFirst(
+      items.filter(({ decision }) => !decision),
+      ({ preparedAt }) => preparedAt,
+    ),
+    decided: sortNewestFirst(
+      items.filter(({ decision }) => decision),
+      ({ decision, preparedAt }) => decision?.decidedAt ?? preparedAt,
+    ),
+  };
+};
+
+/** Returns null when the draft does not exist or is outside the member's scope. */
+export const fetchApprovalDraft = async (
+  draftId: number,
+): Promise<ApprovalDraft | null> => {
+  const supabase = getSupabaseClient();
+  const [draft] = await readRows<{
+    channel: ApprovalDraft["channel"];
+    current_revision_id: Identifier;
+  }>(
+    supabase
+      .from("crm_outreach_drafts")
+      .select("channel, current_revision_id")
+      .eq("id", draftId),
+  );
+  if (!draft) return null;
+
+  const [revisions, recipients] = await Promise.all([
+    readRows<RevisionRow>(
+      supabase
+        .from("crm_outreach_draft_revisions")
+        .select(REVISION_COLUMNS)
+        .eq("draft_id", draftId)
+        .order("revision_number", { ascending: false }),
+    ),
+    readRows<RecipientRow>(
+      supabase
+        .from("crm_outreach_draft_recipients")
+        .select(
+          "id, contact_id, channel_scope, recipient_address, subject, body",
+        )
+        .eq("revision_id", draft.current_revision_id)
+        .order("id"),
+    ),
+  ]);
+  const current = revisions.find(({ id }) => id === draft.current_revision_id);
+  if (!current) return null;
+
+  const [memberNames, contactNames] = await Promise.all([
+    readMemberNames(revisions),
+    readNames(
+      "contacts",
+      recipients.map(({ contact_id }) => contact_id),
+    ),
+  ]);
+  return {
+    ...toVersion(current, memberNames),
+    channel: draft.channel,
+    decision: toDecision(current, memberNames),
+    recipients: recipients.map((recipient) => ({
+      id: recipient.id,
+      // A merged or deleted contact leaves its id in the draft's history.
+      contactName: contactNames.get(recipient.contact_id) || null,
+      address: recipient.recipient_address,
+      channelScope: recipient.channel_scope,
+      subject: recipient.subject,
+      body: recipient.body,
+    })),
+    history: revisions
+      .map((revision) => toDecision(revision, memberNames))
+      .filter((decision) => decision !== null),
+  };
+};
