@@ -8,6 +8,7 @@
 // The first form writes nothing and prints the digest. The second deletes exactly
 // the rows behind that digest in one transaction and reads them back. The
 // crm_audit_events rows stay, and the correlation id finds the ones it added.
+// Sign the run's accounts out first: a session is refused, because no count covers it.
 //
 // VITE_SUPABASE_URL picks the stack by its API URL (default: lane slot 0). Only a
 // loopback URL is accepted.
@@ -77,11 +78,11 @@ export const RUN_TABLES = [
   marked("public.crm_outreach_drafts"),
   marked(
     "crm_private.gmail_message_copies",
-    compositeKey("source_event_id", "copy_key"),
+    compositeKey("fixture_run_id", "source_event_id", "copy_key"),
   ),
   marked(
     "crm_private.gmail_held_participants",
-    compositeKey("source_event_id", "contact_id", "sales_id"),
+    compositeKey("fixture_run_id", "source_event_id", "contact_id", "sales_id"),
   ),
   ownedByEveryParent(
     "public.crm_activity_participants",
@@ -349,6 +350,10 @@ const refusalQueries = (runId: string, catalog: Catalog) => {
   const identities = identitiesOf(runId);
   const userIds = identities.map(({ userId }) => `'${userId}'`).join(", ");
   const inRunDomain = `lower(email::text) like '%@${runId}.example.invalid'`;
+  const isSeededAccount = (userColumn: string, emailSql: string) =>
+    `(${userColumn}::text, lower(${emailSql})) in (${identities
+      .map(({ userId, email }) => `('${userId}', '${email}')`)
+      .join(", ")})`;
   const markedTables = catalog.markedTables.filter((table) =>
     PLANNED.has(table),
   );
@@ -372,10 +377,24 @@ const refusalQueries = (runId: string, catalog: Catalog) => {
       `is_owned and not exists (select 1 from public.fixture_runs where run_id = '${runId}')`,
     ),
   );
-  const foreignMembers = refuse(
-    "uncertain_ownership",
-    "public.sales",
-    `is_owned and (administrator or user_id not in (${userIds}) or not ${inRunDomain})`,
+  const foreignAccounts = [
+    [
+      "public.sales",
+      `is_owned and (not administrator and ${isSeededAccount("user_id", "email::text")}) is not true`,
+    ],
+    [
+      "auth.users",
+      `is_owned and (${isSeededAccount("id", "email::text")}) is not true`,
+    ],
+    [
+      "auth.identities",
+      `case when is_owned
+        then (provider = 'email' and provider_id = user_id::text and identity_data ->> 'sub' = user_id::text
+          and ${isSeededAccount("user_id", "identity_data ->> 'email'")}) is not true
+        else provider_id in (${userIds}) or identity_data ->> 'sub' in (${userIds}) end`,
+    ],
+  ].map(([table, condition]) =>
+    refuse("uncertain_ownership", table, condition),
   );
   const sharedFiles = ["public.contact_notes", "public.deal_notes"].map(
     (table) =>
@@ -385,8 +404,9 @@ const refusalQueries = (runId: string, catalog: Catalog) => {
         "is_owned and cardinality(attachments) > 0",
       ),
   );
-  const keptAuthRows = catalog.foreignKeys
-    .filter((key) => isUnplannedAuthTable(key) && !key.isCascade)
+  // Deleting the account would delete or detach these rows, and no count or receipt lists them.
+  const uncountedAuthRows = catalog.foreignKeys
+    .filter(isUnplannedAuthTable)
     .map(
       (key) => `select 'uncertain_ownership', '${key.child}', child.ctid
         from ${key.child} child join "auth.users" parent on ${joinSqlOf(key)}
@@ -406,9 +426,9 @@ const refusalQueries = (runId: string, catalog: Catalog) => {
   return [
     ...unlabelledAccounts,
     ...rowsWithoutRun,
-    foreignMembers,
+    ...foreignAccounts,
     ...sharedFiles,
-    ...keptAuthRows,
+    ...uncountedAuthRows,
     ...halfOwnedEdges,
   ];
 };
@@ -534,7 +554,8 @@ declare
   v_preview jsonb;
   v_deleted bigint;
 begin
-  lock table ${RUN_TABLES.map(({ table }) => table).join(", ")} in share row exclusive mode;
+  -- Exclusive also blocks the foreign key checks of new rows in tables that are not listed, such as auth.sessions.
+  lock table ${RUN_TABLES.map(({ table }) => table).join(", ")} in exclusive mode;
 
   if (${CATALOG_STATEMENT}) is distinct from ${toLiteral(catalog)}::jsonb then
     ${refusalSql("uncertain_ownership", "database schema", "1")}

@@ -137,6 +137,14 @@ const addDecision = (salesId: string, userId: string) => `
 
 const ADD_RUN_TASK = `insert into public.tasks (contact_id, text, fixture_run_id) values (${contactOf(RUN)}, 'Late', '${RUN}')`;
 
+const accountOf = (runId: string) => identitiesOf(runId)[0].userId;
+const ADD_RUN_SESSION = `insert into auth.sessions values ('${STRAY_USER}', '${accountOf(RUN)}')`;
+const CHANGE_AUTH_EMAIL = `update auth.users set email = 'member@elsewhere.invalid' where id = '${accountOf(RUN)}'`;
+const moveIdentity = (from: string, to: string) =>
+  `update auth.identities set user_id = '${accountOf(to)}' where provider_id = '${accountOf(from)}'`;
+const addCopy = (runId: string | null) =>
+  `insert into crm_private.gmail_message_copies values (${runId ? `'${runId}'` : "null"}, 'message', 'copy', false);`;
+
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
   insert into public.sales (email, administrator, user_id, fixture_run_id)
@@ -385,7 +393,55 @@ describe("refusals", () => {
     {
       name: "a run member with an unknown account",
       plant: addAccount(`stray@${RUN}.example.invalid`, RUN),
+      refusals: [uncertain("auth.users"), uncertain("public.sales")],
+    },
+    {
+      name: "a run member with another run member's email",
+      plant: `update public.sales set email = '${identitiesOf(RUN)[1].email}' where id = ${memberOf(RUN)}`,
       refusals: [uncertain("public.sales")],
+    },
+    {
+      name: "a run account whose Auth email is foreign",
+      plant: CHANGE_AUTH_EMAIL,
+      refusals: [uncertain("auth.users")],
+    },
+    {
+      name: "a run account without an Auth email",
+      plant: `update auth.users set email = null where id = '${accountOf(RUN)}'`,
+      refusals: [uncertain("auth.users")],
+    },
+    {
+      name: "a run account that holds another run's email identity",
+      plant: moveIdentity(OTHER_RUN, RUN),
+      refusals: [uncertain("auth.identities")],
+    },
+    {
+      name: "a run email identity held by another run's account",
+      plant: moveIdentity(RUN, OTHER_RUN),
+      refusals: [uncertain("auth.identities")],
+    },
+    {
+      name: "a run email identity with a foreign email",
+      plant: `update auth.identities set identity_data = identity_data || '{"email": "member@elsewhere.invalid"}'
+        where provider_id = '${accountOf(RUN)}'`,
+      refusals: [uncertain("auth.identities")],
+    },
+    {
+      name: "a run email identity with another run's subject",
+      plant: `update auth.identities set identity_data = identity_data || '{"sub": "${accountOf(OTHER_RUN)}"}'
+        where provider_id = '${accountOf(RUN)}'`,
+      refusals: [uncertain("auth.identities")],
+    },
+    {
+      name: "a run account linked to another provider",
+      plant: `insert into auth.identities (provider_id, user_id, identity_data, provider)
+        select provider_id, user_id, identity_data, 'google' from auth.identities where provider_id = '${accountOf(RUN)}'`,
+      refusals: [uncertain("auth.identities")],
+    },
+    {
+      name: "a run account with a session that its deletion would cascade to",
+      plant: ADD_RUN_SESSION,
+      refusals: [uncertain("auth.sessions")],
     },
     {
       name: "a run member who is an administrator",
@@ -643,7 +699,64 @@ describe("clearRun", () => {
     );
   });
 
+  it("keeps the same message copy of another run and of no run", async () => {
+    const copies = () =>
+      rowsOf(
+        "select fixture_run_id from crm_private.gmail_message_copies order by 1",
+      );
+    await withPlanted(
+      [RUN, OTHER_RUN, null].map(addCopy).join("\n"),
+      async () => {
+        const { status, deleted } = await clear(RUN, autocommitting());
+
+        expect(status).toBe("cleared");
+        expect(deleted["crm_private.gmail_message_copies"]).toBe(1);
+        expect(await copies()).toEqual([
+          { fixture_run_id: OTHER_RUN },
+          { fixture_run_id: null },
+        ]);
+      },
+    );
+  });
+
+  it("clears a run while another run's account has a session", async () => {
+    await withPlanted(
+      `insert into auth.sessions values ('${STRAY_USER}', '${accountOf(OTHER_RUN)}')`,
+      async () => {
+        const { status } = await clear(RUN, autocommitting());
+
+        expect(status).toBe("cleared");
+        expect(await rowsOf("select user_id from auth.sessions")).toEqual([
+          { user_id: accountOf(OTHER_RUN) },
+        ]);
+      },
+    );
+  });
+
   it.each([
+    {
+      name: "a run account signs in",
+      change: ADD_RUN_SESSION,
+      refusal: {
+        code: "uncertain_ownership",
+        table: "auth.sessions",
+        count: 1,
+      },
+    },
+    {
+      name: "a run account changes its Auth email",
+      change: CHANGE_AUTH_EMAIL,
+      refusal: { code: "uncertain_ownership", table: "auth.users", count: 1 },
+    },
+    {
+      name: "a run account takes over another run's identity",
+      change: moveIdentity(OTHER_RUN, RUN),
+      refusal: {
+        code: "uncertain_ownership",
+        table: "auth.identities",
+        count: 1,
+      },
+    },
     {
       name: "an ordinary task is added to a run contact",
       change: `insert into public.tasks (contact_id, text) values (${contactOf(RUN)}, 'Late')`,
