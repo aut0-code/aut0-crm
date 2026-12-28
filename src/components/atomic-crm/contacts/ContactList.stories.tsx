@@ -92,7 +92,13 @@ const prospects = [
     ...buildContact({ first_name: "Avery", id: 1, last_name: "Test" }),
     company_id: 1,
     title: "Dermatology",
-    prospect: { channel_status: "direct" as const },
+    prospect: {
+      channel_status: "direct" as const,
+      outreach_channel: {
+        kind: "email" as const,
+        value: "avery@example.invalid",
+      },
+    },
     prospect_cohort: "priority",
     prospect_contactable: true,
   },
@@ -100,14 +106,17 @@ const prospects = [
     ...buildContact({ first_name: "Blake", id: 2, last_name: "Test" }),
     company_id: 1,
     title: "Cardiology",
-    prospect: { channel_status: "shared" as const },
+    prospect: {
+      channel_status: "shared" as const,
+      outreach_channel: { kind: "phone" as const, value: "+1 555 010 0100" },
+    },
     prospect_cohort: "priority",
     prospect_contactable: true,
   },
   {
     ...buildContact({ first_name: "Casey", id: 3, last_name: "Test" }),
     title: "Dermatology",
-    prospect: { channel_status: "blocked" as const },
+    prospect: { channel_status: "blocked" as const, outreach_channel: null },
     prospect_contactable: false,
   },
 ];

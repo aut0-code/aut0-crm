@@ -61,6 +61,9 @@ revoke all on function crm_private.enforce_activity_scope() from public, anon, a
 revoke all on function public.log_crm_activity(jsonb) from public, anon;
 grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;
 
+revoke all on function public.log_crm_interest(jsonb) from public, anon;
+grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
+
 revoke all on function
   crm_private.is_safe_outreach_text(text),
   crm_private.reject_outreach_draft_mutation(),

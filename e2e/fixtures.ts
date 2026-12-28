@@ -157,6 +157,7 @@ async function createContact({
   title = "",
   company_id = null,
   sales_id,
+  phone_jsonb = [],
   notes = [],
 }: {
   first_name: string;
@@ -164,6 +165,7 @@ async function createContact({
   title?: string;
   company_id?: string | number | null;
   sales_id: string | number;
+  phone_jsonb?: { number: string; type: "Work" | "Home" | "Other" }[];
   notes?: {
     text: string;
     date?: string;
@@ -186,7 +188,7 @@ async function createContact({
       status: "cold",
       background: "",
       email_jsonb: [],
-      phone_jsonb: [],
+      phone_jsonb,
     })
     .select("id")
     .single();
