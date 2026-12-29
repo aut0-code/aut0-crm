@@ -42,11 +42,24 @@ export type ApprovalRecipient = {
 };
 
 export type ApprovalDraft = ApprovalVersion & {
+  draftId: Identifier;
+  revisionId: Identifier;
+  contentHash: string;
+  canDecide: boolean;
   channel: "email" | "text";
   decision: ApprovalDecision | null;
   recipients: ApprovalRecipient[];
   history: ApprovalDecision[];
 };
+
+export type DecisionRequest = Pick<
+  ApprovalDraft,
+  "draftId" | "revisionId" | "contentHash"
+> &
+  Pick<ApprovalDecision, "decision" | "reason">;
+
+export type DecisionErrorKey =
+  "stale" | "forbidden" | "conflict" | "invalid" | "not_found" | "unknown";
 
 type DecisionRow = {
   id: Identifier;
@@ -68,6 +81,8 @@ type RevisionRow = {
   decisions: DecisionRow[];
 };
 
+type DetailRevisionRow = RevisionRow & { content_hash: string };
+
 type RecipientRow = {
   id: Identifier;
   contact_id: Identifier;
@@ -85,6 +100,15 @@ type Names = Map<Identifier, string>;
 
 export const QUEUE_SECTION_LIMIT = 50;
 const ADDRESS_PREVIEW_COUNT = 3;
+
+const DECISION_ERROR_KEYS: Record<string, DecisionErrorKey> = {
+  crm_draft_stale_revision: "stale",
+  crm_decision_content_mismatch: "stale",
+  crm_approval_forbidden: "forbidden",
+  crm_decision_conflict: "conflict",
+  crm_decision_invalid: "invalid",
+  crm_draft_not_found: "not_found",
+};
 
 const REVISION_COLUMNS =
   "id, draft_id, revision_number, recipient_count, prepared_at, actor_id, actor_sales_id, decisions:crm_outreach_approval_decisions(id, decision, reason, decided_at, decider_user_id, decider_sales_id)";
@@ -222,6 +246,13 @@ export const fetchApprovalQueue = async (): Promise<ApprovalQueueData> => {
   };
 };
 
+const isDesignatedApprover = async (): Promise<boolean> => {
+  const { data, error } = await getSupabaseClient().auth.getSession();
+  if (error) throw error;
+  const { actor_type, crm_role } = data.session?.user.app_metadata ?? {};
+  return crm_role === "approver" && actor_type !== "agent";
+};
+
 /** Returns null when the draft does not exist or is outside the member's scope. */
 export const fetchApprovalDraft = async (
   draftId: number,
@@ -238,11 +269,12 @@ export const fetchApprovalDraft = async (
   );
   if (!draft) return null;
 
-  const [revisions, recipients] = await Promise.all([
-    readRows<RevisionRow>(
+  const [isApprover, revisions, recipients] = await Promise.all([
+    isDesignatedApprover(),
+    readRows<DetailRevisionRow>(
       supabase
         .from("crm_outreach_draft_revisions")
-        .select(REVISION_COLUMNS)
+        .select(`${REVISION_COLUMNS}, content_hash`)
         .eq("draft_id", draftId)
         .order("revision_number", { ascending: false }),
     ),
@@ -266,10 +298,15 @@ export const fetchApprovalDraft = async (
       recipients.map(({ contact_id }) => contact_id),
     ),
   ]);
+  const decision = toDecision(current, memberNames);
   return {
     ...toVersion(current, memberNames),
+    draftId,
+    revisionId: current.id,
+    contentHash: current.content_hash,
+    canDecide: isApprover && !decision,
     channel: draft.channel,
-    decision: toDecision(current, memberNames),
+    decision,
     recipients: recipients.map((recipient) => ({
       id: recipient.id,
       // A merged or deleted contact leaves its id in the draft's history.
@@ -283,4 +320,29 @@ export const fetchApprovalDraft = async (
       .map((revision) => toDecision(revision, memberNames))
       .filter((decision) => decision !== null),
   };
+};
+
+export const decideOutreachDraft = async ({
+  draftId,
+  revisionId,
+  contentHash,
+  decision,
+  reason,
+}: DecisionRequest): Promise<void> => {
+  const { error, status } = await getSupabaseClient().rpc(
+    "decide_outreach_draft",
+    {
+      p_draft_id: draftId,
+      p_revision_id: revisionId,
+      p_content_hash: contentHash,
+      p_decision: decision,
+      p_reason: reason,
+    },
+  );
+  if (error) throw new HttpError(error.message, status, error);
+};
+
+export const getDecisionErrorKey = (error: unknown): DecisionErrorKey => {
+  const hint = error instanceof HttpError ? error.body?.hint : undefined;
+  return DECISION_ERROR_KEYS[hint] ?? "unknown";
 };
