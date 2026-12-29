@@ -1,4 +1,4 @@
-import { z } from "npm:zod@^4.3.6";
+import { z } from "../_vendor/esm/zod.js";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
 import {
   sha256Hex,

@@ -1,5 +1,5 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import type { SupabaseClient } from "../_vendor/esm/supabase-js.js";
+import { createClient } from "../_vendor/esm/supabase-js.js";
 
 // Supabase provides the project's secret keys as a JSON object keyed by name.
 const getSecretKey = (): string => {

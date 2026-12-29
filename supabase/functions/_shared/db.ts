@@ -2,7 +2,7 @@ import type {
   DatabaseConnection,
   Driver,
   QueryResult,
-} from "https://esm.sh/kysely@0.27.2";
+} from "../_vendor/esm/kysely.js";
 import {
   CompiledQuery,
   Kysely,
@@ -10,11 +10,11 @@ import {
   PostgresIntrospector,
   PostgresQueryCompiler,
   type Generated,
-} from "https://esm.sh/kysely@0.27.2";
+} from "../_vendor/esm/kysely.js";
 
 export { CompiledQuery };
-import type { PoolClient } from "https://deno.land/x/postgres@v0.17.0/mod.ts";
-import { Pool } from "https://deno.land/x/postgres@v0.17.0/mod.ts";
+import type { PoolClient } from "../_vendor/esm/postgres.js";
+import { Pool } from "../_vendor/esm/postgres.js";
 
 // Database schema types
 export interface ContactsTable {

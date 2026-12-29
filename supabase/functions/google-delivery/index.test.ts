@@ -15,9 +15,8 @@ const harness = vi.hoisted(() => ({
   beforeRead: null as (() => Promise<unknown> | void) | null,
 }));
 
-vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
 vi.mock("../_shared/db.ts", () => ({ db: {} }));
-vi.mock("https://esm.sh/kysely@0.27.2", () => {
+vi.mock("../_vendor/esm/kysely.js", () => {
   type Fragment = { strings: readonly string[]; values: unknown[] };
   const isFragment = (value: unknown): value is Fragment =>
     typeof value === "object" && value !== null && "strings" in value;

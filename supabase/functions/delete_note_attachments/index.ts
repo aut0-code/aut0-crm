@@ -1,5 +1,4 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { sql } from "https://esm.sh/kysely@0.27.2";
+import { sql } from "../_vendor/esm/kysely.js";
 import { db } from "../_shared/db.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { getCandidateNames, type WebhookPayload } from "./candidateNames.ts";

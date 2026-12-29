@@ -1,6 +1,5 @@
 // Exposes typed CRM tools to AI assistants. No tool may take SQL.
 
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   createMcpHandler,
   McpServer,

@@ -27,7 +27,6 @@ const harness = vi.hoisted(() => ({
   failOn: null as { statement: string; message: string } | null,
 }));
 
-vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
 vi.mock("../_shared/db.ts", () => {
   type Compiled = { sql: string; parameters: unknown[] };
   const connect = (connection: Pick<PGlite, "query">) => ({

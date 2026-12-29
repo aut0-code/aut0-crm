@@ -8,9 +8,7 @@ const { removeFiles, queryDatabase } = vi.hoisted(() => ({
   queryDatabase: vi.fn(),
 }));
 
-vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
-
-vi.mock("https://esm.sh/kysely@0.27.2", () => ({
+vi.mock("../_vendor/esm/kysely.js", () => ({
   sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
     execute: () => queryDatabase(strings.join("$"), values),
   }),
