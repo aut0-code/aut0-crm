@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { isSupabaseBackend } from "../companies/useAccountLinks";
 
-const PROVIDER_META = { providerEdit: true };
+export const PROVIDER_META = { providerEdit: true };
 
 export const useProviderSave = () => {
   const queryClient = useQueryClient();

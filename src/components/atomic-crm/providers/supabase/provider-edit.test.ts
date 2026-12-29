@@ -248,7 +248,7 @@ describe("updateProvider", () => {
       500,
       "40001",
       "crm_provider_conflict",
-      "This provider changed after you opened it. Reload it, check that your edit still applies, then save again.",
+      "This provider changed after you opened it, so nothing was saved. Check the latest values, then save again.",
     ],
     [
       400,
@@ -287,6 +287,21 @@ describe("updateProvider", () => {
       });
     },
   );
+
+  it("reports only a conflict as a form error, so the form can resolve it", async () => {
+    refuse("rpc/save_provider_edit", 500, "40001", "crm_provider_conflict");
+    await expect(update()).rejects.toMatchObject({
+      body: {
+        hint: "crm_provider_conflict",
+        errors: {
+          root: { serverError: expect.stringContaining("nothing was saved") },
+        },
+      },
+    });
+
+    refuse("rpc/save_provider_edit", 400, "22023", "crm_provider_not_found");
+    await expect(update()).rejects.not.toHaveProperty("body.errors");
+  });
 
   it("rejects with the HTTP status so an expired session logs out", async () => {
     refuse("rpc/save_provider_edit", 401, "PGRST303");
