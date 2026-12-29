@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAuthProvider, isHostedSupabase } from "./authProvider";
@@ -7,21 +8,29 @@ const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
 const LOOPBACK_URL = "http://127.0.0.1:54341";
 const HOSTED_URL = "https://abc.supabase.co";
 
-const { signOut, getSession, getUser, selectInitState, fetchSale, config } =
-  vi.hoisted(() => ({
-    signOut: vi.fn(),
-    getSession: vi.fn(),
-    getUser: vi.fn(),
-    selectInitState: vi.fn(),
-    fetchSale: vi.fn(),
-    config: { supabaseUrl: "" },
-  }));
+const {
+  signOut,
+  signInWithOAuth,
+  getSession,
+  getUser,
+  selectInitState,
+  fetchSale,
+  config,
+} = vi.hoisted(() => ({
+  signOut: vi.fn(),
+  signInWithOAuth: vi.fn(),
+  getSession: vi.fn(),
+  getUser: vi.fn(),
+  selectInitState: vi.fn(),
+  fetchSale: vi.fn(),
+  config: { supabaseUrl: "" },
+}));
 
 vi.mock("../../root/config", () => ({ config }));
 
 vi.mock("./supabase", () => ({
   getSupabaseClient: () => ({
-    auth: { signOut, getSession, getUser },
+    auth: { signOut, signInWithOAuth, getSession, getUser },
     from: (table: string) => ({
       select: (columns: string) =>
         table === "init_state"
@@ -723,5 +732,43 @@ describe("isHostedSupabase", () => {
     "not a url",
   ])("treats %s as hosted", (url) => {
     expect(isHostedSupabase(url)).toBe(true);
+  });
+});
+
+describe("Google sign-in", () => {
+  it("sends the browser to Google with the hosted domain and back to the app", async () => {
+    const { auth } = createClient(LOOPBACK_URL, "synthetic-key", {
+      auth: { persistSession: false, storageKey: "google-sign-in-test" },
+    });
+    let destination = new URL("about:blank");
+    signInWithOAuth.mockImplementation(async ({ provider, options }) => {
+      const reply = await auth.signInWithOAuth({
+        provider,
+        options: { ...options, skipBrowserRedirect: true },
+      });
+      destination = new URL(reply.data.url!);
+      return reply;
+    });
+
+    await getAuthProvider().login({ googleDomain: "aut0.io" });
+
+    expect(destination.origin + destination.pathname).toBe(
+      `${LOOPBACK_URL}/auth/v1/authorize`,
+    );
+    expect(Object.fromEntries(destination.searchParams)).toEqual({
+      provider: "google",
+      hd: "aut0.io",
+      prompt: "select_account",
+      redirect_to: window.location.origin + window.location.pathname,
+    });
+  });
+
+  it("reports a Google sign-in that cannot start", async () => {
+    const error = new Error("Unable to reach the server");
+    signInWithOAuth.mockResolvedValue({ data: {}, error });
+
+    await expect(
+      getAuthProvider().login({ googleDomain: "aut0.io" }),
+    ).rejects.toBe(error);
   });
 });

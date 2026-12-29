@@ -619,7 +619,10 @@ export const frenchCrmMessages = {
         "Veuillez suivre le lien que nous venons de vous envoyer par email pour confirmer votre compte.",
       recovery_email_sent:
         "Si vous êtes un utilisateur enregistré, vous devriez recevoir prochainement un e-mail de récupération de mot de passe.",
+      google_refused:
+        "Ce compte Google ne peut pas se connecter. Utilisez votre compte aut0.io invité, ou demandez une invitation à un administrateur.",
       sign_in_failed: "Échec de la connexion.",
+      sign_in_google: "Se connecter avec Google",
       sign_in_google_workspace: "Connectez-vous avec Google Workplace",
       signup: {
         create_account: "Créer un compte",

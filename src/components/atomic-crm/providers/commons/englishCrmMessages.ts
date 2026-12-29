@@ -603,7 +603,10 @@ export const englishCrmMessages = {
         "Please follow the link we just sent you by email to confirm your account.",
       recovery_email_sent:
         "If you're a registered user, you should receive a password recovery email shortly.",
+      google_refused:
+        "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
       sign_in_failed: "Failed to log in.",
+      sign_in_google: "Sign in with Google",
       sign_in_google_workspace: "Sign in with Google Workplace",
       signup: {
         create_account: "Create account",

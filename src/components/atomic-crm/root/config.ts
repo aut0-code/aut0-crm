@@ -12,6 +12,7 @@ export interface RuntimeConfig {
   inboundEmail?: string;
   attachmentsBucket?: string;
   googleWorkplaceDomain?: string;
+  googleSignInDomain?: string;
   disableEmailPasswordAuthentication?: boolean;
 }
 

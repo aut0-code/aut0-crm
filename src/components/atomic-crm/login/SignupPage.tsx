@@ -181,7 +181,7 @@ export const SignupPage = () => {
               {googleWorkplaceDomain ? (
                 <SSOAuthButton
                   className="w-full"
-                  domain={googleWorkplaceDomain}
+                  loginParams={{ ssoDomain: googleWorkplaceDomain }}
                 >
                   {translate("crm.auth.sign_in_google_workspace", {
                     _: "Sign in with Google Workplace",

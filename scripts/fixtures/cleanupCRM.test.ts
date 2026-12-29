@@ -67,7 +67,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column role text,
     add column encrypted_password text,
     add column email_confirmed_at timestamptz,
-    add column raw_app_meta_data jsonb,
     add column updated_at timestamptz,
     add column confirmation_token text,
     add column recovery_token text,
@@ -75,17 +74,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column email_change text,
     add column banned_until timestamptz,
     add column deleted_at timestamptz;
-  create table auth.identities (
-    id uuid primary key default gen_random_uuid(),
-    provider_id text not null,
-    user_id uuid not null references auth.users(id) on delete cascade,
-    identity_data jsonb not null,
-    provider text not null,
-    last_sign_in_at timestamptz,
-    created_at timestamptz,
-    updated_at timestamptz,
-    unique (provider_id, provider)
-  );
   create table auth.sessions (
     id uuid primary key,
     user_id uuid not null references auth.users(id) on delete cascade
