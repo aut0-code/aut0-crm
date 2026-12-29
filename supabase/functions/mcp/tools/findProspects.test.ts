@@ -36,6 +36,8 @@ const FIXTURES = `
     (15, 'Eve', 'Ellis', null, '[]', '[]', null),
     (16, 'Fay', 'Ford', null, '[{"email": "team@example.invalid"}]', '[{"number": "555-010-0077"}]', null),
     (17, 'Gus', 'Gray', null, '[{"email": "team@example.invalid"}]', '[{"number": "555-010-0077"}]', null),
+    (18, 'Hal', 'Hart', null, '[{"email": "dan@example.invalid"}]', '[]', null),
+    (20, 'Ivy', 'Irwin', null, '[{"email": "dan@example.invalid"}]', '[{"number": "555-010-0020"}]', null),
     (19, 'Hidden', 'Person', 9, '[{"email": "ada@example.invalid"}]', '[{"number": "${HIDDEN_PHONE}"}]', 'other-run');
   update public.contacts set phone_jsonb = '[]' where id = 16;
 
@@ -279,24 +281,35 @@ describe("find_prospects", () => {
         channels: channels.map((channel) => channel.suppressed),
       })),
     ).toEqual([
-      { id: 4, contactable: true, suppressed: true, channels: [true] },
-      { id: 14, contactable: true, suppressed: true, channels: [true, true] },
+      { id: 4, contactable: false, suppressed: true, channels: [true] },
+      { id: 14, contactable: false, suppressed: true, channels: [true, true] },
     ]);
   });
 
-  it("reports a provider without a channel as not contactable", async () => {
-    const { candidates } = await find({ provider_id: 15 });
+  it.each([
+    ["do-not-contact", 14, { contactable: false, suppressed: true }],
+    ["only suppressed channels", 18, { contactable: false, suppressed: true }],
+    [
+      "no channel",
+      15,
+      { accounts: [], channels: [], contactable: false, suppressed: false },
+    ],
+    ["an open direct channel", 11, { contactable: true, suppressed: false }],
+    [
+      "one suppressed and one open channel",
+      20,
+      { contactable: true, suppressed: false },
+    ],
+  ])(
+    "reports whether a provider can be contacted: %s",
+    async (_label, provider_id, expected) => {
+      const { candidates } = await find({ provider_id });
 
-    expect(candidates).toEqual([
-      expect.objectContaining({
-        id: 15,
-        accounts: [],
-        channels: [],
-        contactable: false,
-        suppressed: false,
-      }),
-    ]);
-  });
+      expect(candidates).toEqual([
+        expect.objectContaining({ id: provider_id, ...expected }),
+      ]);
+    },
+  );
 
   it("pages through a shared match without losing the ambiguity", async () => {
     const seen: string[] = [];

@@ -30,29 +30,33 @@ import {
   translatePersonalInfoTypeLabel,
 } from "./contactModel.ts";
 import { ProviderChannelInputs } from "./ProviderChannelInputs";
+import { ProviderConflictAlert } from "./ProviderConflictAlert";
 
 export const ContactInputs = () => {
   const isMobile = useIsMobile();
 
   return (
-    <div className="flex flex-col gap-2 p-1 relative md:static">
-      <div className="absolute top-0 right-1 md:static md:w-fit">
-        <ContactAvatarInput />
-      </div>
-      <div className="flex gap-10 md:gap-6 flex-col md:flex-row">
-        <div className="flex flex-col gap-10 flex-1">
-          <ContactIdentityInputs />
-          <ContactPositionInputs />
+    <>
+      {isSupabaseBackend() && <ProviderConflictAlert />}
+      <div className="flex flex-col gap-2 p-1 relative md:static">
+        <div className="absolute top-0 right-1 md:static md:w-fit">
+          <ContactAvatarInput />
         </div>
-        {isMobile ? null : (
-          <Separator orientation="vertical" className="flex-shrink-0" />
-        )}
-        <div className="flex flex-col gap-10 flex-1">
-          <ContactPersonalInformationInputs />
-          <ContactMiscInputs />
+        <div className="flex gap-10 md:gap-6 flex-col md:flex-row">
+          <div className="flex flex-col gap-10 flex-1">
+            <ContactIdentityInputs />
+            <ContactPositionInputs />
+          </div>
+          {isMobile ? null : (
+            <Separator orientation="vertical" className="flex-shrink-0" />
+          )}
+          <div className="flex flex-col gap-10 flex-1">
+            <ContactPersonalInformationInputs />
+            <ContactMiscInputs />
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 

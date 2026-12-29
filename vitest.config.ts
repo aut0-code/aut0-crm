@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { approvalCommands } from "./scripts/fixtures/approvalDatabase.ts";
 
 // Four test projects (https://vitest.dev/guide/projects.html):
 //   - "app":       React/DOM unit tests, run in a real browser (Playwright/Chromium).
@@ -58,6 +59,7 @@ export default defineConfig({
               },
             ],
             commands: {
+              ...approvalCommands,
               // Uses Chrome DevTools Protocol to override the timezone at runtime,
               // since process.env.TZ has no effect in a real browser environment.
               async setTimezone({ context, page }, timezoneId: string) {

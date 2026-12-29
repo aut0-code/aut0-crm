@@ -1,5 +1,12 @@
 declare module "vitest/internal/browser" {
   interface BrowserCommands {
     setTimezone(timezoneId: string): Promise<void>;
+    requestCrm(
+      userId: string,
+      path: string,
+      body: string | null,
+    ): Promise<{ status: number; body: unknown }>;
+    readSavedRows(query: string): Promise<unknown[]>;
+    resetApprovals(): Promise<void>;
   }
 }

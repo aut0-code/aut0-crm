@@ -194,7 +194,7 @@ select
       'matched_on', matched_on,
       'accounts', accounts,
       'channels', channels,
-      'contactable', channels <> '[]',
+      'contactable', channels @> '[{"suppressed": false}]',
       'suppressed', is_restricted
         or (channels <> '[]' and not channels @> '[{"suppressed": false}]')
     ) order by position), '[]')
@@ -303,7 +303,7 @@ export const findProspects: CrmTool<
         title: "Find Prospects",
         description: `Find the providers and organizations the user can access. Search by exactly one of ${SEARCH_FIELDS.join(", ")}.
 
-Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel exists. suppressed means do not contact, and always overrides contactable. A channel can also be suppressed on its own. revision identifies the state you read: pass it to save_prospect to edit the record.
+Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel is not suppressed. suppressed means do not contact, and contactable is then always false. A channel can also be suppressed on its own. revision identifies the state you read: pass it to save_prospect to edit the record.
 
 When ambiguous is true, the search does not identify one provider: a shared practice number or a former channel never tells which provider it reached. Do not pick a candidate. Ask the user, or search by provider_id, external_id or a direct channel.
 

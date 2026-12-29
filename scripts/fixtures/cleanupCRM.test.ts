@@ -34,6 +34,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "crm_private.gmail_message_copies": 0,
   "crm_private.gmail_held_participants": 0,
   "public.crm_activity_participants": 0,
+  "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
   "public.tasks": 1,
   "public.deal_notes": 0,
@@ -145,6 +146,22 @@ const moveIdentity = (from: string, to: string) =>
   `update auth.identities set user_id = '${accountOf(to)}' where provider_id = '${accountOf(from)}'`;
 const addCopy = (runId: string | null) =>
   `insert into crm_private.gmail_message_copies values (${runId ? `'${runId}'` : "null"}, 'message', 'copy', false);`;
+
+const addMatch = (resolution: {
+  contactId?: string;
+  companyId?: string;
+  salesId?: string;
+  userId?: string;
+}) => `
+  insert into public.crm_match_queue (
+    source, source_event_id, channel, direction, occurred_at, summary, fixture_run_id,
+    resolved_contact_id, resolved_company_id, reason, resolved_by_user_id, resolved_by_sales_id, resolved_at
+  ) values (
+    'gmail', 'message', 'email', 'inbound', now(), 'Received a sales email', '${RUN}',
+    ${resolution.contactId ?? (resolution.companyId ? "null" : contactOf(RUN))}, ${resolution.companyId ?? "null"},
+    'Confirmed by phone', '${resolution.userId ?? accountOf(RUN)}', ${resolution.salesId ?? memberOf(RUN)}, now()
+  );
+`;
 
 const ADD_DELIVERY_ATTEMPT = `
   insert into public.crm_delivery_attempts (draft_id, revision_id, content_hash, state, fixture_run_id)
@@ -298,6 +315,7 @@ describe("previewCleanup", () => {
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
+      ${addMatch({})}
       `,
       () => previewUnchanged(RUN),
     );
@@ -313,6 +331,7 @@ describe("previewCleanup", () => {
       "public.crm_activity_participants": 1,
       "crm_private.gmail_message_copies": 1,
       "crm_private.gmail_held_participants": 1,
+      "public.crm_match_queue": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
     });
@@ -575,6 +594,26 @@ describe("refusals", () => {
       name: "another run's draft about a run deal",
       plant: `update public.crm_outreach_draft_recipients set deal_id = ${dealOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
       refusals: [crossRun("public.crm_outreach_draft_recipients")],
+    },
+    {
+      name: "a run match resolved to another run's contact",
+      plant: addMatch({ contactId: contactOf(OTHER_RUN) }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved to an ordinary company",
+      plant: addMatch({ companyId: ORDINARY_COMPANY }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved by an ordinary member",
+      plant: addMatch({ salesId: ORDINARY_MEMBER }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved by an ordinary account",
+      plant: addMatch({ userId: ORDINARY_USER }),
+      refusals: [crossRun("public.crm_match_queue")],
     },
     {
       name: "a run contact restricted by an ordinary account",

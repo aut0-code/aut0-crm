@@ -414,18 +414,48 @@ describe("verifying a restore point", () => {
     await expect(verify(point)).resolves.toEqual(point);
   });
 
-  it("rejects a restore point with marked fixture rows and accepts one after their cleanup", async () => {
-    await database.exec(`
-      insert into public.fixture_runs (run_id) values ('synthetic-run');
-      insert into public.tags (id, name, color, fixture_run_id) values (901, 'Fixture', 'red', 'synthetic-run');`);
-    const dirty = await capture();
-    await expectRefusal(verify(dirty), "dirty_fixtures");
-    await database.exec("delete from public.tags where id = 901");
+  it.each([
+    [
+      "tag",
+      "insert into public.tags (id, name, color, fixture_run_id) values (901, 'Fixture', 'red', 'synthetic-run')",
+      "delete from public.tags where fixture_run_id = 'synthetic-run'",
+    ],
+    [
+      "held message",
+      `insert into public.crm_match_queue
+         (source, source_event_id, channel, direction, occurred_at, summary, fixture_run_id)
+       values ('gmail', 'held', 'email', 'inbound', now(), 'Received a sales email', 'synthetic-run')`,
+      "delete from public.crm_match_queue where fixture_run_id = 'synthetic-run'",
+    ],
+  ])(
+    "rejects a restore point with a marked %s and accepts one after its cleanup",
+    async (_name, plant, cleanup) => {
+      await database.exec(
+        "insert into public.fixture_runs (run_id) values ('synthetic-run')",
+      );
+      await database.exec(plant);
+      const dirty = await capture();
+      await expectRefusal(verify(dirty), "dirty_fixtures");
+      await database.exec(cleanup);
 
-    const cleaned = await capture();
+      const cleaned = await capture();
 
-    expect(dirty.markedFixtureRows).toBe(1);
-    await expect(verify(cleaned)).resolves.toEqual(cleaned);
+      expect(dirty.markedFixtureRows).toBe(1);
+      await expect(verify(cleaned)).resolves.toEqual(cleaned);
+    },
+  );
+
+  it("lets the service role read every public table that marks fixture rows", async () => {
+    const { rows: unreadable } = await database.query(`
+      select class.relname as name
+      from pg_catalog.pg_attribute attribute
+      join pg_catalog.pg_class class on class.oid = attribute.attrelid
+      where class.relnamespace = 'public'::regnamespace
+        and class.relkind in ('r', 'p')
+        and attribute.attname = 'fixture_run_id'
+        and not has_table_privilege('service_role', class.oid, 'select')`);
+
+    expect(unreadable).toEqual([]);
   });
 
   it("rejects a restore point captured after the batch was applied", async () => {

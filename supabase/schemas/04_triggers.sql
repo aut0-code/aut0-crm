@@ -173,6 +173,19 @@ create or replace trigger add_held_participants
   when (new.source = 'gmail')
   execute function crm_private.add_held_participants();
 
+create or replace trigger refuse_unresolved_match
+  before insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.refuse_unresolved_match();
+
+-- After insert, because a replay of an event that still exists inserts nothing and must succeed.
+create or replace trigger refuse_relogged_match
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.refuse_relogged_match();
+
 create or replace trigger zz_enforce_activity_scope
   before insert or update on public.crm_activity_events
   for each row execute function crm_private.enforce_activity_scope();
