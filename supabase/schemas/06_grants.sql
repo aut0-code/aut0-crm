@@ -287,7 +287,7 @@ grant select, update (contact_id) on table public.crm_activity_events to authent
 
 revoke all on table public.crm_match_queue from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_match_queue_id_seq from public, anon, authenticated, service_role;
-grant select on table public.crm_match_queue to authenticated;
+grant select on table public.crm_match_queue to authenticated, service_role;
 
 revoke all on table
   public.crm_outreach_drafts,

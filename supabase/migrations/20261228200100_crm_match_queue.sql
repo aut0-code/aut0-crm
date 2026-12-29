@@ -160,7 +160,7 @@ alter table public.crm_match_queue enable row level security;
 
 revoke all on table public.crm_match_queue from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_match_queue_id_seq from public, anon, authenticated, service_role;
-grant select on table public.crm_match_queue to authenticated;
+grant select on table public.crm_match_queue to authenticated, service_role;
 
 drop policy if exists "CRM members read match queue" on public.crm_match_queue;
 create policy "CRM members read match queue" on public.crm_match_queue

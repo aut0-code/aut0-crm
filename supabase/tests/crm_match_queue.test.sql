@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(35);
+select plan(38);
 
 -- The race comes first: later rows here hold locks until the end, and its sessions would wait for them.
 -- dblink refuses a server that asks for no password, unless the caller is a superuser.
@@ -183,10 +183,13 @@ select is(
 )
 from (values
   ('an anonymous visitor', 'anon', '{}'::jsonb, '{"error": "42501"}'::jsonb),
-  ('a service', 'service_role', '{}', '{"error": "42501"}'),
   ('a disabled member', 'authenticated', '{"sub": "00000000-0000-4000-8000-000000004403"}', '0'),
   ('a signed-in stranger', 'authenticated', '{"sub": "00000000-0000-4000-8000-000000004409"}', '0')
 ) as reader(label, role_name, claims, expected);
+select is(
+  pg_temp.run_as('service_role', '{}', $$select to_jsonb(array_agg(source_event_id order by source_event_id)) from public.crm_match_queue where source_event_id in ('open', 'person', 'practice', 'scoped')$$),
+  '["open", "person", "practice", "scoped"]', 'a service reads the items of every fixture run, so the cutover check can count them'
+);
 
 select is(
   pg_temp.run_as(role_name, claims, pg_temp.resolve_sql('open', -4401, null)), expected,
@@ -202,8 +205,13 @@ from (values
   ('a member of a fixture run', 'authenticated', '{"sub": "00000000-0000-4000-8000-000000004402"}', '{"error": "P0002", "hint": "crm_match_not_found"}')
 ) as caller(label, role_name, claims, expected);
 
-select is(pg_temp.as_member(statement), '{"error": "42501"}', format('a member cannot %s the queue directly', label))
+select is(
+  pg_temp.run_as(role_name, claims, statement), '{"error": "42501"}', format('%s cannot %s the queue directly', caller, label)
+)
 from (values
+  ('a member', 'authenticated', '{"sub": "00000000-0000-4000-8000-000000004401"}'::jsonb), ('a service', 'service_role', '{}')
+) as callers(caller, role_name, claims)
+cross join (values
   ('insert into', $$insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary) values ('gmail', 'forged', 'email', 'inbound', now(), 'Forged')$$),
   ('update', $$update public.crm_match_queue set reason = 'Forged'$$),
   ('delete from', 'delete from public.crm_match_queue')
