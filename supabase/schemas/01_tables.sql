@@ -675,6 +675,46 @@ create table crm_private.gmail_held_participants (
     unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
 );
 
+-- One row for each email that Gmail capture could not link to one person. It stays as the audit
+-- record once a teammate resolves it, so the ids it names have no foreign key: merging or deleting
+-- a contact, practice or member does not change who was chosen, or by whom.
+create table public.crm_match_queue (
+  id bigint generated always as identity primary key,
+  source text not null
+    constraint crm_match_queue_source_check check (source = 'gmail'),
+  source_event_id text not null
+    constraint crm_match_queue_source_event_id_check check (source_event_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,254}$'),
+  channel text not null
+    constraint crm_match_queue_channel_check check (channel = 'email'),
+  direction text not null
+    constraint crm_match_queue_direction_check check (direction in ('inbound', 'outbound')),
+  occurred_at timestamptz not null,
+  summary text not null
+    constraint crm_match_queue_summary_check check (crm_private.is_sales_summary(summary)),
+  source_url text
+    constraint crm_match_queue_source_url_check
+    check (length(source_url) <= 2048 and source_url ~ '^https://mail\.google\.com/mail/u/0/#all/[0-9a-f]+$'),
+  held_at timestamptz not null default now(),
+  fixture_run_id text references public.fixture_runs(run_id),
+  event_id bigint references public.crm_activity_events(id) on delete set null,
+  resolved_contact_id bigint,
+  resolved_company_id bigint,
+  reason text
+    constraint crm_match_queue_reason_check check (crm_private.is_sales_summary(reason)),
+  resolved_by_user_id uuid,
+  resolved_by_sales_id bigint,
+  resolved_at timestamptz,
+  constraint crm_match_queue_source_event_key
+    unique nulls not distinct (fixture_run_id, source, source_event_id),
+  constraint crm_match_queue_resolution_check check (
+    case when resolved_at is null
+      then num_nonnulls(event_id, resolved_contact_id, resolved_company_id, reason, resolved_by_user_id, resolved_by_sales_id) = 0
+      else num_nonnulls(resolved_contact_id, resolved_company_id) = 1
+        and num_nonnulls(reason, resolved_by_user_id, resolved_by_sales_id) = 3
+    end
+  )
+);
+
 --
 -- Foreign keys
 --
@@ -783,6 +823,7 @@ create index crm_activity_participants_contact_id_idx
   on public.crm_activity_participants (contact_id);
 create index gmail_held_participants_contact_id_idx
   on crm_private.gmail_held_participants (contact_id);
+create index crm_match_queue_event_id_idx on public.crm_match_queue (event_id);
 create index crm_activity_events_contact_timeline_idx
   on public.crm_activity_events (contact_id, occurred_at, id);
 create index crm_activity_events_company_timeline_idx

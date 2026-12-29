@@ -68,6 +68,12 @@ grant execute on function public.log_crm_activity(jsonb) to authenticated, servi
 revoke all on function public.log_crm_interest(jsonb) from public, anon;
 grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
 
+revoke all on function crm_private.refuse_unresolved_match() from public, anon, authenticated, service_role;
+
+revoke all on function public.resolve_crm_match(bigint, bigint, bigint, text)
+from public, anon, authenticated, service_role;
+grant execute on function public.resolve_crm_match(bigint, bigint, bigint, text) to authenticated;
+
 revoke all on function
   crm_private.is_safe_outreach_text(text),
   crm_private.reject_outreach_draft_mutation(),
@@ -278,6 +284,10 @@ grant select, update (contact_id) on table public.crm_activity_participants to a
 revoke all on table public.crm_activity_events from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_activity_events_id_seq from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table public.crm_activity_events to authenticated, service_role;
+
+revoke all on table public.crm_match_queue from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_match_queue_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_match_queue to authenticated;
 
 revoke all on table
   public.crm_outreach_drafts,

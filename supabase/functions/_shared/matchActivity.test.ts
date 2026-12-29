@@ -1,0 +1,325 @@
+import type { PGlite } from "@electric-sql/pglite";
+import { createTestDatabase } from "../mcp/testDatabase.ts";
+import { captureGmailPage } from "./gmailCapture.ts";
+import { toAccountId } from "./googleConsent.ts";
+import { holdForReview } from "./matchActivity.ts";
+
+const SALES = "sales@example.test";
+const FOUNDER = "founder@example.test";
+const JANE = "jane@clinic.example.test";
+const OFFICE = "office@clinic.example.test";
+const COMPANY_ID = 301;
+const JANE_ID = 101;
+const OMAR_ID = 102;
+const SALE_ID = 201;
+const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
+const RECEIVED_AT = "2026-01-05T10:00:00.000Z";
+const REASON = "Omar confirmed by phone that he wrote it";
+
+type Fields = {
+  id?: string;
+  from?: string;
+  cc?: string;
+  at?: string;
+};
+
+type Target = { contactId?: number; companyId?: number; reason?: string };
+
+const message = ({
+  id = "18c0000000000001",
+  from = OFFICE,
+  cc,
+  at = RECEIVED_AT,
+}: Fields = {}) => ({
+  id,
+  labelIds: ["INBOX"],
+  internalDate: String(Date.parse(at)),
+  payload: {
+    headers: [
+      { name: "From", value: from },
+      { name: "To", value: SALES },
+      ...(cc ? [{ name: "Cc", value: cc }] : []),
+      { name: "Message-ID", value: "<reply@mail.example.test>" },
+    ],
+  },
+});
+
+let database: PGlite;
+
+const query = (text: string, params: unknown[]) => database.query(text, params);
+
+const rowsOf = async (sql: string) =>
+  (await database.query<Record<string, unknown>>(sql)).rows;
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  await database.exec(`
+    insert into public.companies (id, name, logo) values (${COMPANY_ID}, 'Synthetic Clinic', '{}');
+    insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
+      (${JANE_ID}, 'Jane', 'Synthetic', ${COMPANY_ID}, '[{"email": "${JANE}"}, {"email": "${OFFICE}"}]'),
+      (${OMAR_ID}, 'Omar', 'Synthetic', ${COMPANY_ID}, '[{"email": "${OFFICE}"}]');
+    insert into auth.users (id, email) values ('${SALE_USER_ID}', '${SALES}');
+    update public.sales set id = ${SALE_ID} where email = '${SALES}';
+  `);
+}, 120_000);
+
+afterAll(() => database?.close());
+
+beforeEach(() => database.exec("begin"));
+
+afterEach(() => database.exec("rollback"));
+
+const capture = async (fields: Fields = {}, accountEmail = SALES) => {
+  const accountId = await toAccountId(accountEmail);
+  return captureGmailPage(
+    {
+      stream: { accountEmail, accountId, source: "gmail" },
+      events: [
+        {
+          eventKey: "event-1",
+          providerItemId: "item-1",
+          payload: message(fields),
+        },
+      ],
+      designatedAccounts: [SALES, FOUNDER],
+    },
+    query,
+    holdForReview,
+  );
+};
+
+const asMember = async (sql: string, params: unknown[]) => {
+  await database.exec(`
+    savepoint member;
+    select set_config('request.jwt.claims', '{"sub": "${SALE_USER_ID}", "role": "authenticated"}', true);
+    set local role authenticated;
+  `);
+  try {
+    const { rows } = await database.query<Record<string, unknown>>(sql, params);
+    await database.exec(
+      "reset role; select set_config('request.jwt.claims', '', true); release member",
+    );
+    return rows[0];
+  } catch (error) {
+    await database.exec("rollback to member; release member");
+    throw error;
+  }
+};
+
+const queueItems = () =>
+  rowsOf("select * from public.crm_match_queue order by id");
+const events = () =>
+  rowsOf("select * from public.crm_activity_events order by id");
+const deals = () => rowsOf("select * from public.deals order by id");
+const participantIds = async () =>
+  (
+    await rowsOf(
+      `select contact_id from public.crm_activity_participants
+       where contact_id is not null order by contact_id`,
+    )
+  ).map(({ contact_id }) => contact_id);
+
+const resolve = async ({
+  contactId,
+  companyId,
+  reason = REASON,
+}: Target = {}) => {
+  const [{ id }] = await queueItems();
+  return asMember("select * from public.resolve_crm_match($1, $2, $3, $4)", [
+    id,
+    contactId ?? null,
+    companyId ?? null,
+    reason,
+  ]);
+};
+
+const log = async (
+  name: "log_crm_activity" | "log_crm_interest",
+  fields: Record<string, unknown> = {},
+) => {
+  const [{ source_event_id }] = await queueItems();
+  return asMember(`select * from public.${name}($1::text::jsonb)`, [
+    JSON.stringify({
+      source: "gmail",
+      source_event_id,
+      channel: "email",
+      direction: "inbound",
+      occurred_at: RECEIVED_AT,
+      summary: "Received a sales email",
+      contact_id: OMAR_ID,
+      ...fields,
+    }),
+  ]);
+};
+
+describe("an email that names no single person", () => {
+  it("holds one unresolved item for an email from an address two providers share", async () => {
+    const first = await capture();
+    const second = await capture();
+
+    expect([first, second]).toMatchObject([
+      { logged: 0, held: 1 },
+      { logged: 0, held: 1 },
+    ]);
+    expect(await queueItems()).toMatchObject([
+      {
+        source: "gmail",
+        source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+        channel: "email",
+        direction: "inbound",
+        occurred_at: new Date(RECEIVED_AT),
+        summary: "Received a sales email",
+        source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
+        resolved_at: null,
+        event_id: null,
+      },
+    ]);
+    expect(await events()).toEqual([]);
+    expect(await deals()).toEqual([]);
+  });
+
+  it("logs a direct unique reply for one person", async () => {
+    const report = await capture({ from: JANE });
+
+    expect(report).toMatchObject({ logged: 1, held: 0 });
+    expect(await events()).toMatchObject([{ contact_id: JANE_ID }]);
+    expect(await queueItems()).toEqual([]);
+    expect(await deals()).toEqual([]);
+  });
+
+  it.each([
+    ["log_crm_activity", {}],
+    ["log_crm_interest", { interest: "expressed" }],
+  ] as const)("refuses %s for an open item", async (name, fields) => {
+    await capture();
+
+    await expect(log(name, fields)).rejects.toMatchObject({
+      hint: "crm_match_unresolved",
+    });
+
+    expect(await events()).toEqual([]);
+    expect(await deals()).toEqual([]);
+    expect(await queueItems()).toMatchObject([{ resolved_at: null }]);
+  });
+
+  it("would be logged to a guessed person if a shared address matched its first contact", async () => {
+    await database.exec(`
+      create or replace view public.email_reply_matches with (security_invoker = on) as
+      select entry.channel_key as email, min(entry.contact_id) as contact_id, contact.fixture_run_id
+      from public.contact_channel_entries entry
+      join public.contacts contact on contact.id = entry.contact_id
+      where entry.kind = 'email'
+      group by entry.channel_key, contact.fixture_run_id;
+    `);
+
+    const report = await capture();
+
+    expect(report).toMatchObject({ logged: 1, held: 0 });
+    expect(await events()).toMatchObject([{ contact_id: JANE_ID }]);
+    expect(await queueItems()).toEqual([]);
+  });
+});
+
+describe("resolving a held email", () => {
+  it.each([
+    [
+      "a practice",
+      { companyId: COMPANY_ID },
+      { contact_id: null, company_id: COMPANY_ID },
+      [],
+    ],
+    [
+      "a person",
+      { contactId: OMAR_ID },
+      { contact_id: OMAR_ID, company_id: null },
+      [OMAR_ID],
+    ],
+  ])("resolves an item to %s", async (_case, target, subject, participants) => {
+    await capture();
+
+    const result = await resolve(target);
+
+    const [event, ...otherEvents] = await events();
+    expect(otherEvents).toEqual([]);
+    expect(event).toMatchObject({
+      ...subject,
+      occurred_at: new Date(RECEIVED_AT),
+      actor_type: "human",
+      actor_sales_id: SALE_ID,
+    });
+    expect(result).toEqual({ event_id: event.id, replayed: false });
+    expect(await participantIds()).toEqual(participants);
+    expect(await queueItems()).toMatchObject([
+      {
+        event_id: event.id,
+        resolved_contact_id: subject.contact_id,
+        resolved_company_id: subject.company_id,
+        reason: REASON,
+        resolved_by_user_id: SALE_USER_ID,
+        resolved_by_sales_id: SALE_ID,
+        resolved_at: expect.any(Date),
+      },
+    ]);
+    expect(await deals()).toEqual([]);
+  });
+
+  it("keeps the first resolution on a repeat, a different target and a mailbox replay", async () => {
+    await capture();
+    const { event_id } = await resolve({ contactId: OMAR_ID });
+    const before = [await events(), await queueItems(), await deals()];
+
+    const repeat = await resolve({
+      contactId: OMAR_ID,
+      reason: "Another reason",
+    });
+    for (const target of [{ contactId: JANE_ID }, { companyId: COMPANY_ID }]) {
+      await expect(resolve(target)).rejects.toMatchObject({
+        code: "23505",
+        hint: "crm_match_conflict",
+      });
+    }
+    await capture();
+    const laterCopy = await capture(
+      {
+        id: "18d0000000000002",
+        cc: `${JANE}, ${FOUNDER}`,
+        at: "2026-01-05T10:00:07.000Z",
+      },
+      FOUNDER,
+    );
+
+    expect(repeat).toEqual({ event_id, replayed: true });
+    expect(laterCopy).toMatchObject({ already_logged: 1, held: 0 });
+    expect([await events(), await queueItems(), await deals()]).toEqual(before);
+    expect(await participantIds()).toEqual([JANE_ID, OMAR_ID]);
+  });
+
+  it("opens one deal when interest is logged twice after resolution", async () => {
+    await capture();
+    await resolve({ contactId: OMAR_ID });
+    const dealsBeforeInterest = await deals();
+
+    const first = await log("log_crm_interest", { interest: "expressed" });
+    const second = await log("log_crm_interest", { interest: "expressed" });
+
+    expect(dealsBeforeInterest).toEqual([]);
+    expect(first).toMatchObject({ replayed: false });
+    expect(second).toEqual({ ...first, replayed: true });
+    expect(await deals()).toMatchObject([
+      { id: first.deal_id, contact_ids: [OMAR_ID] },
+    ]);
+  });
+
+  it("does not reopen an item whose event is gone", async () => {
+    await capture();
+    await resolve({ contactId: OMAR_ID });
+    await database.exec("delete from public.crm_activity_events");
+
+    await capture({ id: "18d0000000000002" }, FOUNDER);
+
+    expect(await queueItems()).toMatchObject([
+      { event_id: null, resolved_contact_id: OMAR_ID, reason: REASON },
+    ]);
+    expect(await events()).toEqual([]);
+  });
+});

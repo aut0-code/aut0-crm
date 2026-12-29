@@ -94,6 +94,7 @@ export const RUN_TABLES = [
       sales_id: "public.sales",
     },
   ),
+  marked("public.crm_match_queue"),
   marked("public.crm_activity_events"),
   marked("public.tasks"),
   marked("public.deal_notes"),
@@ -248,6 +249,10 @@ const UNCONSTRAINED_EDGES: Edge[] = [
   ["public.contacts", "any(child.tags)", "public.tags"],
   ["public.tasks", "child.sales_id", "public.sales"],
   ["public.crm_activity_events", "child.actor_sales_id", "public.sales"],
+  ["public.crm_match_queue", "child.resolved_contact_id", "public.contacts"],
+  ["public.crm_match_queue", "child.resolved_company_id", "public.companies"],
+  ["public.crm_match_queue", "child.resolved_by_user_id", "auth.users"],
+  ["public.crm_match_queue", "child.resolved_by_sales_id", "public.sales"],
   ["public.crm_outreach_drafts", "child.created_by_sales_id", "public.sales"],
   [
     "public.crm_outreach_draft_revisions",
