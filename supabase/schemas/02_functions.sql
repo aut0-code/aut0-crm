@@ -2741,6 +2741,41 @@ begin
 end;
 $$;
 
+-- Runs before the contact's tasks are deleted with it. SECURITY DEFINER: the move must not depend on the caller's access.
+CREATE OR REPLACE FUNCTION "crm_private"."keep_customer_setup_followup"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_setup record;
+  v_contact_id bigint;
+begin
+  for v_setup in
+    select task.id as task_id, deal.contact_ids, deal.fixture_run_id
+    from public.crm_customer_setups as setup
+    join public.tasks as task on task.id = setup.followup_task_id
+    join public.deals as deal on deal.id = setup.deal_id
+    where task.contact_id = old.id
+      and task.done_date is null
+      -- Deleting a practice deletes its contacts before its deals, so the deal is still here but not surviving.
+      and (deal.company_id is null or exists (select from public.companies where id = deal.company_id))
+  loop
+    select contact.id into v_contact_id
+    from unnest(v_setup.contact_ids) with ordinality as participant(id, position)
+    join public.contacts as contact on contact.id = participant.id
+    where contact.id <> old.id and contact.fixture_run_id is not distinct from v_setup.fixture_run_id
+    order by participant.position
+    limit 1
+    for key share of contact;
+
+    if found then
+      update public.tasks set contact_id = v_contact_id where id = v_setup.task_id;
+    end if;
+  end loop;
+  return old;
+end;
+$$;
+
 create or replace function public.move_deal_stage(
   p_deal_id bigint,
   p_expected_stage text,

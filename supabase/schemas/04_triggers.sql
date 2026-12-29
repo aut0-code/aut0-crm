@@ -145,6 +145,10 @@ create or replace trigger open_customer_setup
     when (new.stage = 'won' and new.signed_on is not null)
     execute function crm_private.open_customer_setup();
 
+create or replace trigger keep_customer_setup_followup
+    before delete on public.contacts
+    for each row execute function crm_private.keep_customer_setup_followup();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();

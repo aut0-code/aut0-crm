@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(39);
+select plan(53);
 
 create function pg_temp.run_as(p_name text, p_sql text)
 returns text
@@ -205,6 +205,56 @@ select is(
   '1 rows', 'a deal is recorded as already signed'
 );
 select is(pg_temp.read_setup('owner', -8), pg_temp.opened('Test Already Signed'), 'a deal inserted as Won opens one setup');
+
+insert into public.companies (id, name, logo, fixture_run_id)
+values (-802, 'Test Closing Practice', '{}', 'customer-setup-test');
+insert into public.contacts (id, first_name, company_id, avatar, fixture_run_id)
+select id, 'Test Participant', case when id = -831 then -802 else -801 end, '{}', 'customer-setup-test'
+from unnest(array[-821, -822, -823, -824, -825, -826, -827, -831, -832]) as id;
+insert into public.deals (id, name, company_id, contact_ids, stage, sales_id, fixture_run_id) values
+  (-9, 'Test Former Participant', -801, '{-821,-822}', 'in-discussion', -801, 'customer-setup-test'),
+  (-10, 'Test Listed Participants', -801, '{-823,-824,-825}', 'in-discussion', -801, 'customer-setup-test'),
+  (-11, 'Test Setup Done', -801, '{-826,-827}', 'in-discussion', -801, 'customer-setup-test'),
+  (-12, 'Test Closing Practice', -802, '{-831,-832}', 'in-discussion', -801, 'customer-setup-test');
+select is(pg_temp.run_as('owner', pg_temp.win_sql(id)), '1 rows', format('the owner closes group deal %s', id))
+from unnest(array[-9, -10, -11, -12]) as id;
+insert into public.tasks (contact_id, deal_id, sales_id, type, text, due_date, fixture_run_id)
+values (-821, -9, -801, 'call', 'Ordinary contact task', now(), 'customer-setup-test');
+create temporary table followups_before as select deal_id, followup_task_id from public.crm_customer_setups where deal_id in (-9, -10);
+select is(
+  pg_temp.run_as('owner', $$update public.deals set contact_ids = '{-822}' where id = -9$$), '1 rows',
+  'a participant leaves a won group deal'
+);
+select is(pg_temp.run_as('owner', 'delete from public.contacts where id = -821'), '1 rows', 'the former participant is deleted');
+select is(
+  pg_temp.read_setup('owner', -9), pg_temp.opened('Test Former Participant', p_contact => -822),
+  'the open follow-up moves to the remaining participant and the ordinary contact task does not'
+);
+select is(
+  pg_temp.run_as('owner', 'delete from public.contacts where id in (-823, -824)'), '2 rows',
+  'two participants still listed on a won group deal are deleted together'
+);
+select is(
+  pg_temp.read_setup('owner', -10), pg_temp.opened('Test Listed Participants', p_contact => -825),
+  'the open follow-up moves to the participant who still exists'
+);
+select set_eq(
+  'select deal_id, followup_task_id from public.crm_customer_setups where deal_id in (-9, -10)',
+  'select * from followups_before', 'each moved follow-up is the same task'
+);
+select is(pg_temp.run_as('owner', pg_temp.win_sql(-9) || ' where replayed'), '1 rows', 'the close is replayed after the move');
+select is(
+  pg_temp.read_setup('owner', -9), pg_temp.opened('Test Former Participant', p_contact => -822),
+  'a replay after the move creates no duplicate'
+);
+update public.tasks set done_date = now() where deal_id = -11;
+delete from public.contacts where id = -826;
+select is((select count(*) from public.tasks where deal_id = -11), 0::bigint, 'a completed follow-up is deleted with its contact');
+delete from public.companies where id = -802;
+select is(
+  (select count(*) from public.tasks where text = 'Start customer setup: Test Closing Practice'), 0::bigint,
+  'deleting the practice leaves no follow-up on a participant from another practice'
+);
 
 select is(
   pg_temp.read_setup('other run', -1), '{"setups": [], "tasks": []}', 'a member of another fixture run reads no setup'

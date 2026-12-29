@@ -49,6 +49,8 @@ revoke all on function crm_private.enforce_deal_stage() from public, anon, authe
 
 revoke all on function crm_private.open_customer_setup() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.keep_customer_setup_followup() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
