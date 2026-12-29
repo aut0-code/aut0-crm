@@ -64,7 +64,8 @@ begin
       and not member.disabled
       and 'agent' is distinct from account.raw_app_meta_data ->> 'crm_role'
       and 'agent' is distinct from account.raw_app_meta_data ->> 'actor_type'
-      and lower(new.identity_data ->> 'email') like '%@aut0.io'
+      and lower(account.email) like '_%@aut0.io'
+      and lower(new.identity_data ->> 'email') = lower(account.email)
       and new.identity_data -> 'email_verified' = 'true'
       and new.identity_data -> 'custom_claims' ->> 'hd' = 'aut0.io'
   ) then

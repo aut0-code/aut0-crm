@@ -7,7 +7,7 @@ Members can sign in to the dashboard with their aut0.io Google account. It is of
 The database checks every Google sign-in, in the same transaction that Supabase Auth uses to write it. It refuses the sign-in, and nothing is saved, unless all of these are true:
 
 - Google verified the email, the address ends in `@aut0.io`, and the `hd` claim is `aut0.io`. A personal Google account that uses an aut0.io address has no `hd` claim, so it is refused.
-- The address already belongs to an active CRM member. Invite people first: Google sign-in never creates a member, not even the first administrator.
+- The address is the current CRM email of the active member it signs in. If that email changes, the old Google address stops working. Invite people first: Google sign-in never creates a member, not even the first administrator.
 - The member is a person. Agent accounts cannot use Google.
 
 Google is only another way into the existing account. The member keeps the same record, name, administrator setting and approver role, and any MCP access is set as before. Disabling a member blocks their next Google sign-in.

@@ -152,6 +152,11 @@ const signInWithGoogle = (identity: IdentityData) =>
     ),
   );
 
+const changeEmail = (userId: string, email: string) =>
+  asAuthServer(() =>
+    rowsOf("update auth.users set email = $2 where id = $1", [userId, email]),
+  );
+
 const accessRows = () =>
   Promise.all(
     [
@@ -276,6 +281,76 @@ describe("Google sign-in", () => {
       await linkGoogle(MEMBER, googleIdentity(MEMBER_EMAIL));
       await expect(signInWithGoogle(refused)).rejects.toThrow(REFUSED);
     });
+
+    it("refuses to link a Google identity with another aut0.io address", async () => {
+      const before = await accessRows();
+
+      await expect(
+        linkGoogle(MEMBER, googleIdentity(STRANGER_EMAIL)),
+      ).rejects.toThrow(REFUSED);
+
+      expect(await accessRows()).toEqual(before);
+    });
+
+    it("refuses the next Google sign-in when the Google address no longer matches the member", async () => {
+      const linked = googleIdentity(MEMBER_EMAIL);
+      await linkGoogle(MEMBER, linked);
+      const before = await accessRows();
+
+      await expect(
+        signInWithGoogle({ ...linked, email: STRANGER_EMAIL }),
+      ).rejects.toThrow(REFUSED);
+
+      expect(await accessRows()).toEqual(before);
+    });
+
+    it.each(["renamed@aut0.io", "member@example.com"])(
+      "refuses the old Google address after the member's email changes to %s",
+      async (newEmail) => {
+        await linkGoogle(MEMBER, googleIdentity(MEMBER_EMAIL));
+        await changeEmail(MEMBER, newEmail);
+
+        await expect(
+          signInWithGoogle(googleIdentity(MEMBER_EMAIL)),
+        ).rejects.toThrow(REFUSED);
+
+        expect(await memberOf(MEMBER)).toMatchObject([{ email: newEmail }]);
+      },
+    );
+
+    it("accepts the new Google address after the member's email changes", async () => {
+      const linked = googleIdentity(MEMBER_EMAIL);
+      await linkGoogle(MEMBER, linked);
+      await changeEmail(MEMBER, "renamed@aut0.io");
+
+      expect(
+        await signInWithGoogle({ ...linked, email: "renamed@aut0.io" }),
+      ).toEqual([{ user_id: MEMBER }]);
+    });
+
+    it("matches the Google address to the member without regard to case", async () => {
+      await linkGoogle(MEMBER, googleIdentity("Member@Aut0.io"));
+
+      expect(await signInWithGoogle(googleIdentity("Member@Aut0.io"))).toEqual([
+        { user_id: MEMBER },
+      ]);
+    });
+
+    it.each([
+      "member@example.com",
+      "member@notaut0.io",
+      "member@aut0.io.example.com",
+      "@aut0.io",
+    ])(
+      "refuses a member whose own address is %s even when Google matches it",
+      async (email) => {
+        await changeEmail(MEMBER, email);
+
+        await expect(linkGoogle(MEMBER, googleIdentity(email))).rejects.toThrow(
+          REFUSED,
+        );
+      },
+    );
 
     it("refuses the next Google sign-in of a disabled member", async () => {
       await linkGoogle(MEMBER, googleIdentity(MEMBER_EMAIL));
