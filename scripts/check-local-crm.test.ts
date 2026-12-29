@@ -263,9 +263,12 @@ const preflightRefusal = ({ slot }: Lane) => {
   return status === 0 ? undefined : stderr.trim() || "Preflight failed.";
 };
 
+const claimRefusal = (lane: Lane) =>
+  claimHolder(slotClaim(lane)) ? "Claimed by another run." : undefined;
+
 const refusalOf = async (reservation: Reservation) => {
-  if (claimHolder(slotClaim(reservation.lane)))
-    return "Claimed by another run.";
+  const claimed = claimRefusal(reservation.lane);
+  if (claimed) return claimed;
   await shieldPorts(reservation);
   return preflightRefusal(reservation.lane);
 };
@@ -279,7 +282,7 @@ const reserve = async (candidate: Lane) => {
   const server = await listen(candidate.reservationPort, "127.0.0.1").catch(
     portInUse,
   );
-  if (typeof server === "string") return server;
+  if (typeof server === "string") return claimRefusal(candidate) ?? server;
   const reservation: Reservation = { lane: candidate, server, shields: [] };
   reservations.push(reservation);
   const refusal = await refusalOf(reservation).catch(portInUse);
@@ -436,33 +439,50 @@ describe("check-local-crm.sh", { timeout: 110_000 }, () => {
     expect(claimHolder(slotClaim(lane))).toBe(otherRun);
   });
 
-  describe("with one lane's port held and the next one claimed", () => {
-    beforeEach(async () => {
-      await occupy(heldPort());
-      symlinkSync(otherRun, slotClaim(neighbor));
-      await Promise.all(reservations.map(release));
-    });
-
-    const expectUntouched = async () => {
+  describe("with lanes taken by another run", () => {
+    const claimFor = (taken: Lane) => symlinkSync(otherRun, slotClaim(taken));
+    const expectListening = async () =>
       expect(await answerFrom(heldPort())).toBe(otherRun);
-      expect(claimHolder(slotClaim(neighbor))).toBe(otherRun);
-    };
+    const expectClaimed = (taken: Lane) =>
+      expect(claimHolder(slotClaim(taken))).toBe(otherRun);
 
-    it("reserves and boots other lanes", async () => {
-      const occupied = [lane.slot, neighbor.slot];
+    // One taken lane per case: two copies of the suite need three slots each,
+    // which still fit when something else holds one of the eight.
+    it.each([
+      {
+        obstacle: "port is held",
+        take: () => occupy(heldPort()),
+        expectUntouched: expectListening,
+      },
+      {
+        obstacle: "slot is claimed",
+        take: async () => claimFor(lane),
+        expectUntouched: async () => expectClaimed(lane),
+      },
+    ])(
+      "reserves and boots other lanes when one lane's $obstacle",
+      async ({ take, expectUntouched }) => {
+        await take();
+        await Promise.all(reservations.map(release));
 
-      const pair = await reserveLanePair();
+        const pair = await reserveLanePair();
 
-      expect(occupied).not.toContain(pair[0].slot);
-      expect(occupied).not.toContain(pair[1].slot);
-      for (const free of pair) {
-        const { evidence, output } = check({ FACTORY_LANE_SLOT: free.slot });
-        expect(evidence, output).toEqual(passingEvidence(free));
-      }
-      await expectUntouched();
-    });
+        expect(pair.map(({ slot }) => slot)).not.toContain(lane.slot);
+        for (const free of pair) {
+          const { evidence, output } = check({ FACTORY_LANE_SLOT: free.slot });
+          expect(evidence, output).toEqual(passingEvidence(free));
+        }
+        await expectUntouched();
+      },
+    );
 
     it("names every refusal when no pair is free", async () => {
+      const [laneReservation] = reservations.filter(
+        (reservation) => reservation.lane === lane,
+      );
+      await occupy(heldPort());
+      claimFor(neighbor);
+      await release(laneReservation);
       const slots = [lane, neighbor].map(({ slot }) => Number(slot));
 
       await expect(reserveLanePair(slots)).rejects.toThrow(
@@ -472,7 +492,8 @@ Slot ${lane.slot}: .*EADDRINUSE.*
 Slot ${neighbor.slot}: Claimed by another run\\.$`,
         ),
       );
-      await expectUntouched();
+      await expectListening();
+      expectClaimed(neighbor);
     });
   });
 
