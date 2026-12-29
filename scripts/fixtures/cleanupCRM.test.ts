@@ -36,7 +36,8 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_activity_participants": 0,
   "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
-  "public.tasks": 1,
+  "public.crm_customer_setups": 1,
+  "public.tasks": 2,
   "public.deal_notes": 0,
   "public.deals": 4,
   "public.contact_notes": 0,
@@ -332,7 +333,7 @@ describe("previewCleanup", () => {
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect((await previewUnchanged(RUN)).digest).toBe(digest);
     expect((await previewUnchanged(OTHER_RUN)).digest).not.toBe(digest);
-    expect(grown.counts["public.tasks"]).toBe(2);
+    expect(grown.counts["public.tasks"]).toBe(3);
     expect(grown.digest).not.toBe(digest);
   });
 
@@ -358,10 +359,10 @@ describe("refusals", () => {
     table,
     count: 1,
   });
-  const crossRun = (table: string) => ({
+  const crossRun = (table: string, count = 1) => ({
     code: "cross_run_reference",
     table,
-    count: 1,
+    count,
   });
 
   it.each([
@@ -393,12 +394,13 @@ describe("refusals", () => {
         missing("public.contact_sources", 6),
         missing("public.contacts", 6),
         missing("public.crm_activity_events"),
+        missing("public.crm_customer_setups"),
         missing("public.crm_outreach_draft_recipients"),
         missing("public.crm_outreach_draft_revisions"),
         missing("public.crm_outreach_drafts"),
         missing("public.deals", 4),
         missing("public.sales", 3),
-        missing("public.tasks"),
+        missing("public.tasks", 2),
       ],
     },
     {
@@ -515,7 +517,7 @@ describe("refusals", () => {
     {
       name: "a run task on another run's deal",
       plant: `update public.tasks set deal_id = ${dealOf(OTHER_RUN)} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "an ordinary company assigned to a run member",
@@ -530,17 +532,17 @@ describe("refusals", () => {
     {
       name: "a run task assigned to an ordinary member",
       plant: `update public.tasks set sales_id = ${ORDINARY_MEMBER} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "another run's task assigned to a run member",
       plant: `update public.tasks set sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "a run task assigned to another run's member",
       plant: `update public.tasks set sales_id = ${memberOf(OTHER_RUN)} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "another run's activity logged by a run member",
@@ -826,7 +828,7 @@ describe("clearRun", () => {
     {
       name: "a run task is added",
       change: ADD_RUN_TASK,
-      refusal: { code: "unexpected_count", table: "whole run", count: 44 },
+      refusal: { code: "unexpected_count", table: "whole run", count: 46 },
     },
   ])("refuses when $name just before the delete", async (race) => {
     await withPlanted("", async () => {
@@ -872,7 +874,7 @@ describe("clearRun", () => {
     };
 
     await expect(clear(RUN, ineffective)).rejects.toThrow(
-      /not clear: 43 deleted rows remain/,
+      /not clear: 45 deleted rows remain/,
     );
   });
 
@@ -1004,10 +1006,10 @@ describe("the command", () => {
       expect.arrayContaining([
         "cleanup_result=REFUSED",
         "cleanup_mode=apply",
-        "cleanup_refusal_unexpected_count=44",
+        "cleanup_refusal_unexpected_count=46",
       ]),
     );
-    expect(stderr).toEqual(["unexpected_count: whole run (44)"]);
+    expect(stderr).toEqual(["unexpected_count: whole run (46)"]);
   });
 
   it("exits 4 when it refuses to clear an unsafe run", async () => {

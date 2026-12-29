@@ -2683,6 +2683,64 @@ begin
 end;
 $$;
 
+-- SECURITY DEFINER: members cannot write setups.
+CREATE OR REPLACE FUNCTION "crm_private"."open_customer_setup"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_prior_reason constant text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_owner_id bigint;
+  v_contact_id bigint;
+  v_setup_id bigint;
+  v_task_id bigint;
+begin
+  if tg_op = 'UPDATE' and old.stage = 'won' then
+    return null;
+  end if;
+
+  select member.id into v_owner_id
+  from public.sales as member
+  where (member.id = new.sales_id or member.user_id = auth.uid())
+    and not member.disabled
+    and member.fixture_run_id is not distinct from new.fixture_run_id
+  order by member.id is not distinct from new.sales_id desc
+  limit 1;
+
+  select contact.id into v_contact_id
+  from unnest(new.contact_ids) with ordinality as participant(id, position)
+  join public.contacts as contact on contact.id = participant.id
+  where contact.fixture_run_id is not distinct from new.fixture_run_id
+  order by participant.position
+  limit 1
+  for key share of contact;
+
+  insert into public.crm_customer_setups (deal_id, company_id, status, fixture_run_id)
+  values (
+    new.id, new.company_id,
+    case when num_nonnulls(v_owner_id, v_contact_id) = 2 then 'open' else 'pending_review' end,
+    new.fixture_run_id
+  )
+  on conflict (deal_id) do nothing
+  returning id into v_setup_id;
+  if v_setup_id is null or v_owner_id is null or v_contact_id is null then
+    return null;
+  end if;
+
+  perform set_config('crm.audit_reason', 'followup_scheduled', true);
+  insert into public.tasks (contact_id, deal_id, sales_id, type, text, due_date, fixture_run_id)
+  values (
+    v_contact_id, new.id, v_owner_id, 'follow-up', 'Start customer setup: ' || new.name,
+    now() + interval '1 day', new.fixture_run_id
+  )
+  returning id into v_task_id;
+  perform set_config('crm.audit_reason', v_prior_reason, true);
+
+  update public.crm_customer_setups set followup_task_id = v_task_id where id = v_setup_id;
+  return null;
+end;
+$$;
+
 create or replace function public.move_deal_stage(
   p_deal_id bigint,
   p_expected_stage text,

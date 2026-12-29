@@ -407,7 +407,7 @@ describe("ordinary metrics", () => {
         contact_count: 6,
         deal_count: 4,
         won_deal_count: 1,
-        open_task_count: 1,
+        open_task_count: 2,
       },
     ]);
   });

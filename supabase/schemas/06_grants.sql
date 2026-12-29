@@ -47,6 +47,8 @@ revoke all on function crm_private.set_contact_source_scope() from public, anon,
 
 revoke all on function crm_private.enforce_deal_stage() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.open_customer_setup() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -325,6 +327,11 @@ grant all on table public.contact_notes to service_role;
 
 grant all on table public.deals to authenticated;
 grant all on table public.deals to service_role;
+
+revoke all on table public.crm_customer_setups from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_customer_setups_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_customer_setups to authenticated;
+grant all on table public.crm_customer_setups to service_role;
 
 grant all on table public.deal_notes to authenticated;
 grant all on table public.deal_notes to service_role;

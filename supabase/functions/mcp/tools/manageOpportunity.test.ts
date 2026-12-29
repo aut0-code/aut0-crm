@@ -146,7 +146,7 @@ async function refuse(...args: Parameters<typeof call>) {
   return content[0].text;
 }
 
-const visibleDeals = async (userId = COLLEAGUE) => {
+const readAs = async (userId: string, sql: string, params: unknown[] = []) => {
   const claims = JSON.stringify({ role: "authenticated", sub: userId });
   return database.transaction(async (transaction) => {
     await transaction.query(
@@ -155,12 +155,19 @@ const visibleDeals = async (userId = COLLEAGUE) => {
     );
     await transaction.exec("set local role authenticated");
     const { rows } = await transaction.query<Record<string, unknown>>(
-      `select id, stage, contact_ids, signed_on::text, signature_evidence, lost_reason
-       from public.deals order by id`,
+      sql,
+      params,
     );
     return rows;
   });
 };
+
+const visibleDeals = (userId = COLLEAGUE) =>
+  readAs(
+    userId,
+    `select id, stage, contact_ids, signed_on::text, signature_evidence, lost_reason
+     from public.deals order by id`,
+  );
 
 const timelineOf = async (deal_id: number) => {
   const { structuredContent } = await openTool<Timeline>(
@@ -439,6 +446,42 @@ describe("manage_opportunity", () => {
       replayed: true,
     });
     expect(await storedState()).toEqual(before);
+  });
+
+  it("move_stage to won opens one customer setup and replays without a duplicate", async () => {
+    const deal = await openGroupDeal();
+    await manage(move(deal, "initial", "in-discussion"));
+    const win = move(deal, "in-discussion", "won", SIGNED);
+
+    const won = await manage(win);
+    const replay = await manage(win);
+
+    expect(won).toMatchObject({ stage: "won", replayed: false });
+    expect(replay).toEqual({ ...won, replayed: true });
+    expect(
+      await readAs(
+        MEMBER,
+        `select setup.status, task.type, task.contact_id, task.done_date, owner.user_id
+         from public.crm_customer_setups setup
+         left join public.tasks task on task.id = setup.followup_task_id
+         left join public.sales owner on owner.id = task.sales_id
+         where setup.deal_id = $1`,
+        [deal],
+      ),
+    ).toEqual([
+      {
+        status: "open",
+        type: "follow-up",
+        contact_id: ADA,
+        done_date: null,
+        user_id: MEMBER,
+      },
+    ]);
+    expect(
+      await readAs(MEMBER, "select id from public.tasks where deal_id = $1", [
+        deal,
+      ]),
+    ).toHaveLength(1);
   });
 
   it("replays interest on the deal that its provider was moved to", async () => {
