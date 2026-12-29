@@ -2,6 +2,7 @@ import type { Identifier } from "ra-core";
 import { useTranslate, useDeleteController, useRecordContext } from "ra-core";
 import { EllipsisVertical, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DrawerTitle } from "@/components/ui/drawer";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,13 +10,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+import { isSupabaseBackend } from "../companies/useAccountLinks";
 import { EditSheet } from "../misc/EditSheet";
 import { ContactInputs } from "./ContactInputs";
+import { ContactLoadStatus } from "./ContactLoadStatus";
 import {
   cleanupContactForEdit,
   defaultEmailJsonb,
   defaultPhoneJsonb,
 } from "./contactModel";
+import { useProviderEdit } from "./useProviderForm";
 
 export interface ContactEditSheetProps {
   open: boolean;
@@ -28,6 +32,8 @@ export const ContactEditSheet = ({
   onOpenChange,
   contactId,
 }: ContactEditSheetProps) => {
+  const providerEdit = useProviderEdit();
+  const loadStatus = isSupabaseBackend() ? <ContactSheetStatus /> : undefined;
   return (
     <EditSheet
       resource="contacts"
@@ -39,10 +45,26 @@ export const ContactEditSheet = ({
         email_jsonb: defaultEmailJsonb,
         phone_jsonb: defaultPhoneJsonb,
       }}
+      loading={loadStatus}
+      offline={loadStatus}
+      error={loadStatus}
+      {...providerEdit}
       headerActions={<ContactEditMenuButton onOpenChange={onOpenChange} />}
     >
       <ContactInputs />
     </EditSheet>
+  );
+};
+
+const ContactSheetStatus = () => {
+  const translate = useTranslate();
+  return (
+    <>
+      <DrawerTitle className="flex h-14 shrink-0 items-center border-b px-4 text-xl font-semibold">
+        {translate("resources.contacts.action.edit")}
+      </DrawerTitle>
+      <ContactLoadStatus />
+    </>
   );
 };
 

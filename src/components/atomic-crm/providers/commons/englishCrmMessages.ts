@@ -202,6 +202,23 @@ export const englishCrmMessages = {
         tags: "Tags",
         tasks: "Tasks",
       },
+      channels: {
+        add: "Add email or phone",
+        empty: "No email or phone number yet. You can save without one.",
+        kind: {
+          label: "Type",
+          email: "Email",
+          phone: "Phone",
+        },
+        saved: "Saved emails and phone numbers",
+        scope: {
+          label: "Who it reaches",
+          direct: "Direct",
+          shared: "Shared office",
+        },
+        to_add: "New emails and phone numbers",
+        value: "Email or phone number",
+      },
       outreach: {
         agent_session:
           "Agent sessions cannot contact people. A teammate has to do it.",

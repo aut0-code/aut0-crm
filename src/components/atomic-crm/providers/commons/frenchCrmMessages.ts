@@ -206,6 +206,24 @@ export const frenchCrmMessages = {
         tags: "Étiquettes",
         tasks: "Tâches",
       },
+      channels: {
+        add: "Ajouter un e-mail ou un téléphone",
+        empty:
+          "Aucun e-mail ni numéro de téléphone. Vous pouvez enregistrer sans.",
+        kind: {
+          label: "Type",
+          email: "E-mail",
+          phone: "Téléphone",
+        },
+        saved: "E-mails et numéros de téléphone enregistrés",
+        scope: {
+          label: "Destinataire",
+          direct: "Direct",
+          shared: "Cabinet partagé",
+        },
+        to_add: "Nouveaux e-mails et numéros de téléphone",
+        value: "E-mail ou numéro de téléphone",
+      },
       outreach: {
         agent_session:
           "Les sessions agent ne peuvent contacter personne. Un membre de l’équipe doit le faire.",

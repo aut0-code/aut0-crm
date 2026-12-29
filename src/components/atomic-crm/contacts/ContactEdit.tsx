@@ -1,29 +1,46 @@
 import { Card, CardContent } from "@/components/ui/card";
-import { EditBase, Form, useEditContext, type MutationMode } from "ra-core";
+import {
+  EditBase,
+  Form,
+  RecordContextProvider,
+  useEditContext,
+  useGetOne,
+  type MutationMode,
+} from "ra-core";
 
+import { isSupabaseBackend } from "../companies/useAccountLinks";
 import type { Contact } from "../types";
 import { ContactAside } from "./ContactAside";
 import { ContactInputs } from "./ContactInputs";
+import { ContactLoadStatus } from "./ContactLoadStatus";
 import { FormToolbar } from "../layout/FormToolbar";
 import {
   cleanupContactForEdit,
   defaultEmailJsonb,
   defaultPhoneJsonb,
 } from "./contactModel";
+import { useProviderEdit } from "./useProviderForm";
 
 export const ContactEdit = ({
   mutationMode,
 }: {
   mutationMode?: MutationMode;
-}) => (
-  <EditBase
-    redirect="show"
-    transform={cleanupContactForEdit}
-    mutationMode={mutationMode}
-  >
-    <ContactEditContent />
-  </EditBase>
-);
+}) => {
+  const providerEdit = useProviderEdit();
+  const loadStatus = isSupabaseBackend() ? <ContactLoadStatus /> : undefined;
+  return (
+    <EditBase
+      redirect="show"
+      transform={cleanupContactForEdit}
+      mutationMode={mutationMode}
+      loading={loadStatus}
+      error={loadStatus}
+      {...providerEdit}
+    >
+      <ContactEditContent />
+    </EditBase>
+  );
+};
 
 const normalizeContactArrayFields = (record: Contact) => ({
   ...record,
@@ -54,7 +71,24 @@ const ContactEditContent = () => {
         </Card>
       </Form>
 
-      <ContactAside link="show" />
+      <ContactEditAside record={record} />
     </div>
+  );
+};
+
+/**
+ * Status and tag changes only update the record that is cached without `meta`,
+ * which is not the one that a provider edit reads.
+ */
+const ContactEditAside = ({ record }: { record: Contact }) => {
+  const { data = record } = useGetOne<Contact>(
+    "contacts",
+    { id: record.id },
+    { enabled: isSupabaseBackend() },
+  );
+  return (
+    <RecordContextProvider value={data}>
+      <ContactAside link="show" />
+    </RecordContextProvider>
   );
 };

@@ -21,17 +21,19 @@ import {
   getChannelRestrictions,
   isSameChannel,
   type ChannelKind,
+  type ChannelScope,
   type ContactOutreach,
   type OutreachChannel,
 } from "../providers/supabase/compose-draft";
 import type { Contact } from "../types";
+import { ChannelScopeBadge } from "./ChannelScopeBadge";
 import {
   ChannelRestrictions,
   ContactRestrictionStatus,
 } from "./ContactRestrictions";
 import { useContactOutreach } from "./useContactOutreach";
 
-const getUnlistedPracticeChannels = (
+const getUnlistedChannels = (
   { channels }: ContactOutreach,
   { email_jsonb, phone_jsonb }: Contact,
 ): OutreachChannel[] => {
@@ -45,13 +47,22 @@ const getUnlistedPracticeChannels = (
       value: number ?? "",
     })),
   ];
-  return channels
-    .filter(({ scope }) => scope === "shared")
-    .filter(
-      (channel, index, shared) =>
-        shared.findIndex((other) => isSameChannel(other, channel)) === index &&
-        !listed.some((other) => isSameChannel(other, channel)),
-    );
+  return channels.filter(
+    (channel, index) =>
+      channels.findIndex((other) => isSameChannel(other, channel)) === index &&
+      !listed.some((other) => isSameChannel(other, channel)),
+  );
+};
+
+/** An address on the record that is not a usable channel is still the provider's own. */
+const getChannelScopes = (
+  { channels }: ContactOutreach,
+  channel: Pick<OutreachChannel, "kind" | "value">,
+): ChannelScope[] => {
+  const scopes = channels
+    .filter((candidate) => isSameChannel(candidate, channel))
+    .map(({ scope }) => scope);
+  return scopes.length > 0 ? [...new Set(scopes)] : ["direct"];
 };
 
 export const ContactPersonalInfo = () => {
@@ -62,9 +73,15 @@ export const ContactPersonalInfo = () => {
   if (!record) return null;
 
   const { outreach, isAllowed } = status;
-  const practiceChannels = outreach
-    ? getUnlistedPracticeChannels(outreach, record)
+  const unlistedChannels = outreach
+    ? getUnlistedChannels(outreach, record)
     : [];
+  const directChannels = unlistedChannels.filter(
+    ({ scope }) => scope === "direct",
+  );
+  const practiceChannels = unlistedChannels.filter(
+    ({ scope }) => scope === "shared",
+  );
 
   return (
     <div>
@@ -102,27 +119,21 @@ export const ContactPersonalInfo = () => {
           <ChannelRow kind="phone" outreach={outreach} isAllowed={isAllowed} />
         </SingleFieldList>
       </ArrayField>
+      <UnlistedChannels
+        channels={directChannels}
+        outreach={outreach}
+        isAllowed={isAllowed}
+      />
       {practiceChannels.length > 0 && (
         <div className="py-1">
           <p className="text-xs text-muted-foreground">
             {translate("resources.contacts.outreach.practice_channels")}
           </p>
-          {practiceChannels.map(({ kind, value }) => (
-            <RecordContextProvider
-              key={`${kind}:${value}`}
-              value={
-                kind === "email"
-                  ? { email: value }
-                  : { number: value, type: "Other" }
-              }
-            >
-              <ChannelRow
-                kind={kind}
-                outreach={outreach}
-                isAllowed={isAllowed}
-              />
-            </RecordContextProvider>
-          ))}
+          <UnlistedChannels
+            channels={practiceChannels}
+            outreach={outreach}
+            isAllowed={isAllowed}
+          />
         </div>
       )}
       {contactGender
@@ -149,15 +160,31 @@ export const ContactPersonalInfo = () => {
   );
 };
 
+type OutreachCheck = {
+  outreach: ContactOutreach | undefined;
+  isAllowed: boolean;
+};
+
+const UnlistedChannels = ({
+  channels,
+  ...check
+}: OutreachCheck & { channels: OutreachChannel[] }) =>
+  channels.map(({ kind, value }) => (
+    <RecordContextProvider
+      key={`${kind}:${value}`}
+      value={
+        kind === "email" ? { email: value } : { number: value, type: "Other" }
+      }
+    >
+      <ChannelRow kind={kind} {...check} />
+    </RecordContextProvider>
+  ));
+
 const ChannelRow = ({
   kind,
   outreach,
   isAllowed,
-}: {
-  kind: ChannelKind;
-  outreach: ContactOutreach | undefined;
-  isAllowed: boolean;
-}) => {
+}: OutreachCheck & { kind: ChannelKind }) => {
   const row = useRecordContext<{ email?: string; number?: string }>();
   const source = kind === "email" ? "email" : "number";
   const value = row?.[source];
@@ -166,14 +193,20 @@ const ChannelRow = ({
   const restrictions = outreach
     ? getChannelRestrictions(outreach, { kind, value })
     : [];
+  const scopes = outreach ? getChannelScopes(outreach, { kind, value }) : [];
   const LinkRow = kind === "email" ? EmailRow : PhoneRow;
   return (
-    <div>
-      {isAllowed && restrictions.length === 0 ? (
-        <LinkRow />
-      ) : (
-        <PlainRow source={source} />
-      )}
+    <div role="group" aria-label={value}>
+      <div className="flex flex-wrap items-center gap-x-2">
+        {isAllowed && restrictions.length === 0 ? (
+          <LinkRow />
+        ) : (
+          <PlainRow source={source} />
+        )}
+        {scopes.map((scope) => (
+          <ChannelScopeBadge key={scope} scope={scope} />
+        ))}
+      </div>
       <ChannelRestrictions restrictions={restrictions} />
     </div>
   );
