@@ -6,12 +6,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const FUNCTION_NAMES = [
-  "google-connect",
-  "users",
-  "merge_contacts",
-  "update_password",
-];
+const MISSING_AUTHORIZATION = {
+  status: 401,
+  message: "Missing authorization header",
+};
+const EXPECTED_ANSWERS = {
+  "google-connect": MISSING_AUTHORIZATION,
+  "google-sync": { status: 404, message: "Google sync is not enabled" },
+  users: MISSING_AUTHORIZATION,
+  merge_contacts: MISSING_AUTHORIZATION,
+  update_password: MISSING_AUTHORIZATION,
+};
 const BOOT_TIMEOUT_MS = 15_000;
 const POLL_INTERVAL_MS = 100;
 
@@ -45,7 +50,7 @@ const requestWhenBooted = async (url, isRunning) => {
   return null;
 };
 
-const checkFunction = async (name, databasePort) => {
+const checkFunction = async (name, expected, databasePort) => {
   const port = await findFreePort();
   const denoDir = mkdtempSync(path.join(tmpdir(), "offline-boot-"));
   const child = spawn(
@@ -94,8 +99,8 @@ const checkFunction = async (name, databasePort) => {
       isBooted:
         preflight.status === 204 &&
         preflight.headers.get("Access-Control-Allow-Origin") === "*" &&
-        response.status === 401 &&
-        body.includes("Missing authorization header"),
+        response.status === expected.status &&
+        body.includes(expected.message),
       detail: `OPTIONS ${preflight.status}, POST ${response.status} ${body}`,
     };
   } finally {
@@ -108,8 +113,8 @@ const checkFunction = async (name, databasePort) => {
 // The Postgres pool connects at boot, so give it a database that never replies.
 const silentDatabase = await listen();
 const results = await Promise.all(
-  FUNCTION_NAMES.map((name) =>
-    checkFunction(name, silentDatabase.address().port),
+  Object.entries(EXPECTED_ANSWERS).map(([name, expected]) =>
+    checkFunction(name, expected, silentDatabase.address().port),
   ),
 );
 silentDatabase.close();

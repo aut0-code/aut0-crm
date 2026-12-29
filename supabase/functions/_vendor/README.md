@@ -10,7 +10,7 @@
 
 ## Add or upgrade a library
 
-1. Pick the version. `supabase-js` and `jose` follow the root `package-lock.json`. `kysely` and `postgres` are pinned in `build.mjs`.
+1. Pick the version. `supabase-js`, `jose` and `zod` follow the root `package-lock.json`. `kysely` and `postgres` are pinned in `build.mjs`.
 2. Run `npm ci`, then `node supabase/functions/_vendor/build.mjs`. This needs access to the npm registry and deno.land.
 3. Run `node supabase/functions/_vendor/check-offline-boot.mjs`. It needs Deno and boots the functions with module downloads turned off. Pass another functions directory as an argument to compare.
 4. Commit the bundle together with `manifest.json`.

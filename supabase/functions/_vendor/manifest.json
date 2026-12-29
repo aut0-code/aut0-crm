@@ -7,6 +7,10 @@
     "source": "npm:jose@6.2.13",
     "sha256": "7407336eeae02fcfdbf9ed51b01799b6070e55469afa3c99eaf2a56b04847215"
   },
+  "zod": {
+    "source": "npm:zod@4.6.7",
+    "sha256": "26e9ae2100f46ba2d9f3b856b9634bee3c7e9f9b70da86fccd91f13a721d7e5a"
+  },
   "kysely": {
     "source": "npm:kysely@0.27.2",
     "sha256": "ffaaf0f0692e1f04965d447e340476627a9c4e1b973130155de79df239093c2c"

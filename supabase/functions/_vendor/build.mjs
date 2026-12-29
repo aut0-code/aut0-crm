@@ -121,6 +121,12 @@ try {
       licenses: ["node_modules/jose/LICENSE.md"],
     },
     {
+      name: "zod",
+      source: `npm:zod@${readInstalledVersion("zod")}`,
+      entry: "zod",
+      licenses: ["node_modules/zod/LICENSE"],
+    },
+    {
       name: "kysely",
       source: `npm:kysely@${KYSELY_VERSION}`,
       entry: path.join(kyselyDir, "dist/esm/index.js"),
