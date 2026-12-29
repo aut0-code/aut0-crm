@@ -7,6 +7,17 @@ import type {
 } from "../_shared/googleSync.ts";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleSync from "./index.ts";
+import {
+  directEmail,
+  JANE,
+  lastPage,
+  MARKER,
+  meeting,
+  OFFICE,
+  readCalendar,
+  readGmail,
+  SALES,
+} from "./testPages.ts";
 
 const BIGINT_OID = 20;
 
@@ -108,9 +119,11 @@ const PEOPLE: [string, object][] = [
   ],
 ];
 
-const SALES = "sales@example.test";
 const OUTSIDER = "outsider@example.test";
-const MARKER = "SYNTHETIC-PAYLOAD-MARKER";
+const COMPANY_ID = 301;
+const JANE_ID = 101;
+const OMAR_ID = 102;
+const EMAIL_LEAK = /@[\w.-]*example\.test/;
 const NOW = new Date("2026-12-29T10:00:00.000Z");
 const REPLAY_LABEL = { mode: "replay", isLive: false };
 
@@ -140,7 +153,7 @@ let deployed: Handler;
 let env: Record<string, string | undefined>;
 let exposed: string[];
 let requests: ReadPageRequest[];
-let onRead: () => ReadPageResult;
+let onRead: (request: ReadPageRequest) => ReadPageResult;
 const fetchSpy = vi.fn();
 
 const query = async <Row>(text: string, values: unknown[] = []) =>
@@ -164,7 +177,7 @@ const createHandler = (): Handler =>
     reader: {
       readPage: async (request) => {
         requests.push(request);
-        return onRead();
+        return onRead(request);
       },
     },
     now: () => NOW,
@@ -227,6 +240,12 @@ beforeAll(async () => {
   await query("update public.sales set administrator = (user_id = $1)", [
     ADMIN,
   ]);
+  await database.exec(`
+    insert into public.companies (id, name, logo) values (${COMPANY_ID}, 'Synthetic Clinic', '{}');
+    insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
+      (${JANE_ID}, 'Jane', 'Synthetic', ${COMPANY_ID}, '[{"email": "${JANE}"}, {"email": "${OFFICE}"}]'),
+      (${OMAR_ID}, 'Omar', 'Synthetic', ${COMPANY_ID}, '[{"email": "${OFFICE}"}]');
+  `);
   vi.stubGlobal("fetch", fetchSpy);
   vi.stubGlobal("Deno", {
     env: { get: (name: string) => env[name] },
@@ -244,6 +263,12 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await database.exec(`
+    delete from public.crm_match_queue;
+    delete from public.crm_activity_events;
+    delete from public.deals;
+    delete from public.crm_calendar_copies;
+    delete from crm_private.gmail_message_copies;
+    delete from crm_private.gmail_held_participants;
     delete from public.crm_google_sync_cursors;
     delete from vault.secrets;
   `);
@@ -273,7 +298,7 @@ afterEach(() => {
   for (const text of exposed) {
     expect(text).not.toMatch(/"isLive":true|"mode":"live"/);
     expect(text).not.toContain(MARKER);
-    expect(text).not.toContain("@example.test");
+    expect(text).not.toMatch(EMAIL_LEAK);
   }
 });
 
@@ -429,20 +454,19 @@ describe("an approved replay", () => {
 
       expect(answer.status).toBe(200);
       expect(answer.cacheControl).toBe("no-store");
-      const failed = {
+      const completed = {
         accountId,
-        outcome: "failed",
-        pages: 0,
-        items: 0,
-        errorCode: "processing_failed",
+        outcome: "completed",
+        pages: 1,
+        items: 1,
       };
       expect(answer.body).toEqual({
         ...REPLAY_LABEL,
         data: {
           ...REPLAY_LABEL,
           reports: [
-            { ...failed, source: "gmail" },
-            { ...failed, source: "calendar" },
+            { ...completed, source: "gmail" },
+            { ...completed, source: "calendar" },
           ],
         },
       });
@@ -462,9 +486,9 @@ describe("an approved replay", () => {
       );
       const cursor = {
         account_id: accountId,
-        status: "backoff",
-        failure_count: 1,
-        last_error_code: "processing_failed",
+        status: "idle",
+        failure_count: 0,
+        last_error_code: null,
       };
       expect(await readCursors()).toEqual([
         { ...cursor, source: "calendar" },
@@ -486,7 +510,7 @@ describe("an approved replay", () => {
       actorUserId: APPROVER,
       occurredAt: NOW.toISOString(),
       outcome: "ran",
-      reports: { failed: 2 },
+      reports: { completed: 2 },
     });
   });
 
@@ -554,6 +578,215 @@ describe("an approved replay", () => {
     expect(readReports(answer)).toEqual([
       ["gmail", "failed", "provider_unavailable"],
       ["calendar", "failed", "provider_unavailable"],
+    ]);
+  });
+});
+
+describe("a captured replay", () => {
+  const reportsOf = ({ body }: Answer) =>
+    body.data?.reports.map(({ accountId: _accountId, ...report }) => report);
+
+  const readPositions = () =>
+    query(
+      `select source, status, failure_count,
+         split_part(checkpoint, '.', 2) as checkpoint,
+         split_part(page_token, '.', 2) as page_token
+       from public.crm_google_sync_cursors order by source`,
+    );
+
+  const readTimeline = () =>
+    query<{ source: string; source_event_id: string }>(
+      `select source, source_event_id, contact_id, summary
+       from public.crm_activity_events order by source, occurred_at, id`,
+    );
+
+  const readDeals = () => query("select stage, contact_ids from public.deals");
+
+  const readQueue = () =>
+    query<{ id: number }>("select * from public.crm_match_queue");
+
+  const expireLeases = () =>
+    query(
+      `update public.crm_google_sync_cursors
+       set lease_expires_at = now() - interval '1 second' where lease_id is not null`,
+    );
+
+  const resolveAsApprover = (itemId: number, contactId: number) =>
+    database.transaction(async (transaction) => {
+      await transaction.query(
+        "select set_config('request.jwt.claims', $1, true)",
+        [JSON.stringify({ sub: APPROVER, role: "authenticated" })],
+      );
+      await transaction.exec("set local role authenticated");
+      const { rows } = await transaction.query(
+        "select * from public.resolve_crm_match($1, $2, null, 'Omar confirmed by phone')",
+        [itemId, contactId],
+      );
+      return rows;
+    });
+
+  it("replays an allowed account twice with one timeline per event, updated meeting state, recoverable ambiguous matches and bounded resumption", async () => {
+    await putConnection(OUTSIDER, { status: "connected" });
+    onRead = (request) =>
+      request.stream.source === "gmail"
+        ? readGmail(request)
+        : readCalendar(request);
+    const directActivity = {
+      source: "gmail",
+      contact_id: JANE_ID,
+      summary: "Received a sales email",
+    };
+    const acceptedActivity = {
+      source: "google_calendar",
+      contact_id: JANE_ID,
+      summary: expect.stringMatching(/^Meeting accepted: 2026-03-05/),
+    };
+
+    const first = await call();
+
+    expect(reportsOf(first)).toEqual([
+      { source: "gmail", outcome: "paused", pages: 10, items: 1 },
+      { source: "calendar", outcome: "completed", pages: 1, items: 1 },
+    ]);
+    expect(await readPositions()).toEqual([
+      {
+        source: "calendar",
+        status: "idle",
+        failure_count: 0,
+        checkpoint: "cal-cp-1",
+        page_token: null,
+      },
+      {
+        source: "gmail",
+        status: "running",
+        failure_count: 0,
+        checkpoint: null,
+        page_token: "gmail-p11",
+      },
+    ]);
+    expect(await readTimeline()).toMatchObject([
+      directActivity,
+      acceptedActivity,
+    ]);
+
+    await expireLeases();
+    const firstRunReads = requests.length;
+    const second = await call();
+
+    expect(reportsOf(second)).toEqual([
+      { source: "gmail", outcome: "completed", pages: 1, items: 2 },
+      { source: "calendar", outcome: "completed", pages: 1, items: 3 },
+    ]);
+    expect(requests.slice(firstRunReads)).toMatchObject([
+      {
+        stream: { source: "gmail" },
+        checkpoint: null,
+        pageToken: "gmail-p11",
+      },
+      {
+        stream: { source: "calendar" },
+        checkpoint: "cal-cp-1",
+        pageToken: null,
+      },
+    ]);
+    expect(new Set(requests.map(({ stream }) => stream.accountEmail))).toEqual(
+      new Set([SALES]),
+    );
+    const settled = { status: "idle", failure_count: 0, page_token: null };
+    expect(await readPositions()).toEqual([
+      { ...settled, source: "calendar", checkpoint: "cal-cp-2" },
+      { ...settled, source: "gmail", checkpoint: "gmail-cp-1" },
+    ]);
+
+    const timeline = await readTimeline();
+    expect(timeline).toMatchObject([
+      directActivity,
+      acceptedActivity,
+      {
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting accepted: 2026-03-10/),
+      },
+      {
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting cancelled: 2026-03-10/),
+      },
+    ]);
+    expect(
+      new Set(timeline.map((row) => `${row.source}:${row.source_event_id}`))
+        .size,
+    ).toBe(timeline.length);
+    const janeDeal = { stage: "initial", contact_ids: [JANE_ID] };
+    expect(await readDeals()).toEqual([janeDeal]);
+
+    const queue = await readQueue();
+    expect(queue).toMatchObject([
+      { source: "gmail", resolved_at: null, event_id: null },
+    ]);
+    const resolved = await resolveAsApprover(queue[0].id, OMAR_ID);
+
+    expect(resolved).toEqual([
+      { event_id: expect.any(Number), replayed: false },
+    ]);
+    expect(await readQueue()).toMatchObject([
+      { resolved_at: expect.any(Date), resolved_contact_id: OMAR_ID },
+    ]);
+    const recovered = await readTimeline();
+    expect(recovered).toHaveLength(timeline.length + 1);
+    expect(recovered.filter(({ source }) => source === "gmail")).toMatchObject([
+      directActivity,
+      { ...directActivity, contact_id: OMAR_ID },
+    ]);
+    expect(await readDeals()).toEqual([janeDeal]);
+
+    expect(
+      await query(
+        `select id from public.crm_outreach_drafts
+         union all select id from public.crm_delivery_attempts`,
+      ),
+    ).toEqual([]);
+    const stored = JSON.stringify([
+      await query("select * from public.crm_activity_events"),
+      await readQueue(),
+      await query("select * from public.deals"),
+      await query("select * from public.crm_google_sync_cursors"),
+    ]);
+    expect(stored).not.toContain(MARKER);
+    expect(stored).not.toMatch(EMAIL_LEAK);
+  });
+
+  it("keeps no part of a calendar page whose guest is ambiguous", async () => {
+    onRead = ({ stream }) =>
+      stream.source === "gmail"
+        ? lastPage("gmail-cp-1", [directEmail("18c0000000000001")])
+        : lastPage("cal-cp-1", [
+            meeting(),
+            meeting({ id: "ambiguousmeeting", guest: OFFICE }),
+          ]);
+
+    const answer = await call();
+
+    expect(reportsOf(answer)).toEqual([
+      { source: "gmail", outcome: "completed", pages: 1, items: 1 },
+      {
+        source: "calendar",
+        outcome: "failed",
+        pages: 0,
+        items: 0,
+        errorCode: "processing_failed",
+      },
+    ]);
+    expect(await readTimeline()).toMatchObject([{ source: "gmail" }]);
+    expect(await readDeals()).toEqual([]);
+    expect(await query("select 1 from public.crm_calendar_copies")).toEqual([]);
+    expect(await readPositions()).toMatchObject([
+      {
+        source: "calendar",
+        status: "backoff",
+        failure_count: 1,
+        checkpoint: null,
+        page_token: null,
+      },
+      { source: "gmail", status: "idle", checkpoint: "gmail-cp-1" },
     ]);
   });
 });
