@@ -11,6 +11,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, ".env.e2e") });
 
 const PROSPECT_LIST_SPEC = "**/prospect-list.spec.ts";
+const COMPOSE_DRAFT_SPEC = "**/compose-draft.spec.ts";
 const PROVIDER_EDIT_SPEC = "**/provider-edit.spec.ts";
 
 /**
@@ -44,7 +45,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: [PROSPECT_LIST_SPEC, PROVIDER_EDIT_SPEC],
+      testIgnore: [PROSPECT_LIST_SPEC, COMPOSE_DRAFT_SPEC, PROVIDER_EDIT_SPEC],
       use: {
         ...devices["Desktop Chrome"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
@@ -54,17 +55,26 @@ export default defineConfig({
     /* Test against mobile viewports. */
     {
       name: "Mobile Chrome",
-      testIgnore: [PROSPECT_LIST_SPEC, PROVIDER_EDIT_SPEC],
+      testIgnore: [PROSPECT_LIST_SPEC, COMPOSE_DRAFT_SPEC, PROVIDER_EDIT_SPEC],
       use: {
         ...devices["Pixel 5"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
       },
     },
-    /* Runs after the general projects: its restricted contact cannot be deleted, so resetDb leaves it behind.
-       The spec sets the desktop and mobile viewports itself. */
+    /* These two run after the general projects: their restricted contacts cannot be deleted, so resetDb leaves them behind.
+       The specs set the desktop and mobile viewports themselves. */
     {
       name: "prospect-list",
       testMatch: PROSPECT_LIST_SPEC,
+      dependencies: ["chromium", "Mobile Chrome"],
+      use: {
+        ...devices["Desktop Chrome"],
+        ...(process.env.CI && { channel: "chromium-headless-shell" }),
+      },
+    },
+    {
+      name: "compose-draft",
+      testMatch: COMPOSE_DRAFT_SPEC,
       dependencies: ["chromium", "Mobile Chrome"],
       use: {
         ...devices["Desktop Chrome"],

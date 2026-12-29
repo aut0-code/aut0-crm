@@ -38,10 +38,12 @@ async function createUser({
   email,
   password,
   user_metadata,
+  app_metadata,
 }: {
   email: string;
   password: string;
   user_metadata?: { first_name: string; last_name: string };
+  app_metadata?: { crm_role: string; actor_type?: string };
 }) {
   const id = crypto.randomUUID();
   const { error: invitationError } = await adminSupabase
@@ -58,6 +60,7 @@ async function createUser({
     password,
     email_confirm: true,
     user_metadata,
+    app_metadata,
   });
 
   if (error) {
@@ -73,18 +76,21 @@ async function createSales({
   email,
   password,
   administrator = false,
+  app_metadata,
 }: {
   first_name: string;
   last_name: string;
   email: string;
   password: string;
   administrator?: boolean;
+  app_metadata?: { crm_role: string; actor_type?: string };
 }) {
   // Signing in updates auth.users, and a trigger then resets the sales name from this metadata
   const user = await createUser({
     email,
     password,
     user_metadata: { first_name, last_name },
+    app_metadata,
   });
 
   const { data, error } = await adminSupabase
