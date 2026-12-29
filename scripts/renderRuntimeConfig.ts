@@ -19,6 +19,7 @@ const ENV_KEYS = {
   inboundEmail: "VITE_INBOUND_EMAIL",
   attachmentsBucket: "VITE_ATTACHMENTS_BUCKET",
   googleWorkplaceDomain: "VITE_GOOGLE_WORKPLACE_DOMAIN",
+  googleSignInDomain: "VITE_GOOGLE_SIGN_IN_DOMAIN",
   disableEmailPasswordAuthentication:
     "VITE_DISABLE_EMAIL_PASSWORD_AUTHENTICATION",
 };

@@ -25,6 +25,7 @@ const SUPABASE_STUBS = `
   create role anon;
   create role authenticated;
   create role service_role bypassrls;
+  create role supabase_auth_admin;
   create schema auth;
   create schema extensions;
   create extension pgcrypto schema extensions;
@@ -35,7 +36,19 @@ const SUPABASE_STUBS = `
     email text,
     is_sso_user boolean not null default false,
     raw_user_meta_data jsonb,
+    raw_app_meta_data jsonb,
     created_at timestamptz
+  );
+  create table auth.identities (
+    id uuid primary key default gen_random_uuid(),
+    provider_id text not null,
+    user_id uuid not null references auth.users(id) on delete cascade,
+    identity_data jsonb not null,
+    provider text not null,
+    last_sign_in_at timestamptz,
+    created_at timestamptz,
+    updated_at timestamptz,
+    unique (provider_id, provider)
   );
   create function auth.jwt() returns jsonb language sql stable
     as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
@@ -54,6 +67,8 @@ const SUPABASE_STUBS = `
   create function vault.create_secret(text, text) returns uuid language sql
     as $$ select null::uuid $$;
   grant usage on schema auth, extensions, public to anon, authenticated, service_role;
+  grant usage on schema auth to supabase_auth_admin;
+  grant all on all tables in schema auth to supabase_auth_admin;
   alter default privileges in schema public
     grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public

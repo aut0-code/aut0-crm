@@ -5,7 +5,7 @@ import { Spinner } from "@/components/ui/spinner";
 
 export const SSOAuthButton = ({
   children,
-  domain,
+  loginParams,
   redirect: redirectTo,
   ...props
 }: SSOAuthButtonProps) => {
@@ -16,10 +16,8 @@ export const SSOAuthButton = ({
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     setIsPending(true);
-    login(
-      { ssoDomain: domain },
-      redirectTo ?? window.location.toString(),
-    ).catch((error) => {
+    const returnTo = redirectTo ?? window.location.toString();
+    login(loginParams, returnTo).catch((error) => {
       setIsPending(false);
       // The authProvide always reject for OAuth login but there will be no error
       // if the call actually succeeds. This is to avoid react-admin redirecting
@@ -52,16 +50,13 @@ export const SSOAuthButton = ({
     <Button type="button" onClick={handleClick} disabled={isPending} {...props}>
       {children}
       {isPending ? (
-        <Spinner
-          className="text-primary-foreground size-4"
-          data-icon="inline-start"
-        />
+        <Spinner className="size-4" data-icon="inline-start" />
       ) : null}
     </Button>
   );
 };
 
 export type SSOAuthButtonProps = {
-  domain: string;
+  loginParams: { ssoDomain: string } | { googleDomain: string };
   redirect?: string;
 } & ComponentProps<typeof Button>;

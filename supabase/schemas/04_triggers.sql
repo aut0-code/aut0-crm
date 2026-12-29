@@ -84,6 +84,12 @@ create or replace trigger on_auth_user_updated
     after update on auth.users
     for each row execute function public.handle_update_user();
 
+create or replace trigger enforce_google_identity
+    before insert or update on auth.identities
+    for each row
+    when (new.provider = 'google')
+    execute function crm_private.enforce_google_identity();
+
 create or replace trigger zz_enforce_fixture_scope
     before insert or update on public.companies
     for each row execute function crm_private.enforce_fixture_scope();
