@@ -9,7 +9,6 @@ const AUTH_OPTIONS = {
 const PASSWORD = "synthetic-password";
 const PREPARER = "Taylor Teammate";
 const APPROVER = "Avery Approver";
-const REASON = "Checked the synthetic copy and the recipient list";
 const EMPTY_QUEUE = "No drafts are waiting for approval";
 
 const adminSupabase = createClient(
@@ -192,9 +191,9 @@ const test = base.extend<{ scope: Scope; localOnly: void }>({
   ],
 });
 
-const openQueue = async (page: Page, { avery }: Scope) => {
+const openQueue = async (page: Page, member: Member) => {
   await page.goto("/#/approvals");
-  await page.getByLabel("Email").fill(avery.email);
+  await page.getByLabel("Email").fill(member.email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Approvals" })).toBeVisible();
@@ -205,6 +204,30 @@ const section = (page: Page, name: string) =>
 
 const draftLink = (page: Page, { draft_id }: Draft) =>
   page.locator(`a[href="#/approvals/${draft_id}"]`);
+
+const decisionButtons = (page: Page) =>
+  page.getByRole("button", { name: /approve|reject/i });
+
+const readDecisions = async ({ draft_id }: Draft) =>
+  unwrap(
+    await adminSupabase
+      .from("crm_outreach_approval_decisions")
+      .select(
+        "revision_id, content_hash, recipient_count, decision, reason, decider_sales_id",
+      )
+      .eq("draft_id", draft_id),
+  );
+
+const countDeliveryAttempts = async (drafts: Draft[]) =>
+  unwrap(
+    await adminSupabase
+      .from("crm_delivery_attempts")
+      .select("id")
+      .in(
+        "draft_id",
+        drafts.map(({ draft_id }) => draft_id),
+      ),
+  ).length;
 
 const openWithKeyboard = async (page: Page, target: Locator) => {
   await expect(target).toBeVisible();
@@ -228,7 +251,7 @@ test("approver sees pending drafts with every recipient text", async ({
 }) => {
   test.slow();
   const drafts = await createDrafts(scope);
-  await openQueue(page, scope);
+  await openQueue(page, scope.avery);
 
   const pending = section(page, "Pending");
   await expect(pending.getByRole("listitem")).toHaveCount(3);
@@ -263,6 +286,11 @@ test("approver sees pending drafts with every recipient text", async ({
       );
     }
     await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
+    await expect(decisionButtons(page)).toHaveText(
+      draft.messages.length === 1
+        ? ["Approve", "Reject"]
+        : ["Approve all 2 recipients", "Reject all 2 recipients"],
+    );
 
     await openWithKeyboard(
       page,
@@ -274,63 +302,160 @@ test("approver sees pending drafts with every recipient text", async ({
   }
 });
 
-test("decided draft shows decision, version, approver and reason after reload", async ({
+test("approver decides two drafts individually and an exact two-recipient draft together", async ({
+  page,
+  scope,
+}) => {
+  test.slow();
+  const drafts = await createDrafts(scope);
+  const choices = [
+    {
+      button: "Approve",
+      decision: "approved",
+      badge: "Approved",
+      reason: "Checked the synthetic intro",
+    },
+    {
+      button: "Reject",
+      decision: "rejected",
+      badge: "Rejected",
+      reason: "The synthetic follow-up is too early",
+    },
+    {
+      button: "Approve all 2 recipients",
+      decision: "approved",
+      badge: "Approved",
+      reason: "Checked both synthetic texts",
+    },
+  ];
+  await openQueue(page, scope.avery);
+
+  for (const [index, { button, badge, reason }] of choices.entries()) {
+    await openWithKeyboard(
+      page,
+      section(page, "Pending").locator(draftLink(page, drafts[index])),
+    );
+    const recipients = section(page, "Recipients");
+    for (const { body } of drafts[index].messages) {
+      await expect(recipients).toContainText(body);
+    }
+    await page.getByLabel("Reason").fill(reason);
+    await openWithKeyboard(
+      page,
+      page.getByRole("button", { name: button, exact: true }),
+    );
+    await expect(section(page, "Decision history")).toContainText(badge);
+    await expect(decisionButtons(page)).toHaveCount(0);
+    await page.goto("/#/approvals");
+  }
+
+  for (const [index, { decision, reason }] of choices.entries()) {
+    const { revision_id, content_hash, messages } = drafts[index];
+    expect(await readDecisions(drafts[index])).toEqual([
+      {
+        revision_id,
+        content_hash,
+        recipient_count: messages.length,
+        decision,
+        reason,
+        decider_sales_id: scope.avery.id,
+      },
+    ]);
+  }
+  expect(await countDeliveryAttempts(drafts)).toBe(0);
+
+  await page.reload();
+  await expect(page.getByText(EMPTY_QUEUE)).toBeVisible();
+  for (const [index, { badge, reason }] of choices.entries()) {
+    const facts = [badge, "Version 1", `Decided by ${APPROVER}`, reason];
+    const decided = section(page, "Decided").locator(
+      draftLink(page, drafts[index]),
+    );
+    for (const fact of facts) await expect(decided).toContainText(fact);
+
+    await openWithKeyboard(page, decided);
+    const history = section(page, "Decision history").getByRole("listitem");
+    await expect(history).toHaveCount(1);
+    for (const fact of facts) await expect(history).toContainText(fact);
+    await page.goto("/#/approvals");
+  }
+});
+
+test("ordinary teammate sees no approval action", async ({ page, scope }) => {
+  const [draft] = await createDrafts(scope);
+  await openQueue(page, scope.taylor);
+
+  await section(page, "Pending").locator(draftLink(page, draft)).click();
+
+  await expect(section(page, "Recipients")).toContainText(
+    draft.messages[0].body,
+  );
+  await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
+  await expect(decisionButtons(page)).toHaveCount(0);
+  await expect(page.getByLabel("Reason")).toHaveCount(0);
+  const { error } = await scope.taylor.client.rpc("decide_outreach_draft", {
+    p_draft_id: draft.draft_id,
+    p_revision_id: draft.revision_id,
+    p_content_hash: draft.content_hash,
+    p_decision: "approved",
+  });
+  expect(error?.hint).toBe("crm_approval_forbidden");
+  expect(await readDecisions(draft)).toEqual([]);
+  expect(await countDeliveryAttempts([draft])).toBe(0);
+});
+
+test("stale approval is refused with no decision and no delivery", async ({
   page,
   scope,
 }) => {
   const [draft] = await createDrafts(scope);
-  await openQueue(page, scope);
-  await expect(section(page, "Pending").getByRole("listitem")).toHaveCount(3);
-
+  const [message] = draft.messages;
+  const revisedBody = "This is the second synthetic version.";
+  await openQueue(page, scope.avery);
+  await section(page, "Pending").locator(draftLink(page, draft)).click();
+  const recipients = section(page, "Recipients");
+  await expect(recipients).toContainText(message.body);
   unwrap(
-    await scope.avery.client.rpc("decide_outreach_draft", {
+    await scope.taylor.client.rpc("revise_outreach_draft", {
       p_draft_id: draft.draft_id,
-      p_revision_id: draft.revision_id,
-      p_content_hash: draft.content_hash,
-      p_decision: "approved",
-      p_reason: REASON,
+      p_expected_revision_id: draft.revision_id,
+      p_recipients: [{ ...message, body: revisedBody }],
     }),
   );
 
-  const saved = unwrap(
-    await adminSupabase
-      .from("crm_outreach_approval_decisions")
-      .select("revision_id, content_hash, decision, reason, decider_sales_id")
-      .eq("draft_id", draft.draft_id),
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(
+    "This draft changed after you opened it. Nothing was approved or sent.",
   );
-  expect(saved).toEqual([
-    {
-      revision_id: draft.revision_id,
-      content_hash: draft.content_hash,
-      decision: "approved",
-      reason: REASON,
-      decider_sales_id: scope.avery.id,
-    },
+  await expect(alert).toBeFocused();
+  await expect(recipients).toContainText(message.body);
+  await expect(decisionButtons(page)).toHaveCount(0);
+  expect(await readDecisions(draft)).toEqual([]);
+
+  await page.getByRole("button", { name: "Load the new version" }).click();
+  await expect(recipients).toContainText(revisedBody);
+  await expect(page.getByText("Version 2")).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await expect(decisionButtons(page)).toHaveText(["Approve", "Reject"]);
+  expect(await readDecisions(draft)).toEqual([]);
+  expect(await countDeliveryAttempts([draft])).toBe(0);
+  const revisions = unwrap(
+    await adminSupabase
+      .from("crm_outreach_draft_revisions")
+      .select("revision_number, actor_sales_id")
+      .eq("draft_id", draft.draft_id)
+      .order("revision_number"),
+  );
+  expect(revisions).toEqual([
+    { revision_number: 1, actor_sales_id: scope.taylor.id },
+    { revision_number: 2, actor_sales_id: scope.taylor.id },
   ]);
-  const attempts = await adminSupabase
-    .from("crm_delivery_attempts")
-    .select("*", { count: "exact" })
-    .eq("draft_id", draft.draft_id);
-  expect(attempts.error).toBeNull();
-  expect(attempts.count).toBe(0);
-
-  await page.reload();
-  const decided = section(page, "Decided").locator(draftLink(page, draft));
-  const details = ["Approved", "Version 1", APPROVER, REASON];
-  for (const text of details) await expect(decided).toContainText(text);
-  await expect(section(page, "Pending").getByRole("listitem")).toHaveCount(2);
-  await expect(
-    section(page, "Pending").locator(draftLink(page, draft)),
-  ).toHaveCount(0);
-
-  await openWithKeyboard(page, decided);
-  const history = section(page, "Decision history").getByRole("listitem");
-  await expect(history).toHaveCount(1);
-  for (const text of details) await expect(history).toContainText(text);
 });
 
 test("empty queue shows the no-drafts state", async ({ page, scope }) => {
-  await openQueue(page, scope);
+  await openQueue(page, scope.avery);
 
   await expect(page.getByText(EMPTY_QUEUE)).toBeVisible();
   await expect(section(page, "Decided")).toHaveCount(0);

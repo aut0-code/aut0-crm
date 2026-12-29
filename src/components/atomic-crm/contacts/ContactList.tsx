@@ -22,6 +22,7 @@ import { Card } from "@/components/ui/card";
 import type { Company, Contact, Sale, Tag } from "../types";
 import { BulkTagButton } from "./BulkTagButton";
 import { ContactEmpty } from "./ContactEmpty";
+import { withDirectChannels } from "./directChannels";
 import { DataImportButton } from "../dataImport/DataImportButton";
 import {
   ContactListContent,
@@ -203,7 +204,8 @@ const ContactListLayoutMobile = () => {
   );
 };
 
-const exporter: Exporter<Contact> = async (records, fetchRelatedRecords) => {
+const exporter: Exporter<Contact> = async (contacts, fetchRelatedRecords) => {
+  const records = await withDirectChannels(contacts);
   const companies = await fetchRelatedRecords<Company>(
     records,
     "company_id",
@@ -212,7 +214,7 @@ const exporter: Exporter<Contact> = async (records, fetchRelatedRecords) => {
   const sales = await fetchRelatedRecords<Sale>(records, "sales_id", "sales");
   const tags = await fetchRelatedRecords<Tag>(records, "tags", "tags");
 
-  const contacts = records.map(({ prospect: _prospect, ...contact }) => {
+  const rows = records.map(({ prospect: _prospect, ...contact }) => {
     const exportedContact = {
       ...contact,
       company:
@@ -245,7 +247,7 @@ const exporter: Exporter<Contact> = async (records, fetchRelatedRecords) => {
     delete exportedContact.phone_fts;
     return exportedContact;
   });
-  return jsonExport(contacts, {}, (_err: any, csv: string) => {
+  return jsonExport(rows, {}, (_err: any, csv: string) => {
     downloadCSV(csv, "contacts");
   });
 };

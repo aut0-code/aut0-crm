@@ -1,0 +1,255 @@
+import { render } from "vitest-browser-react";
+import { commands, page, userEvent, type Locator } from "vitest/browser";
+
+import { StoryWrapper } from "@/test/StoryWrapper";
+
+interface Member {
+  userId: string;
+  app_metadata: { crm_role?: string };
+}
+
+interface Draft {
+  draft_id: number;
+  revision_id: number;
+  content_hash: string;
+}
+
+const session = vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://crm.invalid",
+    supabasePublishableKey: "test-key",
+  };
+  return { member: null as Member | null };
+});
+vi.mock("../providers/supabase/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://crm.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: {
+      fetch: async (input, init) => {
+        const { pathname, search } = new URL(String(input));
+        const { status, body } = await commands.requestCrm(
+          session.member!.userId,
+          `${pathname}${search}`,
+          init?.body ? String(init.body) : null,
+        );
+        return Response.json(body, { status });
+      },
+    },
+  });
+  client.auth.getSession = async () =>
+    ({ data: { session: { user: session.member } }, error: null }) as never;
+  return { getSupabaseClient: () => client };
+});
+
+const TAYLOR: Member = {
+  userId: "00000000-0000-4000-8000-000000003821",
+  app_metadata: {},
+};
+const AVERY: Member = {
+  userId: "00000000-0000-4000-8000-000000003822",
+  app_metadata: { crm_role: "approver" },
+};
+const JORDAN = 3821;
+const MORGAN = 3822;
+
+const DATABASE_START_MS = 120_000;
+
+const VIEWPORTS = [
+  { surface: "desktop", width: 1280, height: 800 },
+  { surface: "mobile", width: 390, height: 844 },
+];
+
+const write = (contact_id: number, subject: string) => ({
+  contact_id,
+  recipient_address: `prospect-${contact_id}@example.invalid`,
+  subject,
+  body: `Hello,\n\nFull synthetic ${subject} text for ${contact_id}.`,
+});
+type Message = ReturnType<typeof write>;
+
+const callAs = ({ userId }: Member, name: string, args: object) =>
+  commands.requestCrm(userId, `/rest/v1/rpc/${name}`, JSON.stringify(args));
+
+const prepare = async (recipients: Message[]): Promise<Draft> => {
+  const { status, body } = await callAs(TAYLOR, "create_outreach_draft", {
+    p_draft: { channel: "email", recipients },
+  });
+  expect(status).toBe(200);
+  const [{ draft_id, revision_id, content_hash }] = body as Draft[];
+  return { draft_id, revision_id, content_hash };
+};
+
+const readDecisions = () =>
+  commands.readSavedRows(`
+    select decision.draft_id, revision_id, content_hash, recipient_count, decision, reason,
+      sale.first_name as decider
+    from public.crm_outreach_approval_decisions as decision
+    join public.sales as sale on sale.id = decider_sales_id
+    order by decision.draft_id`);
+
+const readDeliveryAttempts = () =>
+  commands.readSavedRows("select id from public.crm_delivery_attempts");
+
+const openAs = (member: Member, path: string) => {
+  session.member = member;
+  return render(
+    <StoryWrapper initialEntries={[path]}>
+      <div />
+    </StoryWrapper>,
+  );
+};
+
+const region = (name: string) =>
+  page.getByRole("region", { name, exact: true });
+const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });
+const decisionButtons = () =>
+  page.getByRole("button", { name: /approve|reject/i });
+
+const expectText = (container: Locator, text: string) =>
+  expect
+    .element(container)
+    .toMatchTextContent(text, { normalizeWhitespace: false });
+
+beforeEach(async () => {
+  await commands.resetApprovals();
+}, DATABASE_START_MS);
+
+describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
+  beforeEach(async () => {
+    await page.viewport(width, height);
+  });
+
+  it("saves each decision for the exact texts shown and lists it after a reload", async () => {
+    const choices = [
+      {
+        messages: [write(JORDAN, "Intro")],
+        action: "Approve",
+        decision: "approved",
+        badge: "Approved",
+        reason: "Checked the synthetic intro",
+      },
+      {
+        messages: [write(MORGAN, "Follow-up")],
+        action: "Reject",
+        decision: "rejected",
+        badge: "Rejected",
+        reason: "The synthetic follow-up is too early",
+      },
+      {
+        messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
+        action: "Approve all 2 recipients",
+        decision: "approved",
+        badge: "Approved",
+        reason: "Checked both synthetic texts",
+      },
+    ];
+    const saved = [];
+
+    for (const { messages, action, badge, reason, decision } of choices) {
+      const draft = await prepare(messages);
+      const screen = await openAs(AVERY, "/approvals");
+      await region("Pending").getByRole("link").click();
+      for (const { body, recipient_address } of messages) {
+        await expectText(region("Recipients"), recipient_address);
+        await expectText(region("Recipients"), body);
+      }
+      await userEvent.fill(page.getByLabelText("Reason (optional)"), reason);
+      await button(action).click();
+      await expectText(region("Decision history"), badge);
+      await expect.element(decisionButtons()).not.toBeInTheDocument();
+      await screen.unmount();
+      saved.push({
+        ...draft,
+        recipient_count: messages.length,
+        decision,
+        reason,
+        decider: "Avery",
+      });
+    }
+
+    expect(await readDecisions()).toEqual(saved);
+    expect(await readDeliveryAttempts()).toEqual([]);
+    await openAs(AVERY, "/approvals");
+    await expect
+      .element(page.getByText("No drafts are waiting for approval"))
+      .toBeVisible();
+    for (const { messages, badge, reason } of choices) {
+      const decided = region("Decided")
+        .getByRole("link")
+        .filter({ hasText: reason });
+      for (const fact of [
+        messages[0].subject,
+        badge,
+        "Version 1",
+        "Decided by Avery Approver",
+      ]) {
+        await expectText(decided, fact);
+      }
+    }
+  });
+
+  it("refuses a stale approval without saving a decision or delivering", async () => {
+    const message = write(JORDAN, "Intro");
+    const revisedBody = "This is the second synthetic version.";
+    const { draft_id, revision_id } = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeVisible();
+    const revised = await callAs(TAYLOR, "revise_outreach_draft", {
+      p_draft_id: draft_id,
+      p_expected_revision_id: revision_id,
+      p_recipients: [{ ...message, body: revisedBody }],
+    });
+    expect(revised.status).toBe(200);
+
+    await button("Approve").click();
+
+    const alert = page.getByRole("alert");
+    await expectText(
+      alert,
+      "This draft changed after you opened it. Nothing was approved or sent.",
+    );
+    await expect.element(alert).toHaveFocus();
+    await expectText(region("Recipients"), message.body);
+    await expect.element(decisionButtons()).not.toBeInTheDocument();
+    expect(await readDecisions()).toEqual([]);
+
+    await button("Load the new version").click();
+    await expectText(region("Recipients"), revisedBody);
+    await expect.element(button("Approve")).toBeVisible();
+    expect(await readDecisions()).toEqual([]);
+    expect(await readDeliveryAttempts()).toEqual([]);
+  });
+
+  it("gives an ordinary teammate no approval action on the page or the server", async () => {
+    const message = write(JORDAN, "Intro");
+    const { draft_id, revision_id, content_hash } = await prepare([message]);
+
+    await openAs(TAYLOR, `/approvals/${draft_id}`);
+
+    await expectText(region("Recipients"), message.body);
+    await expect
+      .element(page.getByText("No decisions recorded yet."))
+      .toBeVisible();
+    await expect.element(decisionButtons()).not.toBeInTheDocument();
+    const refusal = await callAs(TAYLOR, "decide_outreach_draft", {
+      p_draft_id: draft_id,
+      p_revision_id: revision_id,
+      p_content_hash: content_hash,
+      p_decision: "approved",
+    });
+    expect(refusal.body).toMatchObject({ hint: "crm_approval_forbidden" });
+    expect(await readDecisions()).toEqual([]);
+    expect(await readDeliveryAttempts()).toEqual([]);
+  });
+
+  it("shows the empty state when no draft exists", async () => {
+    await openAs(AVERY, "/approvals");
+
+    await expect
+      .element(page.getByText("No drafts are waiting for approval"))
+      .toBeVisible();
+    await expect.element(region("Decided")).not.toBeInTheDocument();
+  });
+});

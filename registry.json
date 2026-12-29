@@ -828,6 +828,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useProviderForm.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useOutreachDrafts.ts",
           "type": "registry:component"
         },
@@ -848,6 +852,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/directChannels.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/contactModel.ts",
           "type": "registry:component"
         },
@@ -857,6 +865,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/TagsList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ProviderChannelInputs.tsx",
           "type": "registry:component"
         },
         {
@@ -908,6 +920,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactLoadStatus.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactListFilter.tsx",
           "type": "registry:component"
         },
@@ -949,6 +965,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactAside.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ChannelScopeBadge.tsx",
           "type": "registry:component"
         },
         {

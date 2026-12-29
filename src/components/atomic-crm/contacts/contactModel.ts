@@ -1,11 +1,14 @@
 import { Mars, NonBinary, Venus } from "lucide-react";
 
+import type { ProviderChannelDraft } from "../providers/supabase/provider-edit";
 import type { Company, Contact, ContactGender } from "../types";
 
 export const defaultEmailJsonb = [{ email: null, type: null }];
 export const defaultPhoneJsonb = [{ number: null, type: null }];
 
-const cleanContactArrayFields = (data: Contact) => {
+type ContactFormData = Contact & { channels_to_add?: ProviderChannelDraft[] };
+
+const cleanContactArrayFields = (data: ContactFormData) => {
   const cleanedEmailJsonb =
     data.email_jsonb?.filter((e) => e.email != null) || [];
   const cleanedPhoneJsonb =
@@ -14,10 +17,15 @@ const cleanContactArrayFields = (data: Contact) => {
     ...data,
     phone_jsonb: cleanedPhoneJsonb.length > 0 ? cleanedPhoneJsonb : null,
     email_jsonb: cleanedEmailJsonb.length > 0 ? cleanedEmailJsonb : null,
+    ...(data.channels_to_add && {
+      channels_to_add: data.channels_to_add.filter(({ value }) =>
+        value?.trim(),
+      ),
+    }),
   };
 };
 
-export const cleanupContactForCreate = (data: Contact) => {
+export const cleanupContactForCreate = (data: ContactFormData) => {
   return cleanContactArrayFields({
     ...data,
     first_seen: new Date().toISOString(),

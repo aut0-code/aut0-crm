@@ -59,12 +59,14 @@ export const createOfflineCache = (): OfflineCache => {
       buster: CACHE_VERSION,
       dehydrateOptions: {
         // Successful queries (react-query's default rule, inlined because the
-        // persister types its own copy of query-core), except auth checks and
+        // persister types its own copy of query-core), except auth checks, reads
+        // that must not outlive their screen (`gcTime: 0`, like a provider edit) and
         // those flagged with `meta: { persist: false }`, like the global search,
         // which caches one query per typed term.
         shouldDehydrateQuery: (query) =>
           query.state.status === "success" &&
           query.meta?.persist !== false &&
+          query.gcTime !== 0 &&
           !isAuthCheck(query),
       },
     },

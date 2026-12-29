@@ -232,6 +232,32 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     expect(outreachHrefs()).toEqual([]);
   });
 
+  it("labels a saved direct channel apart from the shared one", async () => {
+    const phone = "+1 555 010 0177";
+    serveViews({
+      contact_outreach_eligibility: [
+        { ...directChannels[1], value: phone },
+        officeChannel,
+      ],
+    });
+
+    const { screen, outreachHrefs } = await renderContact(viewport, {
+      email_jsonb: [],
+      phone_jsonb: [],
+    });
+
+    await expect
+      .element(screen.getByRole("group", { name: phone }))
+      .toHaveTextContent(`${phone}Direct`);
+    await expect
+      .element(screen.getByRole("group", { name: OFFICE }))
+      .toMatchTextContent(`${OFFICE}Shared office`);
+    await expect
+      .element(screen.getByText("Contactable", { exact: true }))
+      .toBeVisible();
+    await expect.poll(outreachHrefs).toEqual(["tel:+15550100177"]);
+  });
+
   it("says when no address is on file", async () => {
     serveViews({ contact_outreach_eligibility: [] });
 
@@ -242,6 +268,9 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
 
     await expect
       .element(screen.getByText("No email or phone number on file."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("Not contactable", { exact: true }))
       .toBeVisible();
   });
 

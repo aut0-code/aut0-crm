@@ -33,6 +33,7 @@ export const useContactOutreach = (contact?: Contact) => {
   // Between two retries a cached answer may be out of date.
   const isTrusted = data != null && !isError && failureCount === 0;
   return {
+    prospect: prospect.prospect,
     outreach: data,
     isAllowed:
       prospect.canReachOut &&
