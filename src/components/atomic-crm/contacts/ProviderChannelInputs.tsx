@@ -1,14 +1,18 @@
 import { Mail, Phone, Plus } from "lucide-react";
-import { useRecordContext, useSimpleFormIterator, useTranslate } from "ra-core";
+import get from "lodash/get";
+import { useSimpleFormIterator, useTranslate, type Validator } from "ra-core";
 import { useId } from "react";
+import { useWatch } from "react-hook-form";
 import { ArrayInput } from "@/components/admin/array-input";
 import { RadioButtonGroupInput } from "@/components/admin/radio-button-group-input";
 import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 import { TextInput } from "@/components/admin/text-input";
 import { Button } from "@/components/ui/button";
 
-import type { ProviderChannel } from "../providers/supabase/provider-edit";
-import type { Contact } from "../types";
+import {
+  isValidChannel,
+  type ProviderChannel,
+} from "../providers/supabase/provider-edit";
 import { ChannelScopeBadge } from "./ChannelScopeBadge";
 
 const SCOPE_CHOICES = [
@@ -20,6 +24,17 @@ const KIND_CHOICES = [
   { id: "email", name: "resources.contacts.channels.kind.email" },
   { id: "phone", name: "resources.contacts.channels.kind.phone" },
 ];
+
+const validateChannel: Validator = (value, values, { finalSource }) => {
+  if (!value?.trim()) return;
+  const { kind, scope } = get(values, finalSource.replace(/\.value$/, ""));
+  if (!isValidChannel({ kind, value })) {
+    return `resources.contacts.channels.invalid.${kind}`;
+  }
+  if (scope === "shared" && values.company_id == null) {
+    return "resources.contacts.channels.invalid.company";
+  }
+};
 
 /** Saved channels are read-only: the server only accepts new ones. */
 export const ProviderChannelInputs = () => {
@@ -59,6 +74,7 @@ export const ProviderChannelInputs = () => {
             source="value"
             label="resources.contacts.channels.value"
             helperText={false}
+            validate={validateChannel}
           />
         </SimpleFormIterator>
       </ArrayInput>
@@ -80,10 +96,9 @@ const AddChannelButton = () => {
 const SavedChannels = () => {
   const translate = useTranslate();
   const labelId = useId();
-  const record = useRecordContext<
-    Contact & { provider_channels?: ProviderChannel[] }
-  >();
-  const channels = record?.provider_channels ?? [];
+  // Not from the record, which stays as it was opened when a conflict updates the form.
+  const channels: ProviderChannel[] =
+    useWatch({ name: "provider_channels" }) ?? [];
 
   return (
     <div className="flex flex-col gap-2 text-sm">
