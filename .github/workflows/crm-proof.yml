@@ -1,0 +1,15 @@
+name: Isolated CRM proof
+on:
+  pull_request:
+    branches: [main]
+    types: [synchronize]
+permissions: {}
+
+jobs:
+  evidence:
+    if: >-
+      github.repository == 'aut0-code/aut0-crm' &&
+      github.event.pull_request.number == 414 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'factory/issue-396' && github.run_attempt == '1'
+    uses: maxharris1/factory/.github/workflows/crm-pr-verification.yml@39b6820d29b2efd02b754501705197515da0a91a
