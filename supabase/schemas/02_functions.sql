@@ -1367,6 +1367,30 @@ begin
 end;
 $$;
 
+create or replace function crm_private.refuse_relogged_match()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.source = new.source
+      and item.source_event_id = new.source_event_id
+      and item.fixture_run_id is not distinct from new.fixture_run_id
+      and item.has_logged_event
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'this message was already resolved and its activity was deleted',
+      hint = 'crm_match_resolved';
+  end if;
+  return null;
+end;
+$$;
+
 -- Links a held message to one person or one practice and logs it as activity. The first resolution
 -- is final: a repeat returns its event, and another target is refused. It opens no deal.
 create or replace function public.resolve_crm_match(
@@ -1446,7 +1470,7 @@ begin
     on conflict do nothing;
   end if;
 
-  update public.crm_match_queue as item set event_id = v_event_id where item.id = v_item.id;
+  update public.crm_match_queue as item set event_id = v_event_id, has_logged_event = true where item.id = v_item.id;
   return query select v_event_id, false;
 end;
 $$;

@@ -69,6 +69,7 @@ revoke all on function public.log_crm_interest(jsonb) from public, anon;
 grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
 
 revoke all on function crm_private.refuse_unresolved_match() from public, anon, authenticated, service_role;
+revoke all on function crm_private.refuse_relogged_match() from public, anon, authenticated, service_role;
 
 revoke all on function public.resolve_crm_match(bigint, bigint, bigint, text)
 from public, anon, authenticated, service_role;

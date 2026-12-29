@@ -330,4 +330,60 @@ describe("resolving a held email", () => {
     ]);
     expect(await events()).toEqual([]);
   });
+
+  it.each([
+    [
+      "person",
+      { contactId: OMAR_ID },
+      { contact_id: OMAR_ID },
+      `delete from public.contacts where id = ${OMAR_ID}`,
+      1,
+    ],
+    [
+      "practice",
+      { companyId: COMPANY_ID },
+      { contact_id: null, company_id: COMPANY_ID },
+      `update public.contacts set company_id = null;
+       delete from public.companies where id = ${COMPANY_ID}`,
+      0,
+    ],
+  ])(
+    "keeps the first decision after the chosen %s is deleted",
+    async (_case, target, subject, deletion, dealCount) => {
+      await capture();
+      await resolve(target);
+      const interest = { contact_id: JANE_ID, interest: "expressed" };
+      await log("log_crm_interest", interest);
+      expect(await events()).toMatchObject([subject]);
+      expect(await deals()).toHaveLength(dealCount);
+      await database.exec(deletion);
+      const itemsAfterDeletion = await queueItems();
+      const dealsAfterDeletion = await deals();
+
+      for (const [name, fields] of [
+        ["log_crm_interest", interest],
+        ["log_crm_activity", { contact_id: JANE_ID }],
+      ] as const) {
+        await expect(log(name, fields)).rejects.toMatchObject({
+          hint: "crm_match_resolved",
+        });
+      }
+      const repeat = await resolve(target);
+      await capture({ id: "18d0000000000002", from: JANE }, FOUNDER);
+
+      expect(repeat).toEqual({ event_id: null, replayed: true });
+      expect(await events()).toEqual([]);
+      expect(await deals()).toEqual(dealsAfterDeletion);
+      expect(await queueItems()).toEqual(itemsAfterDeletion);
+      expect(itemsAfterDeletion).toMatchObject([
+        {
+          event_id: null,
+          resolved_contact_id: target.contactId ?? null,
+          resolved_company_id: target.companyId ?? null,
+          reason: REASON,
+          resolved_by_user_id: SALE_USER_ID,
+        },
+      ]);
+    },
+  );
 });

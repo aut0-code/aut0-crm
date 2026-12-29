@@ -20,6 +20,8 @@ create table if not exists public.crm_match_queue (
   held_at timestamptz not null default now(),
   fixture_run_id text references public.fixture_runs(run_id),
   event_id bigint references public.crm_activity_events(id) on delete set null,
+  -- Stays true when the event is deleted with its contact or practice, so the message is never logged again.
+  has_logged_event boolean not null default false,
   resolved_contact_id bigint,
   resolved_company_id bigint,
   reason text
@@ -32,8 +34,10 @@ create table if not exists public.crm_match_queue (
   constraint crm_match_queue_resolution_check check (
     case when resolved_at is null
       then num_nonnulls(event_id, resolved_contact_id, resolved_company_id, reason, resolved_by_user_id, resolved_by_sales_id) = 0
+        and not has_logged_event
       else num_nonnulls(resolved_contact_id, resolved_company_id) = 1
         and num_nonnulls(reason, resolved_by_user_id, resolved_by_sales_id) = 3
+        and (event_id is null or has_logged_event)
     end
   )
 );
@@ -71,6 +75,37 @@ create or replace trigger refuse_unresolved_match
   for each row
   when (new.source = 'gmail')
   execute function crm_private.refuse_unresolved_match();
+
+create or replace function crm_private.refuse_relogged_match()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.source = new.source
+      and item.source_event_id = new.source_event_id
+      and item.fixture_run_id is not distinct from new.fixture_run_id
+      and item.has_logged_event
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'this message was already resolved and its activity was deleted',
+      hint = 'crm_match_resolved';
+  end if;
+  return null;
+end;
+$$;
+
+-- After insert, because a replay of an event that still exists inserts nothing and must succeed.
+create or replace trigger refuse_relogged_match
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.refuse_relogged_match();
 
 -- Links a held message to one person or one practice and logs it as activity. The first resolution
 -- is final: a repeat returns its event, and another target is refused. It opens no deal.
@@ -151,7 +186,7 @@ begin
     on conflict do nothing;
   end if;
 
-  update public.crm_match_queue as item set event_id = v_event_id where item.id = v_item.id;
+  update public.crm_match_queue as item set event_id = v_event_id, has_logged_event = true where item.id = v_item.id;
   return query select v_event_id, false;
 end;
 $$;
@@ -168,6 +203,7 @@ create policy "CRM members read match queue" on public.crm_match_queue
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 revoke all on function crm_private.refuse_unresolved_match() from public, anon, authenticated, service_role;
+revoke all on function crm_private.refuse_relogged_match() from public, anon, authenticated, service_role;
 
 revoke all on function public.resolve_crm_match(bigint, bigint, bigint, text)
 from public, anon, authenticated, service_role;

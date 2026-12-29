@@ -697,6 +697,8 @@ create table public.crm_match_queue (
   held_at timestamptz not null default now(),
   fixture_run_id text references public.fixture_runs(run_id),
   event_id bigint references public.crm_activity_events(id) on delete set null,
+  -- Stays true when the event is deleted with its contact or practice, so the message is never logged again.
+  has_logged_event boolean not null default false,
   resolved_contact_id bigint,
   resolved_company_id bigint,
   reason text
@@ -709,8 +711,10 @@ create table public.crm_match_queue (
   constraint crm_match_queue_resolution_check check (
     case when resolved_at is null
       then num_nonnulls(event_id, resolved_contact_id, resolved_company_id, reason, resolved_by_user_id, resolved_by_sales_id) = 0
+        and not has_logged_event
       else num_nonnulls(resolved_contact_id, resolved_company_id) = 1
         and num_nonnulls(reason, resolved_by_user_id, resolved_by_sales_id) = 3
+        and (event_id is null or has_logged_event)
     end
   )
 );
