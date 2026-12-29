@@ -26,7 +26,6 @@ const OFFICE_EMAIL = "office@example.invalid";
 
 const FIXTURES = `
   alter table auth.users
-    add column raw_app_meta_data jsonb,
     add column banned_until timestamptz,
     add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_app_meta_data) values

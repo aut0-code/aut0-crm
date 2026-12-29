@@ -16,6 +16,8 @@ grant usage on schema crm_private to authenticated, service_role;
 revoke all on function crm_private.is_crm_member() from public, anon;
 grant execute on function crm_private.is_crm_member() to authenticated, service_role;
 
+revoke all on function crm_private.enforce_google_identity() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.channel_key(text, text) from public, anon;
 grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
 revoke all on function crm_private.is_research_map(jsonb, text) from public, anon;

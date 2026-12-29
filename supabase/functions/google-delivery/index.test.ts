@@ -404,7 +404,6 @@ beforeAll(async () => {
   harness.database = database;
   await database.exec(`
     alter table auth.users
-      add column raw_app_meta_data jsonb,
       add column banned_until timestamptz,
       add column deleted_at timestamptz;
     alter table vault.secrets add column decrypted_secret text, add unique (name);

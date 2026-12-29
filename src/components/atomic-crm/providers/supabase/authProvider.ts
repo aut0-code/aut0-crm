@@ -280,6 +280,22 @@ export const getAuthProvider = (): AuthProvider => {
         }
         return;
       }
+      if (params.googleDomain) {
+        const { origin, pathname } = window.location;
+        const { error } = await getSupabaseClient().auth.signInWithOAuth({
+          provider: "google",
+          options: {
+            // Supabase Auth appends the session as a fragment, so this has none.
+            redirectTo: `${origin}${pathname}`,
+            // Google does not enforce `hd`: the database refuses other domains.
+            queryParams: { hd: params.googleDomain, prompt: "select_account" },
+          },
+        });
+        if (error) {
+          throw error;
+        }
+        return;
+      }
       return baseAuthProvider.login(params);
     },
     logout: async () => {

@@ -14,7 +14,6 @@ const APPROVER = "00000000-0000-4000-8000-000000003822";
 
 const FIXTURES = `
   alter table auth.users
-    add column raw_app_meta_data jsonb,
     add column banned_until timestamptz,
     add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_user_meta_data, raw_app_meta_data) values

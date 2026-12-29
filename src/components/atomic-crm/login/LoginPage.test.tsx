@@ -18,6 +18,7 @@ import { LoginPage } from "./LoginPage";
 import { StartPage } from "./StartPage";
 
 const initialSupabaseUrl = config.supabaseUrl;
+const initialGoogleSignInDomain = config.googleSignInDomain;
 
 const renderLogin = (
   children: ReactNode,
@@ -58,7 +59,10 @@ const renderLogin = (
   );
 
 const signInButton = (screen: RenderResult) =>
-  screen.getByRole("button", { name: "Sign in" });
+  screen.getByRole("button", { name: "Sign in", exact: true });
+
+const googleButton = (screen: RenderResult) =>
+  screen.getByRole("button", { name: "Sign in with Google" });
 
 const submitCredentials = async (screen: RenderResult) => {
   await screen.getByLabelText(/^Email/).fill("avery@example.invalid");
@@ -68,6 +72,7 @@ const submitCredentials = async (screen: RenderResult) => {
 
 afterEach(() => {
   config.supabaseUrl = initialSupabaseUrl;
+  config.googleSignInDomain = initialGoogleSignInDomain;
   toast.dismiss();
 });
 
@@ -150,6 +155,45 @@ describe("LoginPage", () => {
       .element(screen.getByText(/you should receive a password recovery email/))
       .toBeVisible();
     await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("hides the Google button when Google sign-in is not configured", async () => {
+    const screen = await renderLogin(<LoginPage />);
+
+    await expect.element(signInButton(screen)).toBeVisible();
+    await expect.element(googleButton(screen)).not.toBeInTheDocument();
+  });
+
+  describe("with Google sign-in enabled", () => {
+    beforeEach(() => {
+      config.googleSignInDomain = "aut0.io";
+    });
+
+    it("starts Google sign-in for the configured domain and stays on the login page", async () => {
+      const login = vi.fn<AuthProvider["login"]>(async () => undefined);
+      const screen = await renderLogin(<LoginPage />, { login });
+
+      await googleButton(screen).click();
+
+      await expect.element(googleButton(screen)).toBeDisabled();
+      expect(login).toHaveBeenCalledExactlyOnceWith({
+        googleDomain: "aut0.io",
+      });
+      await expect.element(signInButton(screen)).toBeVisible();
+    });
+
+    it("keeps email sign-in working when Google sign-in is enabled", async () => {
+      const login = vi.fn<AuthProvider["login"]>(async () => undefined);
+      const screen = await renderLogin(<LoginPage />, { login });
+
+      await submitCredentials(screen);
+
+      await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+      expect(login).toHaveBeenCalledExactlyOnceWith({
+        email: "avery@example.invalid",
+        password: "synthetic-password",
+      });
+    });
   });
 });
 
