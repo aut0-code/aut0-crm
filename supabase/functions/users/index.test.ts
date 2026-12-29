@@ -157,9 +157,8 @@ const { store, supabaseAdmin, createSalesRlsClient } = vi.hoisted(() => {
   };
 });
 
-vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
 vi.mock("../_shared/supabaseAdmin.ts", () => ({ supabaseAdmin }));
-vi.mock("jsr:@supabase/supabase-js@2", () => ({
+vi.mock("../_vendor/esm/supabase-js.js", () => ({
   createClient: createSalesRlsClient,
 }));
 vi.mock("../_shared/authentication.ts", async () => {

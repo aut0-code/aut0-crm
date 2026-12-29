@@ -1,4 +1,4 @@
-import { type User } from "jsr:@supabase/supabase-js@2";
+import { type User } from "../_vendor/esm/supabase-js.js";
 import { supabaseAdmin } from "./supabaseAdmin.ts";
 
 /**
