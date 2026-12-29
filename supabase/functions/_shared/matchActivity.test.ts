@@ -19,6 +19,7 @@ const REASON = "Omar confirmed by phone that he wrote it";
 type Fields = {
   id?: string;
   from?: string;
+  to?: string;
   cc?: string;
   at?: string;
 };
@@ -28,6 +29,7 @@ type Target = { contactId?: number; companyId?: number; reason?: string };
 const message = ({
   id = "18c0000000000001",
   from = OFFICE,
+  to = SALES,
   cc,
   at = RECEIVED_AT,
 }: Fields = {}) => ({
@@ -37,7 +39,7 @@ const message = ({
   payload: {
     headers: [
       { name: "From", value: from },
-      { name: "To", value: SALES },
+      { name: "To", value: to },
       ...(cc ? [{ name: "Cc", value: cc }] : []),
       { name: "Message-ID", value: "<reply@mail.example.test>" },
     ],
@@ -153,30 +155,36 @@ const log = async (
 };
 
 describe("an email that names no single person", () => {
-  it("holds one unresolved item for an email from an address two providers share", async () => {
-    const first = await capture();
-    const second = await capture();
+  it.each([
+    ["from", {}, "inbound", "Received a sales email"],
+    ["to", { from: SALES, to: OFFICE }, "outbound", "Sent a sales email"],
+  ])(
+    "holds one unresolved item for an email %s an address two providers share",
+    async (_case, fields, direction, summary) => {
+      const first = await capture(fields);
+      const second = await capture(fields);
 
-    expect([first, second]).toMatchObject([
-      { logged: 0, held: 1 },
-      { logged: 0, held: 1 },
-    ]);
-    expect(await queueItems()).toMatchObject([
-      {
-        source: "gmail",
-        source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
-        channel: "email",
-        direction: "inbound",
-        occurred_at: new Date(RECEIVED_AT),
-        summary: "Received a sales email",
-        source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
-        resolved_at: null,
-        event_id: null,
-      },
-    ]);
-    expect(await events()).toEqual([]);
-    expect(await deals()).toEqual([]);
-  });
+      expect([first, second]).toMatchObject([
+        { logged: 0, held: 1 },
+        { logged: 0, held: 1 },
+      ]);
+      expect(await queueItems()).toMatchObject([
+        {
+          source: "gmail",
+          source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+          channel: "email",
+          direction,
+          occurred_at: new Date(RECEIVED_AT),
+          summary,
+          source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
+          resolved_at: null,
+          event_id: null,
+        },
+      ]);
+      expect(await events()).toEqual([]);
+      expect(await deals()).toEqual([]);
+    },
+  );
 
   it("logs a direct unique reply for one person", async () => {
     const report = await capture({ from: JANE });
