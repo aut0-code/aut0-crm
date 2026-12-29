@@ -183,6 +183,11 @@ revoke execute on function public.is_active_sale() from public, anon;
 grant all on function public.is_active_sale() to authenticated;
 grant all on function public.is_active_sale() to service_role;
 
+revoke all on function public.has_fixture_sales() from public;
+grant all on function public.has_fixture_sales() to anon;
+grant all on function public.has_fixture_sales() to authenticated;
+grant all on function public.has_fixture_sales() to service_role;
+
 revoke all on function public.is_admin() from public, anon;
 grant all on function public.is_admin() to authenticated;
 grant all on function public.is_admin() to service_role;

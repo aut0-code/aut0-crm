@@ -1,7 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAuthProvider, isHostedSupabase } from "./authProvider";
+import {
+  getAuthProvider,
+  getIsInitialized,
+  isHostedSupabase,
+  isSyntheticLane,
+} from "./authProvider";
 
 const IS_INITIALIZED_KEY = "RaStore.auth.is_initialized";
 const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
@@ -23,7 +28,7 @@ const {
   getUser: vi.fn(),
   selectInitState: vi.fn(),
   fetchSale: vi.fn(),
-  config: { supabaseUrl: "" },
+  config: { supabaseUrl: "", syntheticLane: false },
 }));
 
 vi.mock("../../root/config", () => ({ config }));
@@ -34,7 +39,7 @@ vi.mock("./supabase", () => ({
     from: (table: string) => ({
       select: (columns: string) =>
         table === "init_state"
-          ? selectInitState()
+          ? selectInitState(columns)
           : {
               match: (filter: { user_id: string }) => ({
                 retry: () => ({
@@ -121,6 +126,7 @@ beforeEach(() => {
   localStorage.removeItem(IS_INITIALIZED_KEY);
   localStorage.removeItem(CURRENT_SALE_KEY);
   config.supabaseUrl = LOOPBACK_URL;
+  config.syntheticLane = false;
   signOut.mockResolvedValue({ error: null });
   selectInitState.mockResolvedValue({ data: [{ is_initialized: 1 }] });
   signInAs("user-a");
@@ -733,6 +739,115 @@ describe("isHostedSupabase", () => {
   ])("treats %s as hosted", (url) => {
     expect(isHostedSupabase(url)).toBe(true);
   });
+});
+
+describe("isSyntheticLane", () => {
+  it("accepts a flagged loopback lane", () => {
+    expect(
+      isSyntheticLane({ syntheticLane: true, supabaseUrl: LOOPBACK_URL }),
+    ).toBe(true);
+  });
+
+  it.each([
+    { syntheticLane: true, supabaseUrl: HOSTED_URL },
+    { syntheticLane: true, supabaseUrl: "http://10.0.0.5:8000" },
+    { syntheticLane: true, supabaseUrl: "not a url" },
+    { syntheticLane: true, supabaseUrl: "" },
+    { syntheticLane: true },
+    { syntheticLane: false, supabaseUrl: LOOPBACK_URL },
+    { supabaseUrl: LOOPBACK_URL },
+  ])("refuses %j", (runtimeConfig) => {
+    expect(isSyntheticLane(runtimeConfig)).toBe(false);
+  });
+});
+
+describe("Initialization by the kind of accounts a CRM holds", () => {
+  const EMPTY = { is_initialized: 0, has_fixture_sales: false };
+  const FIXTURES_ONLY = { is_initialized: 0, has_fixture_sales: true };
+  const REAL_ADMINISTRATOR = { is_initialized: 1, has_fixture_sales: false };
+
+  const respondWithSelectedInitState = (row: Record<string, unknown>) =>
+    selectInitState.mockImplementation(async (columns: string) => ({
+      data: [
+        Object.fromEntries(
+          columns
+            .split(",")
+            .map((column) => [column.trim(), row[column.trim()]]),
+        ),
+      ],
+    }));
+
+  it("signs a seeded account in on a synthetic lane that holds only fixtures", async () => {
+    config.syntheticLane = true;
+    respondWithSelectedInitState(FIXTURES_ONLY);
+    const provider = getAuthProvider();
+
+    await expect(provider.checkAuth({})).resolves.toBeUndefined();
+    await expect(provider.canAccess!(listContacts)).resolves.toBe(true);
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("opens first-run sign-up on an empty synthetic lane", async () => {
+    config.syntheticLane = true;
+    respondWithSelectedInitState(EMPTY);
+
+    await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
+      redirectTo: "/sign-up",
+      message: false,
+    });
+  });
+
+  it.each([
+    {
+      name: "an unflagged local stack",
+      syntheticLane: false,
+      url: LOOPBACK_URL,
+      redirectTo: "/sign-up",
+    },
+    {
+      name: "a hosted CRM",
+      syntheticLane: false,
+      url: HOSTED_URL,
+      redirectTo: "/login",
+    },
+    {
+      name: "a hosted CRM flagged by mistake",
+      syntheticLane: true,
+      url: HOSTED_URL,
+      redirectTo: "/login",
+    },
+  ])(
+    "does not count fixture accounts on $name",
+    async ({ syntheticLane, url, redirectTo }) => {
+      config.syntheticLane = syntheticLane;
+      config.supabaseUrl = url;
+      respondWithSelectedInitState(FIXTURES_ONLY);
+      const provider = getAuthProvider();
+
+      await expect(provider.checkAuth({})).rejects.toEqual({
+        redirectTo,
+        message: false,
+      });
+      await expect(provider.canAccess!(listContacts)).resolves.toBe(false);
+    },
+  );
+
+  it.each([
+    { syntheticLane: true, url: LOOPBACK_URL },
+    { syntheticLane: false, url: LOOPBACK_URL },
+    { syntheticLane: false, url: HOSTED_URL },
+  ])(
+    "signs a real administrator in with %j",
+    async ({ syntheticLane, url }) => {
+      config.syntheticLane = syntheticLane;
+      config.supabaseUrl = url;
+      respondWithSelectedInitState(REAL_ADMINISTRATOR);
+      respondWithSale(buildSale({ administrator: true }));
+
+      await expect(getIsInitialized()).resolves.toBe(true);
+      await expect(getAuthProvider().checkAuth({})).resolves.toBeUndefined();
+    },
+  );
 });
 
 describe("Google sign-in", () => {
