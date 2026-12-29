@@ -64,7 +64,6 @@ const refuseUnlessReplay = (getEnv: GetEnv): Response | null => {
 };
 
 const labelReplay = async (response: Response): Promise<Response> => {
-  if (!response.body) return response;
   const body = await response.json();
   return new Response(JSON.stringify({ ...body, ...REPLAY_LABEL }), {
     status: response.status,
@@ -223,31 +222,33 @@ const respond = async (
 };
 
 const respondToApprover = (req: Request, deps: GoogleSyncHandlerDeps) =>
-  OptionsMiddleware(req, (req) =>
-    AuthMiddleware(req, (req) =>
-      UserMiddleware(req, async (req, user) => {
-        if (req.method !== "POST") {
-          return createErrorResponse(405, "Method Not Allowed");
-        }
-        return PrincipalMiddleware("approve")(
-          req,
-          user,
-          async (req, principal) =>
-            principal.kind === "human"
-              ? respond(req, principal, deps)
-              : createErrorResponse(403, "Only people can run a sync", {
-                  code: "approval_forbidden",
-                }),
-        );
-      }),
-    ),
+  AuthMiddleware(req, (req) =>
+    UserMiddleware(req, async (req, user) => {
+      if (req.method !== "POST") {
+        return createErrorResponse(405, "Method Not Allowed");
+      }
+      return PrincipalMiddleware("approve")(
+        req,
+        user,
+        async (req, principal) =>
+          principal.kind === "human"
+            ? respond(req, principal, deps)
+            : createErrorResponse(403, "Only people can run a sync", {
+                code: "approval_forbidden",
+              }),
+      );
+    }),
   );
 
 export const createGoogleSyncHandler =
   (deps: GoogleSyncHandlerDeps) =>
   async (req: Request): Promise<Response> =>
-    refuseUnlessReplay(deps.getEnv) ??
-    labelReplay(await respondToApprover(req, deps));
+    OptionsMiddleware(
+      req,
+      async (req) =>
+        refuseUnlessReplay(deps.getEnv) ??
+        labelReplay(await respondToApprover(req, deps)),
+    );
 
 Deno.serve(
   createGoogleSyncHandler({

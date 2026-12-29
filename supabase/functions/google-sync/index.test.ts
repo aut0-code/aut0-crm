@@ -312,6 +312,43 @@ describe("the sync mode", () => {
   });
 });
 
+describe("a browser preflight", () => {
+  it.each([
+    ["disabled", undefined, () => deployed],
+    ["blank", "  ", createHandler],
+    ["invalid", "live", createHandler],
+    ["replay", "replay", createHandler],
+  ])(
+    "is answered without signing in or running a sync: %s mode",
+    async (_name, mode, getHandler) => {
+      env.GOOGLE_SYNC_MODE = mode;
+
+      const response = await getHandler()(
+        new Request("http://localhost/functions/v1/google-sync", {
+          method: "OPTIONS",
+          headers: {
+            origin: "http://localhost:5173",
+            "access-control-request-method": "POST",
+            "access-control-request-headers": "authorization, content-type",
+          },
+        }),
+      );
+
+      expect(response.status).toBe(204);
+      expect(await response.text()).toBe("");
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+      expect(response.headers.get("access-control-allow-methods")).toContain(
+        "POST",
+      );
+      expect(response.headers.get("access-control-allow-headers")).toContain(
+        "authorization",
+      );
+      expect(harness.statements).toEqual([]);
+      await expectNoSyncActivity();
+    },
+  );
+});
+
 describe("a refused invocation", () => {
   it.each([
     ["nobody signed in", null, "401 unauthenticated"],
