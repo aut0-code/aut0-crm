@@ -96,6 +96,7 @@ export const RUN_TABLES = [
   ),
   marked("public.crm_match_queue"),
   marked("public.crm_activity_events"),
+  marked("public.crm_customer_setups"),
   marked("public.tasks"),
   marked("public.deal_notes"),
   marked("public.deals"),
