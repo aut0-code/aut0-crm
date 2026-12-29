@@ -85,7 +85,7 @@ Do not start until all of these are done:
     - `https://www.googleapis.com/auth/gmail.readonly`
     - `https://www.googleapis.com/auth/calendar.readonly`
 
-Send every request below as `POST https://<project-ref>.supabase.co/functions/v1/google-connect` with the header `Authorization: Bearer <approver-access-token>`. A `GET` lists the connections.
+Send every request below as `POST https://<project-ref>.supabase.co/functions/v1/google-connect` with the header `Authorization: Bearer <approver-access-token>`. A `GET` lists the connections. While any consent setting is invalid, every request except disconnect is refused with 503 `config_invalid`, also the `GET`.
 
 ## Later: consent and OAuth callback
 
@@ -137,7 +137,7 @@ For one account, in this order:
 
     The CRM deletes its stored Google credential, cancels pending consent requests for the account, and then asks Google to revoke the grant.
 
-2. Read `providerRevocation` in the answer:
+2. Check the answer to that request. It must be 200 with `data.connection.status` set to `disconnected`, which confirms the CRM side even while the consent settings are broken. After any other answer, fix the cause and repeat step 1. Then read `data.providerRevocation`:
 
     | Value         | Next step                                                                             |
     | ------------- | ------------------------------------------------------------------------------------- |
@@ -146,7 +146,7 @@ For one account, in this order:
     | `no_grant`    | The CRM held no credential, so it revoked nothing at Google. Do step 3 unless an earlier answer was `confirmed` |
 
 3. As `<designated-account>`, remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections) in the Google Account.
-4. List the connections. The account must show `disconnected`.
-5. If it must not be connected again, remove it from `GOOGLE_DESIGNATED_ACCOUNTS`. If it was the only account, disable capture too: an empty list is refused as `config_invalid`.
+4. List the connections once every consent setting is valid. The account must show `disconnected`. A 503 `config_invalid` says nothing about the disconnect: rely on step 2, fix the settings and list again.
+5. If it must not be connected again, remove it from `GOOGLE_DESIGNATED_ACCOUNTS`. If it was the only account, finish step 4 first and disable capture too: an empty list is refused as `config_invalid`, also when you list the connections.
 
 Revoking does not delete activities, match reviews or the sync status that the CRM already stored. After a new consent, the first run can report `skipped` for up to an hour, until the wait after the last failure ends.
