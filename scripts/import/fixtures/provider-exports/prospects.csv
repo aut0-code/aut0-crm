@@ -1,0 +1,10 @@
+prospect_id,npi,provider_name,facility_name,group_name,city,state,specialty,lead_score,do_not_contact,phone,email,research_source,notes
+SYN-P01,0000000201,Synthetic Alder,Fixture Solo Clinic,,Testville,MA,Surgery,91,No,555-0101,solo@example.com,Synthetic directory,NOTES-CANARY
+SYN-P02,,Synthetic Birch,Fixture Eye Clinic,,Sampleton,NH,Ophthalmology,64,,555-0102,eye@example.com,Synthetic directory,
+SYN-P03,0000000203,Synthetic Cedar,Fixture Surgical Group,Fixture Surgical Group,Testville,MA,Surgery,88,No,555-0103,group@example.com,Synthetic directory,
+SYN-P04,0000000204,Synthetic Dogwood,,Fixture Surgical Group,Testville,MA,Anesthesiology,72,Yes,555-0103,group@example.com,Synthetic directory,
+SYN-P05,0000000205,Synthetic Elm,Fixture Spine Center,,Mocksbury,CT,Orthopedics,80,No,555-0105,spine@example.com,Synthetic directory,
+SYN-P06,0000000206,Synthetic Q Fir,Fixture Hand Center,,Mocksbury,CT,Surgery,55,No,555-0106,hand@example.com,Synthetic directory,
+SYN-P07,0000000207,Synthetic Ginkgo,Fixture Foot Center,,Sampleton,NH,Podiatry,47,No,555-0107,foot@example.com,Synthetic directory,
+SYN-P08,0000000208,Synthetic Hazel,Fixture Ear Clinic,,Testville,MA,Otolaryngology,69,No,555-0108,ear@example.com,Synthetic directory,
+SYN-P08,0000000208,Synthetic Hazel,Fixture Ear Clinic,,Testville,MA,Otolaryngology,69,No,555-0108,ear@example.com,Synthetic directory,
