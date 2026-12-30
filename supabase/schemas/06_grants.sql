@@ -420,6 +420,9 @@ grant all on table public.companies_summary to service_role;
 grant all on table public.contacts_summary to authenticated;
 grant all on table public.contacts_summary to service_role;
 
+revoke all on table public.contact_timeline from public, anon, authenticated, service_role;
+grant select on table public.contact_timeline to authenticated, service_role;
+
 grant all on table public.init_state to anon;
 grant all on table public.init_state to authenticated;
 grant all on table public.init_state to service_role;
