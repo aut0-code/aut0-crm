@@ -40,6 +40,7 @@ Dark theme has full-screen references only. Crop them with the light boxes in `r
 | `today` | `#/` | 1440 x 1360 |
 | `approvals` | `#/approvals`, first pending draft open | 1440 x 1220 |
 | `contacts` | `#/contacts?perPage=9` | 1440 x 960 |
+| `contacts-filtered` | `#/contacts?perPage=9` with Contactable and Hot applied | 1440 x 960 |
 | `contact` | `#/contacts/<lena>/show` | 1440 x 1220 |
 | `contact-form` | `#/contacts/<lena>` | 1440 x 1110 |
 | `companies` | `#/companies?perPage=9` | 1440 x 960 |
@@ -66,6 +67,18 @@ Dark theme has full-screen references only. Crop them with the light boxes in `r
 - Motion: only on a person's action, 150 ms, and none with `prefers-reduced-motion`.
 - Screens without a reference image use the same tokens and the parts in `components` and `states`.
 - `Replay this step` in the design canvas was a demo control. It is not part of the product.
+
+## Side menu section
+
+Approved by the product owner on December 30, 2026. The space between the main links and the person card holds a section that changes with the page. It is the region `side-section`.
+
+- Contacts, Companies, Deals and Approvals show their filters there. Each filter appears in one place: the page keeps only its switch, search and sort.
+- An applied option has the highlighted row and an X, and `Clear` with the number of applied filters appears beside the heading (`contacts-filtered`).
+- The main links and the person card never move. The section scrolls on its own when the window is too short for it.
+- `Me` comes first in lists of people, then the other people, then agents.
+- A page without a section, such as a company record, leaves the space empty.
+- Phones have no side menu. Their filters stay in the filter sheet.
+- `today` and `contact` do not show their section yet. Their images are updated separately.
 
 ## Specimens
 
