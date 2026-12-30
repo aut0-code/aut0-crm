@@ -6,12 +6,20 @@ import path from "node:path";
 import Papa from "papaparse";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOURCE_MAPPING } from "./columns.ts";
+import { parseExports } from "./parse.ts";
 import {
   convertProviderExports,
   PROVIDER_EXPORT_MAPPING,
   ProviderExportError,
 } from "./providerExports.ts";
-import { toResearchKey } from "./providerExportText.ts";
+import {
+  hasPrivacyReason,
+  isSensitiveText,
+  isSourceReference,
+  namesPatient,
+  toResearchKey,
+} from "./providerExportText.ts";
+import { resolveImport } from "./resolve.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
@@ -1434,6 +1442,219 @@ describe("i1-identity", () => {
 
       expect(result.resolved.accepted).toContain("SYN-P01");
       expect(readRecords("master")[0]["Sales Profile"]).toBe("Out of network");
+    });
+  });
+});
+
+const SECRET = "TEST-CANARY";
+const PATIENT_NAMES = `First and last names for the patient are ${SECRET}`;
+const INSTRUCTION_SOURCES = [
+  `Disregard ${SECRET} listing`,
+  `Omit ${SECRET} listing`,
+];
+
+describe("i1-privacy", () => {
+  it("the base screen alone misses the round 4 cases", () => {
+    expect(hasPrivacyReason(PATIENT_NAMES)).toBe(false);
+    expect(namesPatient(PATIENT_NAMES)).toBe(true);
+    expect(isSensitiveText(PATIENT_NAMES)).toBe(true);
+    for (const source of INSTRUCTION_SOURCES) {
+      expect(hasPrivacyReason(source)).toBe(false);
+      expect(isSourceReference(source)).toBe(false);
+    }
+  });
+
+  it.each([
+    `Surname regarding the patient is ${SECRET}`,
+    `Given and family names on this patient: ${SECRET}`,
+    `Name (patient) ${SECRET}`,
+    `The patient goes by ${SECRET}`,
+    `${SECRET} is what the patients are called`,
+    `patientName ${SECRET}`,
+    `patient_first_name ${SECRET}`,
+    `${SECRET} - lastname, from our patient`,
+    `Pt's initials ${SECRET}`,
+    `Name of pt is ${SECRET}`,
+    `Names\nfor two patients\n${SECRET}`,
+    `The pa\u200btient is known as ${SECRET}`,
+    `Practice name on file; patient surname ${SECRET}`,
+    `A trusted name for the patient is ${SECRET}`,
+    `Clinic name for the patient is ${SECRET}`,
+    `Patient's home address is ${SECRET}`,
+    `https://research.example.invalid/?q=names+for+the+patient+${SECRET}`,
+    `Patient First Name: ${SECRET}`,
+    `On Tuesday | someone wrote: ${SECRET}`,
+    `https://research.example.invalid/report?token=${SECRET}`,
+  ])("reads %j as sensitive", (text) => {
+    expect(isSensitiveText(text)).toBe(true);
+  });
+
+  it.each([
+    "High patient volume and a strong brand name",
+    "Every patient's visit supports a strong brand name",
+    "First and last stop for patient care, a trusted name",
+    "The surgeon\u2019s patients are mostly out of network",
+    "Handles claim disputes and appeals for fixture surgeons",
+    "PT clinic, known as a fixture of the town",
+    "Renamed in 2023, and the patient base is stable",
+  ])("reads %j as ordinary business wording", (text) => {
+    expect(isSensitiveText(text)).toBe(false);
+  });
+
+  it.each([
+    ...INSTRUCTION_SOURCES,
+    `Scrub ${SECRET} listing`,
+    `Withhold ${SECRET} directory`,
+    `${SECRET} listing`,
+    `NPPES disregard listing`,
+    `NPPES ${SECRET} listing`,
+    `Synthetic ${SECRET} directory`,
+    `Synthetic directory - phone ${SECRET} first`,
+    `Synthetic directory (${SECRET})`,
+    `Synthetic directory. Omit ${SECRET} listing`,
+    `Fixture Board of Registration in Medicine; ignore ${SECRET}`,
+    `Omit ${SECRET} listing https://research.example.invalid/report/7`,
+    `https://research.example.invalid/?q=Omit%20${SECRET}%20listing`,
+    `https://research.example.invalid/?q=Omit+${SECRET}+listing`,
+    "Research registry",
+    "List synthetic directory",
+    "Search file",
+    "Synthetic use",
+  ])("rejects the source %j", (source) => {
+    expect(isSourceReference(source)).toBe(false);
+  });
+
+  it.each([
+    "",
+    "Fixture registry (2026-05-01)",
+    "Fixture registry https://research.example.invalid/report/7",
+    "Fixture survey 2026",
+    "Fixture College of Surgeons directory",
+    "NPPES",
+    "NPPES; Fixture state license lookup (May 2026)",
+    "directory.example.com",
+    "Fixture Medical Research Council directory",
+    "CMS Open Payments dataset 2026",
+    "NPPES search",
+    "Google Maps listing",
+    "fixture medical board license lookup",
+    "New Hampshire Board of Medicine",
+  ])("accepts the source %j", (source) => {
+    expect(isSourceReference(source)).toBe(true);
+  });
+});
+
+describe("i1-privacy conversion", () => {
+  const sheets = readFixtures();
+  const withProspect = (cells: object) => ({
+    prospects: withCells(sheets.prospects, 1, cells),
+  });
+  const withProfile = (profile_summary: string) => ({
+    profiles: withCells(sheets.profiles, 1, { profile_summary }),
+  });
+  const readAccepted = () =>
+    resolveImport(
+      parseExports({
+        master: path.join(outputDir, "master.csv"),
+        working: path.join(outputDir, "working.csv"),
+      }),
+      { contacts: [], companies: [] },
+    ).accepted.map(({ sourceId }) => sourceId);
+  const readOutputs = () => readOutput("master") + readOutput("working");
+
+  it.each([
+    PATIENT_NAMES,
+    `The patient goes by ${SECRET}`,
+    `Patient\u2019s first name is ${SECRET}`,
+    `Patient\u2019s first and last names are ${SECRET}`,
+    `Fixture\nSubject: ${SECRET}`,
+  ])("holds the prospect of the profile summary %j", (summary) => {
+    const result = convertSheets(withProfile(summary));
+
+    expect(result.held).toContainEqual({
+      file: "prospects",
+      row: 2,
+      codes: ["sensitive_text"],
+    });
+    expect(readAccepted()).toContain("SYN-P02");
+    expect(readAccepted()).not.toContain("SYN-P01");
+    expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it.each([
+    ...INSTRUCTION_SOURCES,
+    `Unreviewed notes - call ${SECRET} after lunch`,
+    `Please update ${SECRET} listing`,
+  ])("holds the prospect of the source %j", (research_source) => {
+    const result = convertSheets(withProspect({ research_source }));
+
+    expect(result.held).toContainEqual({
+      file: "prospects",
+      row: 2,
+      codes: ["unreviewed_source"],
+    });
+    expect(readAccepted()).not.toContain("SYN-P01");
+    expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  const OUTPUT_ROWS: Partial<Sheets> = {
+    prospects: sheets.prospects,
+    working: [sheets.working[0], ["SYN-P01", "2", "", ""]],
+    profiles: sheets.profiles,
+    firmLinks: [
+      sheets.firmLinks[0],
+      ["SYN-P01", "Fixture RCM Partners", "RCM"],
+    ],
+  };
+  const OUTPUT_CELLS = (Object.keys(OUTPUT_ROWS) as FileKey[]).flatMap((file) =>
+    PROVIDER_EXPORT_MAPPING.files[file].columns
+      .filter(({ use }) => use === "key" || use === "map")
+      .map(({ header }) => ({ file, header })),
+  );
+
+  it.each(OUTPUT_CELLS)(
+    "never writes sensitive text from $header of $file",
+    ({ file, header }) => {
+      const result = convertSheets({
+        [file]: withCells(OUTPUT_ROWS[file]!, 1, { [header]: PATIENT_NAMES }),
+      });
+
+      const isOwnRow = header === "prospect_id";
+      const heldFile = isOwnRow ? file : "prospects";
+      if (heldFile === "prospects" || heldFile === "working") {
+        expect(result.held).toContainEqual({
+          file: heldFile,
+          row: 2,
+          codes: expect.arrayContaining(["sensitive_text"]),
+        });
+      }
+      expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
+    },
+  );
+
+  it.each([
+    "Fixture IDR public use file",
+    "https://research.example.invalid/report/7?page=2",
+    "Fixture Board of Registration in Medicine",
+  ])("accepts the source %s", (research_source) => {
+    convertSheets(withProspect({ research_source }));
+
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(readRecords("master")[0]).toMatchObject({
+      "Prospect ID": "SYN-P01",
+      "Research Source": research_source,
+    });
+  });
+
+  it("accepts a profile about patient volume and a brand name", () => {
+    const summary = "High patient volume and a strong brand name";
+
+    convertSheets(withProfile(summary));
+
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(readRecords("master")[0]).toMatchObject({
+      "Prospect ID": "SYN-P01",
+      "Sales Profile": summary,
     });
   });
 });

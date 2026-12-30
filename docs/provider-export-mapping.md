@@ -38,7 +38,7 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
-| | `research_source` | Research Source | |
+| | `research_source` | Research Source | Only a [reviewed source](#research-sources). |
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
@@ -89,6 +89,8 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `unreviewed_source` | The `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. |
@@ -119,7 +121,30 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 - A family name that is spelled like a listed word, such as Do, is held too. Null and Na are held only when the whole name is a [label](#missing-value-labels).
 - `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
 
+### Sensitive text
+
+The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded. A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
+
+- `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
+- A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
+- A link fails the link check of a sales summary, for example because it has an access token.
+- The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
+- The cell has `patient's` and an address or phone.
+
+Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction` is one example. Reword it in the export and convert again.
+
+### Research sources
+
+A `research_source` is a link, a short name or both, of at most 80 characters. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+
+- a date, a website such as `directory.example.com`, or a source in `KNOWN_SOURCES`, such as NPPES.
+- a name that starts with a word in `ORIGIN_WORDS` or a known source, ends with a word in `SOURCE_NOUNS` or an agency such as Board of Medicine, and has only words from those lists and `DESCRIPTIVE_WORDS`.
+
+One word that is not on the lists holds the prospect, whatever it means. So a real publisher that nobody has reviewed is held too, such as `Acme provider directory`. Use its link, or add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can start an instruction to `ORIGIN_WORDS`. `synthetic` and `fixture` are there for the fictional exports.
+
 ## Limits
+
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is a note in the path of a link, unless it has encoded spaces. Read the profiles and sources in a preview before an import.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.

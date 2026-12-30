@@ -7,6 +7,8 @@ import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
 import {
   collapseSpaces,
   isMissingValueLabel,
+  isSensitiveText,
+  isSourceReference,
   isStateCode,
   normalize,
   splitName,
@@ -161,6 +163,8 @@ type HoldCode =
   | "unrepresentable_link"
   | "quarantined"
   | "shared_npi"
+  | "sensitive_text"
+  | "unreviewed_source"
   | "unverifiable_channel"
   | "held_namesake"
   | "held_suppression"
@@ -172,6 +176,7 @@ type SourceRow = {
   id: string | null;
   cells: Record<string, string>;
   missingLabels: string[];
+  isSensitive: boolean;
 };
 
 type Fact = { to: CanonicalHeader; value: string };
@@ -267,6 +272,9 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   assertEvenRows(file, sheet);
 
   const [headers] = sheet;
+  const outputIndexes = columnsOf(file)
+    .filter((column) => "to" in column)
+    .map(({ header }) => headers.indexOf(header));
   return sheet.flatMap((values, index) => {
     if (index === 0 || values.every((value) => !value)) return [];
     const read = (header: string) => values[headers.indexOf(header)];
@@ -283,7 +291,10 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
       ]),
     );
     const id = cells.prospect_id || null;
-    return [{ file, row: index + 1, id, cells, missingLabels }];
+    const isSensitive = outputIndexes.some((column) =>
+      isSensitiveText(data[index][column]),
+    );
+    return [{ file, row: index + 1, id, cells, missingLabels, isSensitive }];
   });
 };
 
@@ -340,6 +351,15 @@ const findOwnCodes = (
       ? []
       : ["unrepresentable_link" as const]),
   ];
+};
+
+const findTextCodes = ({ source, related }: Carrier): HoldCode[] => {
+  if ([source, ...related].some(({ isSensitive }) => isSensitive)) {
+    return ["sensitive_text"];
+  }
+  return isSourceReference(source.cells.research_source)
+    ? []
+    : ["unreviewed_source"];
 };
 
 const ownerOf = ({ id, row }: SourceRow) => id ?? row;
@@ -554,6 +574,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
+      ...findTextCodes(carrier),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
     return { ...carrier, codes };
@@ -621,16 +642,17 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const heldProspects = prospects.filter(({ codes }) => codes.size > 0);
   const heldIds = new Set(heldProspects.map(({ source }) => source.id));
   const isHeld = ({ id }: SourceRow) => id !== null && heldIds.has(id);
+  const isWithheld = (row: SourceRow) => isHeld(row) || row.isSensitive;
   const held: Held[] = [
     ...heldProspects.map(({ source: { file, row }, codes }) => ({
       file,
       row,
       codes: [...codes].toSorted(compareText),
     })),
-    ...rows.working.filter(isHeld).map(({ file, row }): Held => ({
-      file,
-      row,
-      codes: ["held_prospect"],
+    ...rows.working.filter(isWithheld).map((source): Held => ({
+      file: source.file,
+      row: source.row,
+      codes: [isHeld(source) ? "held_prospect" : "sensitive_text"],
     })),
   ];
 
@@ -651,7 +673,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
       ),
       working: toCanonicalCsv(
         "working",
-        rows.working.filter((row) => !isHeld(row)).map(listFacts),
+        rows.working.filter((row) => !isWithheld(row)).map(listFacts),
       ),
     },
   };
