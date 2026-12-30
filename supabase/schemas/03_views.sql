@@ -412,11 +412,11 @@ from (
   select
     'draft.' || addressed.draft_id || '.' || addressed.contact_id as id,
     addressed.contact_id,
-    first_revision.prepared_at as occurred_at,
+    addressed.prepared_at as occurred_at,
     'draft' as entry_kind,
     'outreach' as entry_group,
-    first_revision.actor_type,
-    first_revision.actor_sales_id,
+    addressed.actor_type,
+    addressed.actor_sales_id,
     null::text as direction,
     addressed.subject as summary,
     null::text as interest,
@@ -427,13 +427,12 @@ from (
     null::bigint as event_id
   from (
     select distinct on (recipient.contact_id, revision.draft_id)
-      recipient.contact_id, revision.draft_id, recipient.subject
+      recipient.contact_id, revision.draft_id, recipient.subject,
+      revision.prepared_at, revision.actor_type, revision.actor_sales_id
     from public.crm_outreach_draft_recipients as recipient
     join public.crm_outreach_draft_revisions as revision on revision.id = recipient.revision_id
     order by recipient.contact_id, revision.draft_id, revision.revision_number
   ) as addressed
-  join public.crm_outreach_draft_revisions as first_revision
-    on first_revision.draft_id = addressed.draft_id and first_revision.revision_number = 1
   union all
   select
     'deal.' || deal.id || '.' || person.contact_id as id,
