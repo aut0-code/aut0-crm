@@ -18,6 +18,34 @@ CREATE OR REPLACE FUNCTION "crm_private"."is_crm_member"() RETURNS boolean
   );
 $$;
 
+-- Supabase Auth writes the Google identity on every Google sign-in, and a refusal here undoes the whole
+-- sign-in. The email domain alone is not enough: only `hd` proves that Google Workspace manages the account.
+create or replace function crm_private.enforce_google_identity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1
+    from public.sales as member
+    join auth.users as account on account.id = member.user_id
+    where member.user_id = new.user_id
+      and not member.disabled
+      and 'agent' is distinct from account.raw_app_meta_data ->> 'crm_role'
+      and 'agent' is distinct from account.raw_app_meta_data ->> 'actor_type'
+      and lower(account.email) like '_%@aut0.io'
+      and lower(new.identity_data ->> 'email') = lower(account.email)
+      and new.identity_data -> 'email_verified' = 'true'
+      and new.identity_data -> 'custom_claims' ->> 'hd' = 'aut0.io'
+  ) then
+    raise exception 'Google sign-in is limited to invited aut0.io accounts';
+  end if;
+  return new;
+end;
+$$;
+
 create or replace function crm_private.enforce_account_link_scope()
 returns trigger
 language plpgsql
@@ -289,7 +317,7 @@ begin
 end;
 $$;
 
--- Gives the winner of a merge the practice links, channels, activity and research edits of the loser.
+-- Gives the winner of a merge the practice links, channels, activity, research edits and solo customer of the loser.
 -- Both merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
@@ -374,6 +402,8 @@ begin
       in_working_cohort = coalesce(winner.in_working_cohort, excluded.in_working_cohort),
       relationship_flags = excluded.relationship_flags || winner.relationship_flags;
   end if;
+
+  perform crm_private.move_solo_customer(p_loser_id, p_winner_id);
 end;
 $$;
 
@@ -827,6 +857,10 @@ CREATE OR REPLACE FUNCTION "public"."handle_new_user"() RETURNS "trigger"
 declare
   initialized boolean := public.is_initialized();
 begin
+  if new.raw_app_meta_data ->> 'provider' = 'google' then
+    raise exception 'Google sign-in requires an invitation';
+  end if;
+
   delete from public.user_invitations where user_id = new.id;
   if initialized and not found and not new.is_sso_user then
     raise exception 'Sign up is not allowed';
@@ -859,19 +893,27 @@ CREATE OR REPLACE FUNCTION "public"."handle_update_user"() RETURNS "trigger"
     SET "search_path" TO ''
     AS $$
 declare
-  v_first_name text := coalesce(new.raw_user_meta_data ->> 'first_name', new.raw_user_meta_data -> 'custom_claims' ->> 'first_name', 'Pending');
-  v_last_name text := coalesce(new.raw_user_meta_data ->> 'last_name', new.raw_user_meta_data -> 'custom_claims' ->> 'last_name', 'Pending');
+  v_first_name text := coalesce(new.raw_user_meta_data ->> 'first_name', new.raw_user_meta_data -> 'custom_claims' ->> 'first_name');
+  v_last_name text := coalesce(new.raw_user_meta_data ->> 'last_name', new.raw_user_meta_data -> 'custom_claims' ->> 'last_name');
 begin
   update public.sales
   set
-    first_name = v_first_name,
-    last_name = v_last_name,
+    first_name = coalesce(v_first_name, first_name),
+    last_name = coalesce(v_last_name, last_name),
     email = new.email
   where user_id = new.id
-    and (first_name, last_name, email::text) is distinct from (v_first_name, v_last_name, new.email::text);
+    and (first_name, last_name, email::text)
+      is distinct from (coalesce(v_first_name, first_name), coalesce(v_last_name, last_name), new.email::text);
 
   return new;
 end;
+$$;
+
+CREATE OR REPLACE FUNCTION "public"."has_fixture_sales"() RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+  select exists (select 1 from public.sales where fixture_run_id is not null);
 $$;
 
 CREATE OR REPLACE FUNCTION "public"."is_active_sale"() RETURNS boolean
@@ -1338,6 +1380,140 @@ begin
   end;
 
   return query select v_event.id, v_event.deal_id, false;
+end;
+$$;
+
+create or replace function crm_private.refuse_unresolved_match()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- The lock of Gmail capture: a message that is being held commits its item first.
+  perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
+  if exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.source = new.source
+      and item.source_event_id = new.source_event_id
+      and item.fixture_run_id is not distinct from new.fixture_run_id
+      and item.resolved_at is null
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'this message waits for review: resolve its match before logging it',
+      hint = 'crm_match_unresolved';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function crm_private.refuse_relogged_match()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.source = new.source
+      and item.source_event_id = new.source_event_id
+      and item.fixture_run_id is not distinct from new.fixture_run_id
+      and item.has_logged_event
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'this message was already resolved and its activity was deleted',
+      hint = 'crm_match_resolved';
+  end if;
+  return null;
+end;
+$$;
+
+-- Links a held message to one person or one practice and logs it as activity. The first resolution
+-- is final: a repeat returns its event, and another target is refused. It opens no deal.
+create or replace function public.resolve_crm_match(
+  p_item_id bigint,
+  p_contact_id bigint,
+  p_company_id bigint,
+  p_reason text
+)
+returns table (event_id bigint, replayed boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_item public.crm_match_queue;
+  v_event_id bigint;
+begin
+  if not crm_private.is_crm_member()
+    or 'agent' in (auth.jwt() -> 'app_metadata' ->> 'actor_type', auth.jwt() -> 'app_metadata' ->> 'crm_role')
+  then
+    raise exception using
+      errcode = '42501', message = 'only a CRM teammate can resolve a match', hint = 'crm_match_forbidden';
+  end if;
+
+  if num_nonnulls(p_contact_id, p_company_id) <> 1 or crm_private.is_sales_summary(p_reason) is not true then
+    raise exception using
+      errcode = '22023',
+      message = 'a resolution names one person or one practice and a reason without sensitive details',
+      hint = 'crm_match_invalid';
+  end if;
+
+  -- Gmail capture takes this lock before any row lock, so the same order here cannot deadlock with it.
+  perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
+  select * into v_item
+  from public.crm_match_queue as item
+  where item.id = p_item_id
+    and item.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'match item not found', hint = 'crm_match_not_found';
+  end if;
+
+  if v_item.resolved_at is not null then
+    if (v_item.resolved_contact_id, v_item.resolved_company_id) is distinct from (p_contact_id, p_company_id) then
+      raise exception using
+        errcode = '23505', message = 'this match was already resolved to another target', hint = 'crm_match_conflict';
+    end if;
+    return query select v_item.event_id, true;
+    return;
+  end if;
+
+  update public.crm_match_queue as item
+  set resolved_contact_id = p_contact_id,
+    resolved_company_id = p_company_id,
+    reason = btrim(p_reason, E' \t\r\n'),
+    resolved_by_user_id = auth.uid(),
+    resolved_by_sales_id = (select sale.id from public.sales as sale where sale.user_id = auth.uid()),
+    resolved_at = now()
+  where item.id = v_item.id;
+
+  select logged.event_id into strict v_event_id
+  from public.log_crm_activity(jsonb_build_object(
+    'source', v_item.source,
+    'source_event_id', v_item.source_event_id,
+    'channel', v_item.channel,
+    'direction', v_item.direction,
+    'occurred_at', v_item.occurred_at,
+    'summary', v_item.summary,
+    'source_url', v_item.source_url,
+    'contact_id', p_contact_id,
+    'company_id', p_company_id
+  )) as logged;
+
+  if p_contact_id is not null then
+    insert into public.crm_activity_participants (event_id, contact_id)
+    values (v_event_id, p_contact_id)
+    on conflict do nothing;
+  end if;
+
+  update public.crm_match_queue as item set event_id = v_event_id, has_logged_event = true where item.id = v_item.id;
+  return query select v_event_id, false;
 end;
 $$;
 
@@ -2057,6 +2233,18 @@ begin
       hint = 'crm_approval_forbidden';
   end if;
 
+  if new.decision = 'approved' and exists (
+    select 1
+    from public.crm_outreach_draft_recipients as recipient
+    join public.contact_restrictions as restriction on restriction.contact_id = recipient.contact_id
+    where recipient.revision_id = new.revision_id
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'cannot approve an outreach draft for a do-not-contact recipient',
+      hint = 'crm_approval_recipient_restricted';
+  end if;
+
   new.decider_sales_id := v_decider.sales_id;
   new.decided_at := clock_timestamp();
   return new;
@@ -2513,6 +2701,420 @@ begin
   end if;
 
   return new;
+end;
+$$;
+
+create or replace function crm_private.lock_deal_participants(p_contact_ids bigint[], p_fixture_run_id text)
+returns bigint[]
+language sql
+security definer
+set search_path = ''
+as $$
+  select array_agg(contact.id order by array_position(p_contact_ids, contact.id))
+  from (
+    select id
+    from public.contacts
+    where id = any(p_contact_ids) and fixture_run_id is not distinct from p_fixture_run_id
+    order by id
+    for key share
+  ) as contact;
+$$;
+
+-- Locks the customer, so a confirmation cannot miss the setup that is about to reference it.
+create or replace function crm_private.propose_customer(
+  p_company_id bigint,
+  p_contact_ids bigint[],
+  p_fixture_run_id text
+)
+returns public.crm_customers
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_customer public.crm_customers;
+begin
+  if p_contact_ids is null then
+    return null;
+  elsif p_company_id is not null then
+    insert into public.crm_customers (company_id, name, fixture_run_id)
+    select company.id, case when company.name ~ '\S' then company.name end, p_fixture_run_id
+    from public.companies as company
+    where company.id = p_company_id
+      and company.fixture_run_id is not distinct from p_fixture_run_id
+      and not exists (select from public.rcm_practice_links where rcm_company_id = company.id)
+    on conflict (company_id) do nothing;
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.company_id = p_company_id
+      and not exists (select from public.rcm_practice_links where rcm_company_id = p_company_id)
+    for share;
+  elsif cardinality(p_contact_ids) = 1 then
+    insert into public.crm_customers (contact_id, name, fixture_run_id)
+    select contact.id, case when full_name ~ '\S' then btrim(full_name) end, p_fixture_run_id
+    from public.contacts as contact, concat_ws(' ', contact.first_name, contact.last_name) as full_name
+    where contact.id = p_contact_ids[1]
+    on conflict (contact_id) do nothing;
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.contact_id = p_contact_ids[1]
+    for share;
+  end if;
+  return v_customer;
+end;
+$$;
+
+create or replace function crm_private.customer_setup_status(p_customer public.crm_customers)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case
+    when p_customer.id is null then 'pending_review'
+    when p_customer.name_confirmed_at is not null
+      or (p_customer.company_id is not null and p_customer.name is not null) then 'open'
+    else 'needs_confirmation'
+  end;
+$$;
+
+-- SECURITY DEFINER: members cannot write setups.
+CREATE OR REPLACE FUNCTION "crm_private"."open_customer_setup"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_prior_reason constant text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_owner_id bigint;
+  v_participants bigint[];
+  v_customer public.crm_customers;
+  v_setup_id bigint;
+  v_task_id bigint;
+begin
+  if tg_op = 'UPDATE' and (
+    old.stage = 'won' or exists (select from public.crm_customer_setups where deal_id = new.id)
+  ) then
+    return null;
+  end if;
+
+  select member.id into v_owner_id
+  from public.sales as member
+  where (member.id = new.sales_id or member.user_id = auth.uid())
+    and not member.disabled
+    and member.fixture_run_id is not distinct from new.fixture_run_id
+  order by member.id is not distinct from new.sales_id desc
+  limit 1;
+
+  v_participants := crm_private.lock_deal_participants(new.contact_ids, new.fixture_run_id);
+  if v_owner_id is not null then
+    v_customer := crm_private.propose_customer(new.company_id, v_participants, new.fixture_run_id);
+  end if;
+
+  insert into public.crm_customer_setups (deal_id, company_id, customer_id, status, fixture_run_id)
+  values (
+    new.id, new.company_id, v_customer.id, crm_private.customer_setup_status(v_customer), new.fixture_run_id
+  )
+  on conflict (deal_id) do nothing
+  returning id into v_setup_id;
+  if v_setup_id is null or v_owner_id is null or v_participants is null then
+    return null;
+  end if;
+
+  perform set_config('crm.audit_reason', 'followup_scheduled', true);
+  insert into public.tasks (contact_id, deal_id, sales_id, type, text, due_date, fixture_run_id)
+  values (
+    v_participants[1], new.id, v_owner_id, 'follow-up', 'Start customer setup: ' || new.name,
+    now() + interval '1 day', new.fixture_run_id
+  )
+  returning id into v_task_id;
+  perform set_config('crm.audit_reason', v_prior_reason, true);
+
+  update public.crm_customer_setups set followup_task_id = v_task_id where id = v_setup_id;
+  return null;
+end;
+$$;
+
+-- Runs before the contact's tasks are deleted with it. SECURITY DEFINER: the move must not depend on the caller's access.
+CREATE OR REPLACE FUNCTION "crm_private"."keep_customer_setup_followup"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_setup record;
+  v_contact_id bigint;
+begin
+  for v_setup in
+    select task.id as task_id, deal.contact_ids, deal.fixture_run_id
+    from public.crm_customer_setups as setup
+    join public.tasks as task on task.id = setup.followup_task_id
+    join public.deals as deal on deal.id = setup.deal_id
+    where task.contact_id = old.id
+      and task.done_date is null
+      -- Deleting a practice deletes its contacts before its deals, so the deal is still here but not surviving.
+      and (deal.company_id is null or exists (select from public.companies where id = deal.company_id))
+  loop
+    select contact.id into v_contact_id
+    from unnest(v_setup.contact_ids) with ordinality as participant(id, position)
+    join public.contacts as contact on contact.id = participant.id
+    where contact.id <> old.id and contact.fixture_run_id is not distinct from v_setup.fixture_run_id
+    order by participant.position
+    limit 1
+    for key share of contact;
+
+    if found then
+      update public.tasks set contact_id = v_contact_id where id = v_setup.task_id;
+    end if;
+  end loop;
+  return old;
+end;
+$$;
+
+-- Proposes the customer again from the deal as it is now. A change of version refuses saves read before it.
+create or replace function crm_private.reconcile_customer_setups(p_deal_ids bigint[])
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_deal record;
+  v_setup public.crm_customer_setups;
+  v_customer public.crm_customers;
+begin
+  for v_deal in
+    select deal.id, deal.company_id, deal.contact_ids, deal.fixture_run_id
+    from public.deals as deal
+    where deal.id = any(p_deal_ids)
+      -- Deleting a practice deletes its contacts before its deals, so the deal is still here but not surviving.
+      and (deal.company_id is null or exists (select from public.companies where id = deal.company_id))
+    order by deal.id
+    for no key update
+  loop
+    select * into v_setup from public.crm_customer_setups where deal_id = v_deal.id;
+    continue when not found;
+
+    v_customer := null;
+    -- Without a follow-up the deal closed with no owner or participant, so it stays in review.
+    if v_setup.status <> 'pending_review' or v_setup.followup_task_id is not null then
+      v_customer := crm_private.propose_customer(
+        v_deal.company_id,
+        crm_private.lock_deal_participants(v_deal.contact_ids, v_deal.fixture_run_id),
+        v_deal.fixture_run_id
+      );
+    end if;
+
+    update public.crm_customer_setups as setup
+    set company_id = v_deal.company_id,
+      customer_id = v_customer.id,
+      status = crm_private.customer_setup_status(v_customer),
+      -- A follow-up deleted with its contact is still referenced here, and the write would be refused.
+      followup_task_id = (select id from public.tasks where id = setup.followup_task_id),
+      -- The draft names the contacts and customer of the account it was saved for.
+      draft = case
+        when setup.company_id is distinct from v_deal.company_id
+          or (v_deal.company_id is null and setup.customer_id is distinct from v_customer.id) then '{}'
+        else setup.draft
+      end,
+      version = setup.version + 1,
+      updated_at = now()
+    where setup.id = v_setup.id
+      and (setup.company_id, setup.customer_id, setup.status)
+        is distinct from (v_deal.company_id, v_customer.id, crm_private.customer_setup_status(v_customer));
+  end loop;
+end;
+$$;
+
+create or replace function crm_private.reconcile_changed_account()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_table_name = 'deals' then
+    perform crm_private.reconcile_customer_setups(array[new.id]);
+  elsif tg_table_name = 'contacts' then
+    perform crm_private.reconcile_customer_setups(array(
+      select deal.id
+      from public.crm_customer_setups as setup
+      join public.deals as deal on deal.id = setup.deal_id
+      where deal.contact_ids @> array[old.id]
+    ));
+  else
+    perform crm_private.reconcile_customer_setups(array(
+      select setup.deal_id
+      from public.crm_customer_setups as setup
+      where setup.company_id in (old.rcm_company_id, new.rcm_company_id)
+    ));
+  end if;
+  return null;
+end;
+$$;
+
+-- SECURITY DEFINER: members cannot write customers. They reach it through a merge, so it repeats the member's scope.
+create or replace function crm_private.move_solo_customer(p_loser_id bigint, p_winner_id bigint)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_moved public.crm_customers;
+  v_kept public.crm_customers;
+begin
+  select customer.* into v_moved
+  from public.crm_customers as customer
+  join public.contacts as winner
+    on winner.id = p_winner_id and winner.fixture_run_id is not distinct from customer.fixture_run_id
+  where customer.contact_id = p_loser_id
+    and (
+      auth.uid() is null
+      or (crm_private.is_crm_member() and customer.fixture_run_id is not distinct from crm_private.current_fixture_run_id())
+    )
+  for update of customer;
+  if not found then
+    return;
+  end if;
+
+  select * into v_kept from public.crm_customers where contact_id = p_winner_id for update;
+  if not found then
+    update public.crm_customers set contact_id = p_winner_id, updated_at = now() where id = v_moved.id;
+    return;
+  end if;
+
+  if v_kept.name_confirmed_at is null and v_moved.name_confirmed_at is not null then
+    update public.crm_customers
+    set name = v_moved.name, name_confirmed_at = v_moved.name_confirmed_at, updated_at = now()
+    where id = v_kept.id
+    returning * into v_kept;
+  end if;
+  update public.crm_customer_setups as setup
+  set customer_id = v_kept.id, status = crm_private.customer_setup_status(v_kept),
+    draft = case when setup.customer_id = v_kept.id then setup.draft else '{}' end,
+    version = setup.version + 1, updated_at = now()
+  where setup.customer_id = v_moved.id
+    or (setup.customer_id = v_kept.id and setup.status <> crm_private.customer_setup_status(v_kept));
+end;
+$$;
+
+create or replace function public.save_customer_setup(
+  p_request_key text,
+  p_setup_id bigint,
+  p_expected_version integer,
+  p_draft jsonb
+)
+returns table (
+  setup_id bigint, customer_id bigint, status text, version integer, draft jsonb, replayed boolean
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_is_service constant boolean := crm_private.current_request_principal() like 'service:%';
+  v_request_hash text;
+  v_claim record;
+  v_setup public.crm_customer_setups;
+  v_customer public.crm_customers;
+  v_name text;
+begin
+  if (p_setup_id is not null and p_expected_version >= 1) is not true then
+    raise exception using errcode = '22023', message = 'invalid customer setup version';
+  end if;
+  if (
+    jsonb_typeof(p_draft) = 'object'
+    and octet_length(p_draft::text) <= 16384
+    and jsonb_typeof(coalesce(p_draft -> 'customer_name', 'null')) in ('string', 'null')
+    and length(coalesce(p_draft ->> 'customer_name', '')) <= 200
+    and jsonb_typeof(coalesce(p_draft -> 'confirm_customer_name', 'false')) = 'boolean'
+    and jsonb_typeof(coalesce(p_draft -> 'selected_contact_ids', 'null')) in ('array', 'null')
+    and not exists (
+      select
+      from jsonb_array_elements(
+        case jsonb_typeof(p_draft -> 'selected_contact_ids')
+          when 'array' then p_draft -> 'selected_contact_ids' else '[]'
+        end
+      ) as selected(contact_id)
+      where selected.contact_id::text !~ '^-?[0-9]{1,18}$'
+    )
+  ) is not true then
+    raise exception using
+      errcode = '22023', message = 'invalid customer setup draft', hint = 'crm_customer_setup_draft';
+  end if;
+
+  v_request_hash := crm_private.request_payload_hash(jsonb_build_object(
+    'setup_id', p_setup_id, 'expected_version', p_expected_version, 'draft', p_draft
+  ));
+  select * into v_claim
+  from crm_private.claim_request_key('save_customer_setup', p_request_key, v_request_hash);
+
+  if (p_draft ->> 'confirm_customer_name')::boolean then
+    -- Locked before the setup, so overlapping confirmations of one customer queue instead of deadlocking.
+    perform
+    from public.crm_customers as customer
+    where customer.id = (select setup.customer_id from public.crm_customer_setups as setup where setup.id = p_setup_id)
+    for update;
+  end if;
+
+  select setup.* into v_setup
+  from public.crm_customer_setups as setup
+  where setup.id = p_setup_id
+    and (v_is_service or setup.fixture_run_id is not distinct from crm_private.current_fixture_run_id())
+  for update;
+  if not found then
+    raise exception using
+      errcode = '22023', message = 'customer setup not found', hint = 'crm_customer_setup_not_found';
+  end if;
+
+  if v_claim.replayed then
+    return query select
+      v_setup.id, v_setup.customer_id, v_setup.status, v_setup.version, v_setup.draft, true;
+    return;
+  end if;
+
+  if v_setup.version <> p_expected_version then
+    raise exception using
+      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+  end if;
+
+  if (p_draft ->> 'confirm_customer_name')::boolean then
+    if v_setup.status = 'pending_review' or v_setup.customer_id is null then
+      raise exception using
+        errcode = '22023', message = 'customer setup is pending review', hint = 'crm_customer_setup_pending_review';
+    end if;
+
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.id = v_setup.customer_id
+    for update;
+    v_name := btrim(case when p_draft ? 'customer_name' then p_draft ->> 'customer_name' else v_customer.name end, E' \t\r\n');
+    if (v_name ~ '\S') is not true then
+      raise exception using
+        errcode = '22023', message = 'customer name is required', hint = 'crm_customer_setup_name_required';
+    end if;
+
+    update public.crm_customers as customer
+    set name = v_name, name_confirmed_at = now(), updated_at = now()
+    where customer.id = v_setup.customer_id;
+    v_setup.status := 'open';
+
+    if v_customer.name_confirmed_at is null or v_customer.name <> v_name then
+      update public.crm_customer_setups as sibling
+      set status = 'open', version = sibling.version + 1, updated_at = now()
+      where sibling.customer_id = v_setup.customer_id and sibling.id <> v_setup.id;
+    end if;
+  end if;
+
+  update public.crm_customer_setups as setup
+  set draft = p_draft, status = v_setup.status, version = setup.version + 1, updated_at = now()
+  where setup.id = v_setup.id
+  returning setup.* into v_setup;
+
+  perform crm_private.complete_request_key(
+    'save_customer_setup', p_request_key, v_request_hash, 'crm_customer_setups', v_setup.id, gen_random_uuid()
+  );
+  return query select
+    v_setup.id, v_setup.customer_id, v_setup.status, v_setup.version, v_setup.draft, false;
 end;
 $$;
 

@@ -16,6 +16,8 @@ grant usage on schema crm_private to authenticated, service_role;
 revoke all on function crm_private.is_crm_member() from public, anon;
 grant execute on function crm_private.is_crm_member() to authenticated, service_role;
 
+revoke all on function crm_private.enforce_google_identity() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.channel_key(text, text) from public, anon;
 grant execute on function crm_private.channel_key(text, text) to authenticated, service_role;
 revoke all on function crm_private.is_research_map(jsonb, text) from public, anon;
@@ -45,6 +47,24 @@ revoke all on function crm_private.set_contact_source_scope() from public, anon,
 
 revoke all on function crm_private.enforce_deal_stage() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.open_customer_setup() from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.keep_customer_setup_followup() from public, anon, authenticated, service_role;
+
+revoke all on function
+  crm_private.lock_deal_participants(bigint[], text),
+  crm_private.propose_customer(bigint, bigint[], text),
+  crm_private.customer_setup_status(public.crm_customers),
+  crm_private.reconcile_customer_setups(bigint[]),
+  crm_private.reconcile_changed_account()
+from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.move_solo_customer(bigint, bigint) from public, anon;
+grant execute on function crm_private.move_solo_customer(bigint, bigint) to authenticated, service_role;
+
+revoke all on function public.save_customer_setup(text, bigint, integer, jsonb) from public, anon;
+grant execute on function public.save_customer_setup(text, bigint, integer, jsonb) to authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -67,6 +87,13 @@ grant execute on function public.log_crm_activity(jsonb) to authenticated, servi
 
 revoke all on function public.log_crm_interest(jsonb) from public, anon;
 grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
+
+revoke all on function crm_private.refuse_unresolved_match() from public, anon, authenticated, service_role;
+revoke all on function crm_private.refuse_relogged_match() from public, anon, authenticated, service_role;
+
+revoke all on function public.resolve_crm_match(bigint, bigint, bigint, text)
+from public, anon, authenticated, service_role;
+grant execute on function public.resolve_crm_match(bigint, bigint, bigint, text) to authenticated;
 
 revoke all on function
   crm_private.is_safe_outreach_text(text),
@@ -169,6 +196,11 @@ grant all on function public.handle_update_user() to service_role;
 revoke execute on function public.is_active_sale() from public, anon;
 grant all on function public.is_active_sale() to authenticated;
 grant all on function public.is_active_sale() to service_role;
+
+revoke all on function public.has_fixture_sales() from public;
+grant all on function public.has_fixture_sales() to anon;
+grant all on function public.has_fixture_sales() to authenticated;
+grant all on function public.has_fixture_sales() to service_role;
 
 revoke all on function public.is_admin() from public, anon;
 grant all on function public.is_admin() to authenticated;
@@ -279,6 +311,10 @@ revoke all on table public.crm_activity_events from public, anon, authenticated,
 revoke all on sequence public.crm_activity_events_id_seq from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table public.crm_activity_events to authenticated, service_role;
 
+revoke all on table public.crm_match_queue from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_match_queue_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_match_queue to authenticated, service_role;
+
 revoke all on table
   public.crm_outreach_drafts,
   public.crm_outreach_draft_revisions,
@@ -312,6 +348,17 @@ grant all on table public.contact_notes to service_role;
 
 grant all on table public.deals to authenticated;
 grant all on table public.deals to service_role;
+
+revoke all on table public.crm_customers, public.crm_customer_setups_summary
+  from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_customers_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_customers, public.crm_customer_setups_summary to authenticated, service_role;
+grant all on table public.crm_customers to service_role;
+
+revoke all on table public.crm_customer_setups from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_customer_setups_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_customer_setups to authenticated;
+grant all on table public.crm_customer_setups to service_role;
 
 grant all on table public.deal_notes to authenticated;
 grant all on table public.deal_notes to service_role;

@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(472);
+select plan(480);
 
 create function pg_temp.outcome_as(p_user text, p_sql text)
 returns text
@@ -496,6 +496,40 @@ select is(
   format('%s %s select sales_report', role, case when is_granted then 'can' else 'cannot' end)
 )
 from (values ('public', false), ('anon', false), ('authenticated', true), ('service_role', true)) as roles(role, is_granted);
+
+select ok(
+  prosecdef and proowner = 'postgres'::regrole and proconfig = array['search_path=""'],
+  'has_fixture_sales is security definer, owned by postgres, with an empty search path'
+)
+from pg_proc where oid = 'public.has_fixture_sales()'::regprocedure;
+
+select is(
+  has_function_privilege(role, 'public.has_fixture_sales()', 'execute'), is_granted,
+  format('%s %s execute has_fixture_sales', role, case when is_granted then 'can' else 'cannot' end)
+)
+from (values ('public', false), ('anon', true), ('authenticated', true), ('service_role', true)) as roles(role, is_granted);
+
+create function pg_temp.anon_init_state()
+returns text
+language plpgsql
+as $$
+declare
+  v_state text;
+begin
+  set local role anon;
+  select concat_ws(' ', is_initialized, has_fixture_sales) into strict v_state from public.init_state;
+  reset role;
+  return v_state;
+end;
+$$;
+
+select is(pg_temp.anon_init_state(), '1 t', 'anon sees real and fixture accounts reported apart');
+
+update public.sales set fixture_run_id = 'run-alpha' where fixture_run_id is null;
+select is(pg_temp.anon_init_state(), '0 t', 'fixture accounts alone never initialize the CRM');
+
+update public.sales set fixture_run_id = null;
+select is(pg_temp.anon_init_state(), '1 f', 'real accounts alone report no fixtures');
 
 select * from finish();
 rollback;

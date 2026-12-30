@@ -28,7 +28,7 @@ interface Operator {
 }
 
 const test = base.extend<{ operator: Operator }>({
-  // The restricted contact of prospect-list.spec.ts outlives resetDb, so each test only looks at its own marker.
+  // Restricted contacts outlive resetDb, so each test only looks at its own marker.
   operator: async ({ page, createSales }, cb) => {
     const marker = crypto.randomUUID().slice(0, 8);
     const email = `operator-${marker}@example.invalid`;
@@ -76,6 +76,78 @@ const readSaved = async (lastName: string) => {
   );
   return { id, company_id, channels };
 };
+
+const seed = async (table: string, row: object) => {
+  const { error } = await adminSupabase.from(table).insert(row);
+  if (error) throw new Error(`Failed to seed ${table}: ${error.message}`);
+};
+
+const seedProtectedRows = async (contactId: number, marker: string) => {
+  await seed("contact_sources", {
+    source: "provider-edit",
+    source_id: marker,
+    contact_id: contactId,
+  });
+  const [{ id: sourceId }] = await readRows(
+    adminSupabase
+      .from("contact_sources")
+      .select("id")
+      .eq("contact_id", contactId),
+  );
+  await seed("contact_research_snapshots", {
+    contact_source_id: sourceId,
+    snapshot_key: marker,
+    captured_at: new Date().toISOString(),
+    sales_profile: "Synthetic research",
+  });
+  await seed("contact_identifiers", {
+    contact_id: contactId,
+    type: "synthetic_id",
+    value: marker,
+  });
+  await seed("contact_restrictions", {
+    contact_id: contactId,
+    source: "manual",
+    reason_code: "requested",
+  });
+};
+
+const readProtectedRows = async (contactId: number) => {
+  const readOwned = (table: string) =>
+    readRows(adminSupabase.from(table).select().eq("contact_id", contactId));
+  const sources = await readOwned("contact_sources");
+  const rows = {
+    sources,
+    identifiers: await readOwned("contact_identifiers"),
+    restrictions: await readOwned("contact_restrictions"),
+    snapshots: await readRows(
+      adminSupabase
+        .from("contact_research_snapshots")
+        .select()
+        .in(
+          "contact_source_id",
+          sources.map(({ id }) => id),
+        ),
+    ),
+  };
+  Object.values(rows).forEach((owned) => expect(owned).toHaveLength(1));
+  return rows;
+};
+
+const readEditable = async (contactId: number) => ({
+  contact: await readRows(
+    adminSupabase
+      .from("contacts")
+      .select("id, title, background")
+      .eq("id", contactId),
+  ),
+  channels: await readRows(
+    adminSupabase
+      .from("contact_channels")
+      .select("kind, value")
+      .eq("contact_id", contactId),
+  ),
+});
 
 const openCreate = async (page: Page) => {
   if (isMobile(page)) {
@@ -240,6 +312,94 @@ for (const viewport of VIEWPORTS) {
       await expect(
         page.getByRole("link", { name: `Avery ${lastName}` }),
       ).toContainText("Direct");
+    });
+
+    test("refuses an invalid channel, then resolves a conflict without losing input or protected rows", async ({
+      page,
+      operator: { marker, salesId },
+      createContact,
+      dismissToast,
+    }) => {
+      test.slow();
+      const { id } = await createContact({
+        first_name: "Casey",
+        last_name: `Provider-${marker}`,
+        title: "Original title",
+        sales_id: salesId,
+      });
+      await seedProtectedRows(id, marker);
+      const protectedRows = await readProtectedRows(id);
+      const original = await readEditable(id);
+      const title = page.getByLabel("Title", { exact: true });
+      const channel = page.getByLabel("Email or phone number");
+      const conflict = page
+        .getByRole("alert")
+        .filter({ hasText: "Someone else changed this provider" });
+      const emailValue = `casey-${marker}@example.invalid`;
+
+      await page.goto(`/#/contacts/${id}/show`);
+      await openEdit(page);
+      await title.fill("My title");
+      await addChannel(page, {
+        scope: "Direct",
+        kind: "Email",
+        value: "not-an-email",
+      });
+      await saveButton(page).click();
+
+      await expect(channel).toHaveAccessibleDescription(
+        "Enter a valid email address.",
+      );
+      await expect(channel).toHaveValue("not-an-email");
+      expect(await readEditable(id)).toEqual(original);
+      await dismissToast("The form is not valid. Please check for errors");
+
+      await channel.fill(emailValue);
+      const theirs = {
+        title: "Their title",
+        background: "Their background",
+      };
+      const { error } = await adminSupabase
+        .from("contacts")
+        .update(theirs)
+        .eq("id", id);
+      expect(error).toBeNull();
+      await saveButton(page).click();
+
+      await expect(conflict.getByRole("listitem")).toHaveText(
+        "Title: Their title",
+      );
+      await expect(conflict).toBeFocused();
+      await expect(title).toHaveValue("My title");
+      await expect(channel).toHaveValue(emailValue);
+      await expect(page.getByLabel(/^Background info/)).toHaveValue(
+        theirs.background,
+      );
+      expect(await readEditable(id)).toEqual({
+        contact: [{ id, ...theirs }],
+        channels: [],
+      });
+
+      await saveButton(page).click();
+      await expect(page).toHaveURL(new RegExp(`/contacts/${id}/show`));
+      await expect(saveButton(page)).toBeHidden();
+      await page.reload();
+      await openDetails(page);
+
+      await expect(
+        page
+          .getByText("Do not contact: this person asked not to be contacted.")
+          .first(),
+      ).toBeVisible();
+      await expect(page.getByText(emailValue).first()).toBeVisible();
+      await expect(
+        page.locator('a[href^="mailto:"], a[href^="tel:"]'),
+      ).toHaveCount(0);
+      expect(await readEditable(id)).toEqual({
+        contact: [{ id, ...theirs, title: "My title" }],
+        channels: [{ kind: "email", value: emailValue }],
+      });
+      expect(await readProtectedRows(id)).toEqual(protectedRows);
     });
 
     test("recovers from a failed channel read on the form and on the record", async ({

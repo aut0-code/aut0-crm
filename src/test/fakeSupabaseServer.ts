@@ -37,6 +37,7 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   const revokedUserIds = new Set<string>();
   let isReachable = true;
   let logoutStatus = 204;
+  let initState = { is_initialized: 1, has_fixture_sales: false };
   let gate = Promise.resolve();
 
   const signIn = (sale: Sale | undefined) => {
@@ -75,7 +76,7 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
           ? new Response(null, { status: logoutStatus })
           : reply(logoutStatus, { message: "Sign-out failed" });
       case "/rest/v1/init_state":
-        return reply(200, [{ is_initialized: 1 }]);
+        return reply(200, [initState]);
       case "/rest/v1/sales": {
         const userId = url.searchParams.get("user_id")?.replace("eq.", "");
         return reply(
@@ -108,6 +109,9 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
       `/set-password?access_token=${createAccessToken(user_id)}&refresh_token=synthetic-refresh-token&type=invite`,
     revoke: ({ user_id }: Pick<Sale, "user_id">) => {
       revokedUserIds.add(user_id);
+    },
+    setInitState: (state: typeof initState) => {
+      initState = state;
     },
     failLogout: (status: number) => {
       logoutStatus = status;

@@ -1,0 +1,904 @@
+{
+  "today": {
+    "board": "Today",
+    "viewport": [
+      1440,
+      1360
+    ],
+    "regions": {
+      "sidebar": [
+        0,
+        0,
+        232.64,
+        1360
+      ],
+      "topbar": [
+        232.64,
+        0,
+        1207.36,
+        61
+      ],
+      "title": [
+        264.64,
+        89,
+        1143.36,
+        60.25
+      ],
+      "decision-band": [
+        264.64,
+        173.25,
+        1143.36,
+        269.09
+      ],
+      "follow-ups": [
+        264.64,
+        466.34,
+        679.61,
+        521.25
+      ],
+      "latest-activity": [
+        264.64,
+        1011.59,
+        679.61,
+        199.31
+      ],
+      "interested-replies": [
+        968.25,
+        466.34,
+        439.75,
+        277.09
+      ],
+      "pipeline": [
+        968.25,
+        767.44,
+        439.75,
+        267.06
+      ],
+      "hot-contacts": [
+        968.25,
+        1058.5,
+        439.75,
+        259.94
+      ]
+    }
+  },
+  "approvals": {
+    "board": "Approvals",
+    "viewport": [
+      1440,
+      1220
+    ],
+    "regions": {
+      "queue": [
+        264.64,
+        173.25,
+        394.8,
+        687.13
+      ],
+      "review": [
+        683.44,
+        173.25,
+        724.56,
+        929.63
+      ],
+      "review-header": [
+        684.44,
+        174.25,
+        722.56,
+        138.09
+      ],
+      "recipients": [
+        684.44,
+        312.34,
+        722.56,
+        239.48
+      ],
+      "message": [
+        684.44,
+        551.83,
+        722.56,
+        349.75
+      ],
+      "decision": [
+        684.44,
+        901.58,
+        722.56,
+        200.3
+      ]
+    }
+  },
+  "contacts": {
+    "board": "Contacts",
+    "viewport": [
+      1440,
+      960
+    ],
+    "regions": {
+      "title": [
+        264.64,
+        89,
+        1143.36,
+        60.25
+      ],
+      "filters": [
+        264.64,
+        173.25,
+        1143.36,
+        40
+      ],
+      "table": [
+        264.64,
+        237.25,
+        1143.36,
+        620
+      ],
+      "pager": [
+        264.64,
+        881.25,
+        1143.36,
+        36
+      ]
+    }
+  },
+  "contact": {
+    "board": "Contact record",
+    "viewport": [
+      1440,
+      1220
+    ],
+    "regions": {
+      "header": [
+        264.64,
+        89,
+        1143.36,
+        68
+      ],
+      "note-composer": [
+        264.64,
+        181,
+        681.61,
+        144
+      ],
+      "timeline": [
+        264.64,
+        349,
+        681.61,
+        463.06
+      ],
+      "reach": [
+        970.25,
+        181,
+        437.75,
+        298.05
+      ],
+      "outreach-drafts": [
+        970.25,
+        503.05,
+        437.75,
+        139.75
+      ],
+      "follow-ups": [
+        970.25,
+        666.8,
+        437.75,
+        162.13
+      ],
+      "details": [
+        970.25,
+        852.92,
+        437.75,
+        324.36
+      ]
+    }
+  },
+  "companies": {
+    "board": "Companies",
+    "viewport": [
+      1440,
+      960
+    ],
+    "regions": {
+      "title": [
+        264.64,
+        89,
+        1143.36,
+        60.25
+      ],
+      "filters": [
+        264.64,
+        173.25,
+        1143.36,
+        40
+      ],
+      "table": [
+        264.64,
+        237.25,
+        1143.36,
+        620
+      ],
+      "pager": [
+        264.64,
+        881.25,
+        1143.36,
+        36
+      ]
+    }
+  },
+  "company": {
+    "board": "Provider record",
+    "viewport": [
+      1440,
+      1270
+    ],
+    "regions": {
+      "header": [
+        264.64,
+        89,
+        1143.36,
+        68
+      ],
+      "tabs": [
+        264.64,
+        181,
+        1143.36,
+        44
+      ],
+      "contacts": [
+        264.64,
+        249,
+        681.61,
+        300
+      ],
+      "recent-activity": [
+        264.64,
+        573,
+        681.61,
+        309.53
+      ],
+      "deals": [
+        970.25,
+        249,
+        437.75,
+        257.63
+      ],
+      "current-vendor": [
+        970.25,
+        530.63,
+        437.75,
+        235.44
+      ],
+      "details": [
+        970.25,
+        790.06,
+        437.75,
+        281.36
+      ],
+      "about": [
+        970.25,
+        1095.42,
+        437.75,
+        125.5
+      ]
+    }
+  },
+  "rcm-company": {
+    "board": "RCM company record",
+    "viewport": [
+      1440,
+      1120
+    ],
+    "regions": {
+      "header": [
+        264.64,
+        89,
+        1143.36,
+        68
+      ],
+      "tabs": [
+        264.64,
+        181,
+        1143.36,
+        44
+      ],
+      "contacts": [
+        264.64,
+        249,
+        681.61,
+        300
+      ],
+      "recent-activity": [
+        264.64,
+        573,
+        681.61,
+        309.53
+      ],
+      "deals": [
+        970.25,
+        249,
+        437.75,
+        257.63
+      ],
+      "providers-using": [
+        970.25,
+        530.63,
+        437.75,
+        278.28
+      ],
+      "details": [
+        970.25,
+        832.91,
+        437.75,
+        241.34
+      ]
+    }
+  },
+  "deals": {
+    "board": "Deals board",
+    "viewport": [
+      1440,
+      920
+    ],
+    "regions": {
+      "title": [
+        264.64,
+        89,
+        1143.36,
+        60.25
+      ],
+      "filters": [
+        264.64,
+        173.25,
+        1143.36,
+        40
+      ],
+      "column-initial": [
+        264.64,
+        237.25,
+        275.33,
+        642
+      ],
+      "column-in-discussion": [
+        553.97,
+        237.25,
+        275.34,
+        642
+      ],
+      "column-won": [
+        843.31,
+        237.25,
+        275.34,
+        642
+      ],
+      "column-lost": [
+        1132.66,
+        237.25,
+        275.34,
+        642
+      ]
+    }
+  },
+  "deal": {
+    "board": "Deal record",
+    "viewport": [
+      1440,
+      1220
+    ],
+    "regions": {
+      "sheet": [
+        840,
+        0,
+        600,
+        1220
+      ],
+      "sheet-header": [
+        840,
+        0,
+        600,
+        148.88
+      ],
+      "agreement-progress": [
+        868,
+        172.88,
+        544,
+        171.73
+      ],
+      "estimated-fees": [
+        868,
+        370.61,
+        544,
+        169
+      ],
+      "details": [
+        868,
+        565.61,
+        544,
+        322.09
+      ],
+      "participants": [
+        868,
+        913.7,
+        544,
+        139.16
+      ],
+      "notes": [
+        868,
+        1078.86,
+        544,
+        99.77
+      ]
+    }
+  },
+  "contact-form": {
+    "board": "Edit contact",
+    "viewport": [
+      1440,
+      1110
+    ],
+    "regions": {
+      "title": [
+        264.64,
+        89,
+        1143.36,
+        34.5
+      ],
+      "form": [
+        264.64,
+        147.5,
+        1000,
+        917.08
+      ]
+    }
+  },
+  "sign-in": {
+    "board": "Sign in",
+    "viewport": [
+      1440,
+      900
+    ],
+    "regions": {
+      "form": [
+        155.58,
+        217.58,
+        380,
+        499.84
+      ],
+      "brand-panel": [
+        691.16,
+        0,
+        748.84,
+        900
+      ]
+    }
+  },
+  "invite": {
+    "board": "Accept an invitation",
+    "viewport": [
+      1440,
+      900
+    ],
+    "regions": {
+      "form": [
+        155.58,
+        204.84,
+        380,
+        525.3
+      ]
+    }
+  },
+  "sign-in-states": {
+    "board": "Sign in and invitation states",
+    "viewport": [
+      1440,
+      1445
+    ],
+    "regions": {
+      "opening-google": [
+        40,
+        134.89,
+        437.33,
+        653.94
+      ],
+      "google-account-not-invited": [
+        501.33,
+        134.89,
+        437.34,
+        653.94
+      ],
+      "wrong-email-or-password": [
+        962.67,
+        134.89,
+        437.33,
+        653.94
+      ],
+      "invitation-a-different-google-account-was-picked": [
+        40,
+        843.13,
+        437.33,
+        561.05
+      ],
+      "invitation-link-expired-or-already-used": [
+        501.33,
+        843.13,
+        437.34,
+        561.05
+      ],
+      "invited-address-is-outside-aut0-io": [
+        962.67,
+        843.13,
+        437.33,
+        561.05
+      ]
+    }
+  },
+  "phone-today": {
+    "board": "Today on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {
+      "app-bar": [
+        0,
+        0,
+        390,
+        64
+      ],
+      "decision-band": [
+        16,
+        151.8,
+        358,
+        187.8
+      ],
+      "follow-ups": [
+        16,
+        355.59,
+        358,
+        426.13
+      ],
+      "tab-bar": [
+        0,
+        771,
+        390,
+        73
+      ]
+    }
+  },
+  "phone-approval": {
+    "board": "Draft review on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {
+      "app-bar": [
+        0,
+        0,
+        390,
+        64
+      ],
+      "recipient": [
+        16,
+        186.14,
+        358,
+        160.56
+      ],
+      "actions": [
+        0,
+        646,
+        390,
+        125
+      ]
+    }
+  },
+  "phone-contacts": {
+    "board": "Contacts on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {
+      "app-bar": [
+        0,
+        0,
+        390,
+        64
+      ],
+      "list": [
+        0,
+        148,
+        390,
+        602.88
+      ]
+    }
+  },
+  "phone-contact": {
+    "board": "Contact on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {
+      "app-bar": [
+        0,
+        0,
+        390,
+        64
+      ],
+      "tabs": [
+        16,
+        256,
+        358,
+        44
+      ]
+    }
+  },
+  "phone-deals": {
+    "board": "Deals on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {
+      "stage-switch": [
+        16,
+        80,
+        358,
+        44
+      ]
+    }
+  },
+  "phone-more": {
+    "board": "More on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {}
+  },
+  "phone-sign-in": {
+    "board": "Sign in on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {}
+  },
+  "phone-invite": {
+    "board": "Accept an invitation on a phone",
+    "viewport": [
+      390,
+      844
+    ],
+    "regions": {}
+  },
+  "foundations": {
+    "board": "Foundations",
+    "viewport": [
+      1440,
+      1575
+    ],
+    "regions": {}
+  },
+  "components": {
+    "board": "Components",
+    "viewport": [
+      1440,
+      2692
+    ],
+    "regions": {
+      "primary": [
+        48,
+        223.55,
+        160,
+        36
+      ],
+      "secondary": [
+        224,
+        223.55,
+        160,
+        36
+      ],
+      "ghost": [
+        400,
+        223.55,
+        180,
+        36
+      ],
+      "destructive": [
+        596,
+        223.55,
+        180,
+        36
+      ],
+      "focus": [
+        792,
+        223.55,
+        140,
+        36
+      ],
+      "disabled": [
+        948,
+        223.55,
+        140,
+        36
+      ],
+      "saving": [
+        1104,
+        223.55,
+        140,
+        36
+      ],
+      "default": [
+        48,
+        374.84,
+        432,
+        66.3
+      ],
+      "focused": [
+        504,
+        374.84,
+        432,
+        66.3
+      ],
+      "error": [
+        960,
+        374.84,
+        432,
+        66.3
+      ],
+      "error-2": [
+        960,
+        451.14,
+        432,
+        20.3
+      ],
+      "segmented-control": [
+        48,
+        586.73,
+        432,
+        40
+      ],
+      "filters-unset-and-applied": [
+        504,
+        586.73,
+        432,
+        36
+      ],
+      "tabs": [
+        960,
+        586.73,
+        432,
+        44
+      ],
+      "user-menu-opens-above-the-sidebar-card": [
+        48,
+        746.03,
+        232,
+        255
+      ],
+      "agreement-progress-on-a-deal": [
+        538.67,
+        746.03,
+        853.33,
+        97.14
+      ],
+      "agreement-progress-on-a-deal-2": [
+        538.67,
+        853.17,
+        853.33,
+        38
+      ],
+      "mark-won": [
+        48,
+        1116.33,
+        432,
+        339.59
+      ],
+      "mark-lost": [
+        504,
+        1116.33,
+        432,
+        299.3
+      ],
+      "new-deal": [
+        960,
+        1116.33,
+        432,
+        381.89
+      ],
+      "add-who-a-provider-uses-today": [
+        48,
+        1613.52,
+        720,
+        504.19
+      ],
+      "not-known-yet": [
+        792,
+        1613.52,
+        600,
+        153.75
+      ],
+      "edit-estimate-on-a-deal": [
+        48,
+        2233,
+        720,
+        410.34
+      ],
+      "not-enough-to-estimate-yet": [
+        792,
+        2233,
+        600,
+        153.75
+      ]
+    }
+  },
+  "states": {
+    "board": "States",
+    "viewport": [
+      1440,
+      1240
+    ],
+    "regions": {
+      "loading-a-list": [
+        48,
+        223.55,
+        432,
+        222
+      ],
+      "no-contacts-yet": [
+        504,
+        223.55,
+        432,
+        189.84
+      ],
+      "filters-match-nothing": [
+        960,
+        223.55,
+        432,
+        189.84
+      ],
+      "decision-band-when-nothing-is-pending": [
+        48,
+        491.84,
+        1344,
+        55.75
+      ],
+      "a-list-did-not-load": [
+        48,
+        662.89,
+        432,
+        102.75
+      ],
+      "the-draft-changed-while-open": [
+        504,
+        662.89,
+        432,
+        124.5
+      ],
+      "a-recipient-is-blocked": [
+        960,
+        662.89,
+        432,
+        124.5
+      ],
+      "contacts-selected-floats-at-the-bottom-of-the-li": [
+        48,
+        902.69,
+        552,
+        56
+      ],
+      "saved-with-undo": [
+        624,
+        902.69,
+        372,
+        62
+      ],
+      "dragging-to-a-stage-that-accepts-the-deal": [
+        1020,
+        902.69,
+        372,
+        210.94
+      ]
+    }
+  }
+}

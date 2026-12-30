@@ -21,7 +21,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column role text,
     add column encrypted_password text,
     add column email_confirmed_at timestamptz,
-    add column raw_app_meta_data jsonb,
     add column updated_at timestamptz,
     add column confirmation_token text,
     add column recovery_token text,
@@ -29,17 +28,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column email_change text,
     add column banned_until timestamptz,
     add column deleted_at timestamptz;
-  create table auth.identities (
-    id uuid primary key default gen_random_uuid(),
-    provider_id text not null,
-    user_id uuid not null references auth.users(id),
-    identity_data jsonb not null,
-    provider text not null,
-    last_sign_in_at timestamptz,
-    created_at timestamptz,
-    updated_at timestamptz,
-    unique (provider_id, provider)
-  );
   create table public.recorded_http_lookups (url text);
   grant insert on public.recorded_http_lookups to authenticated;
   create function extensions.http_set_curlopt(text, text) returns boolean
@@ -61,6 +49,8 @@ const ORDINARY_RECORDS = `
 
 let database: PGlite;
 let connection: Connection;
+let emptyInitState: Record<string, unknown>;
+let fixtureOnlyInitState: Record<string, unknown>;
 
 const rowsOf = async (sql: string) =>
   (await connection.query(sql)).rows as Record<string, unknown>[];
@@ -79,6 +69,18 @@ const rowsAs = async (userId: string, appMetadata: object, sql: string) => {
   }
 };
 
+const readInitStateAsAnon = async () => {
+  await database.exec("begin; set local role anon");
+  try {
+    const { rows } = await database.query<Record<string, unknown>>(
+      "select * from public.init_state",
+    );
+    return rows[0];
+  } finally {
+    await database.exec("rollback");
+  }
+};
+
 const idsOf = (runId: string) =>
   Object.fromEntries(
     identitiesOf(runId).map(({ role, userId }) => [role, userId]),
@@ -92,11 +94,36 @@ beforeAll(async () => {
       rows: (await database.query<Record<string, unknown>>(sql)).rows,
     }),
   };
+  emptyInitState = await readInitStateAsAnon();
   await seedCRM(connection, "synthetic-first");
+  fixtureOnlyInitState = await readInitStateAsAnon();
   await database.exec(ORDINARY_RECORDS);
 }, 120_000);
 
 afterAll(() => database?.close());
+
+describe("the state a visitor reads before signing in", () => {
+  it("is uninitialized without fixtures on an empty database", () => {
+    expect(emptyInitState).toEqual({
+      is_initialized: 0,
+      has_fixture_sales: false,
+    });
+  });
+
+  it("reports fixtures apart from real accounts on a fixture-only database", () => {
+    expect(fixtureOnlyInitState).toEqual({
+      is_initialized: 0,
+      has_fixture_sales: true,
+    });
+  });
+
+  it("is initialized once a real administrator signs up", async () => {
+    expect(await readInitStateAsAnon()).toEqual({
+      is_initialized: 1,
+      has_fixture_sales: true,
+    });
+  });
+});
 
 describe("a seeded run", () => {
   beforeEach(async () => {
@@ -419,7 +446,7 @@ describe("ordinary metrics", () => {
         contact_count: 6,
         deal_count: 4,
         won_deal_count: 1,
-        open_task_count: 1,
+        open_task_count: 2,
       },
     ]);
   });

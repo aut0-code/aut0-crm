@@ -868,6 +868,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ProviderConflictAlert.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ProviderChannelInputs.tsx",
           "type": "registry:component"
         },

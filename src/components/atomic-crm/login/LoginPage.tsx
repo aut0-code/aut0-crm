@@ -8,11 +8,23 @@ import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/admin/text-input";
 import { Notification } from "@/components/admin/notification";
 import { useConfigurationContext } from "@/components/atomic-crm/root/ConfigurationContext.tsx";
+import { config } from "../root/config";
 import { SSOAuthButton } from "./SSOAuthButton";
 import {
   disableEmailPasswordAuthentication,
   googleWorkplaceDomain,
 } from "./authConfig";
+
+const OAUTH_ERROR_PARAMS = ["error", "error_code", "error_description"];
+
+const hasOAuthError = () =>
+  new URLSearchParams(window.location.search).has("error");
+
+const removeOAuthError = () => {
+  const url = new URL(window.location.href);
+  OAUTH_ERROR_PARAMS.forEach((name) => url.searchParams.delete(name));
+  window.history.replaceState(window.history.state, "", url);
+};
 
 /**
  * Login page displayed when authentication is enabled and the user is not authenticated.
@@ -28,6 +40,9 @@ export const LoginPage = (props: { redirectTo?: string }) => {
   const { redirectTo } = props;
   const [loading, setLoading] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
+  const [googleRefused, setGoogleRefused] = useState(
+    () => config.googleSignInDomain != null && hasOAuthError(),
+  );
   const hasDisplayedRecoveryNotification = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -62,8 +77,17 @@ export const LoginPage = (props: { redirectTo?: string }) => {
     );
   }, [location.pathname, location.search, navigate, notify]);
 
+  useEffect(() => {
+    if (!googleRefused || !hasOAuthError()) return;
+    removeOAuthError();
+    // Supabase Auth repeats the error in the fragment, which the router saved as
+    // the page to open after signing in. Navigating without state forgets it.
+    navigate(location.pathname, { replace: true });
+  }, [googleRefused, location.pathname, navigate]);
+
   const handleSubmit: SubmitHandler<FieldValues> = (values) => {
     setSignInFailed(false);
+    setGoogleRefused(false);
     setLoading(true);
     login(values, redirectTo)
       .then(() => {
@@ -105,13 +129,17 @@ export const LoginPage = (props: { redirectTo?: string }) => {
                 {translate("ra.auth.sign_in")}
               </h1>
             </div>
-            {signInFailed ? (
+            {signInFailed || googleRefused ? (
               <Alert variant="destructive">
                 <AlertCircleIcon />
                 <AlertDescription>
-                  {translate("crm.auth.access_denied", {
-                    _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
-                  })}
+                  {googleRefused
+                    ? translate("crm.auth.google_refused", {
+                        _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
+                      })
+                    : translate("crm.auth.access_denied", {
+                        _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
+                      })}
                 </AlertDescription>
               </Alert>
             ) : null}
@@ -141,9 +169,24 @@ export const LoginPage = (props: { redirectTo?: string }) => {
               </Form>
             )}
             {googleWorkplaceDomain ? (
-              <SSOAuthButton className="w-full" domain={googleWorkplaceDomain}>
+              <SSOAuthButton
+                className="w-full"
+                loginParams={{ ssoDomain: googleWorkplaceDomain }}
+              >
                 {translate("crm.auth.sign_in_google_workspace", {
                   _: "Sign in with Google Workplace",
+                })}
+              </SSOAuthButton>
+            ) : null}
+            {config.googleSignInDomain ? (
+              <SSOAuthButton
+                variant="outline"
+                className="w-full"
+                loginParams={{ googleDomain: config.googleSignInDomain }}
+                redirect="/login"
+              >
+                {translate("crm.auth.sign_in_google", {
+                  _: "Sign in with Google",
                 })}
               </SSOAuthButton>
             ) : null}

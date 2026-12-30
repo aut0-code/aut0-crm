@@ -8,7 +8,7 @@ import {
   type UpdateParams,
 } from "ra-core";
 
-import type { ProspectOutreachChannel } from "../../types";
+import type { Contact, ProspectOutreachChannel } from "../../types";
 import { getSupabaseClient } from "./supabase";
 
 export type ProviderChannelDraft = ProspectOutreachChannel & {
@@ -20,7 +20,12 @@ export type ProviderChannelDraft = ProspectOutreachChannel & {
 
 export type ProviderChannel = ProviderChannelDraft & { is_eligible: boolean };
 
-const EDITABLE_FIELDS = [
+export type ProviderRecord = Contact & {
+  provider_revision: string;
+  provider_channels: ProviderChannel[];
+};
+
+export const EDITABLE_FIELDS = [
   "first_name",
   "last_name",
   "gender",
@@ -31,7 +36,12 @@ const EDITABLE_FIELDS = [
   "background",
   "has_newsletter",
   "sales_id",
-];
+] as const satisfies (keyof Contact)[];
+
+export type EditableField = (typeof EDITABLE_FIELDS)[number];
+
+const isEditableField = (field: string) =>
+  EDITABLE_FIELDS.some((editable) => editable === field);
 
 const MAX_EMAIL_LENGTH = 254;
 const MAX_PHONE_LENGTH = 40;
@@ -40,7 +50,7 @@ const PHONE_DIGITS = { min: 7, max: 20 };
 const SAVE_FAILED = "The provider could not be saved. Try again.";
 const SAVE_ERRORS: Record<string, string> = {
   crm_provider_conflict:
-    "This provider changed after you opened it. Reload it, check that your edit still applies, then save again.",
+    "This provider changed after you opened it, so nothing was saved. Check the latest values, then save again.",
   crm_channel_invalid:
     "Enter a valid email address or a phone number of 7 to 20 digits.",
   crm_channel_company_required:
@@ -50,7 +60,10 @@ const SAVE_ERRORS: Record<string, string> = {
   "42501": "You do not have permission to save this provider.",
 };
 
-const isValidChannel = ({ kind, value }: ProviderChannelDraft) => {
+export const isValidChannel = ({
+  kind,
+  value,
+}: Pick<ProviderChannelDraft, "kind" | "value">) => {
   const text = value.trim();
   if (kind === "email") {
     return text.length <= MAX_EMAIL_LENGTH && /^[^\s@]+@[^\s@]+$/.test(text);
@@ -74,7 +87,7 @@ const saveProviderEdit = async (
     });
   }
   const fields = Object.fromEntries(
-    Object.entries(data).filter(([field]) => EDITABLE_FIELDS.includes(field)),
+    Object.entries(data).filter(([field]) => isEditableField(field)),
   );
   const {
     data: rows,
@@ -84,10 +97,15 @@ const saveProviderEdit = async (
     p_payload: { ...fields, ...target, channels_to_add },
   });
   if (error) {
+    const message =
+      SAVE_ERRORS[error.hint] ?? SAVE_ERRORS[error.code] ?? SAVE_FAILED;
     throw new HttpError(
-      SAVE_ERRORS[error.hint] ?? SAVE_ERRORS[error.code] ?? SAVE_FAILED,
+      message,
       status,
-      error,
+      error.hint === "crm_provider_conflict"
+        ? // ra-core sets `errors` on the form, where ProviderConflictAlert reads it.
+          { ...error, errors: { root: { serverError: message } } }
+        : error,
     );
   }
   const [{ id, revision }] = rows;

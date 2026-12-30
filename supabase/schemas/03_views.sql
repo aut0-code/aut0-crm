@@ -262,9 +262,11 @@ where entry.kind = 'email'
 group by entry.channel_key, coalesce(contact.fixture_run_id, company.fixture_run_id);
 
 -- anon reads this before login, but RLS hides sales from anon: the definer
--- function exposes only whether a user exists.
+-- functions expose only whether a user exists and whether a fixture one does.
 create or replace view public.init_state with (security_invoker = on) as
-select public.is_initialized()::integer::bigint as is_initialized;
+select
+  public.is_initialized()::integer::bigint as is_initialized,
+  public.has_fixture_sales() as has_fixture_sales;
 
 -- One row for each source that has a snapshot, from its latest one with the manual edits applied.
 -- A contact with manual edits and no snapshot has one row with a null source.
@@ -298,3 +300,31 @@ left join (
 ) as imported on imported.contact_id = co.id
 left join public.contact_research_edits edited on edited.contact_id = co.id
 where imported.contact_id is not null or edited.contact_id is not null;
+
+create or replace view public.crm_customer_setups_summary with (security_invoker = on) as
+select
+  setup.*,
+  customer.name as customer_name,
+  customer.name_confirmed_at as customer_name_confirmed_at,
+  candidates.contact_ids as candidate_contact_ids,
+  candidates.contacts as candidate_contacts
+from public.crm_customer_setups as setup
+join public.deals as deal on deal.id = setup.deal_id
+left join public.crm_customers as customer on customer.id = setup.customer_id
+cross join lateral (
+  select
+    coalesce(array_agg(contact.id order by listed.position, contact.id), '{}') as contact_ids,
+    coalesce(jsonb_agg(jsonb_build_object(
+      'id', contact.id, 'first_name', contact.first_name, 'last_name', contact.last_name, 'title', contact.title
+    ) order by listed.position, contact.id), '[]') as contacts
+  from (
+    select unnest(deal.contact_ids)
+    union
+    select id from public.contacts where company_id = setup.company_id
+    union
+    select contact_id from public.contact_company_memberships where company_id = setup.company_id
+  ) as candidate(id)
+  join public.contacts as contact on contact.id = candidate.id
+  cross join lateral (select array_position(deal.contact_ids, contact.id) as position) as listed
+  where contact.fixture_run_id is not distinct from setup.fixture_run_id
+) as candidates;

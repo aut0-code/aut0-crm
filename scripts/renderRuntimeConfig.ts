@@ -19,11 +19,17 @@ const ENV_KEYS = {
   inboundEmail: "VITE_INBOUND_EMAIL",
   attachmentsBucket: "VITE_ATTACHMENTS_BUCKET",
   googleWorkplaceDomain: "VITE_GOOGLE_WORKPLACE_DOMAIN",
+  googleSignInDomain: "VITE_GOOGLE_SIGN_IN_DOMAIN",
   disableEmailPasswordAuthentication:
     "VITE_DISABLE_EMAIL_PASSWORD_AUTHENTICATION",
+  syntheticLane: "VITE_SYNTHETIC_LANE",
 };
 
-const BOOLEAN_KEYS = ["isDemo", "disableEmailPasswordAuthentication"];
+const BOOLEAN_KEYS = [
+  "isDemo",
+  "disableEmailPasswordAuthentication",
+  "syntheticLane",
+];
 
 export const renderRuntimeConfig = (env: Env): string => {
   const config = Object.fromEntries(

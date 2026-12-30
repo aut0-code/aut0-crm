@@ -106,6 +106,8 @@ export const englishCrmMessages = {
         background: "Background info (bio, how you met, etc)",
         has_newsletter: "Has newsletter",
         sales_id: "Account manager",
+        gender: "Gender",
+        avatar: "Picture",
       },
       action: {
         add: "Add contact",
@@ -205,6 +207,11 @@ export const englishCrmMessages = {
       channels: {
         add: "Add email or phone",
         empty: "No email or phone number yet. You can save without one.",
+        invalid: {
+          email: "Enter a valid email address.",
+          phone: "Enter a phone number of 7 to 20 digits.",
+          company: "Choose a company before you add its shared channel.",
+        },
         kind: {
           label: "Type",
           email: "Email",
@@ -218,6 +225,17 @@ export const englishCrmMessages = {
         },
         to_add: "New emails and phone numbers",
         value: "Email or phone number",
+      },
+      conflict: {
+        title:
+          "Someone else changed this provider. Nothing was saved, and your input is still here.",
+        loading: "Loading the latest values",
+        load_error: "The latest values could not be loaded.",
+        merged:
+          "The fields you left alone now show the latest values. Check them, then save again.",
+        both_changed:
+          "You both changed these fields. Saving replaces these values with yours:",
+        blank: "Blank",
       },
       outreach: {
         agent_session:
@@ -585,7 +603,10 @@ export const englishCrmMessages = {
         "Please follow the link we just sent you by email to confirm your account.",
       recovery_email_sent:
         "If you're a registered user, you should receive a password recovery email shortly.",
+      google_refused:
+        "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
       sign_in_failed: "Failed to log in.",
+      sign_in_google: "Sign in with Google",
       sign_in_google_workspace: "Sign in with Google Workplace",
       signup: {
         create_account: "Create account",

@@ -1,5 +1,4 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { sql } from "https://esm.sh/kysely@0.27.2";
+import { sql } from "../_vendor/esm/kysely.js";
 import { z } from "npm:zod@^4.3.6";
 import {
   AuthMiddleware,

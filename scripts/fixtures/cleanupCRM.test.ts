@@ -34,8 +34,11 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "crm_private.gmail_message_copies": 0,
   "crm_private.gmail_held_participants": 0,
   "public.crm_activity_participants": 0,
+  "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
-  "public.tasks": 1,
+  "public.crm_customer_setups": 1,
+  "public.crm_customers": 0,
+  "public.tasks": 2,
   "public.deal_notes": 0,
   "public.deals": 4,
   "public.contact_notes": 0,
@@ -66,7 +69,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column role text,
     add column encrypted_password text,
     add column email_confirmed_at timestamptz,
-    add column raw_app_meta_data jsonb,
     add column updated_at timestamptz,
     add column confirmation_token text,
     add column recovery_token text,
@@ -74,17 +76,6 @@ const AUTH_AND_HTTP_STUBS = `
     add column email_change text,
     add column banned_until timestamptz,
     add column deleted_at timestamptz;
-  create table auth.identities (
-    id uuid primary key default gen_random_uuid(),
-    provider_id text not null,
-    user_id uuid not null references auth.users(id) on delete cascade,
-    identity_data jsonb not null,
-    provider text not null,
-    last_sign_in_at timestamptz,
-    created_at timestamptz,
-    updated_at timestamptz,
-    unique (provider_id, provider)
-  );
   create table auth.sessions (
     id uuid primary key,
     user_id uuid not null references auth.users(id) on delete cascade
@@ -145,6 +136,22 @@ const moveIdentity = (from: string, to: string) =>
   `update auth.identities set user_id = '${accountOf(to)}' where provider_id = '${accountOf(from)}'`;
 const addCopy = (runId: string | null) =>
   `insert into crm_private.gmail_message_copies values (${runId ? `'${runId}'` : "null"}, 'message', 'copy', false);`;
+
+const addMatch = (resolution: {
+  contactId?: string;
+  companyId?: string;
+  salesId?: string;
+  userId?: string;
+}) => `
+  insert into public.crm_match_queue (
+    source, source_event_id, channel, direction, occurred_at, summary, fixture_run_id,
+    resolved_contact_id, resolved_company_id, reason, resolved_by_user_id, resolved_by_sales_id, resolved_at
+  ) values (
+    'gmail', 'message', 'email', 'inbound', now(), 'Received a sales email', '${RUN}',
+    ${resolution.contactId ?? (resolution.companyId ? "null" : contactOf(RUN))}, ${resolution.companyId ?? "null"},
+    'Confirmed by phone', '${resolution.userId ?? accountOf(RUN)}', ${resolution.salesId ?? memberOf(RUN)}, now()
+  );
+`;
 
 const ADD_DELIVERY_ATTEMPT = `
   insert into public.crm_delivery_attempts (draft_id, revision_id, content_hash, state, fixture_run_id)
@@ -296,8 +303,10 @@ describe("previewCleanup", () => {
       insert into crm_private.gmail_held_participants values ('${RUN}', 'message', ${contactOf(RUN)}, null);
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
+      insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
+      ${addMatch({})}
       `,
       () => previewUnchanged(RUN),
     );
@@ -313,8 +322,10 @@ describe("previewCleanup", () => {
       "public.crm_activity_participants": 1,
       "crm_private.gmail_message_copies": 1,
       "crm_private.gmail_held_participants": 1,
+      "public.crm_match_queue": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
+      "public.crm_customers": 1,
     });
   });
 
@@ -325,7 +336,7 @@ describe("previewCleanup", () => {
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect((await previewUnchanged(RUN)).digest).toBe(digest);
     expect((await previewUnchanged(OTHER_RUN)).digest).not.toBe(digest);
-    expect(grown.counts["public.tasks"]).toBe(2);
+    expect(grown.counts["public.tasks"]).toBe(3);
     expect(grown.digest).not.toBe(digest);
   });
 
@@ -351,10 +362,10 @@ describe("refusals", () => {
     table,
     count: 1,
   });
-  const crossRun = (table: string) => ({
+  const crossRun = (table: string, count = 1) => ({
     code: "cross_run_reference",
     table,
-    count: 1,
+    count,
   });
 
   it.each([
@@ -386,12 +397,13 @@ describe("refusals", () => {
         missing("public.contact_sources", 6),
         missing("public.contacts", 6),
         missing("public.crm_activity_events"),
+        missing("public.crm_customer_setups"),
         missing("public.crm_outreach_draft_recipients"),
         missing("public.crm_outreach_draft_revisions"),
         missing("public.crm_outreach_drafts"),
         missing("public.deals", 4),
         missing("public.sales", 3),
-        missing("public.tasks"),
+        missing("public.tasks", 2),
       ],
     },
     {
@@ -508,7 +520,7 @@ describe("refusals", () => {
     {
       name: "a run task on another run's deal",
       plant: `update public.tasks set deal_id = ${dealOf(OTHER_RUN)} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "an ordinary company assigned to a run member",
@@ -523,17 +535,17 @@ describe("refusals", () => {
     {
       name: "a run task assigned to an ordinary member",
       plant: `update public.tasks set sales_id = ${ORDINARY_MEMBER} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "another run's task assigned to a run member",
       plant: `update public.tasks set sales_id = ${memberOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "a run task assigned to another run's member",
       plant: `update public.tasks set sales_id = ${memberOf(OTHER_RUN)} where fixture_run_id = '${RUN}'`,
-      refusals: [crossRun("public.tasks")],
+      refusals: [crossRun("public.tasks", 2)],
     },
     {
       name: "another run's activity logged by a run member",
@@ -575,6 +587,26 @@ describe("refusals", () => {
       name: "another run's draft about a run deal",
       plant: `update public.crm_outreach_draft_recipients set deal_id = ${dealOf(RUN)} where fixture_run_id = '${OTHER_RUN}'`,
       refusals: [crossRun("public.crm_outreach_draft_recipients")],
+    },
+    {
+      name: "a run match resolved to another run's contact",
+      plant: addMatch({ contactId: contactOf(OTHER_RUN) }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved to an ordinary company",
+      plant: addMatch({ companyId: ORDINARY_COMPANY }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved by an ordinary member",
+      plant: addMatch({ salesId: ORDINARY_MEMBER }),
+      refusals: [crossRun("public.crm_match_queue")],
+    },
+    {
+      name: "a run match resolved by an ordinary account",
+      plant: addMatch({ userId: ORDINARY_USER }),
+      refusals: [crossRun("public.crm_match_queue")],
     },
     {
       name: "a run contact restricted by an ordinary account",
@@ -799,7 +831,7 @@ describe("clearRun", () => {
     {
       name: "a run task is added",
       change: ADD_RUN_TASK,
-      refusal: { code: "unexpected_count", table: "whole run", count: 44 },
+      refusal: { code: "unexpected_count", table: "whole run", count: 46 },
     },
   ])("refuses when $name just before the delete", async (race) => {
     await withPlanted("", async () => {
@@ -845,7 +877,7 @@ describe("clearRun", () => {
     };
 
     await expect(clear(RUN, ineffective)).rejects.toThrow(
-      /not clear: 43 deleted rows remain/,
+      /not clear: 45 deleted rows remain/,
     );
   });
 
@@ -977,10 +1009,10 @@ describe("the command", () => {
       expect.arrayContaining([
         "cleanup_result=REFUSED",
         "cleanup_mode=apply",
-        "cleanup_refusal_unexpected_count=44",
+        "cleanup_refusal_unexpected_count=46",
       ]),
     );
-    expect(stderr).toEqual(["unexpected_count: whole run (44)"]);
+    expect(stderr).toEqual(["unexpected_count: whole run (46)"]);
   });
 
   it("exits 4 when it refuses to clear an unsafe run", async () => {

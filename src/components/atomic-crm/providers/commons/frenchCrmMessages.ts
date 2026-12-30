@@ -109,6 +109,8 @@ export const frenchCrmMessages = {
         background: "Informations de contexte",
         has_newsletter: "Abonné à la newsletter",
         sales_id: "Responsable de compte",
+        gender: "Genre",
+        avatar: "Photo",
       },
       action: {
         add: "Ajouter un contact",
@@ -210,6 +212,12 @@ export const frenchCrmMessages = {
         add: "Ajouter un e-mail ou un téléphone",
         empty:
           "Aucun e-mail ni numéro de téléphone. Vous pouvez enregistrer sans.",
+        invalid: {
+          email: "Saisissez une adresse e-mail valide.",
+          phone: "Saisissez un numéro de téléphone de 7 à 20 chiffres.",
+          company:
+            "Choisissez une entreprise avant d’ajouter ses coordonnées partagées.",
+        },
         kind: {
           label: "Type",
           email: "E-mail",
@@ -223,6 +231,17 @@ export const frenchCrmMessages = {
         },
         to_add: "Nouveaux e-mails et numéros de téléphone",
         value: "E-mail ou numéro de téléphone",
+      },
+      conflict: {
+        title:
+          "Quelqu’un d’autre a modifié ce contact. Rien n’a été enregistré et votre saisie est conservée.",
+        loading: "Chargement des dernières valeurs",
+        load_error: "Impossible de charger les dernières valeurs.",
+        merged:
+          "Les champs que vous n’avez pas modifiés affichent les dernières valeurs. Vérifiez-les, puis enregistrez à nouveau.",
+        both_changed:
+          "Vous avez tous deux modifié ces champs. L’enregistrement remplacera ces valeurs par les vôtres :",
+        blank: "Vide",
       },
       outreach: {
         agent_session:
@@ -600,7 +619,10 @@ export const frenchCrmMessages = {
         "Veuillez suivre le lien que nous venons de vous envoyer par email pour confirmer votre compte.",
       recovery_email_sent:
         "Si vous êtes un utilisateur enregistré, vous devriez recevoir prochainement un e-mail de récupération de mot de passe.",
+      google_refused:
+        "Ce compte Google ne peut pas se connecter. Utilisez votre compte aut0.io invité, ou demandez une invitation à un administrateur.",
       sign_in_failed: "Échec de la connexion.",
+      sign_in_google: "Se connecter avec Google",
       sign_in_google_workspace: "Connectez-vous avec Google Workplace",
       signup: {
         create_account: "Créer un compte",

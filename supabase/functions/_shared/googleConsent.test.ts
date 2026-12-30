@@ -41,8 +41,7 @@ const { vault, runVaultSql } = vi.hoisted(() => {
   return { vault, runVaultSql };
 });
 
-vi.mock("jsr:@supabase/functions-js/edge-runtime.d.ts", () => ({}));
-vi.mock("https://esm.sh/kysely@0.27.2", () => ({
+vi.mock("../_vendor/esm/kysely.js", () => ({
   sql: (strings: TemplateStringsArray, ...values: string[]) => ({
     execute: () => runVaultSql(strings.join("$"), values),
   }),

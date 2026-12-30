@@ -12,7 +12,10 @@ export interface RuntimeConfig {
   inboundEmail?: string;
   attachmentsBucket?: string;
   googleWorkplaceDomain?: string;
+  googleSignInDomain?: string;
   disableEmailPasswordAuthentication?: boolean;
+  /** Lets accounts seeded by scripts/fixtures/seedCRM.ts sign in. Loopback only. */
+  syntheticLane?: boolean;
 }
 
 declare global {

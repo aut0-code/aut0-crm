@@ -84,6 +84,12 @@ create or replace trigger on_auth_user_updated
     after update on auth.users
     for each row execute function public.handle_update_user();
 
+create or replace trigger enforce_google_identity
+    before insert or update on auth.identities
+    for each row
+    when (new.provider = 'google')
+    execute function crm_private.enforce_google_identity();
+
 create or replace trigger zz_enforce_fixture_scope
     before insert or update on public.companies
     for each row execute function crm_private.enforce_fixture_scope();
@@ -133,6 +139,30 @@ create or replace trigger zza_enforce_deal_stage
     before insert or update on public.deals
     for each row execute function crm_private.enforce_deal_stage();
 
+create or replace trigger open_customer_setup
+    after insert or update of stage on public.deals
+    for each row
+    when (new.stage = 'won' and new.signed_on is not null)
+    execute function crm_private.open_customer_setup();
+
+create or replace trigger keep_customer_setup_followup
+    before delete on public.contacts
+    for each row execute function crm_private.keep_customer_setup_followup();
+
+create or replace trigger reconcile_customer_setup
+    after update on public.deals
+    for each row
+    when (new.stage = 'won' and (old.company_id, old.contact_ids) is distinct from (new.company_id, new.contact_ids))
+    execute function crm_private.reconcile_changed_account();
+
+create or replace trigger reconcile_customer_setups
+    after delete on public.contacts
+    for each row execute function crm_private.reconcile_changed_account();
+
+create or replace trigger reconcile_customer_setups
+    after insert or update or delete on public.rcm_practice_links
+    for each row execute function crm_private.reconcile_changed_account();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();
@@ -172,6 +202,19 @@ create or replace trigger add_held_participants
   for each row
   when (new.source = 'gmail')
   execute function crm_private.add_held_participants();
+
+create or replace trigger refuse_unresolved_match
+  before insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.refuse_unresolved_match();
+
+-- After insert, because a replay of an event that still exists inserts nothing and must succeed.
+create or replace trigger refuse_relogged_match
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source = 'gmail')
+  execute function crm_private.refuse_relogged_match();
 
 create or replace trigger zz_enforce_activity_scope
   before insert or update on public.crm_activity_events

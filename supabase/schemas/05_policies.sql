@@ -14,6 +14,9 @@ alter table public.contact_restrictions enable row level security;
 alter table public.contact_research_snapshots enable row level security;
 alter table public.crm_activity_participants enable row level security;
 alter table public.crm_activity_events enable row level security;
+alter table public.crm_match_queue enable row level security;
+alter table public.crm_customers enable row level security;
+alter table public.crm_customer_setups enable row level security;
 alter table public.crm_outreach_drafts enable row level security;
 alter table public.crm_outreach_draft_revisions enable row level security;
 alter table public.crm_outreach_draft_recipients enable row level security;
@@ -187,6 +190,19 @@ create policy "CRM members reassign activity events" on public.crm_activity_even
   for update to authenticated
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()))
   with check (exists (select 1 from public.contacts c where c.id = crm_activity_events.contact_id));
+
+-- Match queue
+create policy "CRM members read match queue" on public.crm_match_queue
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+-- Customer setups
+create policy "CRM members read customers" on public.crm_customers
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "CRM members read customer setups" on public.crm_customer_setups
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
 -- Outreach drafts
 create policy "CRM members read outreach drafts" on public.crm_outreach_drafts

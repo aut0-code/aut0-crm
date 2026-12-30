@@ -15,6 +15,7 @@ import {
   updateProvider,
   type ProviderChannelDraft,
 } from "../providers/supabase/provider-edit";
+import type { Contact } from "../types";
 
 const { mockIsMobile, answer } = vi.hoisted(() => {
   window._atomicCrmConfig = {
@@ -43,6 +44,7 @@ vi.mock("../providers/supabase/supabase", async () => {
 });
 
 const HARBOR = 10;
+const LAKESIDE = 11;
 const OFFICE_EMAIL = "office@example.invalid";
 const DIRECT_PHONE = "202-555-0101";
 const NO_CHANNEL = "No email or phone number yet. You can save without one.";
@@ -57,8 +59,9 @@ const failure = (hint?: string) =>
 
 const startServer = () => {
   let channels: ProviderChannelDraft[] = [];
+  let otherSaves = 0;
   const saves: Record<string, any>[] = [];
-  const revision = () => `revision-${saves.length}`;
+  const revision = () => `revision-${saves.length}-${otherSaves}`;
   answer.mockImplementation((path, body) => {
     if (path === "get_provider_revision") return Response.json(revision());
     if (path === "contact_outreach_eligibility") {
@@ -81,7 +84,18 @@ const startServer = () => {
     saves.push(payload);
     return Response.json([{ id: 1, revision: revision() }]);
   });
-  return { saves };
+  return {
+    saves,
+    saveElsewhere: async (
+      { crm }: Pick<Screen, "crm">,
+      data: Partial<Contact>,
+      channel?: ProviderChannelDraft,
+    ) => {
+      await crm.update("contacts", { id: 1, data, previousData: { id: 1 } });
+      if (channel) channels = [...channels, channel];
+      otherSaves += 1;
+    },
+  };
 };
 
 const renderCrm = async (
@@ -101,11 +115,14 @@ const renderCrm = async (
           email_jsonb: [],
         }),
       ],
-      companies: [buildCompany({ id: HARBOR, name: "Harbor" })],
+      companies: [
+        buildCompany({ id: HARBOR, name: "Harbor" }),
+        buildCompany({ id: LAKESIDE, name: "Lakeside" }),
+      ],
     }),
     silent: true,
   });
-  return render(
+  const screen = await render(
     <StoryWrapper
       initialEntries={[path]}
       dataProvider={{
@@ -132,6 +149,7 @@ const renderCrm = async (
       {null}
     </StoryWrapper>,
   );
+  return { ...screen, crm };
 };
 
 type Screen = Awaited<ReturnType<typeof renderCrm>>;
@@ -212,21 +230,165 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     await expect.element(saveButton).toBeVisible();
   });
 
-  it("keeps the form and its input when the server refuses the channel", async () => {
+  it("marks an invalid channel in its row, keeps the input and sends nothing", async () => {
     const { saves } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
+    const value = screen.getByLabelText("Email or phone number");
     await openEdit(screen, width);
-    await addChannel(screen, "Direct", "Phone", "555");
+    await addChannel(screen, "Direct", "Email", "not-an-email");
+
+    await save(screen);
+    await expect
+      .element(value)
+      .toHaveAccessibleDescription("Enter a valid email address.");
+    await expect.element(value).toHaveValue("not-an-email");
+
+    await screen.getByRole("radio", { name: "Phone" }).click();
+    await value.fill("555");
+    await expect
+      .element(value)
+      .toHaveAccessibleDescription("Enter a phone number of 7 to 20 digits.");
+    expect(saves).toEqual([]);
+
+    await screen.getByLabelText("Close toast").click();
+    await value.fill(DIRECT_PHONE);
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0].channels_to_add).toEqual([
+      { scope: "direct", kind: "phone", value: DIRECT_PHONE },
+    ]);
+  });
+
+  it("merges a concurrent change into the form and saves on the next press", async () => {
+    const { saves, saveElsewhere } = startServer();
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const alert = screen.getByRole("alert");
+    const title = screen.getByLabelText("Title");
+    await openEdit(screen, width);
+    await title.fill("My title");
+    await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
+    await saveElsewhere(
+      screen,
+      {
+        title: "Their title",
+        background: "Their background",
+        company_id: LAKESIDE,
+      },
+      { scope: "direct", kind: "phone", value: DIRECT_PHONE },
+    );
 
     await save(screen);
 
+    await expect.element(alert).toMatchTextContent("Someone else changed");
+    await expect.element(alert).toHaveFocus();
     await expect
-      .element(screen.getByText(/phone number of 7 to 20 digits/))
-      .toBeVisible();
+      .element(alert.getByRole("listitem"))
+      .toHaveTextContent("Title: Their title");
+    await expect.element(title).toHaveValue("My title");
     await expect
       .element(screen.getByLabelText("Email or phone number"))
-      .toHaveValue("555");
+      .toHaveValue(OFFICE_EMAIL);
+    await expect
+      .element(screen.getByLabelText(/^Background info/))
+      .toHaveValue("Their background");
+    await expect
+      .element(screen.getByRole("combobox", { name: "Company" }))
+      .toHaveTextContent("Lakeside");
+    await expect
+      .element(
+        screen
+          .getByRole("list", { name: "Saved emails and phone numbers" })
+          .getByRole("listitem"),
+      )
+      .toHaveTextContent(`${DIRECT_PHONE}Direct`);
     expect(saves).toEqual([]);
+
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      expected_revision: "revision-0-1",
+      title: "My title",
+      background: "Their background",
+      company_id: LAKESIDE,
+      channels_to_add: [
+        { scope: "shared", kind: "email", value: OFFICE_EMAIL },
+      ],
+    });
+  });
+
+  it("keeps the input of both rounds when a second change is refused", async () => {
+    const { saves, saveElsewhere } = startServer();
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const conflicts = screen.getByRole("alert").getByRole("listitem");
+    await openEdit(screen, width);
+    await screen.getByLabelText("Title").fill("My title");
+    await saveElsewhere(screen, { title: "Their title", background: "First" });
+    await save(screen);
+    await expect.element(conflicts).toHaveTextContent("Title: Their title");
+
+    await saveElsewhere(screen, { company_id: LAKESIDE, background: "Second" });
+    await save(screen);
+
+    await expect
+      .element(screen.getByLabelText(/^Background info/))
+      .toHaveValue("Second");
+    await expect.element(conflicts).toHaveTextContent("Title: Their title");
+    await expect
+      .element(screen.getByLabelText("Title"))
+      .toHaveValue("My title");
+    await save(screen);
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      expected_revision: "revision-0-2",
+      title: "My title",
+      background: "Second",
+      company_id: LAKESIDE,
+    });
+  });
+
+  it("keeps the input and offers a retry when the latest record cannot be read", async () => {
+    const { saves, saveElsewhere } = startServer();
+    const serve = answer.getMockImplementation()!;
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const alert = screen.getByRole("alert");
+    await openEdit(screen, width);
+    await screen.getByLabelText("Title").fill("My title");
+    await addChannel(screen, "Direct", "Phone", DIRECT_PHONE);
+    await saveElsewhere(screen, { background: "Their background" });
+    answer.mockImplementation((path, body) =>
+      path === "get_provider_revision" ? failure() : serve(path, body),
+    );
+
+    await save(screen);
+    await expect
+      .element(alert)
+      .toMatchTextContent("The latest values could not be loaded.");
+    await expect
+      .element(screen.getByLabelText("Title"))
+      .toHaveValue("My title");
+    await expect
+      .element(screen.getByLabelText("Email or phone number"))
+      .toHaveValue(DIRECT_PHONE);
+
+    answer.mockImplementation(serve);
+    await alert.getByRole("button", { name: "Retry" }).click();
+    await expect
+      .element(screen.getByLabelText(/^Background info/))
+      .toHaveValue("Their background");
+    await expect.element(alert).toHaveFocus();
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      expected_revision: "revision-0-1",
+      title: "My title",
+      background: "Their background",
+      channels_to_add: [
+        { scope: "direct", kind: "phone", value: DIRECT_PHONE },
+      ],
+    });
   });
 });
 
@@ -246,4 +408,23 @@ it("creates a provider without a channel and drops a row left blank", async () =
     last_name: "Test",
     channels_to_add: [],
   });
+});
+
+it("asks for a company before a shared office channel can be saved", async () => {
+  const { saves } = startServer();
+  const screen = await renderCrm(VIEWPORTS[0], "/contacts/create");
+  await screen.getByLabelText(/first name/i).fill("Avery");
+  await screen.getByLabelText(/last name/i).fill("Test");
+  await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
+
+  await save(screen);
+
+  const value = screen.getByLabelText("Email or phone number");
+  await expect
+    .element(value)
+    .toHaveAccessibleDescription(
+      "Choose a company before you add its shared channel.",
+    );
+  await expect.element(value).toHaveValue(OFFICE_EMAIL);
+  expect(saves).toEqual([]);
 });

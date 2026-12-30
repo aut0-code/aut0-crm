@@ -387,7 +387,7 @@ describe("withAuthorizedAction", () => {
   });
 });
 
-vi.mock("jsr:@panva/jose@6", () => ({ createRemoteJWKSet: vi.fn() }));
+vi.mock("../_vendor/esm/jose.js", () => ({ createRemoteJWKSet: vi.fn() }));
 
 const { findSale, getUserById } = vi.hoisted(() => ({
   findSale: vi.fn(),

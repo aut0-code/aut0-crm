@@ -17,6 +17,7 @@ describe("renderRuntimeConfig", () => {
         VITE_INBOUND_EMAIL: "crm@inbound.acme.com",
         VITE_ATTACHMENTS_BUCKET: "files",
         VITE_GOOGLE_WORKPLACE_DOMAIN: "acme.com",
+        VITE_GOOGLE_SIGN_IN_DOMAIN: "acme.example",
       }),
     ).toEqual({
       supabaseUrl: "https://acme.supabase.co",
@@ -24,6 +25,7 @@ describe("renderRuntimeConfig", () => {
       inboundEmail: "crm@inbound.acme.com",
       attachmentsBucket: "files",
       googleWorkplaceDomain: "acme.com",
+      googleSignInDomain: "acme.example",
     });
   });
 
@@ -51,7 +53,12 @@ describe("renderRuntimeConfig", () => {
       loadConfig({
         VITE_IS_DEMO: "true",
         VITE_DISABLE_EMAIL_PASSWORD_AUTHENTICATION: "false",
+        VITE_SYNTHETIC_LANE: "true",
       }),
-    ).toEqual({ isDemo: true, disableEmailPasswordAuthentication: false });
+    ).toEqual({
+      isDemo: true,
+      disableEmailPasswordAuthentication: false,
+      syntheticLane: true,
+    });
   });
 });

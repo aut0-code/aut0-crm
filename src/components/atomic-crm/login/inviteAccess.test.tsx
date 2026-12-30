@@ -370,6 +370,8 @@ describe("invite access", () => {
 
       const stopWatching = watchForPrivateTexts();
       await startSession(reloaded);
+      // ra-supabase-core repeats its redirect home until the dashboard replaces the set-password page.
+      await expect.element(reloaded.getByText("Latest Activity")).toBeVisible();
       await expectPath("/");
       window.location.hash = "/settings";
 
