@@ -89,9 +89,9 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
-| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. |
+| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
-| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or has no `prospect_id`. The import would not see that `Yes`, which closes every phone and email of the practice. A prospect without a phone and email is not held for this. |
+| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. |
 | `held_prospect` | A working row of a held prospect. |
 
 The other codes only count. They hold nothing:
@@ -122,7 +122,7 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 ## Limits
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
-- `held_suppression` does not cover a `Yes` on a row that only the resolver rejects, such as one with a malformed score. Settle the resolver's rejections before an import.
+- `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.
 - A row with the right number of cells in the wrong order cannot be detected.
 - `unverifiable_channel` also holds every prospect of a health system that lists one central number for several practices. Correct the export and convert again to release them.
 - A phone without an area code, or with an extension, does not match the same phone written without that difference.

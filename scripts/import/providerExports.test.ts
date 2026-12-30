@@ -917,6 +917,16 @@ describe("i1-identity", () => {
         { email: "office@example.com" },
         { email: "office@example.com." },
       ],
+      [
+        "two domains that the parser stores as one",
+        { email: "office@\u03a3\u039f\u03a324.invalid" },
+        { email: "office@\u03c3\u03bf\u03c224.invalid" },
+      ],
+      [
+        "a domain that the parser stores as the Punycode domain of the other",
+        { email: "office@\u03a3\u039f\u03a324.invalid" },
+        { email: "office@xn--24-ibcmd.invalid" },
+      ],
     ])("holds both practices that list %s", (_, first, second) => {
       const result = convertSheets({
         prospects: withCells(withCells(prospects, 1, first), 2, second),
@@ -1036,6 +1046,90 @@ describe("i1-identity", () => {
       expect(result.held).toContainEqual(HELD_COLLEAGUE);
       expect(result.resolved.accepted).not.toContain("SYN-P03");
       expect(readOutput("master")).not.toContain("SYN-P03");
+    });
+
+    const TOWNMATE = {
+      facility_name: "Fixture Surgical Group",
+      city: "Testville",
+      state: "MA",
+      do_not_contact: "Yes",
+    };
+    const withLostYes = withCells(prospects, 4, { email: "solo@example.com" });
+
+    it("is held when the resolver rejects the only other Yes", () => {
+      const result = convertSheets({
+        prospects: withCells(withLostYes, 5, {
+          ...TOWNMATE,
+          lead_score: "n/a",
+        }),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(result.resolved.counts.rejectedByReason.malformed_value).toBe(1);
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+    });
+
+    it("is accepted when the import accepts another Yes", () => {
+      const result = convertSheets({
+        prospects: withCells(withLostYes, 5, TOWNMATE),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P03", "SYN-P05"]),
+      );
+    });
+
+    it.each<[string, object]>([
+      ["a malformed score", { lead_score: "n/a" }],
+      ["a malformed NPI", { npi: "203" }],
+      ["a malformed ID", { prospect_id: "SYN P04" }],
+      ["an answer that is not Yes or No", { do_not_contact: "Y" }],
+    ])("is held when the resolver rejects the Yes for %s", (_, cells) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, cells),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(result.resolved.counts.master.rejected).toBe(2);
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+    });
+
+    it("is held when two rows of the suppressed ID conflict", () => {
+      const [, , , , suppressed] = prospects;
+      const conflicting = withCells([prospects[0], suppressed], 1, {
+        do_not_contact: "No",
+      })[1];
+
+      const result = convertSheets({ prospects: [...prospects, conflicting] });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(
+        result.resolved.counts.rejectedByReason.conflicting_source_id,
+      ).toBe(2);
+    });
+
+    it.each<[string, object]>([
+      ["only the city", { state: "" }],
+      ["neither city nor state", { city: "", state: "" }],
+    ])("is held when the suppressed prospect gives %s", (_, place) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, { ...place, phone: "", email: "" }),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+    });
+
+    it("is accepted when that practice is in another city", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, {
+          city: "Elsewhere",
+          phone: "",
+          email: "",
+          lead_score: "n/a",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P03");
     });
 
     it("is held when the suppressed prospect is quarantined", () => {

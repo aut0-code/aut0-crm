@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING } from "./columns.ts";
-import { parseExports } from "./parse.ts";
+import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
 import {
   collapseSpaces,
   isMissingValueLabel,
@@ -177,6 +177,8 @@ type SourceRow = {
 type Fact = { to: CanonicalHeader; value: string };
 type RowEvent = { file: FileKey; code: string };
 type Held = { file: FileKey; row: number; codes: HoldCode[] };
+
+const EMPTY_CRM = { contacts: [], companies: [] };
 
 const digest = (content: string | Uint8Array) =>
   createHash("sha256").update(content).digest("hex");
@@ -396,28 +398,65 @@ const createNamesakeCheck = (prospects: readonly Prospect[]) => {
     ].some((name) => unsettled.has(name));
 };
 
-const listPracticeKeys = ({ source, facts }: Prospect) =>
-  listNames(facts, "Practice Name").map((name) => toPracticeKey(name, source));
+/** The resolver's practice for each ID that it accepts, in an empty CRM. */
+const resolvePractices = (prospects: readonly Prospect[]) => {
+  const staged = parseExportBytes({
+    master: Buffer.from(
+      toCanonicalCsv(
+        "master",
+        prospects.map(({ facts }) => facts),
+      ),
+    ),
+    working: Buffer.from(toCanonicalCsv("working", [])),
+  });
+  const { accepted } = resolveImport(staged, EMPTY_CRM);
+  return new Map(
+    accepted.map(({ sourceId, practice }) => [sourceId, practice]),
+  );
+};
+
+/** The parser reads only Yes and No, so any other answer could be a Yes. */
+const mayBeSuppressed = ({ source }: Prospect) =>
+  !["", "no"].includes(normalize(source.cells.do_not_contact));
+
+const differs = (a: string, b: string) =>
+  a !== "" && b !== "" && normalize(a) !== normalize(b);
+
+const isElsewhere = ({ cells: a }: SourceRow, { cells: b }: SourceRow) =>
+  differs(a.city, b.city) || differs(a.state, b.state);
 
 /**
  * Do Not Contact closes every channel of the practice, but the import reads it only
- * from the prospects it accepts. Kept prospects share channels only in one practice.
+ * from the prospects that the resolver accepts. A lost one may be meant for any
+ * practice of its name that is not clearly elsewhere.
  */
 const createSuppressionCheck = (prospects: readonly Prospect[]) => {
-  const { kept = [], lost = [] } = Object.groupBy(
-    prospects.filter(
-      ({ source }) => normalize(source.cells.do_not_contact) === "yes",
-    ),
-    (prospect) =>
-      isKept(prospect) && prospect.source.id !== null ? "kept" : "lost",
-  );
-  const closed = new Set(kept.flatMap(listPracticeKeys));
-  const reopened = new Set(
-    lost.flatMap(listPracticeKeys).filter((key) => !closed.has(key)),
+  const practices = resolvePractices(prospects.filter(isKept));
+  const findPractice = ({ source: { id } }: Prospect) =>
+    id === null ? undefined : practices.get(id);
+  const suppressed = prospects.filter(mayBeSuppressed);
+  const closed = new Set(suppressed.map(findPractice).filter(Boolean));
+  const lost = Map.groupBy(
+    suppressed
+      .filter(({ source: { id } }) => id === null || !practices.has(id))
+      .flatMap(({ source, facts }) =>
+        listNames(facts, "Practice Name").map((name) => ({ name, source })),
+      ),
+    ({ name }) => name,
   );
   return (prospect: Prospect) =>
+    !mayBeSuppressed(prospect) &&
     listChannels(prospect.source).length > 0 &&
-    listPracticeKeys(prospect).some((key) => reopened.has(key));
+    !closed.has(findPractice(prospect)) &&
+    listNames(prospect.facts, "Practice Name").some((name) =>
+      lost
+        .get(name)
+        ?.some(
+          ({ source }) =>
+            ownerOf(source) !== ownerOf(prospect.source) &&
+            !isElsewhere(prospect.source, source),
+        ),
+    );
 };
 
 /** Each hold can take away what another prospect depends on, so this repeats. */
@@ -446,6 +485,8 @@ const listChannels = ({ cells }: SourceRow) =>
   [
     { kind: "phone", value: toPhone(cells.phone) },
     { kind: "email", value: toMailboxKey(cells.email) },
+    // The parser's lower case can turn one domain into another.
+    { kind: "email", value: toMailboxKey(parseEmail(cells.email) ?? "") },
   ]
     .filter(({ value }) => value !== "")
     .map((channel) => JSON.stringify(channel));
@@ -617,10 +658,10 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
 };
 
 const resolveOutputs = (paths: Record<SheetName, string>) => {
-  const { accepted, working, counts } = resolveImport(parseExports(paths), {
-    contacts: [],
-    companies: [],
-  });
+  const { accepted, working, counts } = resolveImport(
+    parseExports(paths),
+    EMPTY_CRM,
+  );
   return {
     accepted: accepted.map(({ sourceId }) => sourceId),
     working: working.map(({ sourceId, workingPriority }) => ({
