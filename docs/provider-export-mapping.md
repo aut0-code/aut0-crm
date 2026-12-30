@@ -131,9 +131,10 @@ The screen reads every cell that would be written, in all five files, before and
 - A link has an encoded character that cannot be read, such as `%E9`, a broken code beside a good one, or an HTML code such as `&#32;`. Links are decoded until no code is left, up to 10 times.
 - The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
 - The cell mentions a patient and has a phrase that introduces an alias, such as `known as`, `goes by`, `referred to as` or `call her`. The verb can have any form, and other words can stand between its parts, as in `known to us as`, but both parts must be in one sentence.
+- The cell has a verb such as address, list, record, register or sign with `as` or `under`, and a patient in the same sentence. All word orders count, as in `registered the patient under`, `the patient was listed as` and `Under ..., the patient signs`. `patients` without a word such as `the` before it counts only in the first two orders, so `Listed as accepting new patients` is not held. Business wording such as `patient volume` or `patient reviews` does not count unless `patient` comes before the verb.
 - The cell has `patient's` and an address or phone.
 
-Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction` and `Known for patient care as well as speed` are examples. Reword it in the export and convert again.
+Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction`, `Known for patient care as well as speed` and `Address patient needs as they arise` are examples. Reword it in the export and convert again.
 
 ### Research sources
 

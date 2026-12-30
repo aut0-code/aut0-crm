@@ -215,21 +215,58 @@ const IDENTITY_CUES = [
 // A period after a short word, such as Dr., does not end the sentence.
 const SENTENCE_END = /(?<=\p{L}{4})[.;!?]\s/u;
 const KNOW = /(?<!\bwell )\bkn(?:ow(?:s|n|ing)?|ew)\b(?! for\b)/i;
+const GO = /\b(?:go(?:es|ing|ne)?|went)\b(?! (?:home|above)\b)/i;
+const IDENTIFY = /\bidentif(?:y|ies|ied|ying|ication)\b/i;
+const REFER_TO = /\brefer(?:s|red|ring)? to\b/i;
+// "By" after these names who did it, as in "recorded by the staff".
+const RECORD =
+  /\b(?:address|introduc|list|record|regist|sign)(?:s|es?|ed|ers?|ered|ing|ering|ration)?\b/i;
+const AS_OR_UNDER = /\b(?:as|under)\b/i;
+const ANY_PATIENT = /\b(?:(?:in|out)?patient|pt)s?\b/i;
+// "Patient volume" is about the business. "Patient needs" can be about a patient.
+const NO_BUSINESS_NOUN =
+  "(?! (?:base|care|cent(?:er|re)|clinic|concern|education|engagement|facility|feedback|flow|focused|group|growth|loyalty|mix|outcome|panel|population|practice|procedure|provider|rating|retention|review|safety|satisfaction|service|surgery|volume)s?\\b)";
+const THE_PATIENT =
+  "(?:the|this|these|those|both|our|two) (?:(?:in|out)?(?:patient|pt)|(?:\\p{L}+ )?(?:(?:in|out)?patient|pt)s)\\b";
+const PATIENT_AS_PERSON = new RegExp(
+  `\\b${THE_PATIENT}|${ANY_PATIENT.source}${NO_BUSINESS_NOUN}`,
+  "iu",
+);
+// Plain "patients", as in "accepting new patients", names no one in particular.
+const CERTAIN_PATIENT = new RegExp(
+  `\\b(?:${THE_PATIENT}|(?:patient|pt)\\b${NO_BUSINESS_NOUN})`,
+  "iu",
+);
 /** Each cue counts if its words are in this order in one sentence, however far apart. */
 const ORDERED_IDENTITY_CUES = [
   [/\bdates?\b/i, /\bbirths?\b/i],
   [/\bkn(?:ow(?:s|n|ing)?|ew)\b/i, /\b(?:as|by)\b/i],
   [/\b(?:as|by|how|what|whom)\b/i, KNOW],
-  [/\b(?:go(?:es|ing|ne)?|went)\b(?! (?:home|above)\b)/i, /\bby\b/i],
-  [/\bidentif(?:y|ies|ied|ying)\b/i, /\b(?:as|by)\b/i],
-  [/\brefer(?:s|red|ring)? to\b/i, /\bas\b/i],
+  [GO, /\bby\b/i],
+  [IDENTIFY, /\b(?:as|by)\b/i],
+  [REFER_TO, /\bas\b/i],
   [/\b(?:whom|what)\b/i, /\bcall(?:s|ing)?\b/i],
-  [/\b(?:patient|pt)s?\b/i, /\b(?:answer|respond)(?:s|ed|ing)?\b/i, /\bto\b/i],
+  [ANY_PATIENT, /\b(?:answer|respond)(?:s|ed|ing)?\b/i, /\bto\b/i],
   [
-    /\b(?:patient|pt)s?\b/i,
-    /\b(?:address|introduc|list|record|regist|sign)(?:s|es?|ed|ers?|ered|ing|ering)?\b/i,
-    /\b(?:as|under)\b/i,
+    /\bto\b/i,
+    CERTAIN_PATIENT,
+    /\b(?:answer|respond)(?:s|ed|ing)?\b(?=\s*(?:[.,;!?]|$))/i,
   ],
+  [ANY_PATIENT, RECORD, AS_OR_UNDER],
+  [RECORD, PATIENT_AS_PERSON, AS_OR_UNDER],
+];
+
+/** In a sentence about a certain patient, these count in either order. */
+const REVERSIBLE_IDENTITY_CUES = [
+  [RECORD, AS_OR_UNDER],
+  [/\baddress(?:es|ed|ing)?\b/i, /\bby\b/i],
+  [KNOW, /\bunder\b/i],
+  [
+    GO,
+    /\b(?:by|under)\b(?! (?:general |local )?(?:an(?:a)?esthesia|sedation)\b)/i,
+  ],
+  [IDENTIFY, /\b(?:as|by|under)\b/i],
+  [REFER_TO, AS_OR_UNDER],
 ];
 
 const hasInOrder = (sentence: string, [cue, ...later]: RegExp[]): boolean => {
@@ -245,8 +282,15 @@ const hasIdentityCue = (words: string) =>
   IDENTITY_CUES.some((cue) => cue.test(words)) ||
   words
     .split(SENTENCE_END)
-    .some((sentence) =>
-      ORDERED_IDENTITY_CUES.some((cues) => hasInOrder(sentence, cues)),
+    .some(
+      (sentence) =>
+        ORDERED_IDENTITY_CUES.some((cues) => hasInOrder(sentence, cues)) ||
+        (CERTAIN_PATIENT.test(sentence) &&
+          REVERSIBLE_IDENTITY_CUES.some(
+            (cues) =>
+              hasInOrder(sentence, cues) ||
+              hasInOrder(sentence, cues.toReversed()),
+          )),
     );
 
 const PATIENT_POSSESSIVE = /patient(?:'s|s')/i;
