@@ -31,9 +31,9 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | --- | --- | --- | --- |
 | all five | `prospect_id` | Prospect ID | The stable ID, and the only key between the files. |
 | `prospects.csv` | `npi` | NPI | Blank means unknown. |
-| | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. |
-| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. |
-| | `city`, `state` | Practice City, Practice State | |
+| | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. A [placeholder or an organization](#names) is not a person. |
+| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. A [missing-value label](#missing-value-labels) counts as blank. |
+| | `city`, `state` | Practice City, Practice State | A [missing-value label](#missing-value-labels) counts as blank. |
 | | `specialty` | Specialty | |
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
@@ -51,6 +51,12 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `quarantine_reason` | *left out* | Free text about an identity problem. |
 
 Practice Zip, Direct Email, Direct Phone and the three Last Outreach columns have no source, so they stay blank.
+
+### Missing-value labels
+
+Text such as `Not Provided`, `N/A`, `Unknown`, `Private Practice` or `-` names nothing. In `prospect_id`, `provider_name`, `facility_name`, `group_name`, `city`, `state` and `firm_name` it counts as blank, so two prospects never share a practice, a firm or an ID called `Unknown`. The usual rules for a blank value then apply.
+
+A value is a label only if every word is in `MISSING_VALUE_WORDS` in `scripts/import/providerExportText.ts`, so `Unknown Creek Clinic` is kept. The list is not complete, so check the practices in a preview for others. A US state or territory code in `state` is never a label, so `ID` stays Idaho.
 
 ## Refusals
 
@@ -72,12 +78,13 @@ A held prospect is in neither output file, and neither are its working rows. If 
 
 | Code | Meaning |
 | --- | --- |
-| `ambiguous_name` | The name is not two plain words, or one is a [title or credential](#titles-and-credentials). |
+| `ambiguous_name` | The name is not two plain words, or one is a [title, credential, placeholder or organization word](#names). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
-| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. |
+| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. Profiles that differ only in upper and lower case are the same, except in a word with a digit, `/`, `_` or `=`, because the case of a link or document ID can matter. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_prospect` | A working row of a held prospect. |
 
@@ -88,19 +95,29 @@ The other codes only count. They hold nothing:
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
+| `missing_value_label:<column>` | A [label](#missing-value-labels) that was read as blank. |
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
 
-### Titles and credentials
+### Names
 
-The list is `NAME_AFFIXES` in `scripts/import/providerExports.ts`. It holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD. Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+Three lists in `scripts/import/providerExportText.ts` name the words that hold a prospect:
 
-- The list is not complete. A credential that is not on it is read as a name, so check the names in a preview for others.
-- A family name that is spelled like a credential, such as Do, is held too.
+- `NAME_AFFIXES` holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD.
+- `NAME_PLACEHOLDERS` holds words such as Unknown, Pending and Provider.
+- `ENTITY_WORDS` holds words of an organization, such as LLC, Clinic and Associates. A specialty, such as Radiology, counts too.
+
+Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+
+- The lists are not complete. A word that is not on them is read as a name, so check the names in a preview for others.
+- A family name that is spelled like a listed word, such as Do, is held too. Null and Na are held only when the whole name is a [label](#missing-value-labels).
 - `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
 
 ## Limits
 
 - The resolver cannot see a held prospect. `held_namesake` holds what depends on one, so settle the held rows and convert again to release it.
 - A row with the right number of cells in the wrong order cannot be detected.
-- Combining several facts, explicit direct channels, reconciliation by source row and suppression across files are later steps of this work.
+- `unverifiable_channel` also holds every prospect of a health system that lists one central number for several practices. Correct the export and convert again to release them.
+- A phone without an area code, or with an extension, does not match the same phone written without that difference.
+- A direct phone or email needs a source column that says so, and the exports have none.
+- Combining several facts, reconciliation by source row and suppression across files are later steps of this work.
