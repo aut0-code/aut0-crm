@@ -62,7 +62,7 @@ Every other column takes one value for each ID. Two different ones hold the pros
 
 ### Missing-value labels
 
-Text such as `Not Provided`, `N/A`, `Unknown`, `Private Practice` or `-` names nothing. In `prospect_id`, `provider_name`, `facility_name`, `group_name`, `city`, `state` and `firm_name` it counts as blank, so two prospects never share a practice, a firm or an ID called `Unknown`. The usual rules for a blank value then apply. A value counts only if every word is in `MISSING_VALUE_WORDS` in `scripts/import/providerExportText.ts`, so `Unknown Creek Clinic` is kept.
+Text such as `Not Provided`, `N/A`, `Unknown`, `Private Practice` or `-` names nothing. In `prospect_id`, `provider_name`, `facility_name`, `group_name`, `city`, `state` and `firm_name` it counts as blank, so two prospects never share a practice, a firm or an ID called `Unknown`. The usual rules for a blank value then apply. A value counts only if every word is in `MISSING_VALUE_WORDS` in `scripts/import/providerExportText.ts`, so `Unknown Creek Clinic` is kept. A US state or territory code in `state` is never a label, so `ID` stays Idaho.
 
 ## Refusals
 
@@ -136,9 +136,16 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 The screen starts with `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts`, the one that `save_prospect` uses for a sales profile. It reads every cell that would be written, before and after line breaks are removed, and every combined value. It also holds:
 
 - a label before `:`, `=` or `#` that names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
+- a patient's name, ID, birth date, record or chart without a label, such as `Patient's first name is` or `name of the patient`. A straight, curly or missing apostrophe makes no difference.
 - a link that fails the link check of a sales summary, for example because it has a patient field or an access token.
 
-A `research_source` must also be a short name, a link or both. A name has at most 80 characters, has only letters, digits and simple punctuation, and does not mention a patient. Other text is held as `unreviewed_source`.
+A `research_source` must also be a short name, a link or both. A name has at most 80 characters, has only letters, digits and simple punctuation, and does not mention a patient. Each part of it, between commas, semicolons, brackets, spaced dashes or sentences, must be one of these:
+
+- a name of at most eight words that ends in a word such as directory, registry or file (`SOURCE_NOUNS`), or in an agency such as Board of Medicine. It has no word of a note, such as call, after or notes (`PROSE_WORDS`).
+- a source in `KNOWN_SOURCES`, such as NPPES, or a website such as `directory.example.com`.
+- a date.
+
+Other text is held as `unreviewed_source`, and so is a real source that the lists in `scripts/import/providerExportText.ts` do not know. Check it, then add it to `KNOWN_SOURCES` or use its link. A note that is worded like a name, or is inside a link, is not recognized, so read the sources in a preview too.
 
 A sensitive cell in any row of an ID holds the prospect. A working row without a prospect is held alone.
 

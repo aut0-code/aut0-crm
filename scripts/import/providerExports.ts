@@ -9,6 +9,7 @@ import {
   isMissingValueLabel,
   isSensitiveText,
   isSourceReference,
+  isStateCode,
   normalize,
   splitName,
   toMailboxKey,
@@ -291,7 +292,10 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
     if (index === 0 || values.every((value) => !value)) return [];
     const read = (header: string) => values[headers.indexOf(header)];
     const missingLabels = LABELLED_HEADERS.filter(
-      (header) => headers.includes(header) && isMissingValueLabel(read(header)),
+      (header) =>
+        headers.includes(header) &&
+        isMissingValueLabel(read(header)) &&
+        !(header === "state" && isStateCode(read(header))),
     );
     const cells = Object.fromEntries(
       columnsOf(file).map(({ header }) => [

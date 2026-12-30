@@ -968,6 +968,52 @@ describe("i1-identity", () => {
       expect(result.resolved.accepted).not.toContain("SYN-P01");
     });
 
+    it.each(["ID", "id"])("is not the state code %s", (state) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 2, { city: "Boise", state }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P02");
+      expect(readRecords("master")[1]).toMatchObject({
+        "Prospect ID": "SYN-P02",
+        NPI: "",
+        "Practice City": "Boise",
+        "Practice State": state,
+      });
+      expect(result.exceptions.prospects).toEqual(FIXTURE_EXCEPTIONS.prospects);
+    });
+
+    it("does not split one Idaho practice whose NPI is known for one person", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Fixture Clinic",
+          city: "Boise",
+          state: "ID",
+        }),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P01", "SYN-P02"]),
+      );
+      expect(result.resolved.counts.rejectedByReason.ambiguous_practice).toBe(
+        0,
+      );
+    });
+
+    it.each(["Not Provided", "N/A", "NA", "State", "ID unknown"])(
+      "is still read as blank when the state is %s",
+      (state) => {
+        const result = convertSheets({
+          prospects: withCells(prospects, 2, { state }),
+        });
+
+        expect(readRecords("master")[1]["Practice State"]).toBe("");
+        expect(result.exceptions.prospects).toMatchObject({
+          "missing_value_label:state": 1,
+        });
+      },
+    );
+
     it("never becomes an RCM firm", () => {
       const result = convertSheets({
         firmLinks: [...firmLinks, ["SYN-P01", "Not Provided", "RCM"]],
@@ -1297,6 +1343,20 @@ describe("i1-research", () => {
         "a patient field without a colon in a profile",
         withProfiles(["SYN-P01", `Patient first name ${SECRET}`, ""]),
       ],
+      ...[
+        "Patient\u2019s first name is",
+        "Patient's first name is",
+        "Patients first name is",
+        "Patients\u2019 names are",
+        "Patient\u2018s full legal name is",
+        "Patient\u2019s name is",
+        "Patient\u2019s chart is",
+        "The name of the patient is",
+        "A patient named",
+      ].map((field): [string, Partial<Sheets>] => [
+        `the wording "${field}" of a profile`,
+        withProfiles(["SYN-P01", `${field} ${SECRET}`, ""]),
+      ]),
       [
         "a full-width colon in a profile",
         withProfiles(["SYN-P01", `Patient\uff1a ${SECRET}`, ""]),
@@ -1311,6 +1371,7 @@ describe("i1-research", () => {
       ...[
         "?patient_first_name=",
         "?q=Patient%20First%20Name%3A%20",
+        "?q=Patient%E2%80%99s%20first%20name%20is%20",
         "?token=",
       ].map((query): [string, Partial<Sheets>] => [
         `the link ${query} of a profile source`,
@@ -1353,6 +1414,17 @@ describe("i1-research", () => {
         "unreviewed_source",
         `${"Fixture text ".repeat(7)}${SECRET}`,
       ],
+      ...[
+        `Unreviewed notes - call ${SECRET} after lunch`,
+        `Call ${SECRET} after lunch`,
+        `${SECRET} prefers mornings`,
+        `Fixture registry - ${SECRET} prefers mornings`,
+        `Fixture registry (${SECRET} prefers mornings)`,
+        `${SECRET} hung up. Fixture registry`,
+        `Spoke with ${SECRET} about the registry`,
+        `Unreviewed notes ${SECRET} https://research.example.invalid/report/7`,
+        SECRET,
+      ].map((text) => [`the short note "${text}"`, "unreviewed_source", text]),
     ])("holds a source that is %s, not a name or link", (_, code, text) => {
       const again = path.join(root, "again");
 
@@ -1384,6 +1456,12 @@ describe("i1-research", () => {
       "Fixture IDR public use file",
       "https://research.example.invalid/report/7?page=2",
       "Fixture registry https://research.example.invalid/report/7",
+      "Fixture survey 2026",
+      "Fixture College of Surgeons directory",
+      "Fixture Board of Registration in Medicine",
+      "NPPES",
+      "NPPES; Fixture state license lookup (May 2026)",
+      "directory.example.com",
     ])("accepts the source %s", (source) => {
       const result = convertSheets(withProfiles(["SYN-P01", "", source]));
 
@@ -1404,9 +1482,11 @@ describe("i1-research", () => {
       expect(readOutput("working")).not.toContain(SECRET);
     });
 
-    it("does not include ordinary business wording about disputes", () => {
-      const text = "Handles claim disputes and appeals for fixture surgeons";
-
+    it.each([
+      "Handles claim disputes and appeals for fixture surgeons",
+      "High patient volume and a strong brand name",
+      "The surgeon\u2019s patients are mostly out of network",
+    ])("does not include the ordinary business wording %s", (text) => {
       const result = convertSheets(withProfiles(["SYN-P01", text, ""]));
 
       expect(result.resolved.accepted).toContain("SYN-P01");
