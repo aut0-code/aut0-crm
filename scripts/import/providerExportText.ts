@@ -231,20 +231,30 @@ const RECORD =
 const AS_OR_UNDER = /\b(?:as|under)\b/i;
 const ANY_PATIENT = /\b(?:(?:in|out)?patient|pt)s?\b/i;
 // "Patient volume" is about the business. "Patient needs" can be about a patient.
-const BUSINESS_NOUN =
-  "(?:base|care|cent(?:er|re)|clinic|concern|education|engagement|facility|feedback|flow|focused|group|growth|loyalty|mix|outcome|panel|population|practice|procedure|provider|rating|retention|review|safety|satisfaction|service|surgery|volume)s?\\b";
+const BUSINESS_NOUN_STEM =
+  "(?:base|care|cent(?:er|re)|clinic|concern|education|engagement|facility|feedback|flow|group|growth|loyalty|mix|outcome|panel|population|practice|procedure|provider|rating|retention|review|safety|satisfaction|service|surgery|volume)";
+const NO_OBJECT_AFTER =
+  "(?! (?:an?|the(?! (?:next|same)\\b)|his|her|their|our|its|it|them|these|those)\\b)";
+const BUSINESS_NOUN = `(?:${BUSINESS_NOUN_STEM}s?|focused(?! on\\b))\\b${NO_OBJECT_AFTER}`;
 const NO_BUSINESS_NOUN = `(?! ${BUSINESS_NOUN})`;
 // "Outpatient surgical center" and "outpatient surgeon" name no patient either.
 const NO_FACILITY = `(?! (?:(?:hospital|medical|orthopedic|rehabilitation|surgical) )?(?:${BUSINESS_NOUN}|(?:department|surgeon|unit)s?\\b))`;
 const THE_PATIENT =
-  "(?:the|this|these|those|both|our|two) (?:(?:in|out)?(?:patient|pt)|(?:\\p{L}+ )?(?:(?:in|out)?patient|pt)s)\\b";
+  "(?:the|this|these|those|both|our|two) (?:(?:patient|pt)|(?:\\p{L}+ )?(?:(?:in|out)?patient|pt)s)\\b";
+// After "an outpatient", "reviews" is a verb, and only a singular noun is a place or job.
+const PLACE_OR_JOB = `(?:(?:(?:focused|hospital|medical|orthopedic|rehabilitation|surgical) )?(?:${BUSINESS_NOUN_STEM}|department|doctor|physician|surgeon|unit)\\b${NO_OBJECT_AFTER}|(?:procedures|services) (?:cent(?:er|re)|clinic|department|office|unit)\\b)`;
+const ONE =
+  "(?:an?|one|each|every|another|any|either|neither|some|the|this|that|our|my|your|his|her|its|their|\\p{L}+'s)";
+const DESCRIBING_WORD =
+  "(?!(?:by|doctor|for|from|in|of|on|or|physician|provider|surgeon|to|with)\\b)[\\p{L}\\p{N}']+,?";
+const ONE_PATIENT = `${ONE} (?:${DESCRIBING_WORD} ){0,4}?(?:(?:in|out)?patient|pt)\\b(?! ${PLACE_OR_JOB})`;
 const PATIENT_AS_PERSON = new RegExp(
-  `\\b${THE_PATIENT}|${ANY_PATIENT.source}${NO_BUSINESS_NOUN}`,
+  `\\b(?:${THE_PATIENT}|${ONE_PATIENT})|${ANY_PATIENT.source}${NO_BUSINESS_NOUN}`,
   "iu",
 );
 // Plain "patients", as in "accepting new patients", names no one in particular.
 const CERTAIN_PATIENT = new RegExp(
-  `\\b(?:${THE_PATIENT}|(?:patient|pt)\\b${NO_BUSINESS_NOUN}|(?:in|out)patient\\b${NO_FACILITY})`,
+  `\\b(?:${THE_PATIENT}|${ONE_PATIENT}|(?:patient|pt)\\b${NO_BUSINESS_NOUN}|(?:in|out)patient\\b${NO_FACILITY})`,
   "iu",
 );
 /** Each cue counts if its words are in this order in one sentence, however far apart. */
