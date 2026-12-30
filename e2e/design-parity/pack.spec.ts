@@ -66,3 +66,29 @@ for (const [change, apply] of Object.entries(CHANGES)) {
     ]);
   });
 }
+
+for (const theme of THEMES) {
+  test(`${theme}: a region 1 px wider than the screen fails with its images attached`, async ({
+    browser,
+  }, testInfo) => {
+    const board = { screen: "phone-contacts", region: "list", theme };
+    const page = await openBoard({ browser, testInfo, ...board });
+    await compareRegion({ page, testInfo, ...board });
+    await page.locator('[data-region="list"]').evaluate((element) => {
+      Object.assign(element.style, {
+        boxSizing: "border-box",
+        width: "391px",
+        paddingRight: "1px",
+      });
+    });
+
+    const comparison = compareRegion({ page, testInfo, ...board });
+
+    await expect(comparison).rejects.toThrow(/size 391x603, expected 390x603$/);
+    expect(testInfo.attachments.map(({ name }) => name)).toEqual([
+      "actual",
+      "reference",
+      "diff",
+    ]);
+  });
+}

@@ -181,6 +181,16 @@ const toClip = ([x, y, width, height]: Box) => {
   };
 };
 
+const isInViewport = (page: Page, clip: ReturnType<typeof toClip>) => {
+  const { width, height } = page.viewportSize()!;
+  return (
+    clip.x >= 0 &&
+    clip.y >= 0 &&
+    clip.x + clip.width <= width &&
+    clip.y + clip.height <= height
+  );
+};
+
 const cropToBox = (image: Buffer, box: Box) => {
   const { x, y, width, height } = toClip(box);
   const cropped = new PNG({ width, height });
@@ -213,9 +223,13 @@ const capture = async (
   if (!(await element.count()))
     throw new Error(`MISSING: no element has data-region="${region}"`);
   if (theme === "light") return element.screenshot(options);
-  // The dark crop shows the unscrolled screen, and an element screenshot scrolls.
   const { x, y, width, height } = (await element.boundingBox())!;
-  return page.screenshot({ ...options, clip: toClip([x, y, width, height]) });
+  const clip = toClip([x, y, width, height]);
+  // The dark crop shows the unscrolled screen, and an element screenshot scrolls.
+  // A page screenshot trims its clip to the viewport, which hides an oversized element.
+  return isInViewport(page, clip)
+    ? page.screenshot({ ...options, clip })
+    : element.screenshot(options);
 };
 
 const diffOfPaddedImages = (actual: Buffer, reference: Buffer): Buffer => {
