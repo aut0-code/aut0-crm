@@ -21,10 +21,7 @@ const AUTH_COLUMNS = `
     add column deleted_at timestamptz;
 `;
 
-const SKIPPED = [
-  "contact_channels.type",
-  "contacts.preferred_next_step",
-];
+const SKIPPED = ["contact_channels.type", "contacts.preferred_next_step"];
 
 const TOTALS = {
   companies: 61,
