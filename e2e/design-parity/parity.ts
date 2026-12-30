@@ -87,7 +87,7 @@ type OpenOptions = {
   theme: Theme;
 };
 
-const openPage = async ({ browser, screen, theme }: OpenOptions) => {
+export const openPage = async ({ browser, screen, theme }: OpenOptions) => {
   const [width, height] = REGIONS[screen].viewport;
   const context = await browser.newContext({
     viewport: { width, height },
