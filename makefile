@@ -131,7 +131,7 @@ test-e2e-mobile: start-e2e ## start the stack and run the e2e tests on the mobil
 
 test-e2e-ci: start-e2e-ci
 	npx wait-on http-get://localhost:54341/auth/v1/health http-get://localhost:5175
-	npx playwright test
+	npx playwright test $(E2E_ARGS)
 
 lint:
 	npm run lint

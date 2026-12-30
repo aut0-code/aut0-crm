@@ -66,10 +66,25 @@ jobs:
             - name: 🔎 Unit Tests on App (shard ${{ matrix.shard }}/4)
               run: CI=1 npm run test:unit:app -- --run --shard=${{ matrix.shard }}/4
 
-    e2e-test:
+    e2e-shard:
+        name: 🎭 E2E (${{ matrix.name }})
         timeout-minutes: 20
         runs-on: ubuntu-latest
         needs: build
+        strategy:
+            fail-fast: false
+            matrix:
+                # Every project in playwright.config.ts belongs to exactly one entry. Each entry has its own stack,
+                # so --no-deps can skip the ordering that a shared database needs.
+                include:
+                    - name: desktop
+                      args: --no-deps --project=chromium
+                    - name: mobile
+                      args: --no-deps --project="Mobile Chrome"
+                    - name: contacts
+                      args: --no-deps --project=prospect-list --project=compose-draft --project=provider-edit
+                    - name: design-parity
+                      args: --no-deps --project=design-parity
         steps:
             - name: 📥 Checkout repo
               uses: actions/checkout@v7
@@ -119,6 +134,17 @@ jobs:
 
             - name: Run Playwright tests
               run: make test-e2e-ci
+              env:
+                  E2E_ARGS: ${{ matrix.args }}
+
+    e2e-test:
+        if: always()
+        needs: e2e-shard
+        timeout-minutes: 5
+        runs-on: ubuntu-latest
+        steps:
+            - name: Require every e2e shard to pass
+              run: test "${{ needs.e2e-shard.result }}" = success
 
     build:
         name: 🔨 Lint, typecheck and build
