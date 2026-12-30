@@ -1,7 +1,7 @@
 import type { AuthProvider } from "ra-core";
 import { supabaseAuthProvider } from "ra-supabase-core";
 
-import { config } from "../../root/config";
+import { config, type RuntimeConfig } from "../../root/config";
 import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
 import { getSupabaseClient } from "./supabase";
@@ -53,11 +53,42 @@ export function isHostedSupabase(url: string | undefined): boolean {
   }
 }
 
+export function isSyntheticLane({
+  syntheticLane,
+  supabaseUrl,
+}: RuntimeConfig): boolean {
+  return (
+    syntheticLane === true &&
+    Boolean(supabaseUrl) &&
+    !isHostedSupabase(supabaseUrl)
+  );
+}
+
 function getLocalStorage(): Storage | null {
   if (typeof window !== "undefined" && window.localStorage) {
     return window.localStorage;
   }
   return null;
+}
+
+async function queryInitState() {
+  const initState = getSupabaseClient().from("init_state");
+  if (isSyntheticLane(config)) {
+    const { data } = await initState.select(
+      "is_initialized, has_fixture_sales",
+    );
+    const row = data?.at(0);
+    return {
+      hasRealSales: row?.is_initialized > 0,
+      hasFixtureSales: row?.has_fixture_sales === true,
+    };
+  }
+
+  const { data } = await initState.select("is_initialized");
+  return {
+    hasRealSales: data?.at(0)?.is_initialized > 0,
+    hasFixtureSales: false,
+  };
 }
 
 export async function getIsInitialized() {
@@ -67,16 +98,15 @@ export async function getIsInitialized() {
     return cachedValue === "true";
   }
 
-  const { data } = await getSupabaseClient()
-    .from("init_state")
-    .select("is_initialized");
-  const isInitialized = data?.at(0)?.is_initialized > 0;
+  const { hasRealSales, hasFixtureSales } = await queryInitState();
 
-  if (isInitialized) {
+  // Fixture runs get cleaned up and the lane flag can be turned off, so an answer
+  // that rests on fixtures alone is never cached.
+  if (hasRealSales) {
     storage?.setItem(IS_INITIALIZED_CACHE_KEY, "true");
   }
 
-  return isInitialized;
+  return hasRealSales || hasFixtureSales;
 }
 
 interface CurrentSession {

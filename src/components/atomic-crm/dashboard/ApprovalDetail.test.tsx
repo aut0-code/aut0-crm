@@ -80,6 +80,14 @@ const prepare = async (recipients: Message[]): Promise<Draft> => {
   return { draft_id, revision_id, content_hash };
 };
 
+const approve = ({ draft_id, revision_id, content_hash }: Draft) =>
+  callAs(AVERY, "decide_outreach_draft", {
+    p_draft_id: draft_id,
+    p_revision_id: revision_id,
+    p_content_hash: content_hash,
+    p_decision: "approved",
+  });
+
 const readDecisions = () =>
   commands.readSavedRows(`
     select decision.draft_id, revision_id, content_hash, recipient_count, decision, reason,
@@ -220,6 +228,111 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
     await expect.element(button("Approve")).toBeVisible();
     expect(await readDecisions()).toEqual([]);
     expect(await readDeliveryAttempts()).toEqual([]);
+  });
+
+  it.each([
+    {
+      batch: "a single draft",
+      messages: [write(MORGAN, "Intro")],
+      approveName: "Approve",
+      rejectName: "Reject",
+    },
+    {
+      batch: "a batch with one such recipient",
+      messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
+      approveName: "Approve all 2 recipients",
+      rejectName: "Reject all 2 recipients",
+    },
+  ])(
+    "refuses to approve a do-not-contact recipient but saves a rejection: $batch",
+    async ({ messages, approveName, rejectName }) => {
+      const draft = await prepare(messages);
+      await commands.restrictContact(MORGAN, "requested");
+
+      const refusal = await approve(draft);
+
+      expect(refusal).toMatchObject({
+        status: 403,
+        body: {
+          message:
+            "cannot approve an outreach draft for a do-not-contact recipient",
+          hint: "crm_approval_recipient_restricted",
+        },
+      });
+      expect(await readDecisions()).toEqual([]);
+
+      await openAs(AVERY, `/approvals/${draft.draft_id}`);
+      const restricted = region("Recipients")
+        .getByRole("listitem")
+        .filter({ hasText: "Do not contact" });
+      await expectText(
+        restricted,
+        "Do not contact: this person asked not to be contacted.",
+      );
+      await expectText(restricted, "Morgan Prospect");
+      await expect.element(button(approveName)).toBeDisabled();
+      await expect
+        .element(button(approveName))
+        .toHaveAccessibleDescription(
+          "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
+        );
+      await userEvent.fill(
+        page.getByLabelText("Reason (optional)"),
+        "Asked not to be contacted",
+      );
+      await button(rejectName).click();
+
+      await expectText(region("Decision history"), "Rejected");
+      expect(await readDecisions()).toEqual([
+        {
+          ...draft,
+          recipient_count: messages.length,
+          decision: "rejected",
+          reason: "Asked not to be contacted",
+          decider: "Avery",
+        },
+      ]);
+    },
+  );
+
+  it("refuses an approval when the recipient was restricted after the page opened", async () => {
+    const { draft_id } = await prepare([write(MORGAN, "Intro")]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeEnabled();
+    await commands.restrictContact(MORGAN, "legal");
+
+    await button("Approve").click();
+
+    const alert = page.getByRole("alert");
+    await expectText(
+      alert,
+      "A recipient is now marked do not contact. Nothing was approved or sent.",
+    );
+    await expect.element(alert).toHaveFocus();
+    await expect.element(decisionButtons()).not.toBeInTheDocument();
+    expect(await readDecisions()).toEqual([]);
+
+    await button("Reload the draft").click();
+    await expectText(
+      region("Recipients"),
+      "Do not contact: there is a legal restriction.",
+    );
+    await expect.element(button("Approve")).toBeDisabled();
+    await expect.element(button("Reject")).toBeEnabled();
+    expect(await readDecisions()).toEqual([]);
+  });
+
+  it("approves an unrestricted recipient while another contact is do-not-contact", async () => {
+    const { draft_id } = await prepare([write(JORDAN, "Intro")]);
+    await commands.restrictContact(MORGAN, "requested");
+    await openAs(AVERY, `/approvals/${draft_id}`);
+
+    await button("Approve").click();
+
+    await expectText(region("Decision history"), "Approved");
+    expect(await readDecisions()).toMatchObject([
+      { draft_id, decision: "approved" },
+    ]);
   });
 
   it("gives an ordinary teammate no approval action on the page or the server", async () => {

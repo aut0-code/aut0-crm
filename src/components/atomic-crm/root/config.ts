@@ -14,6 +14,8 @@ export interface RuntimeConfig {
   googleWorkplaceDomain?: string;
   googleSignInDomain?: string;
   disableEmailPasswordAuthentication?: boolean;
+  /** Lets accounts seeded by scripts/fixtures/seedCRM.ts sign in. Loopback only. */
+  syntheticLane?: boolean;
 }
 
 declare global {

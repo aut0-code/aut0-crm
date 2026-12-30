@@ -12,7 +12,7 @@ type SheetName = Issue["sheet"];
 const matching = (pattern: RegExp) => (text: string) =>
   pattern.test(text) ? text : null;
 
-const parseEmail = (text: string) =>
+export const parseEmail = (text: string) =>
   matching(/^[^\s@,;:<>]+@[^\s@,;:<>]+\.[^\s@,;:<>.]+$/)(text.toLowerCase());
 
 const parsePhone = (text: string) => {
@@ -93,9 +93,9 @@ const decodeUtf8 = (bytes: Uint8Array) => {
 
 const readSheet = (
   name: SheetName,
-  path: string,
+  bytes: Uint8Array,
 ): { sheet: Sheet; issues: FileIssue[] } => {
-  const text = decodeUtf8(readFileSync(path));
+  const text = decodeUtf8(bytes);
   if (text === null) {
     return { sheet: [], issues: [{ code: "invalid_encoding", sheet: name }] };
   }
@@ -150,11 +150,10 @@ const isSameCell = (issue: Issue, { sheet, row, field }: MalformedValue) => {
   return field === ("field" in issue ? issue.field : "sourceId");
 };
 
-/** Reads one UTF-8 CSV export for each sheet and never writes to them. */
-export const parseExports = (paths: Record<SheetName, string>) => {
+export const parseExportBytes = (bytes: Record<SheetName, Uint8Array>) => {
   const files = {
-    master: readSheet("master", paths.master),
-    working: readSheet("working", paths.working),
+    master: readSheet("master", bytes.master),
+    working: readSheet("working", bytes.working),
   };
   const mapped = mapWorkbook({
     master: files.master.sheet,
@@ -183,3 +182,10 @@ export const parseExports = (paths: Record<SheetName, string>) => {
     ] satisfies StagingIssue[],
   };
 };
+
+/** Reads one UTF-8 CSV export for each sheet and never writes to them. */
+export const parseExports = (paths: Record<SheetName, string>) =>
+  parseExportBytes({
+    master: readFileSync(paths.master),
+    working: readFileSync(paths.working),
+  });

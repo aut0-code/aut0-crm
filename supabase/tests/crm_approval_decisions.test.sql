@@ -704,6 +704,62 @@ select results_eq(
   'select * from approval', 'the first decision is unchanged after every later edit and decision'
 );
 
+insert into public.contacts (id, first_name, avatar) values (-93, 'Restricted', '{}');
+insert into public.contact_restrictions (contact_id, source, reason_code) values (-93, 'manual', 'requested');
+create temporary table restricted_drafts (name text primary key, draft_id bigint);
+insert into restricted_drafts values
+  ('a do-not-contact recipient', pg_temp.create_draft('teammate', jsonb_build_array(pg_temp.message(-93)))),
+  ('one do-not-contact recipient in a batch', pg_temp.create_draft(
+    'teammate', jsonb_build_array(pg_temp.message(-91), pg_temp.message(-93))
+  ));
+
+create function pg_temp.recipient_restricted()
+returns text
+language sql
+as $$
+  select '42501|cannot approve an outreach draft for a do-not-contact recipient|crm_approval_recipient_restricted'
+$$;
+
+select is(
+  pg_temp.outcome(format('select pg_temp.decide(%L, %s, %L)', 'approver', pg_temp.head(draft_id), 'approved')),
+  pg_temp.recipient_restricted(), format('the RPC refuses to approve %s', name)
+)
+from restricted_drafts;
+select is(
+  pg_temp.outcome_as('approver', 'authenticated', format(
+    'select pg_temp.insert_as_owner(%L)', pg_temp.insert_sql(pg_temp.head(draft_id), 'approver')
+  )),
+  pg_temp.recipient_restricted(), format('an insert that skips the RPC cannot approve %s', name)
+)
+from restricted_drafts;
+select results_eq(
+  $$
+    select decision_id, is_approved
+    from public.crm_outreach_approval_state join restricted_drafts using (draft_id)
+  $$,
+  'values (null::bigint, false), (null, false)', 'a refused approval records no decision'
+);
+
+select is(
+  (pg_temp.decide('approver', pg_temp.head(draft_id), 'rejected', 'Do not contact')).decision,
+  'rejected', 'the approver can still reject a draft to a do-not-contact recipient'
+)
+from restricted_drafts where name = 'a do-not-contact recipient';
+select pg_temp.revise_draft('teammate', draft_id, jsonb_build_array(pg_temp.message(-91)))
+from restricted_drafts where name = 'one do-not-contact recipient in a batch';
+select is(
+  (pg_temp.decide('approver', pg_temp.head(draft_id), 'approved')).decision,
+  'approved', 'the batch can be approved once the do-not-contact recipient is removed'
+)
+from restricted_drafts where name = 'one do-not-contact recipient in a batch';
+
+insert into public.contact_restrictions (contact_id, source, reason_code) values (-92, 'manual', 'requested');
+select is(
+  (pg_temp.decide('approver', current_revision_id, 'approved')).id, decision_id,
+  'a retry of an approval from before the restriction returns the stored decision'
+)
+from public.crm_outreach_approval_state join drafts using (draft_id) where name = 'follow-up';
+
 select * from finish();
 
 rollback;

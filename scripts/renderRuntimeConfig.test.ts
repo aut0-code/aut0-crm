@@ -53,7 +53,12 @@ describe("renderRuntimeConfig", () => {
       loadConfig({
         VITE_IS_DEMO: "true",
         VITE_DISABLE_EMAIL_PASSWORD_AUTHENTICATION: "false",
+        VITE_SYNTHETIC_LANE: "true",
       }),
-    ).toEqual({ isDemo: true, disableEmailPasswordAuthentication: false });
+    ).toEqual({
+      isDemo: true,
+      disableEmailPasswordAuthentication: false,
+      syntheticLane: true,
+    });
   });
 });
