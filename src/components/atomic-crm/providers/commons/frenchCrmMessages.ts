@@ -1,4 +1,5 @@
 import type { CrmMessages } from "./englishCrmMessages";
+import { accessMessages } from "./messages/access";
 
 export const frenchCrmMessages = {
   resources: {
@@ -620,6 +621,7 @@ export const frenchCrmMessages = {
       reset_password: "Réinitialiser le mot de passe",
     },
     auth: {
+      ...accessMessages.fr,
       access_denied:
         "Ce compte ne peut pas se connecter. Vérifiez votre adresse e-mail et votre mot de passe, ou demandez une invitation à un administrateur.",
       access_removed: "Votre accès à ce CRM a été supprimé.",

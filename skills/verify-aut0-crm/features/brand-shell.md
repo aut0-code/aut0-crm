@@ -20,7 +20,7 @@ Setup: a fresh isolated lane from the skill's Launch section, serving the produc
 3. The app uses hash routes. Open `http://127.0.0.1:5175/#/` and `http://127.0.0.1:5175/#/contacts/<id>/show` at 1280×800 and 390×844. The header shows `aut0 CRM` with the a0 monogram in light and dark themes, and the browser tab reads `aut0 CRM`. On mobile the contact header shows the contact's name, so check the product title there on the dashboard. No `Atomic CRM` text is visible on any screen.
 4. Tab through the header and the navigation at both sizes. Focus stays visible, and Dashboard, Contacts and search still open. On desktop the user menu also opens. On mobile there is no user menu: the Settings link in the bottom navigation opens `/#/settings`.
 5. List the origins of the recorded requests. The only host is 127.0.0.1.
-6. Log out from the user menu on desktop and from `/#/settings` on mobile. The login screen shows `aut0 CRM` at both sizes, with no `Atomic CRM` text.
+6. Log out from the user menu on desktop and from `/#/settings` on mobile. The login screen shows the aut0 logo, with the accessible name `aut0 CRM`, at both sizes, with no `Atomic CRM` text.
 
 ## Teardown and evidence
 
