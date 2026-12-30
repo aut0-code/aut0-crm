@@ -37,6 +37,10 @@ jobs:
               with:
                   node-version: 24
 
+            # Linux may hand the lane ports that the setup tests need to an outgoing connection.
+            - name: Reserve local ports
+              run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54529
+
             - name: 📦 Cache node_modules
               id: deps
               uses: actions/cache@v6
@@ -126,7 +130,7 @@ jobs:
             # one before the database starts. A stalled package mirror is dropped and retried instead of hanging the job.
             - name: Reserve local ports and limit slow package downloads
               run: |
-                  sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54349
+                  sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54529
                   printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99ci-timeouts
 
             - name: Install Playwright OS dependencies
