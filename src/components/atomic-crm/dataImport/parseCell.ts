@@ -69,6 +69,22 @@ export const toConfiguredValue = (
 };
 
 /**
+ * Same as `toConfiguredValue`, but a filled cell that matches no option throws,
+ * so its row counts as an error instead of losing the value.
+ */
+export const toKnownValue = (
+  cell: ImportCell,
+  options: LabeledValue[],
+  column: string,
+): string | undefined => {
+  const value = toConfiguredValue(cell, options);
+  if (value === undefined && toText(cell) !== undefined) {
+    throw new Error(`Unknown value in the ${column} column`);
+  }
+  return value;
+};
+
+/**
  * Cell holding several configured options separated by "," or ";" (the
  * separator the CSV export uses for arrays). Unknown entries are dropped.
  */

@@ -10,10 +10,12 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Company, Sale } from "../types";
+import type { Company, CompanyType, Sale } from "../types";
 import { AccountLinks } from "./AccountLinks";
+import { CompanyVendorInputs } from "./CompanyVendorInputs";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
 import { sizes } from "./sizes";
+import { companyTypeChoices, hasVendorFacts } from "./vendorFacts";
 
 const isUrl = (url: string) => {
   if (!url) return;
@@ -28,6 +30,16 @@ const isUrl = (url: string) => {
   }
 };
 
+const refuseRcmWithVendorFacts = (
+  companyType: CompanyType | null,
+  company: Partial<Company>,
+) =>
+  companyType === "rcm" && hasVendorFacts(company)
+    ? "resources.companies.vendor.clear_before_rcm"
+    : undefined;
+
+const validateCompanyType = [required(), refuseRcmWithVendorFacts];
+
 export const CompanyInputs = () => {
   const isMobile = useIsMobile();
   const record = useRecordContext<Company>();
@@ -39,6 +51,7 @@ export const CompanyInputs = () => {
         <div className="flex flex-col gap-10 flex-1">
           <CompanyContactInputs />
           <CompanyContextInputs />
+          <CompanyVendorInputs />
         </div>
         <Separator orientation={isMobile ? "horizontal" : "vertical"} />
         <div className="flex flex-col gap-8 flex-1">
@@ -111,6 +124,12 @@ const CompanyContextInputs = () => {
           _: "Context",
         })}
       </h6>
+      <SelectInput
+        source="company_type"
+        choices={companyTypeChoices}
+        validate={validateCompanyType}
+        helperText={false}
+      />
       <SelectInput
         source="sector"
         choices={companySectors}

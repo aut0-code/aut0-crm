@@ -988,6 +988,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/vendorFacts.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useCompanyRoster.ts",
           "type": "registry:component"
         },
@@ -1009,6 +1013,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/GridList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyVendorInputs.tsx",
           "type": "registry:component"
         },
         {

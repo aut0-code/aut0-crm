@@ -22,7 +22,6 @@ const AUTH_COLUMNS = `
 `;
 
 const SKIPPED = [
-  "companies.current_vendor",
   "contact_channels.type",
   "contacts.preferred_next_step",
   "deals.estimate",
@@ -163,6 +162,87 @@ describe("the design parity seed", () => {
         contacts: contact_total,
       })),
     );
+  });
+
+  it("stores the current vendor of each provider with its date and recorder", async () => {
+    const vendors = await rowsAsRiley(`
+      select company.name, company.vendor_arrangement as arrangement, company.vendor_name as vendor,
+        company.vendor_type as type, target.name as linked, company.vendor_handles as handles,
+        company.vendor_known as known, company.vendor_source as source,
+        company.vendor_learned_on::text as learned_on, recorder.first_name as recorder
+      from public.companies_summary company
+      left join public.companies target on target.id = company.vendor_company_id
+      left join public.sales recorder on recorder.id = company.vendor_recorded_by
+      where company.vendor_arrangement is not null order by company.name`);
+
+    const nothingElse = {
+      linked: null,
+      handles: null,
+      known: null,
+      source: null,
+      learned_on: null,
+      recorder: null,
+    };
+    expect(vendors).toEqual([
+      {
+        name: "Bayline Surgical",
+        arrangement: "outside_vendor",
+        vendor: "Clearpath RCM",
+        type: "rcm_company",
+        linked: "Clearpath RCM",
+        handles: "Billing and NSA disputes",
+        known: null,
+        source: "Told us on a call",
+        learned_on: "2026-12-15",
+        recorder: "Riley",
+      },
+      {
+        name: "Eastfield Anesthesia",
+        arrangement: "in_house",
+        vendor: null,
+        type: null,
+        ...nothingElse,
+      },
+      {
+        name: "Harborview Anesthesia",
+        arrangement: "outside_vendor",
+        vendor: "Northline Billing",
+        type: "billing_company",
+        ...nothingElse,
+      },
+      {
+        name: "Lakeside Emergency Group",
+        arrangement: "outside_vendor",
+        vendor: "Clearpath RCM",
+        type: "rcm_company",
+        linked: "Clearpath RCM",
+        handles: "Billing and NSA disputes",
+        known: null,
+        source: "Named on their website",
+        learned_on: "2026-12-11",
+        recorder: "Sam",
+      },
+      {
+        name: "Summit Ortho",
+        arrangement: "outside_vendor",
+        vendor: "Meridian Claims Law",
+        type: "law_firm",
+        linked: null,
+        handles: "NSA disputes",
+        known: "Works on contingency. The group says updates are slow.",
+        source: "Learned on a call",
+        learned_on: "2026-12-17",
+        recorder: "Riley",
+      },
+    ]);
+  });
+
+  it("keeps the vendor rules on after seeding", async () => {
+    await expect(
+      rowsOf(
+        "update public.companies set company_type = 'rcm' where name = 'Summit Ortho'",
+      ),
+    ).rejects.toThrow(/cannot have vendor facts/);
   });
 
   it("gives each contact the reach shown in the images", async () => {

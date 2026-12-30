@@ -4,13 +4,14 @@
 
 - `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyContactsMobile.tsx`
 - `src/components/atomic-crm/companies/CompanyRoster.tsx`, `useCompanyRoster.ts`
+- `src/components/atomic-crm/companies/CompanyEdit.tsx`, `CompanyInputs.tsx`, `CompanyVendorInputs.tsx`, `vendorFacts.ts`
 - `src/components/atomic-crm/companies/AccountLinks.tsx`, `useAccountLinks.ts`
 - `src/components/atomic-crm/providers/supabase/account-roster.ts`
 - `e2e/account-roster.spec.ts`
 
 ## How to get to it
 
-Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. Open `http://127.0.0.1:<app_port>/` and sign up a synthetic operator with a unique address at example.invalid. Then seed four synthetic accounts and three contacts from the checkout. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
+Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0, 5176 and 54361 on slot 1. Open `http://127.0.0.1:<app_port>/` and sign up a synthetic operator with a unique address at example.invalid. Then seed four synthetic accounts, three contacts and one deal from the checkout. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first.
 
 ```sh
 mkdir -p test-results
@@ -49,13 +50,14 @@ const contactIds = [
   await member("Morgan", "Account lead", firm, "rcm_manager", [group, secondPractice]),
 ];
 await run(db.from("rcm_practice_links").insert([group, secondPractice].map(({ id }) => ({ rcm_company_id: firm.id, practice_company_id: id }))));
+await add("deals", { name: `Synthetic pilot ${marker}`, company_id: group.id, contact_ids: [], stage: "initial", sales_id });
 console.log(JSON.stringify({ marker, group, secondPractice, firm, annex, contactIds }, null, 2));
 SEED
 ```
 
 The file holds the marker and the ids. Avery and Blake are doctors whose own company is the group, and each also has a membership row for it, so a faulty roster would list them twice. Morgan works for Ledger RCM and manages billing for both practices.
 
-This independent read prints the saved links, and the roster and history that a link change must not touch. Save its first output as the baseline.
+This independent read prints the type of each account, the saved links, and the roster, history and number of deals that a link or type change must not touch. Save its first output as the baseline.
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'READ'
@@ -64,7 +66,7 @@ import { createClient } from "@supabase/supabase-js";
 const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
 if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
 const db = createClient(url, key, { auth: { persistSession: false } });
-const { firm, contactIds } = JSON.parse(readFileSync("test-results/account-roster-seed.json", "utf8"));
+const { group, secondPractice, firm, annex, contactIds } = JSON.parse(readFileSync("test-results/account-roster-seed.json", "utf8"));
 const read = async (table, columns, column, ids, orderBy) => {
   const query = db.from(table).select(columns).in(column, ids);
   const { data, error } = await orderBy.reduce((ordered, name) => ordered.order(name), query);
@@ -72,25 +74,30 @@ const read = async (table, columns, column, ids, orderBy) => {
   console.log(table);
   console.table(data);
 };
+await read("companies", "id, company_type", "id", [group, secondPractice, firm, annex].map(({ id }) => id), ["id"]);
 await read("rcm_practice_links", "rcm_company_id, practice_company_id", "rcm_company_id", [firm.id], ["practice_company_id"]);
 await read("contact_company_memberships", "contact_id, company_id, role", "contact_id", contactIds, ["company_id", "contact_id"]);
 await read("contact_notes", "id, contact_id, text, date", "contact_id", contactIds, ["id"]);
 await read("crm_activity_events", "id, contact_id, company_id, summary, occurred_at", "contact_id", contactIds, ["id"]);
+const { count, error } = await db.from("deals").select("id", { count: "exact", head: true }).eq("company_id", group.id);
+if (error) throw error;
+console.log("deals of the group:", count);
 READ
 ```
 
-Run every step at 1280×800 and 390×844. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. On desktop, the roster is in the contacts tab. On mobile, it is in the Contacts section of the page.
+Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile app has no page to edit a company. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. On desktop, the roster is in the contacts tab. On mobile, it is in the Contacts section of the page.
 
 1. Open the group. Its roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`. The desktop tab reads `3 contacts`.
 2. Under **Billing / RCM firms**, open Ledger RCM. Its **Client practices** are the group and Northside Practice.
 3. Open Northside Practice from there. Its roster lists Morgan as `RCM manager` and neither doctor. Open Ledger RCM from its **Billing / RCM firms**, then the group from **Client practices**.
-4. On the group, press **Unlink** next to Ledger RCM and reload. The page still says `No billing or RCM firm is linked yet.` Run the independent read: only the Northside link is left, and the other three tables match the baseline.
+4. On the group, press **Unlink** next to Ledger RCM and reload. The page still says `No billing or RCM firm is linked yet.` Run the independent read: only the Northside link is left, and everything else matches the baseline.
 5. Open Northside Practice. It still lists Ledger RCM and Morgan. Open Avery's contact page: the note is still there.
 6. On the group, keep **Add as** on `Billing / RCM firm`, choose Ledger RCM under **Company**, press **Link** and reload. Ledger RCM is listed once. The independent read matches the whole baseline.
 7. Repeat steps 4 and 6 with only the keyboard. Focus stays visible.
 8. Open Empty Annex. It says `No contacts found`, `No billing or RCM firm is linked yet.` and `No client practice is linked yet.`
 9. Open the group in two tabs. Unlink Ledger RCM in the first, then reload the second. Choose Ledger RCM in both and press **Link** in the first, then in the second. The second says `These accounts are already linked.`, and the independent read matches the baseline.
+10. On the group, press **Edit company**. **Type** reads `Provider`. Set it to `RCM company` and press **Save**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the group roster, the firm's client practices, the second practice, and the group after unlinking and after linking. Capture the viewport only: a full-page capture resizes the page and can come out blank. Also keep the baseline and later reads, the fixture marker and the tested commit. Delete `test-results/account-roster-seed.json` and discard the lane. The Playwright fixtures reset data, so run `e2e/account-roster.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the group roster, the firm's client practices, the second practice, the group after unlinking and after linking, and its edit page after the reload in step 10. Capture the viewport only: a full-page capture resizes the page and can come out blank. Also keep the baseline and later reads, the fixture marker and the tested commit. Delete `test-results/account-roster-seed.json` and discard the lane. The Playwright fixtures reset data, so run `e2e/account-roster.spec.ts` in a separate test instance from the observation session.
