@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(51);
+select plan(93);
 
 create function pg_temp.act_as(p_name text)
 returns void
@@ -320,6 +320,171 @@ select is(
   'the confirmed name survives the merge of two customers'
 );
 select is(pg_temp.customer_of(-3), pg_temp.customer_of(-8), 'the merged setups reference one customer');
+insert into public.companies (id, name, logo, fixture_run_id)
+values (-905, 'Test Second Practice', '{}', 'customer-proposal-test');
+insert into public.contacts (id, first_name, last_name, company_id, avatar, fixture_run_id)
+select id, first_name, 'Test', company_id, '{}', 'customer-proposal-test'
+from (values
+  (-931, 'Ivy', null), (-932, 'Jo', null), (-933, 'Kit', null), (-934, 'Lou', null), (-935, 'Lou Duplicate', null),
+  (-936, 'Mo', null), (-937, 'Mo Duplicate', null), (-938, 'Ned', null), (-939, 'Oz', -905), (-940, 'Pat', -905),
+  (-941, 'Quin', null)
+) as contact(id, first_name, company_id);
+insert into public.deals (id, name, company_id, contact_ids, stage, sales_id, fixture_run_id)
+select id, 'Test Deal ' || -id, company_id, contact_ids::bigint[], 'in-discussion', -901, 'customer-proposal-test'
+from (values
+  (-21, -905, '{-939}'), (-22, null, '{-931}'), (-23, null, '{-932}'), (-24, null, '{-932}'), (-25, -905, '{-939}'),
+  (-26, -905, '{-940}'), (-27, null, '{-934}'), (-28, null, '{-941}'), (-29, null, '{-936}'), (-30, null, '{-937}'),
+  (-31, null, '{-938}')
+) as deal(id, company_id, contact_ids);
+select pg_temp.win(id) from generate_series(-31, -21) as id \g /dev/null
+
+select pg_temp.save('owner', 'moved-draft', -21, 1, '{"selected_contact_ids": [-939]}') \g /dev/null
+select is(
+  pg_temp.run_as('owner', 'update public.deals set company_id = -902, contact_ids = array[-915]::bigint[] where id = -21'),
+  '1 rows', 'a won deal moves to an RCM firm'
+);
+select is(
+  pg_temp.read_setup(-21), '{"status": "pending_review", "name": null, "is_confirmed": false, "contacts": [-915]}',
+  'the moved deal is pending review and offers no contact of the earlier practice'
+);
+select is(
+  pg_temp.save('owner', 'moved-stale', -21, 2, '{}'), '{"refused": "22023 crm_customer_setup_conflict"}',
+  'a save read before the move is refused'
+);
+select is(
+  pg_temp.run_as('owner', 'update public.deals set company_id = -901, contact_ids = array[-911]::bigint[] where id = -21'),
+  '1 rows', 'the won deal moves to a supported practice'
+);
+select is(
+  pg_temp.read_setup(-21),
+  '{"status": "open", "name": "Test Group Practice", "is_confirmed": false, "contacts": [-911, -914, -913]}',
+  'the moved deal proposes the practice it now belongs to'
+);
+select is(pg_temp.customer_of(-21), pg_temp.customer_of(-1), 'the moved deal references the customer of that practice');
+select is(
+  pg_temp.progress(-21), '{"stage": "won", "version": 4, "draft": {}, "open_followups": 1}',
+  'the moved deal stays Won with one follow-up and no draft from the earlier account'
+);
+select is(
+  pg_temp.run_as('owner', 'update public.deals set contact_ids = array[-931,-933]::bigint[] where id = -22'), '1 rows',
+  'a second participant joins a won solo deal'
+);
+select is(
+  pg_temp.read_setup(-22), '{"status": "pending_review", "name": null, "is_confirmed": false, "contacts": [-931, -933]}',
+  'a solo deal that gains a participant is pending review'
+);
+select is(
+  pg_temp.save('owner', 'group-kept', -25, 1, '{"selected_contact_ids": [-939]}') ->> 'version', '2', 'a group draft is saved'
+);
+select is(
+  pg_temp.run_as('owner', $$update public.deals set contact_ids = '{-939,-940}', name = 'Test Renamed' where id = -25$$),
+  '1 rows', 'a participant from the same practice joins a won group deal'
+);
+select is(
+  pg_temp.progress(-25), '{"stage": "won", "version": 2, "draft": {"selected_contact_ids": [-939]}, "open_followups": 1}',
+  'an edit within the same account keeps the version and the draft'
+);
+select is(
+  pg_temp.run_as('owner', 'insert into public.rcm_practice_links (rcm_company_id, practice_company_id) values (-905, -903)'),
+  '1 rows', 'a practice is recorded as an RCM firm after its deals closed'
+);
+select is(
+  pg_temp.read_setup(id) ->> 'status', 'pending_review', format('setup %s of the new RCM firm is pending review', id)
+) from unnest(array[-25, -26]) as id;
+select is(
+  pg_temp.run_as('owner', 'delete from public.rcm_practice_links where rcm_company_id = -905'), '1 rows', 'the RCM link is corrected'
+);
+select is(
+  pg_temp.read_setup(-25) ->> 'name', 'Test Second Practice', 'the corrected practice is proposed again'
+);
+
+select is(
+  pg_temp.save('owner', 'shared-alpha', -23, 1, '{"customer_name": "Alpha", "confirm_customer_name": true}') ->> 'status',
+  'open', 'one of two solo setups confirms the shared customer'
+);
+select is(
+  pg_temp.read_setup(-24), '{"status": "open", "name": "Alpha", "is_confirmed": true, "contacts": [-932]}',
+  'the other setup of the customer no longer needs confirmation'
+);
+select is(
+  pg_temp.save('owner', 'shared-beta', -24, 1, '{"customer_name": "Beta", "confirm_customer_name": true}'),
+  '{"refused": "22023 crm_customer_setup_conflict"}', 'a confirmation read before the customer was confirmed is refused'
+);
+select is(pg_temp.read_setup(-23) ->> 'name', 'Alpha', 'the refused confirmation keeps the confirmed name');
+select is(
+  pg_temp.save('owner', 'shared-same', -23, 2, '{"customer_name": "Alpha", "confirm_customer_name": true}') ->> 'version',
+  '3', 'the same name is confirmed again'
+);
+select is(
+  pg_temp.save('owner', 'shared-reread', -24, 2, '{"customer_name": "Beta", "confirm_customer_name": true}') ->> 'version',
+  '3', 'a confirmation read after the customer was confirmed is saved'
+);
+select is(pg_temp.read_setup(-23) ->> 'name', 'Beta', 'the later confirmation renames the shared customer');
+select is(
+  pg_temp.save('owner', 'practice-alpha', -25, 4, '{"customer_name": "Practice Alpha", "confirm_customer_name": true}') ->> 'status',
+  'open', 'one of two open practice setups confirms the name'
+);
+select is(
+  pg_temp.save('owner', 'practice-beta', -26, 3, '{"customer_name": "Practice Beta", "confirm_customer_name": true}'),
+  '{"refused": "22023 crm_customer_setup_conflict"}', 'a stale confirmation of a practice name is refused'
+);
+
+select pg_temp.save('owner', 'winner-a', -27, 1, '{"customer_name": "A", "confirm_customer_name": true}') \g /dev/null
+select pg_temp.save('owner', 'winner-b', -28, 1, '{"customer_name": "B", "confirm_customer_name": true}') \g /dev/null
+create temporary table winner_before as select pg_temp.customer_of(-27) as customer_id;
+select is(
+  pg_temp.run_as('owner', 'update public.deals set contact_ids = array[-934,-941]::bigint[] where id = -27'), '1 rows',
+  'an unrelated contact joins the deal of a confirmed solo customer'
+);
+select is(pg_temp.run_as('owner', 'select public.merge_contacts(-934, -935)'), '1 rows', 'the solo contact is merged into a duplicate');
+select results_eq(
+  'select customer.contact_id, customer.name from public.crm_customers as customer join winner_before on customer_id = customer.id',
+  $$values (-935::bigint, 'A')$$, 'the customer moves to the merge winner and not to the other participant'
+);
+select is(
+  pg_temp.read_setup(-28), '{"status": "open", "name": "B", "is_confirmed": true, "contacts": [-941]}',
+  'the unrelated customer is unchanged'
+);
+select is(
+  pg_temp.run_as('owner', 'update public.deals set contact_ids = array[-935]::bigint[] where id = -27'), '1 rows',
+  'the unrelated contact leaves the deal'
+);
+select is(
+  pg_temp.read_setup(-27), '{"status": "open", "name": "A", "is_confirmed": true, "contacts": [-935]}',
+  'the merge winner still has the confirmed customer'
+);
+select pg_temp.save('owner', 'merge-confirm', -29, 1, '{"customer_name": "Mo Billing", "confirm_customer_name": true}') \g /dev/null
+select is(pg_temp.run_as('owner', 'select public.merge_contacts(-936, -937)'), '1 rows', 'a confirmed customer is merged into an unconfirmed one');
+select is(
+  pg_temp.save('owner', 'merge-stale', -30, 1, '{"customer_name": "Stale", "confirm_customer_name": true}'),
+  '{"refused": "22023 crm_customer_setup_conflict"}', 'a confirmation read before the merge is refused'
+);
+select is(
+  pg_temp.read_setup(-30), '{"status": "open", "name": "Mo Billing", "is_confirmed": true, "contacts": [-937]}',
+  'the setup of the merge winner takes the confirmed name'
+);
+
+select pg_temp.save('owner', 'removed-confirm', -31, 1, '{"customer_name": "Ned Billing", "confirm_customer_name": true}') \g /dev/null
+select is(pg_temp.run_as('owner', 'delete from public.contacts where id = -938'), '1 rows', 'the only contact of a solo deal is deleted');
+select is(
+  pg_temp.read_setup(-31), '{"status": "pending_review", "name": null, "is_confirmed": false, "contacts": []}',
+  'a setup whose last contact is deleted is pending review'
+);
+select is(pg_temp.run_as('owner', 'delete from public.contacts where id = -940'), '1 rows', 'the only participant of a group deal is deleted');
+select is(
+  pg_temp.read_setup(-26) - 'contacts', '{"status": "pending_review", "name": null, "is_confirmed": false}',
+  'a group setup without a participant is pending review'
+);
+select is(pg_temp.run_as('owner', 'delete from public.contacts where id = -933'), '1 rows', 'one of two solo participants is deleted');
+select is(
+  pg_temp.read_setup(-22), '{"status": "needs_confirmation", "name": "Ivy Test", "is_confirmed": false, "contacts": [-931]}',
+  'the participant who is left is proposed and requires confirmation'
+);
+select is_empty(
+  $$select deal_id from public.crm_customer_setups where status <> 'pending_review' and customer_id is null$$,
+  'no setup outside pending review is without a customer'
+);
+
 select is(pg_temp.outbound(), counts, 'saving setups sends no invitation, message or request') from outbound_before;
 
 select * from finish();

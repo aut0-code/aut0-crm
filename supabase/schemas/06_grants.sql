@@ -52,9 +52,15 @@ revoke all on function crm_private.open_customer_setup() from public, anon, auth
 revoke all on function crm_private.keep_customer_setup_followup() from public, anon, authenticated, service_role;
 
 revoke all on function
+  crm_private.lock_deal_participants(bigint[], text),
   crm_private.propose_customer(bigint, bigint[], text),
-  crm_private.keep_solo_customer()
+  crm_private.customer_setup_status(public.crm_customers),
+  crm_private.reconcile_customer_setups(bigint[]),
+  crm_private.reconcile_changed_account()
 from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.move_solo_customer(bigint, bigint) from public, anon;
+grant execute on function crm_private.move_solo_customer(bigint, bigint) to authenticated, service_role;
 
 revoke all on function public.save_customer_setup(text, bigint, integer, jsonb) from public, anon;
 grant execute on function public.save_customer_setup(text, bigint, integer, jsonb) to authenticated, service_role;
