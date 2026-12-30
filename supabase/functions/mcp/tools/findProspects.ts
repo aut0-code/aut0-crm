@@ -22,6 +22,8 @@ interface Prospect {
   }[];
   contactable: boolean;
   suppressed: boolean;
+  company_type?: "provider" | "rcm";
+  current_vendor?: string | null;
 }
 
 export interface ProspectPage {
@@ -145,12 +147,14 @@ detailed as (
     ) as accounts,
     exists (
       select 1 from public.contact_restrictions where contact_id = page.id
-    ) as is_restricted
+    ) as is_restricted,
+    null as company_type,
+    null as current_vendor
   from page where type = 'provider'
   union all
   select
     page.*,
-    (select name from public.companies where id = page.id),
+    organization.name,
     (
       select coalesce(jsonb_agg(jsonb_build_object(
         'organization_id', company.id, 'name', company.name, 'role', linked.role
@@ -164,8 +168,12 @@ detailed as (
       ) as linked
       join public.companies company on company.id = linked.company_id
     ),
-    false
-  from page where type = 'organization'
+    false,
+    organization.company_type,
+    organization.vendor_name
+  from page
+  left join public.companies organization on organization.id = page.id
+  where type = 'organization'
 ),
 revisions as (${revisionsSql(
   "array(select id from page where type = 'provider')",
@@ -197,7 +205,10 @@ select
       'contactable', channels @> '[{"suppressed": false}]',
       'suppressed', is_restricted
         or (channels <> '[]' and not channels @> '[{"suppressed": false}]')
-    ) order by position), '[]')
+    ) || case when type = 'organization'
+      then jsonb_build_object('company_type', company_type, 'current_vendor', current_vendor)
+      else '{}'
+    end order by position), '[]')
     from described
   ) as candidates
 `;
@@ -303,7 +314,7 @@ export const findProspects: CrmTool<
         title: "Find Prospects",
         description: `Find the providers and organizations the user can access. Search by exactly one of ${SEARCH_FIELDS.join(", ")}.
 
-Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel is not suppressed. suppressed means do not contact, and contactable is then always false. A channel can also be suppressed on its own. revision identifies the state you read: pass it to save_prospect to edit the record.
+Each candidate has a stable type and id, the reasons it matched, its account links, its channel types, and two flags. contactable means at least one channel is not suppressed. suppressed means do not contact, and contactable is then always false. A channel can also be suppressed on its own. revision identifies the state you read: pass it to save_prospect to edit the record. An organization also has its company_type, provider or rcm (a billing company), and current_vendor, the name of the outside vendor it uses today, or null.
 
 When ambiguous is true, the search does not identify one provider: a shared practice number or a former channel never tells which provider it reached. Do not pick a candidate. Ask the user, or search by provider_id, external_id or a direct channel.
 
