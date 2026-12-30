@@ -125,13 +125,10 @@ export const toResearchKey = (text: string) =>
     .map((word) => (canHoldPathOrIdentifier(word) ? word : normalize(word)))
     .join(" ");
 
-// Folded as a whole word, a capital sigma at its end would become another letter.
-const foldEachCharacter = (text: string) =>
-  Array.from(text, (character) => character.toLowerCase()).join("");
-
+/** IDNA folds the domain itself. Folding it first can change a Greek sigma. */
 export const toMailboxKey = (email: string) => {
   const [, user, domain] = /^(.*[@\uFF20\uFE6B])?(.*)$/su.exec(email)!;
   if (user === undefined) return normalize(email);
-  const ascii = domainToASCII(foldEachCharacter(domain)) || normalize(domain);
+  const ascii = domainToASCII(domain) || normalize(domain);
   return normalize(user) + ascii.replace(/\.$/, "");
 };

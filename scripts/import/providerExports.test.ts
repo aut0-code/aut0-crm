@@ -903,7 +903,7 @@ describe("i1-identity", () => {
         { email: "office@xn--24-ibcpb.invalid" },
       ],
       [
-        "a Unicode domain in capitals that IDNA does not fold",
+        "a Unicode domain with a capital sharp s",
         { email: "office@STRA\u1e9eE.invalid" },
         { email: "office@xn--strae-oqa.invalid" },
       ],
