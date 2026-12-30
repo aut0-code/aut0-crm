@@ -115,6 +115,32 @@ describe("DealList", () => {
       .not.toBeInTheDocument();
   });
 
+  it("shows an estimate of $0 worked out from all four numbers", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          companies: [buildCompany()],
+          deals: [
+            buildDeal({
+              amount: 0,
+              cases_per_month: 60,
+              win_rate_percent: 0,
+              average_award: 1200,
+              fee_percent: 15,
+            }),
+          ],
+        }}
+        initialEntries={["/deals/1/show"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    const deal = screen.getByRole("dialog");
+    await expect.element(deal.getByText("Yearly estimate")).toBeVisible();
+    await expect.element(deal.getByText(/^\$0/)).toBeVisible();
+  });
+
   it("shows the number of deals per stage and of existing participants per deal", async () => {
     const screen = await render(<WithDeletedContact path="/deals" />);
 

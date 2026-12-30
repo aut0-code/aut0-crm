@@ -149,9 +149,14 @@ describe("the yearly estimate", () => {
 describe("the limits", () => {
   const REFUSED: [string, number][] = [
     ["fee_percent", 100.01],
+    ["fee_percent", 100.001],
+    ["fee_percent", 1000],
     ["fee_percent", -1],
+    ["fee_percent", -0.001],
     ["win_rate_percent", 101],
+    ["win_rate_percent", 100.001],
     ["win_rate_percent", -0.5],
+    ["win_rate_percent", -0.001],
     ["term_months", 0],
     ["cases_per_month", -1],
     ["average_award", -1],
@@ -178,6 +183,18 @@ describe("the limits", () => {
     });
 
     expect((await readDeal(id)).amount).toBe(0);
+  });
+
+  it("stores percentages inside the limits with two decimals", async () => {
+    const id = await addDeal({ fee_percent: 99.999, win_rate_percent: 0.001 });
+    expect(await readDeal(id)).toMatchObject({
+      fee_percent: "100.00",
+      win_rate_percent: "0.00",
+    });
+
+    expect(await updateDeal(id, { fee_percent: 12.345 })).toMatchObject({
+      fee_percent: "12.35",
+    });
   });
 });
 

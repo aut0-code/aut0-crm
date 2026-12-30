@@ -81,6 +81,7 @@ const DealLinkedToInputs = () => {
 const DealMiscInputs = () => {
   const { dealCategories } = useConfigurationContext();
   const translate = useTranslate();
+  const record = useRecordContext<Deal>();
   return (
     <div className="flex flex-col gap-4 flex-1">
       <h6 className="text-lg font-semibold">
@@ -107,7 +108,9 @@ const DealMiscInputs = () => {
       />
       <NumberInput
         source="amount"
-        format={(amount: number | null) => getDealEstimate({ amount }) ?? ""}
+        format={(amount: number | null) =>
+          getDealEstimate({ ...record, amount }) ?? ""
+        }
         validate={validateEstimate}
         helperText={false}
       />

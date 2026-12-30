@@ -9,10 +9,27 @@ export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
 
 const FORMER_DEFAULT_AMOUNT = 0;
 
-export const getDealEstimate = ({
-  amount,
-}: Pick<Deal, "amount">): number | null =>
-  amount == null || amount === FORMER_DEFAULT_AMOUNT ? null : amount;
+type DealEstimate = Pick<
+  Deal,
+  | "amount"
+  | "cases_per_month"
+  | "win_rate_percent"
+  | "average_award"
+  | "fee_percent"
+>;
+
+/** An amount of 0 is an estimate only when the database worked it out from all four numbers. */
+export const getDealEstimate = (deal: DealEstimate): number | null => {
+  const isWorkedOut = [
+    deal.cases_per_month,
+    deal.win_rate_percent,
+    deal.average_award,
+    deal.fee_percent,
+  ].every((input) => input != null);
+  return deal.amount === FORMER_DEFAULT_AMOUNT && !isWorkedOut
+    ? null
+    : (deal.amount ?? null);
+};
 
 export const formatDealCategories = (
   dealCategories: LabeledValue[],

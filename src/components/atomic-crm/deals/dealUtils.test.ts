@@ -32,6 +32,19 @@ describe("getDealEstimate", () => {
   ])("reads an amount of %s as %s", (amount, estimate) => {
     expect(getDealEstimate({ amount })).toBe(estimate);
   });
+
+  it("reads an amount of 0 as an estimate only when all four numbers are set", () => {
+    const deal = {
+      amount: 0,
+      cases_per_month: 60,
+      win_rate_percent: 0,
+      average_award: 1200,
+      fee_percent: 15,
+    };
+
+    expect(getDealEstimate(deal)).toBe(0);
+    expect(getDealEstimate({ ...deal, fee_percent: null })).toBeNull();
+  });
 });
 
 describe("isISODateString", () => {

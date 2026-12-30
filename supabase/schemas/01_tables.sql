@@ -234,10 +234,10 @@ create table public.deals (
     lost_reason text,
     onboarded_on date,
     first_used_on date,
-    fee_percent numeric(5,2),
+    fee_percent numeric,
     term_months integer,
     cases_per_month integer,
-    win_rate_percent numeric(5,2),
+    win_rate_percent numeric,
     average_award bigint,
     -- Rejects implausible dates, e.g. typos such as 5-digit years, plus BC dates and infinity, which the UI cannot display
     constraint deals_expected_closing_date_range check (expected_closing_date between '1900-01-01' and '2900-12-31')

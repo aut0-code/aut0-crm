@@ -1,8 +1,8 @@
 alter table public.deals
-  add column if not exists fee_percent numeric(5,2),
+  add column if not exists fee_percent numeric,
   add column if not exists term_months integer,
   add column if not exists cases_per_month integer,
-  add column if not exists win_rate_percent numeric(5,2),
+  add column if not exists win_rate_percent numeric,
   add column if not exists average_award bigint;
 
 comment on column public.deals.amount is 'Yearly estimate in whole dollars';
@@ -23,6 +23,10 @@ begin
   then
     raise exception using errcode = '22023', message = 'invalid deal estimate', hint = 'crm_deal_estimate_invalid';
   end if;
+
+  -- Rounded here, because a numeric(5,2) column would round 100.001 to 100 before the check above.
+  new.fee_percent := round(new.fee_percent, 2);
+  new.win_rate_percent := round(new.win_rate_percent, 2);
 
   if num_nulls(new.cases_per_month, new.win_rate_percent, new.average_award, new.fee_percent) = 0 then
     new.amount := round(

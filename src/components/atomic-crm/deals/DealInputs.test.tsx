@@ -161,6 +161,22 @@ describe("DealInputs", () => {
       .toMatchObject({ fee_percent: null, term_months: null });
   });
 
+  it("shows an estimate of 0 worked out from all four numbers", async () => {
+    const screen = await renderLoadedDeal({
+      deal: {
+        amount: 0,
+        cases_per_month: 60,
+        win_rate_percent: 0,
+        average_award: 1200,
+        fee_percent: 15,
+      },
+    });
+
+    await expect
+      .element(screen.getByLabelText("Yearly estimate"))
+      .toHaveValue(0);
+  });
+
   it.each([
     ["Fee (% of wins)", "100.01", "Must be 100 or less"],
     ["Fee (% of wins)", "-1", "Must be at least 0"],

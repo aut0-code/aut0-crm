@@ -289,6 +289,29 @@ describe("DataImportButton", () => {
     },
   );
 
+  it.each([
+    ["term_months", "0.9", "1"],
+    ["cases_per_month", "-0.4", "0"],
+    ["average_award", "-0.4", "0"],
+    ["amount", "-0.4", "0"],
+  ])(
+    "fails only the deal row whose %s is %s, and keeps %s",
+    async (column, refused, accepted) => {
+      const { dataProvider, screen } = await renderImport(useDealImport, [
+        { name: "Refused", [column]: refused },
+        { name: "Valid", [column]: accepted },
+      ]);
+
+      await screen.getByRole("button", { name: "run import" }).click();
+      await expect.element(screen.getByText("imported")).toBeVisible();
+
+      const { data: deals } = await listAll(dataProvider, "deals");
+      expect(deals).toEqual([
+        expect.objectContaining({ name: "Valid", [column]: Number(accepted) }),
+      ]);
+    },
+  );
+
   it("appends imported deals below the deals already in their stage", async () => {
     const { dataProvider, screen } = await renderImport(
       useDealImport,
