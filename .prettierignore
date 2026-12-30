@@ -26,3 +26,8 @@ cypress/screenshots
 !.yarn/sdks
 !.yarn/versions
 .github
+
+# Generated reference pack for the CRM redesign
+/docs/design/crm-redesign/**/*.html
+/docs/design/crm-redesign/**/*.json
+/docs/design/crm-redesign/tokens.css

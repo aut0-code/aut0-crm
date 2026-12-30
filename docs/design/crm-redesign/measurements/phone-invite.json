@@ -1,0 +1,20 @@
+[
+{"region":null,"tag":"div","box":[0,0,390,844],"background":"#ffffff","padding":"24px 20px","gap":"32px"},
+{"region":null,"tag":"h1","box":[20,88,350,33.59],"text":"Join aut0 CRM","font":"600 30px/33.6px","spacing":"-0.6px","color":"#1a2e45"},
+{"region":null,"tag":"p","box":[20,127.59,350,43.5],"text":"Your invitation is ready. Choose how you want to sign in.","font":"400 15px/21.75px","color":"#52525b"},
+{"region":null,"tag":"div","box":[20,193.09,350,66.05],"background":"#f4f5f7","radius":"10px","padding":"12px 14px","gap":"12px"},
+{"region":null,"tag":"span","box":[34,208.11,36,36],"text":"SR","font":"600 13px/18.85px","color":"#9a3412","background":"#fde8d7","radius":"50%"},
+{"region":null,"tag":"span","box":[82,205.09,160.8,21.75],"text":"Sam Rivera","font":"500 15px/21.75px","color":"#1a2e45"},
+{"region":null,"tag":"span","box":[82,226.84,160.8,20.3],"text":"sam.rivera@example.com","font":"400 14px/20.3px","color":"#5f6875"},
+{"region":null,"tag":"a","box":[20,275.14,350,46],"text":"Continue with Google","font":"500 15px/21.75px","color":"#1f1f1f","background":"#ffffff","border":"1px #747775","radius":"8px","padding":"0px 12px","gap":"10px"},
+{"region":null,"tag":"svg","box":[108.45,288.14,20,20],"color":"#1f1f1f"},
+{"region":null,"tag":"p","box":[20,337.14,350,20.3],"text":"Pick the Google account for the address above.","font":"400 14px/20.3px","color":"#5f6875"},
+{"region":null,"tag":"div","box":[20,373.44,350,20.3],"text":"or choose a password","font":"400 14px/20.3px","color":"#5f6875","gap":"12px"},
+{"region":null,"tag":"span","box":[20,383.08,95.72,1],"background":"#e4e4e7"},
+{"region":null,"tag":"span","box":[274.28,383.08,95.72,1],"background":"#e4e4e7"},
+{"region":null,"tag":"label","box":[20,409.73,350,20.3],"text":"New password","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":null,"tag":"input","box":[20,436.03,350,44],"background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":null,"tag":"label","box":[20,496.03,350,20.3],"text":"Confirm password","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":null,"tag":"input","box":[20,522.33,350,44],"background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":null,"tag":"a","box":[20,582.33,350,46],"text":"Save password and continue","font":"500 14px/14px","color":"#1a2e45","background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 14px","gap":"7px"}
+]

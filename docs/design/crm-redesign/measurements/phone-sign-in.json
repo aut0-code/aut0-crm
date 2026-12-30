@@ -1,0 +1,17 @@
+[
+{"region":null,"tag":"div","box":[0,0,390,844],"background":"#ffffff","padding":"24px 20px","gap":"32px"},
+{"region":null,"tag":"h1","box":[20,88,350,33.59],"text":"Welcome back","font":"600 30px/33.6px","spacing":"-0.6px","color":"#1a2e45"},
+{"region":null,"tag":"p","box":[20,127.59,350,21.75],"text":"Sign in to aut0 CRM.","font":"400 15px/21.75px","color":"#52525b"},
+{"region":null,"tag":"a","box":[20,171.34,350,46],"text":"Sign in with Google","font":"500 15px/21.75px","color":"#1f1f1f","background":"#ffffff","border":"1px #747775","radius":"8px","padding":"0px 12px","gap":"10px"},
+{"region":null,"tag":"svg","box":[116.63,184.34,20,20],"color":"#1f1f1f"},
+{"region":null,"tag":"div","box":[20,233.34,350,20.3],"text":"or use your email","font":"400 14px/20.3px","color":"#5f6875","gap":"12px"},
+{"region":null,"tag":"span","box":[20,242.98,110.53,1],"background":"#e4e4e7"},
+{"region":null,"tag":"span","box":[259.47,242.98,110.53,1],"background":"#e4e4e7"},
+{"region":null,"tag":"label","box":[20,269.64,350,20.3],"text":"Email","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":null,"tag":"input","box":[20,295.94,350,44],"text":"name@example.com","font":"400 16px/normal","color":"#1a2e45","background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":null,"tag":"label","box":[20,355.94,350,20.3],"text":"Password","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":null,"tag":"input","box":[20,382.23,350,44],"background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":null,"tag":"a","box":[20,442.23,350,46],"text":"Sign in","font":"500 14px/14px","color":"#ffffff","background":"#1a2e45","border":"1px #1a2e45","radius":"8px","padding":"0px 14px","gap":"7px"},
+{"region":null,"tag":"a","box":[138.92,504.23,112.14,20.3],"text":"Forgot password?","font":"500 14px/20.3px","color":"#2558c4"},
+{"region":null,"tag":"p","box":[20,540.53,350,40.59],"text":"Accounts are by invitation. Ask an administrator if you need access.","font":"400 14px/20.3px","color":"#5f6875"}
+]
