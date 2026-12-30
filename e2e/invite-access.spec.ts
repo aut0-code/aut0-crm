@@ -243,7 +243,7 @@ const openIdentity = async (page: Page, isMobile: boolean, member: Member) => {
 const logOut = async (page: Page, isMobile: boolean, member: Member) => {
   await openIdentity(page, isMobile, member);
   await page
-    .getByRole(isMobile ? "button" : "menuitem", { name: "Logout" })
+    .getByRole(isMobile ? "button" : "menuitem", { name: "Log out" })
     .click();
 };
 

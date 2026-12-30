@@ -75,7 +75,7 @@ describe("page opened by a sign-in retry", () => {
     await page.viewport(390, 844);
     const screen = await openCrm("/settings");
 
-    await screen.getByRole("button", { name: "Logout" }).click();
+    await screen.getByRole("button", { name: "Log out" }).click();
     await failSignInThenRetry(screen);
 
     await expect.element(screen.getByText("Dashboard page")).toBeVisible();
@@ -87,7 +87,7 @@ describe("page opened by a sign-in retry", () => {
     const screen = await openCrm("/profile");
 
     await screen.getByRole("button", { name: "J", exact: true }).click();
-    await screen.getByRole("menuitem", { name: "Logout" }).click();
+    await screen.getByRole("menuitem", { name: "Log out" }).click();
     await failSignInThenRetry(screen);
 
     await expect.element(screen.getByText("Dashboard page")).toBeVisible();

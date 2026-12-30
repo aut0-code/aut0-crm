@@ -688,7 +688,7 @@ export const englishCrmMessages = {
       title: "Import data",
     },
     header: {
-      import_data: "Import from JSON",
+      import_data: "Import data",
     },
     search: {
       title: "Search",

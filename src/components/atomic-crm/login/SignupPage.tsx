@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useDataProvider, useLogin, useNotify, useTranslate } from "ra-core";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { Navigate, useNavigate } from "react-router";
@@ -19,7 +19,7 @@ import { googleWorkplaceDomain } from "./authConfig";
 export const SignupPage = () => {
   const queryClient = useQueryClient();
   const dataProvider = useDataProvider<CrmDataProvider>();
-  const { darkModeLogo: logo, title } = useConfigurationContext();
+  const { darkModeLogo, lightModeLogo, title } = useConfigurationContext();
   const navigate = useNavigate();
   const translate = useTranslate();
   const { data: isInitialized, isPending } = useQuery({
@@ -98,12 +98,8 @@ export const SignupPage = () => {
   return (
     <div className="h-screen p-8">
       <div className="flex items-center gap-4">
-        <img
-          src={logo}
-          alt={title}
-          width={24}
-          className="filter brightness-0 dark:invert"
-        />
+        <img className="[.light_&]:hidden h-6" src={darkModeLogo} alt={title} />
+        <img className="[.dark_&]:hidden h-6" src={lightModeLogo} alt={title} />
         <h1 className="text-xl font-semibold">{title}</h1>
       </div>
       <div className="h-full">
@@ -163,11 +159,12 @@ export const SignupPage = () => {
               <Button
                 type="submit"
                 disabled={!isValid || isSignUpPending}
+                aria-busy={isSignUpPending || undefined}
                 className="w-full"
               >
                 {isSignUpPending ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    <RefreshCw className="size-[15px] animate-spin motion-reduce:animate-none" />
                     {translate("crm.auth.signup.creating", {
                       _: "Creating...",
                     })}

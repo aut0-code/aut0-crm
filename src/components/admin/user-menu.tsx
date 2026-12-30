@@ -61,17 +61,16 @@ export function UserMenu({ children }: UserMenuProps) {
             <AvatarFallback>{identity?.fullName?.charAt(0)}</AvatarFallback>
           </Avatar>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-56" align="end">
+        <DropdownMenuContent
+          className="w-58"
+          align="end"
+          data-region="user-menu-opens-above-the-sidebar-card"
+        >
           <DropdownMenuGroup>
-            <DropdownMenuLabel className="font-normal">
-              <div className="flex flex-col space-y-1">
-                <p className="text-sm font-medium leading-none">
-                  {identity?.fullName}
-                </p>
-              </div>
+            <DropdownMenuLabel className="sr-only">
+              {identity?.fullName}
             </DropdownMenuLabel>
           </DropdownMenuGroup>
-          <DropdownMenuSeparator />
           {children}
           {Children.count(children) > 0 && <DropdownMenuSeparator />}
           <DropdownMenuItem

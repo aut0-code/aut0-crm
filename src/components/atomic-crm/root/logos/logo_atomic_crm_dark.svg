@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <mask id="a0">
-    <path fill="#fff" d="M0 0h32v32H0z"/>
-    <path fill="none" stroke="#000" stroke-width="3" d="M14.5 10.5v12M14.5 16.5a4.25 4.5 0 1 0-8.5 0a4.25 4.5 0 1 0 8.5 0M26 16a3.75 6 0 1 0-7.5 0a3.75 6 0 1 0 7.5 0"/>
-  </mask>
-  <path fill="#fff" mask="url(#a0)" d="M7 0h18a7 7 0 0 1 7 7v18a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7V7a7 7 0 0 1 7-7z"/>
-</svg>

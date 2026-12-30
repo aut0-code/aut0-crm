@@ -9,9 +9,10 @@ vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: mockIsMobile }));
 
 const UNBROKEN_NAME =
   "Wolfeschlegelsteinhausenbergerdorffwelchevoralternwarengewissen";
-const PAPER = "rgb(247, 244, 238)";
-const NAVY = "rgb(20, 33, 61)";
-const COBALT = "rgb(29, 78, 216)";
+const PAPER = "rgb(252, 252, 250)";
+const NAVY = "rgb(26, 46, 69)";
+const COBALT = "rgb(45, 106, 227)";
+const BRAND_FONT = '"Outfit Variable", ui-sans-serif, system-ui, sans-serif';
 
 const TEXT_ON_SURFACE = [
   ["foreground", "background"],
@@ -59,7 +60,7 @@ describe("brand shell", () => {
     await page.viewport(1280, 800);
   });
 
-  it("sets serif headings and sans controls in navy on paper, each with a local fallback", async () => {
+  it("sets headings and controls in navy Outfit on paper, with a local fallback", async () => {
     const screen = await render(
       <StoryWrapper>
         <Header />
@@ -70,11 +71,11 @@ describe("brand shell", () => {
     await expect.element(activeTab).toHaveAttribute("aria-current", "page");
 
     expect(getComputedStyle(title.element())).toMatchObject({
-      fontFamily: '"Newsreader Variable", Georgia, "Times New Roman", serif',
+      fontFamily: BRAND_FONT,
       color: NAVY,
     });
     expect(getComputedStyle(activeTab.element())).toMatchObject({
-      fontFamily: '"Inter Variable", ui-sans-serif, system-ui, sans-serif',
+      fontFamily: BRAND_FONT,
       borderBottomColor: COBALT,
     });
     expect(getComputedStyle(document.body).backgroundColor).toBe(PAPER);

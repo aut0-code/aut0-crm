@@ -11,11 +11,10 @@ const OPERATOR = {
 
 const LONG_LAST_NAME =
   "Montgomery-Featherstonehaugh-Wolfeschlegelsteinhausenbergerdorff";
-const PAPER = "rgb(247, 244, 238)";
-const NAVY = "rgb(20, 33, 61)";
-const COBALT = "rgb(29, 78, 216)";
-const HEADING_FONT = '"Newsreader Variable", Georgia, "Times New Roman", serif';
-const CONTROL_FONT = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
+const PAPER = "rgb(252, 252, 250)";
+const NAVY = "rgb(26, 46, 69)";
+const COBALT = "rgb(45, 106, 227)";
+const BRAND_FONT = '"Outfit Variable", ui-sans-serif, system-ui, sans-serif';
 
 const signIn = async (page: Page) => {
   await page.getByLabel("Email").fill(OPERATOR.email);
@@ -27,13 +26,13 @@ const signIn = async (page: Page) => {
 const logOut = async (page: Page, isMobile: boolean) => {
   if (isMobile) {
     await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Logout" }).click();
+    await page.getByRole("button", { name: "Log out" }).click();
   } else {
     await page.getByRole("button", { name: "R", exact: true }).click();
     await expect(
       page.getByRole("menu").getByText("Riley Operator"),
     ).toBeVisible();
-    await page.getByRole("menuitem", { name: "Logout" }).click();
+    await page.getByRole("menuitem", { name: "Log out" }).click();
   }
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 };
@@ -71,10 +70,10 @@ const loadedFonts = (page: Page) =>
 const expectBrandFonts = async (page: Page, headingName: string) => {
   await expect(
     page.getByRole("heading", { name: headingName, exact: true }),
-  ).toHaveCSS("font-family", HEADING_FONT);
+  ).toHaveCSS("font-family", BRAND_FONT);
   await expect(
     page.getByRole("button", { name: "Search", exact: true }),
-  ).toHaveCSS("font-family", CONTROL_FONT);
+  ).toHaveCSS("font-family", BRAND_FONT);
 };
 
 const expectNoSidewaysScroll = async (page: Page) => {
@@ -186,7 +185,7 @@ test("shows the aut0 setup step on an empty workspace", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("renders aut0 tokens, Newsreader headings and Inter controls", async ({
+test("renders aut0 tokens and Outfit headings and controls", async ({
   page,
   seedWorkspace,
 }) => {
@@ -197,14 +196,13 @@ test("renders aut0 tokens, Newsreader headings and Inter controls", async ({
 
   await expect(page.locator("body")).toHaveCSS("background-color", PAPER);
   await expect(page.locator("body")).toHaveCSS("color", NAVY);
+  await expect(page.locator("body")).toHaveCSS("font-family", BRAND_FONT);
   await expectBrandFonts(page, BRAND);
 
   await page.goto(`/#/contacts/${contact.id}/show`);
   await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
   await expectBrandFonts(page, "Avery Test");
-  expect(await loadedFonts(page)).toEqual(
-    expect.arrayContaining(["Newsreader Variable", "Inter Variable"]),
-  );
+  expect([...new Set(await loadedFonts(page))]).toEqual(["Outfit Variable"]);
 });
 
 test("falls back to local fonts when the bundled font files fail to load", async ({
@@ -261,10 +259,7 @@ test("keeps navigation usable by keyboard and at narrow widths with long names",
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   await expect(contactsLink).toBeFocused();
-  await expect(contactsLink).toHaveCSS(
-    isMobile ? "border-top-color" : "outline-color",
-    COBALT,
-  );
+  await expect(contactsLink).toHaveCSS("outline-color", COBALT);
   await page.keyboard.press("Enter");
   await expect(page.getByText("Latest Activity")).toBeHidden();
   await expect(
