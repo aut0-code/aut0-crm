@@ -1,6 +1,6 @@
 prospect_id,npi,provider_name,facility_name,group_name,city,state,specialty,lead_score,do_not_contact,phone,email,research_source,notes
 SYN-P01,0000000201,Synthetic Alder,Fixture Solo Clinic,,Testville,MA,Surgery,91,No,555-0101,solo@example.com,Synthetic directory,NOTES-CANARY
-SYN-P02,,Synthetic Birch,Fixture Eye Clinic,,Sampleton,NH,Ophthalmology,64,,555-0102,eye@example.com,Synthetic directory,
+SYN-P02,,Synthetic Birch,Fixture Eye Clinic,,Sampleton,NH,Ophthalmology,64,,555-0102,eye@example.com,Synthetic directory,SECOND-NOTES-CANARY
 SYN-P03,0000000203,Synthetic Cedar,Fixture Surgical Group,Fixture Surgical Group,Testville,MA,Surgery,88,No,555-0103,group@example.com,Synthetic directory,
 SYN-P04,0000000204,Synthetic Dogwood,,Fixture Surgical Group,Testville,MA,Anesthesiology,72,Yes,555-0103,group@example.com,Synthetic directory,
 SYN-P05,0000000205,Synthetic Elm,Fixture Spine Center,,Mocksbury,CT,Orthopedics,80,No,555-0105,spine@example.com,Synthetic directory,

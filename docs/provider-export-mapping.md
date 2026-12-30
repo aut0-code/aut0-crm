@@ -19,13 +19,13 @@ The command converts the exports, then runs the result through the import's real
 - `exceptions` counts what the converter flagged in each source file.
 - `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
 
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities and the source row of every held prospect.
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities and the source row of every held prospect and every fact to [review](#review).
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
 ## Columns
 
-This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
+This is version 2 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
 
 | File | Column | Becomes | Decision |
 | --- | --- | --- | --- |
@@ -42,15 +42,21 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
-| | `Did we reach out to them?` | *left out* | It has no date, channel or outcome. |
-| `sales_profiles.csv` | `profile_summary` | Sales Profile | |
-| | `research_source` | *left out* | Research Source describes the prospect row. |
+| | `Did we reach out to them?` | *review* | It has no date, channel or outcome, so it cannot become a Last Outreach. Each answer is flagged for [review](#review). |
+| `sales_profiles.csv` | `profile_summary` | Sales Profile | Different profiles of one ID are [combined](#combined-values). |
+| | `research_source` | Research Source | [Combined](#combined-values) with the source of the prospect row. |
 | `prospect_firm_links.csv` | `firm_name` | RCM Firm | |
 | | `relationship_type` | *checked* | Must be `RCM`. |
 | `npi_quarantine.csv` | `npi` | *matched* | Finds the prospect by NPI, by its digits only. |
 | | `quarantine_reason` | *left out* | Free text about an identity problem. |
 
 Practice Zip, Direct Email, Direct Phone and the three Last Outreach columns have no source, so they stay blank.
+
+### Combined values
+
+One ID can have several profiles from several sources. Sales Profile and Research Source hold every different value, sorted and joined with ` | `. A value that differs only in upper and lower case is written once. Nothing is cut: a Sales Profile over 500 characters, the limit in the CRM, holds the prospect.
+
+Every other column takes one value for each ID. Two different ones hold the prospect, or the resolver rejects its rows as conflicting.
 
 ## Refusals
 
@@ -74,10 +80,13 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | --- | --- |
 | `ambiguous_name` | The name is not two plain words, or one is a [title or credential](#titles-and-credentials). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
-| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. |
+| `multiple_facts` | One ID has different RCM firms or answers to `Do we know them?`. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `profile_too_long` | The Sales Profile is over 500 characters. |
+| `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_prospect` | A working row of a held prospect. |
 
@@ -89,6 +98,14 @@ The other codes only count. They hold nothing:
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
 
+### Review
+
+A review code holds nothing. `review` in the result lists the file, row and code, and never the answer.
+
+| Code | Meaning |
+| --- | --- |
+| `undated_outreach` | `Did we reach out to them?` has an answer, Yes, No or other. The working row and its rank are kept and the Last Outreach columns stay blank. Look up the date, channel and outcome in the source. A blank cell means unknown and is not flagged. |
+
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
 
 ### Titles and credentials
@@ -99,8 +116,17 @@ The list is `NAME_AFFIXES` in `scripts/import/providerExports.ts`. It holds comm
 - A family name that is spelled like a credential, such as Do, is held too.
 - `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
 
+### Sensitive text
+
+The screen is `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts`, the one that `save_prospect` uses for a sales profile. It reads every cell that would be written, before and after line breaks are removed. A sensitive cell in any row of an ID holds the prospect. A working row without a prospect is held alone.
+
+The screen looks for known patterns, such as `Patient:` or a claim number. It cannot recognize every sensitive sentence, so read the profiles in a preview before an import. An ID that looks like a case number, such as `IDR-1234`, is held too.
+
 ## Limits
 
 - The resolver cannot see a held prospect. `held_namesake` holds what depends on one, so settle the held rows and convert again to release it.
 - A row with the right number of cells in the wrong order cannot be detected.
-- Combining several facts, explicit direct channels, reconciliation by source row and suppression across files are later steps of this work.
+- `unverifiable_channel` also holds every prospect of a health system that lists one central number for several practices. Correct the export and convert again to release them.
+- A phone without an area code does not match the same phone with one.
+- A direct phone or email needs a source column that says so, and the exports have none.
+- Reconciliation by source row and suppression across files are later steps of this work.
