@@ -153,6 +153,7 @@ export const StoryWrapper = ({
   data,
   dataProvider: dataProviderOverrides,
   initialEntries,
+  routing = "memory",
   silent = import.meta.env.MODE === "test",
   store: storeOverride,
 }: {
@@ -161,6 +162,8 @@ export const StoryWrapper = ({
   data?: Partial<Db>;
   dataProvider?: Partial<ReturnType<typeof createDataProvider>>;
   initialEntries?: string[];
+  /** "hash" uses the address bar and browser history, as the deployed app does. */
+  routing?: "memory" | "hash";
   silent?: boolean;
   store?: Store;
 }) => {
@@ -193,22 +196,25 @@ export const StoryWrapper = ({
     };
   }, []);
 
-  return (
-    <MemoryRouter initialEntries={initialEntries}>
-      <CRM
-        authProvider={authProvider}
-        dataProvider={dataProvider}
-        i18nProvider={testI18nProvider}
-        dashboard={() => <>{children}</>}
-        store={store}
-        disableTelemetry
-        layout={({ children }) => (
-          <DataImportProvider>
-            {children}
-            <Notification />
-          </DataImportProvider>
-        )}
-      />
-    </MemoryRouter>
+  const crm = (
+    <CRM
+      authProvider={authProvider}
+      dataProvider={dataProvider}
+      i18nProvider={testI18nProvider}
+      dashboard={() => <>{children}</>}
+      store={store}
+      disableTelemetry
+      layout={({ children }) => (
+        <DataImportProvider>
+          {children}
+          <Notification />
+        </DataImportProvider>
+      )}
+    />
+  );
+  return routing === "hash" ? (
+    crm
+  ) : (
+    <MemoryRouter initialEntries={initialEntries}>{crm}</MemoryRouter>
   );
 };

@@ -26,7 +26,7 @@ hold:
     - .claude/**
     - AGENTS.md
     - CLAUDE.md
-    - skills/**
+    - skills/verify-aut0-crm/SKILL.md
     - scripts/factory-*
     - supabase/**
     - docs/product.md

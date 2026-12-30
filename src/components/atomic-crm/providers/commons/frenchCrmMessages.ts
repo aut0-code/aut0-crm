@@ -804,6 +804,89 @@ export const frenchCrmMessages = {
         pipeline_statuses: "Statuts des pipelines",
         stages: "Étapes",
       },
+      google: {
+        connect: "Connecter",
+        connect_account: "Connecter %{account}",
+        connect_success: "%{account} est connecté",
+        completing: "Finalisation de la connexion Google",
+        description:
+          "Les comptes Google que cet espace de travail peut lire. L'accès est en lecture seule.",
+        disconnect: "Déconnecter",
+        disconnect_account: "Déconnecter %{account}",
+        disconnect_success: "%{account} est déconnecté",
+        disconnect_unconfirmed:
+          "%{account} est déconnecté ici, mais Google ne l'a pas confirmé. Retirez aussi l'accès dans le compte Google.",
+        empty: "Aucun compte Google n'est désigné pour cet espace de travail.",
+        errors: {
+          access_denied:
+            "L'accès Google n'a pas été accordé. Aucun compte n'a été connecté.",
+          account_conflict:
+            "Cette identité Google ne correspond pas à celle déjà connectée. Déconnectez d'abord ce compte.",
+          account_mismatch:
+            "Le consentement provient d'un compte Google différent ou non vérifié. Connectez-vous à Google avec le compte indiqué.",
+          account_not_designated:
+            "Ce compte Google n'est pas désigné pour cet espace de travail.",
+          approval_forbidden:
+            "Seuls les approbateurs peuvent modifier les connexions Google.",
+          complete: "La connexion Google n'a pas abouti. Réessayez.",
+          config_invalid:
+            "Les connexions Google ne sont pas configurées sur ce serveur. Demandez à un administrateur de vérifier sa configuration.",
+          connection_missing: "Ce compte Google n'est pas connecté.",
+          consent_expired:
+            "Cette demande de consentement a expiré ou a déjà été utilisée. Recommencez.",
+          disconnect: "Le compte n'a pas été déconnecté. Réessayez.",
+          human_required:
+            "Seules des personnes peuvent consulter les connexions Google.",
+          load: "Impossible de charger les connexions Google.",
+          provider_error: "Google n'a pas pu traiter la demande. Réessayez.",
+          scopes_unexpected:
+            "Google n'a pas accordé exactement l'accès en lecture seule demandé. Recommencez.",
+          start:
+            "La page de consentement Google n'a pas pu être ouverte. Réessayez.",
+          state_actor_mismatch:
+            "Une autre personne a lancé cette demande de consentement. Lancez la vôtre.",
+        },
+        loading: "Chargement des connexions Google",
+        reconnect: "Reconnecter",
+        reconnect_account: "Reconnecter %{account}",
+        reconnect_reasons: {
+          credential_missing: "L'accès enregistré est introuvable.",
+          provider_revoked: "Google a révoqué l'accès.",
+          scopes_changed: "L'accès accordé a changé.",
+        },
+        scopes: {
+          calendar: "Agenda en lecture seule",
+          gmail: "Gmail en lecture seule",
+          other: "Accès non reconnu",
+        },
+        sources: {
+          calendar: "Synchronisation de l'agenda",
+          gmail: "Synchronisation de Gmail",
+        },
+        status: {
+          connected: "Connecté",
+          disconnected: "Déconnecté",
+          not_connected: "Non connecté",
+          reconnect_needed: "Reconnexion nécessaire",
+        },
+        sync: {
+          backoff: "Nouvelle tentative à venir",
+          idle: "Synchronisé",
+          last_synced: "Dernière synchronisation :",
+          not_synced: "Pas encore synchronisé",
+          reconnect_required: "Arrêtée",
+          resync_required: "Synchronisation complète nécessaire",
+          running: "Synchronisation en cours",
+        },
+        sync_errors: {
+          access_revoked: "l'accès Google a été révoqué",
+          cursor_expired: "la dernière position a expiré",
+          disconnected: "le compte a été déconnecté",
+          processing_failed: "certains éléments n'ont pas pu être traités",
+          provider_unavailable: "Google était indisponible",
+          rate_limited: "Google a limité les requêtes",
+        },
+      },
       light_mode_logo: "Logo du mode clair",
       notes: {
         statuses: "Statuts",
@@ -821,6 +904,7 @@ export const frenchCrmMessages = {
       sections: {
         access: "Accès",
         branding: "Image de marque",
+        google_connections: "Connexions Google",
       },
       validation: {
         duplicate: "%{display_name} en double : %{items}",

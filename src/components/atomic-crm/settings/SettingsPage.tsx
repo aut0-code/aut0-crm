@@ -38,11 +38,17 @@ import {
 import { defaultConfiguration } from "../root/defaultConfiguration";
 import { resolveConfiguration } from "../root/useConfigurationLoader";
 import { AccessSettings } from "./AccessSettings";
+import { GoogleConnections } from "./GoogleConnections";
 import { SettingsTags } from "./SettingsTags";
 
 const ACCESS_SECTION = {
   id: "access",
   label: "crm.settings.sections.access",
+};
+
+const GOOGLE_CONNECTIONS_SECTION = {
+  id: "google-connections",
+  label: "crm.settings.sections.google_connections",
 };
 
 const CONFIGURATION_SECTIONS = [
@@ -184,12 +190,15 @@ export const SettingsPage = () => {
     <div className="flex gap-8 mt-4 pb-20">
       <SettingsNavigation
         sections={[
-          ...(isSupabaseBackend() ? [ACCESS_SECTION] : []),
+          ...(isSupabaseBackend()
+            ? [ACCESS_SECTION, GOOGLE_CONNECTIONS_SECTION]
+            : []),
           ...(canEditConfiguration ? CONFIGURATION_SECTIONS : []),
         ]}
       />
       <div className="flex-1 min-w-0 max-w-2xl space-y-6">
         <AccessSettings />
+        <GoogleConnections />
         {canEditConfiguration && <ConfigurationSettings />}
       </div>
     </div>
