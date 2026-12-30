@@ -288,3 +288,48 @@ test("reports a billing link that someone else already saved and keeps it once",
     { rcm_company_id: firm.id, practice_company_id: secondPractice.id },
   ]);
 });
+
+test("changes a company to RCM company and keeps its people, deals and links", async ({
+  page,
+  isMobile,
+  dismissToast,
+  workspace: { group, firm },
+}) => {
+  test.skip(isMobile, "Companies are only edited on desktop");
+  await linkInDatabase(firm, group);
+  await insert("deals", {
+    name: "Synthetic pilot",
+    company_id: group.id,
+    contact_ids: [],
+    stage: "initial",
+  });
+  const readDeals = () => readTable("deals", "*", ["id"]);
+  const before = await readRosterAndHistory();
+  const dealsBefore = await readDeals();
+  const linksBefore = await readLinks();
+  expect(dealsBefore).toHaveLength(1);
+  expect(linksBefore).toHaveLength(2);
+  const companyType = page.getByRole("combobox", { name: /^Type/ });
+  await page.goto(`/#/companies/${group.id}`);
+  await expect(companyType).toHaveText("Provider");
+
+  await companyType.click();
+  await page.getByRole("option", { name: "RCM company", exact: true }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await dismissToast("Element updated");
+  await expect
+    .poll(async () => (await readRosterAndHistory()).companies)
+    .toEqual(
+      before.companies.map((company) =>
+        company.id === group.id ? { ...company, company_type: "rcm" } : company,
+      ),
+    );
+
+  await page.goto(`/#/companies/${group.id}`);
+  await page.reload();
+  await expect(companyType).toHaveText("RCM company");
+  const { companies: _, ...rosterBefore } = before;
+  expect(await readRosterAndHistory()).toMatchObject(rosterBefore);
+  expect(await readDeals()).toEqual(dealsBefore);
+  expect(await readLinks()).toEqual(linksBefore);
+});
