@@ -78,7 +78,9 @@ Approved by the product owner on December 30, 2026. The space between the main l
 - `Me` comes first in lists of people, then the other people, then agents.
 - A page without a section, such as a company record, leaves the space empty.
 - Phones have no side menu. Their filters stay in the filter sheet.
-- `today` and `contact` do not show their section yet. Their images are updated separately.
+- Today shows the contacts opened lately. For the image, open Dana Ruiz, Owen Blake, Priya Nair, Marcus Webb and Lena Ortiz in that order first.
+- A contact shows the list it was opened from. For the image, filter contacts by Hot and open Lena Ortiz from the list.
+- The sidebar itself is compared with `company`, where this space is empty. The section has its own tickets.
 
 ## Specimens
 
