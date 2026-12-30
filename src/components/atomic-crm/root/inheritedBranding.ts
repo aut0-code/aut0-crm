@@ -6,9 +6,9 @@ import { defaultConfiguration } from "./defaultConfiguration";
 const INHERITED_TITLE = "Atomic CRM";
 // Production builds inlined the logos, so the stored value is the artwork itself.
 const INHERITED_LOGO =
-  /^data:image\/svg\+xml,.*M67\.9739%2068\.5032C74\.278%20288\.546/;
+  /^data:image\/svg\+xml,.*(M67\.9739%2068\.5032C74\.278%20288\.546|M14\.5%2010\.5v12M14\.5%2016\.5a4\.25)/;
 
-/** Replace only the stock demo title and logos; customized values are kept. */
+/** Replace only the stock title and logos; customized values are kept. */
 export const replaceInheritedBranding = (
   config: ConfigurationContextValue,
 ): ConfigurationContextValue => ({

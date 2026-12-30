@@ -238,7 +238,7 @@ export const AutocompleteInput = (
                     aria-expanded={open}
                     aria-label={accessibleName}
                     aria-labelledby={hasLabel ? uniqueId : undefined}
-                    className="w-full justify-between h-auto py-1.75 font-normal"
+                    className="w-full justify-between h-auto min-h-10 max-md:min-h-11 px-3 py-1.75 text-[14.5px] font-normal"
                   >
                     <div
                       className={cn(

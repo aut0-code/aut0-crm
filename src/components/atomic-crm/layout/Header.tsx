@@ -1,4 +1,4 @@
-import { FileText, Import, Settings, User, Users } from "lucide-react";
+import { FileText, Settings, Upload, User, Users } from "lucide-react";
 import { CanAccess, useTranslate, useUserMenu } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { RefreshButton } from "@/components/admin/refresh-button";
@@ -119,7 +119,7 @@ const NavigationTab = ({
     aria-current={isActive ? "page" : undefined}
     className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 focus-visible:-outline-offset-2 ${
       isActive
-        ? "text-secondary-foreground border-primary"
+        ? "text-secondary-foreground border-brand"
         : "text-muted-foreground border-transparent hover:text-secondary-foreground"
     }`}
   >
@@ -136,7 +136,7 @@ const UsersMenu = () => {
   return (
     <DropdownMenuItem
       onClick={userMenuContext.onClose}
-      render={<Link to="/sales" className="flex items-center gap-2" />}
+      render={<Link to="/sales" />}
     >
       <Users />
       {translate("resources.sales.name", { smart_count: 2 })}
@@ -153,7 +153,7 @@ const ProfileMenu = () => {
   return (
     <DropdownMenuItem
       onClick={userMenuContext.onClose}
-      render={<Link to="/profile" className="flex items-center gap-2" />}
+      render={<Link to="/profile" />}
     >
       <User />
       {translate("crm.profile.title")}
@@ -170,7 +170,7 @@ const SettingsMenu = () => {
   return (
     <DropdownMenuItem
       onClick={userMenuContext.onClose}
-      render={<Link to="/settings" className="flex items-center gap-2" />}
+      render={<Link to="/settings" />}
     >
       <Settings />
       {translate("crm.settings.title")}
@@ -187,9 +187,9 @@ const ImportFromJsonMenuItem = () => {
   return (
     <DropdownMenuItem
       onClick={userMenuContext.onClose}
-      render={<Link to={ImportPage.path} className="flex items-center gap-2" />}
+      render={<Link to={ImportPage.path} />}
     >
-      <Import />
+      <Upload />
       {translate("crm.header.import_data")}
     </DropdownMenuItem>
   );
@@ -204,9 +204,7 @@ const ChangelogMenuItem = () => {
   return (
     <DropdownMenuItem
       onClick={userMenuContext.onClose}
-      render={
-        <Link to={ChangelogPage.path} className="flex items-center gap-2" />
-      }
+      render={<Link to={ChangelogPage.path} />}
     >
       <FileText />
       {translate("crm.changelog.title")}

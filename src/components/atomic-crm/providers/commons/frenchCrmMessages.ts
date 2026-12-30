@@ -741,7 +741,7 @@ export const frenchCrmMessages = {
       title: "Importer des données",
     },
     header: {
-      import_data: "Importer depuis JSON",
+      import_data: "Importer des données",
     },
     search: {
       title: "Rechercher",

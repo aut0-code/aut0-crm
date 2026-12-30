@@ -56,7 +56,7 @@ const ImageEditorField = (props: ImageEditorFieldProps) => {
           ) : (
             <img
               src={imageUrl}
-              className="object-cover"
+              className="object-contain"
               style={{ width, height }}
               alt=""
             />

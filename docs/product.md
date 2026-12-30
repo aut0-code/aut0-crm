@@ -15,7 +15,7 @@
 
 - intent: Invited aut0 teammates share one pipeline. Only designated human approvers can authorize an exact recipient list and personalized content, individually or in a batch. A change or follow-up requires fresh approval. Recheck restrictions at execution. Record who did what, when, and why.
 - intent: Give Grok Bot scoped MCP tools first, usable by Claude clients later. Support search, contact and account updates, deal transitions, inbound and outbound activities, follow-ups and drafts. Provide stable IDs, retry-safe writes and understandable errors. Enforce the same rules on every interface. Exclude generic SQL tools from agent access.
-- intent: Show decisions first on desktop and mobile. Prioritize approval requests, interested replies and overdue follow-ups above a compact pipeline summary. Make the priority cohort, record timeline and deals easy to reach. Use aut0’s paper surfaces, midnight navy text, cobalt accents, Newsreader headings and Inter controls. Preserve useful loading, error, empty and keyboard states.
+- intent: Show decisions first on desktop and mobile. Prioritize approval requests, interested replies and overdue follow-ups above a compact pipeline summary. Make the priority cohort, record timeline and deals easy to reach. Use aut0.io’s near-white paper, navy, cobalt accents and Outfit. Preserve useful loading, error, empty and keyboard states.
 - intent: Capture sales emails and meetings from selected Google accounts. Save only a minimal sales summary, participants, direction, time and access-controlled source link. Humans and agents can log calls, texts and other touches. Route ambiguous matches for review.
 
 ## Exclusions

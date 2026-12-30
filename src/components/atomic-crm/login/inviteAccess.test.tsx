@@ -316,7 +316,7 @@ describe("invite access", () => {
     await expectRecordSavedForOfflineUse();
     window.location.hash = "/settings";
     const savedContents: string[] = [];
-    const logOut = screen.getByRole("button", { name: "Logout" });
+    const logOut = screen.getByRole("button", { name: "Log out" });
     await expect.element(logOut).toBeVisible();
     const releaseReplies = server.holdReplies();
 

@@ -13,6 +13,7 @@ dotenv.config({ path: path.resolve(__dirname, ".env.e2e") });
 const PROSPECT_LIST_SPEC = "**/prospect-list.spec.ts";
 const COMPOSE_DRAFT_SPEC = "**/compose-draft.spec.ts";
 const PROVIDER_EDIT_SPEC = "**/provider-edit.spec.ts";
+const DESIGN_PARITY_SPECS = "**/design-parity/**/*.spec.ts";
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -45,7 +46,12 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: [PROSPECT_LIST_SPEC, COMPOSE_DRAFT_SPEC, PROVIDER_EDIT_SPEC],
+      testIgnore: [
+        PROSPECT_LIST_SPEC,
+        COMPOSE_DRAFT_SPEC,
+        PROVIDER_EDIT_SPEC,
+        DESIGN_PARITY_SPECS,
+      ],
       use: {
         ...devices["Desktop Chrome"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
@@ -55,7 +61,12 @@ export default defineConfig({
     /* Test against mobile viewports. */
     {
       name: "Mobile Chrome",
-      testIgnore: [PROSPECT_LIST_SPEC, COMPOSE_DRAFT_SPEC, PROVIDER_EDIT_SPEC],
+      testIgnore: [
+        PROSPECT_LIST_SPEC,
+        COMPOSE_DRAFT_SPEC,
+        PROVIDER_EDIT_SPEC,
+        DESIGN_PARITY_SPECS,
+      ],
       use: {
         ...devices["Pixel 5"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
@@ -81,7 +92,7 @@ export default defineConfig({
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
       },
     },
-    /* Runs last. The spec sets the desktop and mobile viewports itself. */
+    /* The spec sets the desktop and mobile viewports itself. */
     {
       name: "provider-edit",
       testMatch: PROVIDER_EDIT_SPEC,
@@ -89,6 +100,27 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
+      },
+    },
+    /* Runs last, because resetDb of the other specs would delete the accounts it seeds.
+       The channel and flags reproduce the reference images, so they never vary. */
+    {
+      name: "design-parity",
+      testMatch: DESIGN_PARITY_SPECS,
+      dependencies: ["compose-draft", "provider-edit"],
+      workers: 1,
+      timeout: 90_000,
+      use: {
+        ...devices["Desktop Chrome"],
+        deviceScaleFactor: 1,
+        channel: "chromium-headless-shell",
+        launchOptions: {
+          args: [
+            "--font-render-hinting=none",
+            "--disable-lcd-text",
+            "--force-color-profile=srgb",
+          ],
+        },
       },
     },
     // Uncomment to test against additional devices

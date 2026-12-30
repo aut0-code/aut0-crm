@@ -21,6 +21,9 @@ import { useConfigurationLoader } from "./useConfigurationLoader";
 const inheritedLogo = (fill: string) =>
   `data:image/svg+xml,%3csvg%20width='800'%20height='800'%20viewBox='0%200%20800%20800'%20fill='none'%20xmlns='http://www.w3.org/2000/svg'%3e%3cg%20clip-path='url(%23clip0_112_17)'%3e%3cpath%20fill-rule='evenodd'%20clip-rule='evenodd'%20d='M67.9739%2068.5032C74.278%20288.546%2097.2991%20438.258%20108.22%20486.25Z'%20fill='${fill}'/%3e%3c/g%3e%3c/svg%3e`;
 
+const previousMonogramLogo = (fill: string) =>
+  `data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='32'%20viewBox='0%200%2032%2032'%3e%3cmask%20id='a0'%3e%3cpath%20fill='%23fff'%20d='M0%200h32v32H0z'/%3e%3cpath%20fill='none'%20stroke='%23000'%20stroke-width='3'%20d='M14.5%2010.5v12M14.5%2016.5a4.25%204.5%200%201%200-8.5%200a4.25%204.5%200%201%200%208.5%200M26%2016a3.75%206%200%201%200-7.5%200a3.75%206%200%201%200%207.5%200'/%3e%3c/mask%3e%3cpath%20fill='${fill}'%20mask='url(%23a0)'%20d='M7%200h18a7%207%200%200%201%207%207v18a7%207%200%200%201-7%207H7a7%207%200%200%201-7-7V7a7%207%200%200%201%207-7z'/%3e%3c/svg%3e`;
+
 const customLogo = (fill: string) =>
   `data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%208%208'%3e%3cpath%20fill='${fill}'%20d='M0%200h8v8H0z'/%3e%3c/svg%3e`;
 
@@ -95,6 +98,25 @@ describe("inherited stock branding", () => {
       expect(logos).not.toContain(inheritedConfiguration.lightModeLogo);
     },
   );
+
+  it("shows the aut0 logos when the browser cached the a0 monogram", async () => {
+    await page.viewport(...DESKTOP);
+
+    await renderWithCachedConfiguration(<Header />, {
+      ...defaultConfiguration,
+      darkModeLogo: previousMonogramLogo("%23fff"),
+      lightModeLogo: previousMonogramLogo("%2314213d"),
+    });
+
+    await expect
+      .poll(getLogoSources)
+      .toEqual(
+        expect.arrayContaining([
+          defaultConfiguration.darkModeLogo,
+          defaultConfiguration.lightModeLogo,
+        ]),
+      );
+  });
 
   it("shows the aut0 brand and keeps other settings when the workspace saved the old defaults", async () => {
     await page.viewport(...DESKTOP);
