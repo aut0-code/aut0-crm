@@ -22,6 +22,7 @@ import type {
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
+import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
 import { getProspectList, getProspectOne } from "./prospect-list";
@@ -97,6 +98,14 @@ const getDataProviderWithCustomMethods = () => {
           })),
           total,
         };
+      }
+      if (resource === "contact_timeline") {
+        return baseDataProvider.getList("contact_timeline", {
+          ...params,
+          filter: getContactTimelineFilter(params.filter),
+          // ra-data-postgrest sorts on one field, so the id tie-break is part of it
+          sort: { field: "occurred_at.desc,id", order: "DESC" },
+        });
       }
 
       return baseDataProvider.getList(resource, params);

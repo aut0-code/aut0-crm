@@ -244,6 +244,39 @@ export type Activity = RaRecord &
     | ActivityDealNoteCreated
   );
 
+export type ContactTimelineGroup = "note" | "outreach" | "record";
+
+export interface ContactTimelineFilter {
+  contact_id: Identifier;
+  entry_group?: ContactTimelineGroup;
+}
+
+export interface ContactTimelineEntry {
+  id: string;
+  contact_id: Identifier;
+  occurred_at: string;
+  entry_kind:
+    | "note"
+    | "email"
+    | "call"
+    | "text"
+    | "meeting"
+    | "draft"
+    | "deal_added"
+    | "contact_added";
+  entry_group: ContactTimelineGroup;
+  actor_kind: "person" | "agent" | null;
+  actor_sales_id: Identifier | null;
+  direction: "inbound" | "outbound" | null;
+  summary: string | null;
+  interest: "expressed" | "meeting_accepted" | null;
+  source_url: string | null;
+  note_id: Identifier | null;
+  draft_id: Identifier | null;
+  deal_id: Identifier | null;
+  event_id: Identifier | null;
+}
+
 export interface RAFile {
   src: string;
   title: string;
