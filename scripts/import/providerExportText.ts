@@ -8,31 +8,53 @@ export const collapseSpaces = (text: string) =>
 const toWordSet = (...groups: string[]) =>
   new Set(groups.flatMap((group) => group.split(" ")));
 
+/** Reads N/A as one word, also inside a longer text. */
 const listWords = (text: string) =>
   normalize(text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"))
     .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
+    .filter(Boolean)
+    .join(" ")
+    .replace(/(?<=^| )n a(?=$| )/g, "n/a")
+    .split(" ");
 
-const MISSING_VALUE_WORDS = toWordSet(
-  "na no not none nil null blank empty missing unknown unspecified unavailable",
+const MISSING_WORDS = toWordSet(
+  "n/a no not none nil empty missing unknown unspecified unavailable",
   "undisclosed undetermined unlisted unnamed unassigned unidentified pending",
   "tbd tba tbc withheld redacted declined refused placeholder anonymous",
-  "provided available applicable listed specified given known found stated",
-  "reported recorded disclosed assigned determined confirmed announced",
-  "on file to be yet at this time the of is see notes same as above other",
-  "various multiple private solo independent self employed",
-  "information info data value name first last practice practices clinic",
-  "facility group provider doctor physician firm company organization office",
-  "location address city state id",
+  "be yet file notes same above various multiple",
 );
+// Null Clinic can be named after a person, and Practice Name is only a heading.
+const MISSING_LAST_WORDS = toWordSet("na null blank name");
+const ARRANGEMENT_WORDS = toWordSet(
+  "private solo independent self employed practice practices",
+);
+const LABEL_WORDS = new Set([
+  ...MISSING_WORDS,
+  ...MISSING_LAST_WORDS,
+  ...ARRANGEMENT_WORDS,
+  ...toWordSet(
+    "provided available applicable listed specified given known found stated",
+    "reported recorded disclosed assigned determined confirmed announced",
+    "on to at this time the of is see as other",
+    "information info data value first last clinic",
+    "facility group provider doctor physician firm company organization office",
+    "location address city state id",
+  ),
+]);
+
+const hasOnlyLabelWords = (words: readonly string[]) =>
+  words.every((word) => word === "" || LABEL_WORDS.has(word));
+
+/** Some practices, such as First State Clinic, have a name of label words only. */
+const saysMissing = (words: readonly string[]) =>
+  words.length === 1 ||
+  words.some((word) => MISSING_WORDS.has(word)) ||
+  MISSING_LAST_WORDS.has(words[words.length - 1]) ||
+  words.every((word) => ARRANGEMENT_WORDS.has(word));
 
 export const isMissingValueLabel = (text: string) => {
   const words = listWords(text);
-  return (
-    text !== "" &&
-    (/^n\W*a\W*$/i.test(text) ||
-      words.every((word) => MISSING_VALUE_WORDS.has(word)))
-  );
+  return text !== "" && hasOnlyLabelWords(words) && saysMissing(words);
 };
 
 const STATE_CODES = toWordSet(
@@ -90,7 +112,7 @@ const isNotPersonal = (part: string) =>
 export const splitName = (name: string) => {
   const parts = name.split(" ");
   const isPlain =
-    !isMissingValueLabel(name) &&
+    !hasOnlyLabelWords(listWords(name)) &&
     parts.every((part) => NAME_PART.test(part) && !isNotPersonal(part));
   return parts.length === 2 && isPlain ? parts : null;
 };
@@ -103,10 +125,13 @@ export const toResearchKey = (text: string) =>
     .map((word) => (canHoldPathOrIdentifier(word) ? word : normalize(word)))
     .join(" ");
 
+// Folded as a whole word, a capital sigma at its end would become another letter.
+const foldEachCharacter = (text: string) =>
+  Array.from(text, (character) => character.toLowerCase()).join("");
+
 export const toMailboxKey = (email: string) => {
-  const text = normalize(email);
-  const start = text.lastIndexOf("@") + 1;
-  const domain = text.slice(start);
-  const ascii = domainToASCII(domain) || domain;
-  return start === 0 ? text : text.slice(0, start) + ascii.replace(/\.$/, "");
+  const [, user, domain] = /^(.*[@\uFF20\uFE6B])?(.*)$/su.exec(email)!;
+  if (user === undefined) return normalize(email);
+  const ascii = domainToASCII(foldEachCharacter(domain)) || normalize(domain);
+  return normalize(user) + ascii.replace(/\.$/, "");
 };

@@ -163,6 +163,7 @@ type HoldCode =
   | "shared_npi"
   | "unverifiable_channel"
   | "held_namesake"
+  | "held_suppression"
   | "held_prospect";
 
 type SourceRow = {
@@ -359,24 +360,22 @@ const hasLocation = ({ cells }: SourceRow) =>
 const listNames = (facts: readonly Fact[], header: CanonicalHeader) =>
   readValues(facts, header).map(normalize);
 
+const toPracticeKey = (name: string, { cells }: SourceRow) =>
+  JSON.stringify([name, normalize(cells.city), normalize(cells.state)]);
+
 const listPlaces = ({ source, facts }: Prospect) =>
   listNames(facts, "Practice Name").map((name) => ({
     name,
-    key: hasLocation(source)
-      ? JSON.stringify([
-          name,
-          normalize(source.cells.city),
-          normalize(source.cells.state),
-        ])
-      : null,
+    key: hasLocation(source) ? toPracticeKey(name, source) : null,
   }));
+
+const isKept = ({ codes }: Prospect) => codes.size === 0;
 
 /**
  * The resolver finds a firm, or a practice without a location, by name among the
  * prospects it sees. A held one could be at another place, so its namesakes wait.
  */
-const holdNamesakes = (prospects: readonly Prospect[]): Prospect[] => {
-  const isKept = ({ codes }: Prospect) => codes.size === 0;
+const createNamesakeCheck = (prospects: readonly Prospect[]) => {
   const keptKeys = new Set(
     prospects
       .filter(isKept)
@@ -390,21 +389,54 @@ const holdNamesakes = (prospects: readonly Prospect[]): Prospect[] => {
       .filter(({ key }) => key === null || !keptKeys.has(key))
       .map(({ name }) => name),
   );
-  const isNamesake = ({ source, facts }: Prospect) =>
+  return ({ source, facts }: Prospect) =>
     [
       ...listNames(facts, "RCM Firm"),
       ...(hasLocation(source) ? [] : listNames(facts, "Practice Name")),
     ].some((name) => unsettled.has(name));
+};
 
-  const next = prospects.map((prospect) =>
-    isKept(prospect) && isNamesake(prospect)
-      ? { ...prospect, codes: new Set<HoldCode>(["held_namesake"]) }
-      : prospect,
+const listPracticeKeys = ({ source, facts }: Prospect) =>
+  listNames(facts, "Practice Name").map((name) => toPracticeKey(name, source));
+
+/**
+ * Do Not Contact closes every channel of the practice, but the import reads it only
+ * from the prospects it accepts. Kept prospects share channels only in one practice.
+ */
+const createSuppressionCheck = (prospects: readonly Prospect[]) => {
+  const { kept = [], lost = [] } = Object.groupBy(
+    prospects.filter(
+      ({ source }) => normalize(source.cells.do_not_contact) === "yes",
+    ),
+    (prospect) =>
+      isKept(prospect) && prospect.source.id !== null ? "kept" : "lost",
   );
+  const closed = new Set(kept.flatMap(listPracticeKeys));
+  const reopened = new Set(
+    lost.flatMap(listPracticeKeys).filter((key) => !closed.has(key)),
+  );
+  return (prospect: Prospect) =>
+    listChannels(prospect.source).length > 0 &&
+    listPracticeKeys(prospect).some((key) => reopened.has(key));
+};
+
+/** Each hold can take away what another prospect depends on, so this repeats. */
+const holdDependents = (prospects: readonly Prospect[]): Prospect[] => {
+  const isNamesake = createNamesakeCheck(prospects);
+  const hasLostSuppression = createSuppressionCheck(prospects);
+
+  const next = prospects.map((prospect) => {
+    if (!isKept(prospect)) return prospect;
+    const codes = new Set<HoldCode>([
+      ...(isNamesake(prospect) ? ["held_namesake" as const] : []),
+      ...(hasLostSuppression(prospect) ? ["held_suppression" as const] : []),
+    ]);
+    return codes.size > 0 ? { ...prospect, codes } : prospect;
+  });
   const isSettled = next.every(
     (prospect, index) => prospect === prospects[index],
   );
-  return isSettled ? next : holdNamesakes(shareCodes(next));
+  return isSettled ? next : holdDependents(shareCodes(next));
 };
 
 const toPhone = (text: string) =>
@@ -486,7 +518,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     return { ...carrier, codes };
   });
 
-  return holdNamesakes(shareCodes(decided));
+  return holdDependents(shareCodes(decided));
 };
 
 const toCanonicalCsv = (
