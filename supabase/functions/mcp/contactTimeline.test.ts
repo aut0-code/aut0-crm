@@ -479,6 +479,57 @@ describe("contact timeline", () => {
     ]);
   });
 
+  it("credits the revision that first addressed a contact added in a later revision", async () => {
+    await insertLena();
+    await insertDraft(database, 51, [
+      {
+        prepared_at: "2026-12-10T00:00:00Z",
+        actor_type: "agent",
+        actor_sales_id: grok,
+        recipients: [{ contact_id: LENA, subject: "Rev 1 for Lena" }],
+      },
+      {
+        prepared_at: "2026-12-12T00:00:00Z",
+        actor_type: "human",
+        actor_sales_id: riley,
+        recipients: [
+          { contact_id: LENA, subject: "Rev 2 for Lena" },
+          { contact_id: TOMAS, subject: "Rev 2 added Tomas" },
+        ],
+      },
+    ]);
+
+    const draftsOf = async (contactId: number) =>
+      (await timelineOf(contactId))
+        .filter(({ entry_kind }) => entry_kind === "draft")
+        .map(({ id, occurred_at, actor_kind, actor_sales_id, summary }) => ({
+          id,
+          occurred_at,
+          actor_kind,
+          actor_sales_id,
+          summary,
+        }));
+
+    expect(await draftsOf(TOMAS)).toEqual([
+      {
+        id: "draft.51.2",
+        occurred_at: new Date("2026-12-12T00:00:00Z"),
+        actor_kind: "person",
+        actor_sales_id: riley,
+        summary: "Rev 2 added Tomas",
+      },
+    ]);
+    expect(await draftsOf(LENA)).toEqual([
+      {
+        id: "draft.51.1",
+        occurred_at: new Date("2026-12-10T00:00:00Z"),
+        actor_kind: "agent",
+        actor_sales_id: grok,
+        summary: "Rev 1 for Lena",
+      },
+    ]);
+  });
+
   it("lists an event once whether it matches directly, as a participant, or both", async () => {
     await insertLena();
     await insertEvent(database, { id: 31, contact_id: TOMAS });
