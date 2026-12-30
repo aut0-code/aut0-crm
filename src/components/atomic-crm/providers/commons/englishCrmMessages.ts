@@ -1,3 +1,6 @@
+import { areaMessagesEn } from "./messages";
+import type { MessageSchema } from "./messages/types";
+
 export const englishCrmMessages = {
   resources: {
     companies: {
@@ -600,6 +603,7 @@ export const englishCrmMessages = {
     },
   },
   crm: {
+    ...areaMessagesEn,
     action: {
       reset_password: "Reset Password",
     },
@@ -951,14 +955,6 @@ export const englishCrmMessages = {
     },
   },
 } as const;
-
-type MessageSchema<T> = {
-  [K in keyof T]: T[K] extends string
-    ? string
-    : T[K] extends Record<string, unknown>
-      ? MessageSchema<T[K]>
-      : never;
-};
 
 type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends Record<string, unknown>
