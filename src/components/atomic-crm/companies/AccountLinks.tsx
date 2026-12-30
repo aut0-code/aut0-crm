@@ -207,7 +207,7 @@ const LinkedCompanyItem = ({
         <div className="min-w-0 wrap-anywhere">
           <Link
             to={`/companies/${company.id}/show`}
-            className="rounded-sm font-medium text-primary underline-offset-4 hover:underline"
+            className="rounded-sm font-medium text-link underline-offset-4 hover:underline"
           >
             {company.name}
           </Link>

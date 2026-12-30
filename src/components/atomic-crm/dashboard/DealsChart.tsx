@@ -4,7 +4,7 @@ import { TrendingUp } from "lucide-react";
 import { useGetList, useTranslate } from "ra-core";
 import { memo, useMemo } from "react";
 
-import { findDealLabel } from "../deals/dealUtils";
+import { findDealLabel, getDealEstimate } from "../deals/dealUtils";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 
@@ -45,18 +45,19 @@ export const getDealsChartData = (deals: Deal[]): DealsChartMonth[] => {
     date: format(month, "MMM"),
     won: dealsByMonth[month]
       .filter((deal) => deal.stage === "won")
-      .reduce((acc, deal) => acc + deal.amount, 0),
+      .reduce((acc, deal) => acc + (getDealEstimate(deal) ?? 0), 0),
     pending: dealsByMonth[month]
       .filter((deal) => !["won", "lost"].includes(deal.stage))
       .reduce(
         (acc, deal) =>
           acc +
-          deal.amount * (multiplier[deal.stage] ?? DEFAULT_PENDING_MULTIPLIER),
+          (getDealEstimate(deal) ?? 0) *
+            (multiplier[deal.stage] ?? DEFAULT_PENDING_MULTIPLIER),
         0,
       ),
     lost: dealsByMonth[month]
       .filter((deal) => deal.stage === "lost")
-      .reduce((acc, deal) => acc - deal.amount, 0),
+      .reduce((acc, deal) => acc - (getDealEstimate(deal) ?? 0), 0),
   }));
 };
 
@@ -112,6 +113,7 @@ export const DealsChart = memo(() => {
           indexBy="date"
           keys={["won", "pending", "lost"]}
           colors={["#61cdbb", "#97e3d5", "#e25c3b"]}
+          theme={{ text: { fontFamily: "inherit" } }}
           margin={{ top: 30, right: 50, bottom: 30, left: 0 }}
           padding={0.3}
           valueScale={{

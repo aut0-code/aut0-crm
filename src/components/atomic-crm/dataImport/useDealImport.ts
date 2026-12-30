@@ -9,6 +9,7 @@ import {
   toConfiguredValues,
   toInteger,
   toIsoDate,
+  toNumber,
   toText,
 } from "./parseCell";
 import type { ImportCell, ImportRow, ProcessImportBatch } from "./types";
@@ -28,6 +29,19 @@ const toClosingDate = (cell: ImportCell): string | undefined => {
     throw new Error(`Invalid expected_closing_date: "${text}"`);
   }
   return date;
+};
+
+/** Checked before rounding, which would turn a term of 0.9 into 1 and -0.4 into 0. */
+const toIntegerFrom = (
+  minimum: number,
+  row: ImportRow,
+  column: string,
+): number | undefined => {
+  const value = toNumber(row[column]);
+  if (value !== undefined && value < minimum) {
+    throw new Error(`Invalid ${column}: "${value}"`);
+  }
+  return toInteger(row[column]);
 };
 
 /** One CSV row, with the values needed before its deal can be created. */
@@ -82,7 +96,12 @@ export function useDealImport(): ProcessImportBatch {
               stage,
               description: toText(row.description),
               // amount lands in a bigint column, which rejects "4500.50"
-              amount: toInteger(row.amount),
+              amount: toIntegerFrom(0, row, "amount"),
+              fee_percent: toNumber(row.fee_percent),
+              term_months: toIntegerFrom(1, row, "term_months"),
+              cases_per_month: toIntegerFrom(0, row, "cases_per_month"),
+              win_rate_percent: toNumber(row.win_rate_percent),
+              average_award: toIntegerFrom(0, row, "average_award"),
               expected_closing_date: toClosingDate(row.expected_closing_date),
               sales_id: identity?.id,
               index: indexes.get(row) ?? 0,

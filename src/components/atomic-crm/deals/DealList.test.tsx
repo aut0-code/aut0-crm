@@ -1,4 +1,5 @@
 import {
+  HttpError,
   ResourceContextProvider,
   memoryStore,
   type DataProvider,
@@ -66,6 +67,79 @@ describe("DealList", () => {
       await expect.element(screen.getByText(/Acme deal/).first()).toBeVisible();
     },
   );
+
+  it("explains a deal whose estimate numbers the database refuses", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{ companies: [buildCompany()], deals: [buildDeal()] }}
+        dataProvider={{
+          update: async () => {
+            throw new HttpError("invalid deal estimate", 400, {
+              hint: "crm_deal_estimate_invalid",
+            });
+          },
+        }}
+        initialEntries={["/deals/1"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    await screen.getByLabelText("Fee (% of wins)").fill("15");
+    await screen.getByRole("button", { name: "Save" }).click();
+
+    await expect
+      .element(screen.getByText(/the fee and win rate must be from 0 to 100/))
+      .toBeVisible();
+  });
+
+  it("shows no estimate for an old amount of 0", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          companies: [buildCompany()],
+          deals: [buildDeal({ amount: 0, categories: [] })],
+        }}
+        initialEntries={["/deals/1/show"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    const deal = screen.getByRole("dialog");
+    await expect
+      .element(deal.getByText("Stage", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(deal.getByText("Yearly estimate"))
+      .not.toBeInTheDocument();
+  });
+
+  it("shows an estimate of $0 worked out from all four numbers", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          companies: [buildCompany()],
+          deals: [
+            buildDeal({
+              amount: 0,
+              cases_per_month: 60,
+              win_rate_percent: 0,
+              average_award: 1200,
+              fee_percent: 15,
+            }),
+          ],
+        }}
+        initialEntries={["/deals/1/show"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    const deal = screen.getByRole("dialog");
+    await expect.element(deal.getByText("Yearly estimate")).toBeVisible();
+    await expect.element(deal.getByText(/^\$0/)).toBeVisible();
+  });
 
   it("shows the number of deals per stage and of existing participants per deal", async () => {
     const screen = await render(<WithDeletedContact path="/deals" />);

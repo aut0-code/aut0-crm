@@ -25,9 +25,6 @@ const SKIPPED = [
   "companies.current_vendor",
   "contact_channels.type",
   "contacts.preferred_next_step",
-  "deals.estimate",
-  "deals.fee_percent",
-  "deals.term_months",
 ];
 
 const TOTALS = {
@@ -250,16 +247,22 @@ describe("the design parity seed", () => {
 
 it("loads a value once a column of its name exists", async () => {
   const { database, connection } = await openDatabase();
-  await database.exec("alter table public.deals add column estimate jsonb");
+  await database.exec(
+    "alter table public.contacts add column preferred_next_step text",
+  );
 
   const { skipped } = await seedDesignParity(connection);
 
   const { rows } = await connection.query(
-    "select estimate from public.deals where estimate is not null",
+    "select preferred_next_step from public.contacts where preferred_next_step is not null order by id",
   );
   expect(rows).toEqual(
-    data.deals.flatMap(({ estimate }) => (estimate ? [{ estimate }] : [])),
+    data.contacts.flatMap(({ preferred_next_step }) =>
+      preferred_next_step ? [{ preferred_next_step }] : [],
+    ),
   );
-  expect(skipped).toEqual(SKIPPED.filter((name) => name !== "deals.estimate"));
+  expect(skipped).toEqual(
+    SKIPPED.filter((name) => name !== "contacts.preferred_next_step"),
+  );
   await database.close();
 }, 120_000);

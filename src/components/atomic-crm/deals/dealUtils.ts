@@ -1,10 +1,34 @@
 import { format, isBefore, parseISO, startOfToday } from "date-fns";
 
-import type { DealStage, LabeledValue } from "../types";
+import type { Deal, DealStage, LabeledValue } from "../types";
 
 export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
   const dealStage = dealStages.find((stage) => stage.value === dealValue);
   return dealStage?.label;
+};
+
+const FORMER_DEFAULT_AMOUNT = 0;
+
+type DealEstimate = Pick<
+  Deal,
+  | "amount"
+  | "cases_per_month"
+  | "win_rate_percent"
+  | "average_award"
+  | "fee_percent"
+>;
+
+/** An amount of 0 is an estimate only when the database worked it out from all four numbers. */
+export const getDealEstimate = (deal: DealEstimate): number | null => {
+  const isWorkedOut = [
+    deal.cases_per_month,
+    deal.win_rate_percent,
+    deal.average_award,
+    deal.fee_percent,
+  ].every((input) => input != null);
+  return deal.amount === FORMER_DEFAULT_AMOUNT && !isWorkedOut
+    ? null
+    : (deal.amount ?? null);
 };
 
 export const formatDealCategories = (
@@ -67,6 +91,16 @@ export const validateClosingDate = (value: unknown): string | undefined =>
     value <= MAX_CLOSING_DATE)
     ? undefined
     : "resources.deals.invalid_date";
+
+export const validateWholeNumber = (value: unknown): string | undefined =>
+  value == null || Number.isInteger(value)
+    ? undefined
+    : "resources.deals.validation.whole_number";
+
+export const validateTwoDecimals = (value: unknown): string | undefined =>
+  value == null || /^-?\d+(\.\d{1,2})?$/.test(String(value))
+    ? undefined
+    : "resources.deals.validation.two_decimals";
 
 /** Returns null for anything but a YYYY-MM-DD date, which the caller shows as invalid. */
 export function formatISODateString(dateString: string): string | null {

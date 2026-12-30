@@ -36,6 +36,8 @@ export const generateDeals = (db: Db): Deal[] => {
       stage: random.arrayElement(defaultDealStages).value,
       description: lorem.paragraphs(datatype.number({ min: 1, max: 4 })),
       amount: datatype.number(1000) * 100,
+      fee_percent: datatype.number({ min: 5, max: 25 }),
+      term_months: random.arrayElement([12, 24, 36]),
       created_at,
       updated_at: randomDate(new Date(created_at)).toISOString(),
       expected_closing_date,

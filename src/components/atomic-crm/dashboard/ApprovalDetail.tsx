@@ -68,7 +68,7 @@ export const ApprovalDetail = () => {
         desktop: (
           <Link
             to={ApprovalQueue.path}
-            className="w-fit text-sm text-primary underline-offset-4 hover:underline"
+            className="w-fit text-sm text-link underline-offset-4 hover:underline"
           >
             {translate("crm.approvals.back", { _: "Back to approvals" })}
           </Link>
