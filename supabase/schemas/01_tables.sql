@@ -719,6 +719,20 @@ create table public.crm_match_queue (
   )
 );
 
+create table public.crm_customer_setups (
+  id bigint generated always as identity primary key,
+  deal_id bigint not null
+    constraint crm_customer_setups_deal_id_key unique
+    references public.deals(id) on update cascade on delete cascade,
+  company_id bigint references public.companies(id) on update cascade on delete set null,
+  status text not null
+    constraint crm_customer_setups_status_check check (status in ('open', 'pending_review')),
+  followup_task_id bigint references public.tasks(id) on update cascade on delete set null,
+  fixture_run_id text references public.fixture_runs(run_id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 --
 -- Foreign keys
 --
@@ -850,3 +864,7 @@ create unique index crm_delivery_attempts_live_key
   on public.crm_delivery_attempts (revision_id) where state <> 'failed';
 create index crm_delivery_attempts_fixture_run_id_idx
   on public.crm_delivery_attempts (fixture_run_id) where fixture_run_id is not null;
+create index crm_customer_setups_company_id_idx on public.crm_customer_setups (company_id);
+create index crm_customer_setups_followup_task_id_idx on public.crm_customer_setups (followup_task_id);
+create index crm_customer_setups_fixture_run_id_idx
+  on public.crm_customer_setups (fixture_run_id) where fixture_run_id is not null;
