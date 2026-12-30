@@ -25,25 +25,68 @@ const PERIOD_OF_TIME =
   "(?:[\\p{L}\\p{N}]+ ){0,2}?(?:day|week|month|quarter|year|decade|time|moment)s?\\b";
 const OBJECT = `(?: (?!${ARTICLE} ${PERIOD_OF_TIME})(?:${ARTICLE}|his|her|their|our|its|it|him|them|these|those)\\b)`;
 
+const ORGANIZATION_OR_JOB =
+  "(?:advis[eo]r|agency|business|cent(?:er|re)|chief|clinic|company|consultant|corporation|dentist|department|director|doctor|expert|facility|firm|founder|group|hospital|leader|manager|network|nonprofit|nurse|office|organization|owner|physician|practice|practitioner|program|provider|specialist|surgeon|team|unit)s?\\b(?!')";
+
+/**
+ * "Groups and sorts the forms" joins two verbs, "groups and clinics" two nouns. The
+ * second word tells: a word in -s that is no known noun, or has an object, is a verb.
+ */
+const LINK = "(?:,? (?:and|or|&)|,)";
+const ADVERB =
+  "(?:also|then|later|often|never|always|again|once|twice|daily|alone|together|\\p{L}+ly)";
+const KNOWN_NOUN = `(?:${BUSINESS_NOUN}|${ORGANIZATION_OR_JOB}|(?:adult|assistant|children|class|classes|contract|event|families|imaging|lab|laborator(?:y|ies)|location|patient|pharmac(?:y|ies)|plan|program|result|site|specialt(?:y|ies)|staff|surger(?:y|ies)|therap(?:y|ies)|therapist)s?\\b)`;
+const NO_VERB_IN_S =
+  "(?:(?:this|his|its|as|is|was|has)\\b|\\p{L}*(?:ics|less|ous|ss)\\b)";
+const WORD_IN_S = `(?!${NO_VERB_IN_S})\\p{L}{2,}s\\b`;
+const DESCRIBES_NOUN = `(?:(?!(?:and|or)\\b|${WORD_IN_S})[\\p{L}']+|\\p{L}+'s) `;
+// Repeated at most three times: a noun can match in two ways, so a long list hangs.
+const JOINED_NOUN = `${LINK} (?:${DESCRIBES_NOUN}){0,3}?${KNOWN_NOUN}`;
+const PAST_FORM =
+  "(?:\\p{L}+ed|became|began|bought|built|gave|grew|held|kept|led|made|ran|sold|spoke|taught|took|won|wrote)";
+const MODAL = "(?:can|could|did|does|may|might|must|should|will|would)";
+const JOINED_VERB = `(?:${JOINED_NOUN}){0,3}(?:${LINK}| but| \\((?:and|or|but)?)+ ?(?:${ADVERB},? ){0,2}(?:(?!${KNOWN_NOUN})${WORD_IN_S}(?! (?:are|were|have|had|of)\\b)|${WORD_IN_S}(?:${OBJECT}| \\p{L}+s\\b)|${PAST_FORM}${OBJECT}|${MODAL} |has \\p{L}+ed\\b)`;
+// "Groups by color" has a verb, so only words that also follow a noun end it.
+const AFTER_NOUN =
+  "(?:at|for|in|near|of|with|within|that|which|who|whose|where|when|is|are|was|were|has|have|had)";
+const LATER_VERB = `[^.;!?]*${LINK} (?:${ADVERB} )?${WORD_IN_S}${OBJECT}`;
+const JOINED_NOUNS_END = `(?:${JOINED_NOUN}){0,3}(?!${JOINED_VERB})(?:${CLAUSE_END}| ${AFTER_NOUN}\\b(?!${LATER_VERB}))`;
+
+/** "An outpatient services and imaging center" is one place, whatever comes between. */
+const PLACE_OR_DEAL = `(?:${ORGANIZATION_OR_JOB}|(?:agreement|building|contract|line|location|plan|site|wing)s?\\b)`;
+const POSSESSIVE = "(?:his|her|their|our|its|my|your)";
+const JOINED_WORD = `(?:${KNOWN_NOUN}|(?!${WORD_IN_S}|(?:${ARTICLE}|${POSSESSIVE})\\b)\\p{L}+)`;
+const COMPOUND = `(?:services|procedures)(?:${LINK}(?: ${JOINED_WORD},?){1,5}?)? ${PLACE_OR_DEAL}(?!${JOINED_VERB})(?:${NOUN_ENDS}| (?:${ARTICLE}|${POSSESSIVE})\\b)`;
+
+/** "Helped an outpatient practice hire a surgeon" is about the practice. */
+const HIRE =
+  "(?:acquire|adopt|attract|become|build|buy|choose|expand|find|grow|hire|improve|join|keep|launch|lease|manage|merge|modernize|need|negotiate|obtain|offer|recruit|reduce|rely|relies|renew|replace|retain|sell|serve|stay|streamline|succeed|survive|thrive)s?";
+const HIRES = `(?:\\p{L}+ly )?(?:${HIRE}|moves? to|sets? up|switch(?:es)?|wins?|${MODAL}|I|he|she|they|we)\\b`;
+// "Practice serving meals" can be a person, so these need the business wording.
+const HIRING = `(?:(?:facing|hiring|lacking|needing|offering|recruiting|seeking|specializing|struggling)|(?:serving|treating)(?:${OBJECT}| (?:\\p{L}+ )?(?:adults|children|families|patients)))\\b`;
+const PRACTICE_THAT_HIRES = `practice (?:${HIRES}|${HIRING})`;
+
 /**
  * "The inpatient" is a person, also in "gave the inpatient unit rules", unless the
  * place or job is what a preposition is about or the noun phrase ends after it.
  */
 const PLACE_THAT_IS_NO_VERB = `${FACILITY_KIND}(?:clinic|department|doctor|facility|physician|provider|surgeon|unit)s?\\b`;
-const PLACE_NOUN = `(?:${PLACE_THAT_IS_NO_VERB}|${FACILITY_KIND}(?:cent(?:er|re)|group|service)s?\\b)`;
+const PLACE_LIKE_VERB = "(?:cent(?:er|re)|doctor|group|service)";
+const PLACE_NOUN = `(?:${PLACE_THAT_IS_NO_VERB}|${FACILITY_KIND}${PLACE_LIKE_VERB}s?\\b)`;
 const RUNS =
   "(?:built|founded|heads?|headed|leads?|led|manage[ds]?|opened|operate[ds]?|own(?:s|ed)?|runs?|ran)";
 const AFTER_AS = "(?<=\\bas \\p{L}+ (?:in|out)patient)";
 const AFTER_PLACE_PREPOSITION = `(?<=\\b(?:at|from|of|within|${RUNS}) \\p{L}+ (?:in|out)patient)`;
 // "As" can also start a clause, as in "as the inpatient reviews the form".
 const VERB_AFTER_AS = `(?:(?:cares|cent(?:er|re)s|concerns|groups|mixes|practices|reviews|services)\\b|focused(?! ${FACILITY}))`;
-const NO_PLACE_OR_JOB = `(?!${AFTER_PLACE_PREPOSITION} ${FACILITY}|${AFTER_AS} (?!${VERB_AFTER_AS})${FACILITY}| ${PLACE_NOUN}${NOUN_ENDS}| ${PLACE_THAT_IS_NO_VERB}${OBJECT})`;
+// After a comma, "the inpatient groups with a nurse" is a sentence about a person.
+const NOT_A_SUBJECT =
+  "(?<!(?:^|[,;:.])\\s*\\p{L}+ (?:in|out)patient (?:cent(?:er|re)|group|service)s)";
+const NO_PLACE_OR_JOB = `(?!${AFTER_PLACE_PREPOSITION} ${FACILITY}|${AFTER_AS} (?!${VERB_AFTER_AS})${FACILITY}| (?!${PLACE_LIKE_VERB}s\\b)${PLACE_NOUN}${NOUN_ENDS}| ${PLACE_LIKE_VERB}s(?:${NOT_A_SUBJECT}${JOINED_NOUNS_END}| (?:that|which|are|were|have|had)\\b)| ${PLACE_THAT_IS_NO_VERB}${OBJECT}| (?:practice ${HIRES}|(?:${PLACE_NOUN}|(?:services|procedures) ${ORGANIZATION_OR_JOB}) (?:${HIRES}|${HIRING}))| ${COMPOUND})`;
 const THE_PATIENT = `(?:the|this|these|those|both|our|two) (?:(?:patient|pt)\\b|(?:in|out)patient\\b${NO_PLACE_OR_JOB}|(?:\\p{L}+ )?${PATIENT}s\\b)`;
 
-const ORGANIZATION_OR_JOB =
-  "(?:agency|business|cent(?:er|re)|chief|clinic|company|corporation|dentist|department|director|doctor|expert|facility|firm|founder|group|hospital|leader|manager|network|nonprofit|nurse|office|organization|owner|physician|practice|practitioner|program|provider|specialist|surgeon|team|unit)s?\\b(?!')";
 // "A hospital inpatient" is a person. "A center offering outpatient services" is not.
-const DESCRIBING_WORD = `(?!${PREPOSITION}\\b|or\\b|${ORGANIZATION_OR_JOB}(?! ${PATIENT}\\b))[\\p{L}\\p{N}']+,?`;
+const DESCRIBING_WORD = `(?!${PREPOSITION}\\b|(?:or|that|which|who|whose|${ARTICLE}|${POSSESSIVE})\\b|${ORGANIZATION_OR_JOB}(?! ${PATIENT}\\b))[\\p{L}\\p{N}']+,?`;
 const toOnePatient = (determiner: string) =>
   `${determiner} (?:${DESCRIBING_WORD} ){0,4}?${PATIENT}\\b`;
 const SINGLE = "(?:an?|one|each|every|another|either|neither)";
@@ -51,10 +94,19 @@ const ANY_NUMBER =
   "(?:the|this|that|our|my|your|his|her|its|their|some|any|(?<!\\b(?:an?|the|this|that|our|my|your|his|her|its|their) )\\p{L}+'s)";
 
 /** After one patient, a form in -s is a verb: a plural noun needs another word. */
-const NO_NOUN_USE = `(?! (?:services|procedures) ${ORGANIZATION_OR_JOB}| (?:groups|services)${NOUN_ENDS}| \\p{L}+ (?:are|were|have|had)\\b)`;
-const VERB_IN_S = `(?: (?:cares|concerns|groups|mixes|practices|reviews|services)\\b| review${OBJECT}| focused (?:on|\\p{L}+ly)\\b)`;
+const PLURAL_WITH_VERB = "\\p{L}+ (?:are|were|have|had)\\b";
+const SERVICES_PROVIDER = `(?:services|procedures) (?:${ORGANIZATION_OR_JOB}|\\p{L}+'s )`;
+const NO_COMPOUND = `(?! ${SERVICES_PROVIDER}| ${COMPOUND}| ${PLURAL_WITH_VERB})`;
+const NO_NOUN_USE = `(?! ${SERVICES_PROVIDER}| ${COMPOUND}| ${PLACE_LIKE_VERB}s${NOUN_ENDS}| ${PLURAL_WITH_VERB})`;
+const NO_NOUN_ALONE = `(?! ${SERVICES_PROVIDER}| ${COMPOUND}| ${PLACE_LIKE_VERB}s(?!${JOINED_VERB})${NOUN_ENDS}(?!${LATER_VERB})| ${PLURAL_WITH_VERB})`;
+const VERB_IN_S = `(?: (?:cares|cent(?:er|re)s|concerns|groups|mixes|practices|reviews|services)\\b| review${OBJECT}| focused (?:on|\\p{L}+ly)\\b| focused (?:and|or) (?:${ADVERB} )?\\p{L}+${OBJECT})`;
 const NOT_AFTER_ITS_VERB = `(?<!\\b(?:about|among|at|between|by|for|from|of|through|with|within|${RUNS}) )`;
-const PATIENT_WITH_VERB = `(?:${toOnePatient(SINGLE)}|${NOT_AFTER_ITS_VERB}${toOnePatient(ANY_NUMBER)})${NO_NOUN_USE}${VERB_IN_S}`;
+// "Funds its outpatient services and supports the town" has one subject throughout.
+const NOT_AFTER_ANY_VERB = `${NOT_AFTER_ITS_VERB}(?<!\\p{L}(?:s|ed|ing) )`;
+// "An outpatient groups" cannot be a noun, but "a clinic's outpatient groups" can.
+const NOT_OWNED_BY_PLACE = `(?<!'s (?:[^\\s,]+ ){0,3}${PATIENT})`;
+const ONE_OF_ANY = toOnePatient(ANY_NUMBER);
+const PATIENT_WITH_VERB = `(?:${toOnePatient(SINGLE)}(?:${NOT_OWNED_BY_PLACE}${NO_COMPOUND}|${NO_NOUN_USE})|${NOT_AFTER_ANY_VERB}${ONE_OF_ANY}${NO_NOUN_ALONE}|${NOT_AFTER_ITS_VERB}${ONE_OF_ANY}${NO_NOUN_USE})${VERB_IN_S}`;
 
 /** The base form is a verb only after words such as "had", "let" or "asked that". */
 const HAVE = "(?:have|has|had|having)";
@@ -65,10 +117,25 @@ const NOT_AN_ACTION = `(?:${NOUN_ENDS}| (?:${ORGANIZATION_OR_JOB}|board|building
 const REVIEW_AS_VERB = `review(?:(?!${NOT_AN_ACTION})| (?:and|or) (?!${ARTICLE}\\b)| that\\b|, \\p{L}+,? (?:and|or)\\b)`;
 // "Has an outpatient practice" says what someone owns, so "has" does not count.
 const NOT_OWNED = `(?<!\\bhas (?:(?!(?:had|${TAKES_BASE_FORM}) )\\S+ ){1,6})`;
-const PRACTICE_AS_VERB = `${NOT_OWNED}practice(?!${NOT_AN_ACTION}| (?:\\p{L}+ed|expand|grow)\\b)`;
+// "Practice open a second office" has a verb of its own, "practice yoga" does not.
+const NO_SECOND_VERB = `(?:${ADVERB}|\\p{L}+ing|${ARTICLE}|${POSSESSIVE}|it|him|them|these|those|after|before|while)\\b`;
+const PRACTICE_THAT_OPENS = `practice (?:\\p{L}+ly )?(?!${NO_SECOND_VERB})\\p{L}+(?:${OBJECT}| (?:another|more|new|two|three) (?!\\p{L}*(?:day|time|hour|minute|week)))`;
+const PRACTICE_IS_CERTAIN = `(?:${OBJECT}| (?:${ADVERB}|\\p{L}+ing)\\b)`;
+// "Listed as a consultant who helped" describes a job, so it gives no alias.
+const NOT_IN_JOB = "(?<!\\bas (?:an?|the) (?:\\S+ ){1,6}who (?:\\S+ ){1,8})";
+const PRACTICE_AS_VERB = `${NOT_OWNED}(?!${PRACTICE_THAT_HIRES}|${PRACTICE_THAT_OPENS})(?:practice(?=${PRACTICE_IS_CERTAIN})|${NOT_IN_JOB}practice\\b)(?!'|${NOT_AN_ACTION}| \\p{L}+ed\\b)`;
 const BASE_FORM = ` (?:${REVIEW_AS_VERB}|${PRACTICE_AS_VERB}|${NOT_OWNED}(?:group|mix|service)${OBJECT}|care (?:about|for)\\b)`;
 const LONG_POSSESSIVE = "(?:\\p{L}+\\.? ){1,2}\\p{L}+'s";
-const PATIENT_AFTER_HELPER = `(?:${HAVE}|${TAKES_BASE_FORM}) (?:${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER}|${LONG_POSSESSIVE})`)}|${PATIENT}\\b)${BASE_FORM}`;
+const HELPER = `(?:${HAVE}|${TAKES_BASE_FORM})`;
+const PATIENT_AFTER_HELPER = `${HELPER} (?:${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER}|${LONG_POSSESSIVE})`)}|${PATIENT}\\b)${BASE_FORM}`;
+
+/** "Had an outpatient group and sort the forms" joins two base forms. */
+const JOINED_BASE = `${LINK} (?:${ADVERB} ){0,2}(?!(?:${DESCRIBES_NOUN}){0,2}?${KNOWN_NOUN}(?!${OBJECT})(?! \\p{L}+s\\b)|(?:${PAST_FORM}|\\p{L}+(?:s|ing)|${ARTICLE}|${POSSESSIVE}|${PREPOSITION})\\b)\\p{L}+`;
+// "Will help an outpatient practice and train the staff" goes on with "will".
+const NOT_AFTER_WILL =
+  "(?<!\\b(?:to|will|would|shall|should|can|could|may|might|must) (?=help\\b))";
+const BASE_LIKE_PLACE = "(?:cent(?:er|re)|group|mix|practice|service)";
+const PATIENT_WITH_JOINED_BASE = `${NOT_AFTER_WILL}${HELPER} (?:${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)} ${BASE_LIKE_PLACE}(?:${JOINED_BASE}){1,3}${OBJECT}|(?:the|this|our) (?:in|out)patient ${BASE_LIKE_PLACE}${JOINED_BASE} \\p{L})`;
 
 /** "Gave an outpatient care instructions" has a person and then a thing. */
 const GIVE =
@@ -76,9 +143,9 @@ const GIVE =
 const PATIENT_AS_RECEIVER = `${GIVE} ${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)}(?! (?:${PLACE_NOUN}|${FACILITY_KIND}practice)) ${FACILITY}(?!${NOT_AN_ACTION})`;
 
 /** Without "an", only an object shows a verb, as in "outpatient reviews the form". */
-const PATIENT_WITH_OBJECT = `(?<!\\b(?:${PREPOSITION}|best|excellent|good|great|high|strong|top) )${PATIENT} (?:(?:mixes|reviews)${OBJECT}|cares (?:about|for)\\b|focused on\\b)|(?<=^\\s*|[,;:.]\\s*)${PATIENT} (?:groups|practices)${OBJECT}`;
+const PATIENT_WITH_OBJECT = `(?<!\\b(?:${PREPOSITION}|best|excellent|good|great|high|strong|top) )${PATIENT} (?:(?:mixes|reviews)${OBJECT}|cares (?:about|for)\\b|focused on\\b)|(?<=^\\s*|[,;:.]\\s*)${PATIENT} (?:(?:groups|practices)|(?:groups|mixes|practices|reviews)(?:${LINK} (?:${ADVERB} )?${WORD_IN_S})+)${OBJECT}`;
 
-const PATIENT_IN_ACTION = `${PATIENT_WITH_VERB}|${PATIENT_AFTER_HELPER}|${PATIENT_AS_RECEIVER}|${PATIENT_WITH_OBJECT}`;
+const PATIENT_IN_ACTION = `${PATIENT_WITH_VERB}|${PATIENT_AFTER_HELPER}|${PATIENT_WITH_JOINED_BASE}|${PATIENT_AS_RECEIVER}|${PATIENT_WITH_OBJECT}`;
 
 export const PATIENT_AS_PERSON = new RegExp(
   `\\b(?:${THE_PATIENT}|${PATIENT_IN_ACTION}|${PATIENT}s?\\b${NO_BUSINESS_NOUN})`,

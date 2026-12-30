@@ -1473,9 +1473,15 @@ const VERBS_WITHOUT_ARTICLE = [
   `After registering her under ${SECRET}, staff had the inpatient review consent forms`,
   `After registering her under ${SECRET}, staff had an outpatient review consent forms`,
 ];
+const COORDINATED_VERBS = [
+  `After registering under ${SECRET}, the inpatient groups and sorts the forms`,
+  `After registering under ${SECRET}, the inpatient groups or sorts the forms`,
+  `After registering under ${SECRET}, an outpatient groups and sorts the forms`,
+];
 const PLACES_IN_CONTEXT = [
   "Registered as an outpatient surgical center a year ago",
   "Listed as the only outpatient surgeon the practice employs",
+  "Listed as a consultant who helped an outpatient practice hire a surgeon",
 ];
 const PLACES_AND_JOBS = [
   "surgical center",
@@ -1522,6 +1528,34 @@ const VERBS_AND_LOOKALIKE_NOUNS = [
   ["groups", "groups"],
   ["mixes", "mix"],
   ["focused on", "focused care"],
+];
+const VERBS_LIKE_PLACES = ["groups", "services", "centers"];
+const SECOND_VERBS = [
+  "and sorts the forms",
+  "or sorts the forms",
+  "and sorts forms",
+  "and then sorts the forms",
+  "and quickly sorts clinic forms",
+  "and reviews the forms",
+  ", sorts and files the forms",
+  ", reviews, and signs the forms",
+  "but never signs the forms",
+];
+const SECOND_NOUNS = [
+  "and clinics",
+  "or clinics",
+  "and their surgeons",
+  ", clinics and units",
+  "and local surgery centers",
+  "and programs that the town trusts",
+];
+const PRACTICE_ACTIONS = [
+  "hire a surgeon",
+  "recruit surgeons",
+  "open a second office",
+  "successfully negotiate payer contracts",
+  "specializing in spine care",
+  "she founded",
 ];
 const REVIEWED_WORD_INSTRUCTIONS = [
   "Google the surgeon and open the hospital website",
@@ -1619,6 +1653,25 @@ describe("i1-privacy", () => {
     `Registered under ${SECRET}, patient focused on the form`,
     `Registering under ${SECRET}, we had an outpatient review the form`,
     ...VERBS_WITHOUT_ARTICLE,
+    ...COORDINATED_VERBS,
+    `Registered under ${SECRET}, the inpatient groups by color and sorts the forms`,
+    `Registered under ${SECRET}, an outpatient groups by color`,
+    `Registered under ${SECRET}, the inpatient doctors and signs the forms`,
+    `Registered under ${SECRET}, the inpatient services and practices and files the forms`,
+    `Registered under ${SECRET}, our new outpatient services and cleans the walker`,
+    `Registered under ${SECRET}, staff helped the inpatient practice serving meals`,
+    `Registered under ${SECRET}, staff helped an outpatient practice serving meals`,
+    `Registered under ${SECRET}, an outpatient focused and signed the form`,
+    `Registered under ${SECRET}, outpatient groups and sorts the forms`,
+    `Registered under ${SECRET} as the inpatient groups and sorts the forms`,
+    `Registered under ${SECRET}, staff had the inpatient group and sort the forms`,
+    `Registered under ${SECRET}, staff had the inpatient group or sort forms`,
+    `Registered under ${SECRET}, staff watched an outpatient group and sort the forms`,
+    `Registered under ${SECRET}, staff had an outpatient group, sort and file the forms`,
+    `Registered under ${SECRET}, staff had an outpatient practice and repeat the exercise`,
+    `Registered under ${SECRET}, staff had an outpatient practice yoga every day`,
+    `Registered under ${SECRET}, staff had an outpatient practice using the walker`,
+    `Registered under ${SECRET}, staff had an outpatient practice it the next day`,
     `Registered under ${SECRET}, staff watched our inpatient practice breathing exercises`,
     `Registered under ${SECRET}, staff helped a new outpatient practice the exercise`,
     `Registered under ${SECRET}, staff asked that a new inpatient review signed forms`,
@@ -1688,6 +1741,23 @@ describe("i1-privacy", () => {
     "Listed as a surgeon with patient reviews on a fixture site",
     "As a surgeon, addresses patient concerns the same day",
     ...PLACES_IN_CONTEXT,
+    "Registered as an outpatient services and imaging center",
+    "Registered as an outpatient services & imaging center a year ago",
+    "Listed as a surgeon who covers the inpatient unit and leads the clinic",
+    "Listed as a surgeon who funds its outpatient services and supports the town",
+    "Listed as a surgeon at the outpatient services and leads the clinic",
+    "Registered as a nonprofit, its outpatient services and outcomes are strong",
+    "Listed as a consultant who helped the outpatient practice hire a surgeon",
+    "Listed as a consultant who helped outpatient practices hire surgeons",
+    "Listed as a consultant who helped an outpatient practice's owner",
+    "Listed as a consultant who helped an outpatient practice and its staff grow",
+    "Listed as a consultant who helped an outpatient practice and opened a clinic",
+    "Listed as a consultant who helped the outpatient group and imaging center",
+    "Listed as a surgeon that an outpatient practice can trust",
+    "Listed as a consultant who helped an outpatient practice relocate offices",
+    "Listed as a consultant who helped the outpatient clinic hire a surgeon",
+    "Registered as an outpatient services, imaging and surgery center",
+    "Listed as a surgeon under an outpatient services contract",
     "Registered as an outpatient practice a year ago",
     "Listed as the only outpatient practice the town has",
     "Registered in 2010, owns an outpatient practice the town trusts",
@@ -1754,6 +1824,57 @@ describe("i1-privacy", () => {
       );
 
       expect(sentences.filter((text) => !isSensitiveText(text))).toEqual([]);
+    },
+  );
+
+  it.each(VERBS_LIKE_PLACES)(
+    "holds one reversed inpatient when %j is joined to a second verb",
+    (verb) => {
+      const sentences = ["the inpatient", "this outpatient"].flatMap((person) =>
+        SECOND_VERBS.map((rest) =>
+          `Registered under ${SECRET}, ${person} ${verb} ${rest}`.replace(
+            " ,",
+            ",",
+          ),
+        ),
+      );
+
+      expect(sentences.filter((text) => !isSensitiveText(text))).toEqual([]);
+    },
+  );
+
+  it.each(VERBS_LIKE_PLACES)(
+    "accepts outpatient %s joined to a second place or job",
+    (noun) => {
+      const sentences = [
+        "Listed as a surgeon who covers the",
+        "Listed as a surgeon with ties to the",
+        "Signed as director of the",
+      ].flatMap((start) =>
+        SECOND_NOUNS.map((rest) =>
+          `${start} outpatient ${noun} ${rest}`.replace(" ,", ","),
+        ),
+      );
+
+      expect(sentences.filter(isSensitiveText)).toEqual([]);
+    },
+  );
+
+  it("reads a long list of places without hanging", () => {
+    const text = `Listed as a surgeon who covers the outpatient services${" and clinic".repeat(60)}`;
+
+    expect(isSensitiveText(text)).toBe(false);
+  });
+
+  it.each(["helped", "watched", "will help", "noted that"])(
+    "accepts an outpatient practice that acts after %j",
+    (helper) => {
+      const sentences = PRACTICE_ACTIONS.map(
+        (action) =>
+          `Listed as a consultant and ${helper} an outpatient practice ${action}`,
+      );
+
+      expect(sentences.filter(isSensitiveText)).toEqual([]);
     },
   );
 
@@ -1915,6 +2036,7 @@ describe("i1-privacy conversion", () => {
     ...REVERSED_ALIASES,
     ...ROUND_5_REVERSED,
     ...VERBS_WITHOUT_ARTICLE,
+    ...COORDINATED_VERBS,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
@@ -1980,9 +2102,12 @@ describe("i1-privacy conversion", () => {
 
   it.each(
     OUTPUT_CELLS.flatMap((cell) =>
-      [PATIENT_NAMES, ...ROUND_5_REVERSED, ...VERBS_WITHOUT_ARTICLE].map(
-        (text) => ({ ...cell, text }),
-      ),
+      [
+        PATIENT_NAMES,
+        ...ROUND_5_REVERSED,
+        ...VERBS_WITHOUT_ARTICLE,
+        ...COORDINATED_VERBS,
+      ].map((text) => ({ ...cell, text })),
     ),
   )(
     "never writes sensitive text from $header of $file: $text",
