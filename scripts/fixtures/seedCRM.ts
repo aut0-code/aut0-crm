@@ -59,10 +59,10 @@ export const EXPECTED_COUNTS = {
 
 export type Counts = typeof EXPECTED_COUNTS;
 
-class UsageError extends Error {}
-class DriftError extends Error {}
+export class UsageError extends Error {}
+export class DriftError extends Error {}
 
-const DEFAULT_API_URL = "http://127.0.0.1:54341";
+export const DEFAULT_API_URL = "http://127.0.0.1:54341";
 const DATABASE_PORT_OFFSET = 1;
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
 const REPOSITORY = path.resolve(import.meta.dirname, "../..");
@@ -393,7 +393,7 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
   }
 };
 
-const connectWithSupabaseCli = (databaseUrl: string): Connection => ({
+export const connectWithSupabaseCli = (databaseUrl: string): Connection => ({
   query: async (sql) => {
     const output = runSupabaseQuery(databaseUrl, sql);
     // A statement without a result set prints its command tag instead of JSON.
@@ -409,7 +409,7 @@ const readRevision = () =>
     encoding: "utf8",
   }).trim();
 
-const print = (evidence: Record<string, unknown>) =>
+export const print = (evidence: Record<string, unknown>) =>
   process.stdout.write(
     Object.entries(evidence)
       .map(([key, value]) => `seed_${key}=${value}\n`)
