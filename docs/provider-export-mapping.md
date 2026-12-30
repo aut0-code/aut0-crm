@@ -38,7 +38,7 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
-| | `research_source` | Research Source | |
+| | `research_source` | Research Source | Only a [reviewed source](#research-sources). |
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
@@ -89,6 +89,8 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `unreviewed_source` | The `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. |
@@ -119,7 +121,36 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 - A family name that is spelled like a listed word, such as Do, is held too. Null and Na are held only when the whole name is a [label](#missing-value-labels).
 - `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
 
+### Sensitive text
+
+The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded. A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
+
+- `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
+- A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too. The colon in `https://` does not make a label of the text before it. Inside a link, the label includes the path, so `/idr/report?page=2` is held.
+- A link fails the link check of a sales summary, for example because it has an access token. There are two exceptions to that check. An `http:` link is checked as if it were `https:`, and any website is allowed, not only the approved hosts. So a link that passes here can still be rejected as the `source_url` of a sales summary. The output keeps the link as it is in the export.
+- A link has an encoded character that cannot be read, such as `%E9`, a broken code beside a good one, or an HTML code such as `&#32;`. Links are decoded until no code is left, up to 10 times.
+- The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
+- The cell mentions a patient and has a phrase that introduces an alias, such as `known as`, `goes by`, `referred to as` or `call her`. The verb can have any form, and other words can stand between its parts, as in `known to us as`, but both parts must be in one sentence.
+- The cell has a verb such as address, list, record, register or sign with `as` or `under`, and a patient in the same sentence. All word orders count, as in `registered the patient under`, `the patient was listed as` and `Under ..., the patient signs`. `patients` without a word such as `the` before it counts only in the first two orders, so `Listed as accepting new patients` is not held. One inpatient or outpatient counts like one patient. Business wording such as `patient volume` or `patient reviews` does not count unless `patient` comes before the verb. In the other orders, a place or job such as `outpatient surgical center` or `outpatient surgeon` does not count either.
+- The cell has `patient's` and an address or phone.
+
+Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction`, `Known for patient care as well as speed` and `Address patient needs as they arise` are examples. Reword it in the export and convert again.
+
+### Research sources
+
+A `research_source` is a link, a short name or both. The name can have at most 80 characters. Links are taken out before the count, so a long report link is fine. A link cannot have encoded spaces or invisible characters. A plus counts as an encoded space after `?` or `#`, but not in the path, so `/report/A+B` is fine. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+
+- a date, a website such as `directory.example.com`, or one or more sources in `KNOWN_SOURCES`, such as NPPES.
+- `Google` or `Google Maps`, alone or with one word in `LAST_RECORDS`, such as `Google Maps listing`.
+- a name that starts with an entry in `ORIGINS`, a known source or a state board or department, and ends with a word in `LAST_RECORDS` or `BODIES` or an agency such as Board of Medicine. Between them it has only entries in `DESCRIPTIONS`, joined by nothing, `of`, `and` or `&`.
+
+A word that can also be a verb, such as open, use, report or license, counts only in a phrase that `DESCRIPTIONS` lists, such as `public use`, or, for a few such as license, right before the last word, as in `license lookup`. `State` counts only after a place or before a board or department. So `State license listing` is held, and `Fixture state license lookup` is not.
+
+One word that is not on the lists holds the prospect, whatever it means. So a real publisher that nobody has reviewed is held too, such as `Acme provider directory`. Use its link, or add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can be a verb on its own. Add the phrase it belongs to. `synthetic` and `fixture` are there for the fictional exports.
+
 ## Limits
+
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the profiles and sources in a preview before an import.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.
