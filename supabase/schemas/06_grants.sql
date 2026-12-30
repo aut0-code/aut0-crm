@@ -51,6 +51,20 @@ revoke all on function crm_private.open_customer_setup() from public, anon, auth
 
 revoke all on function crm_private.keep_customer_setup_followup() from public, anon, authenticated, service_role;
 
+revoke all on function
+  crm_private.lock_deal_participants(bigint[], text),
+  crm_private.propose_customer(bigint, bigint[], text),
+  crm_private.customer_setup_status(public.crm_customers),
+  crm_private.reconcile_customer_setups(bigint[]),
+  crm_private.reconcile_changed_account()
+from public, anon, authenticated, service_role;
+
+revoke all on function crm_private.move_solo_customer(bigint, bigint) from public, anon;
+grant execute on function crm_private.move_solo_customer(bigint, bigint) to authenticated, service_role;
+
+revoke all on function public.save_customer_setup(text, bigint, integer, jsonb) from public, anon;
+grant execute on function public.save_customer_setup(text, bigint, integer, jsonb) to authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -334,6 +348,12 @@ grant all on table public.contact_notes to service_role;
 
 grant all on table public.deals to authenticated;
 grant all on table public.deals to service_role;
+
+revoke all on table public.crm_customers, public.crm_customer_setups_summary
+  from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_customers_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_customers, public.crm_customer_setups_summary to authenticated, service_role;
+grant all on table public.crm_customers to service_role;
 
 revoke all on table public.crm_customer_setups from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_customer_setups_id_seq from public, anon, authenticated, service_role;

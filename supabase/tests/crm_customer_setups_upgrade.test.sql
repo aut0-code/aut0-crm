@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 set local client_min_messages = warning;
 
-select plan(7);
+select plan(10);
 
 create function pg_temp.stored_hashes()
 returns jsonb
@@ -58,6 +58,21 @@ select results_eq(
   'select deal_id, status from public.crm_customer_setups', $$values (-823::bigint, 'open')$$, 'the new win opens one setup'
 );
 select is((select count(*) from public.tasks where deal_id = -823), 1::bigint, 'the new win adds one follow-up');
+
+\ir ../migrations/20261229190000_crm_customer_setup_proposals.sql
+create temporary table after_proposals as select to_jsonb(setup) as setup from public.crm_customer_setups as setup;
+\ir ../migrations/20261229190000_crm_customer_setup_proposals.sql
+
+select results_eq(
+  'select deal_id, status, customer_name from public.crm_customer_setups_summary',
+  $$values (-823::bigint, 'needs_confirmation', 'Ada')$$,
+  'the proposal upgrade proposes a customer for the earlier setup and opens none for earlier wins'
+);
+select set_eq(
+  'select to_jsonb(setup) from public.crm_customer_setups as setup', 'select setup from after_proposals',
+  'running the proposal upgrade twice changes no setup'
+);
+select is((select count(*) from public.tasks where deal_id = -823), 1::bigint, 'the proposal upgrade adds no follow-up');
 
 select * from finish();
 

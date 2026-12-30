@@ -149,6 +149,20 @@ create or replace trigger keep_customer_setup_followup
     before delete on public.contacts
     for each row execute function crm_private.keep_customer_setup_followup();
 
+create or replace trigger reconcile_customer_setup
+    after update on public.deals
+    for each row
+    when (new.stage = 'won' and (old.company_id, old.contact_ids) is distinct from (new.company_id, new.contact_ids))
+    execute function crm_private.reconcile_changed_account();
+
+create or replace trigger reconcile_customer_setups
+    after delete on public.contacts
+    for each row execute function crm_private.reconcile_changed_account();
+
+create or replace trigger reconcile_customer_setups
+    after insert or update or delete on public.rcm_practice_links
+    for each row execute function crm_private.reconcile_changed_account();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();

@@ -37,6 +37,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
   "public.crm_customer_setups": 1,
+  "public.crm_customers": 0,
   "public.tasks": 2,
   "public.deal_notes": 0,
   "public.deals": 4,
@@ -302,6 +303,7 @@ describe("previewCleanup", () => {
       insert into crm_private.gmail_held_participants values ('${RUN}', 'message', ${contactOf(RUN)}, null);
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
+      insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -323,6 +325,7 @@ describe("previewCleanup", () => {
       "public.crm_match_queue": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
+      "public.crm_customers": 1,
     });
   });
 
