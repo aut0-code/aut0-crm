@@ -778,6 +778,58 @@ create table public.crm_customer_setups (
     constraint crm_customer_setups_first_used_on_check check (first_used_on between '1900-01-01' and '2900-12-31')
 );
 
+create or replace function crm_private.is_aut0_app_response(p_response jsonb)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_response) is distinct from 'object' then
+    return false;
+  end if;
+  if p_response -> 'contract' is distinct from '"aut0-app/v1"' then
+    raise exception using
+      errcode = '22023', message = 'unsupported aut0-app response contract', hint = 'crm_aut0_app_contract';
+  end if;
+
+  return coalesce(
+    p_response ->> 'request_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and p_response ->> 'operation' = 'link_customer'
+    and case p_response ->> 'result'
+      when 'succeeded' then
+        jsonb_typeof(p_response -> 'org_id') = 'string'
+        and p_response ->> 'org_id' ~ '\S'
+        and p_response ->> 'org_status' in ('existing', 'created')
+        and p_response - '{contract,request_id,operation,result,org_id,org_status}'::text[] = '{}'
+      when 'failed' then
+        jsonb_typeof(p_response -> 'failure_code') = 'string'
+        and p_response ->> 'failure_code' ~ '^[a-z_]{1,40}$'
+        and p_response - '{contract,request_id,operation,result,failure_code}'::text[] = '{}'
+    end,
+    false
+  );
+end;
+$$;
+
+create table crm_private.aut0_app_simulator (
+  id bigint generated always as identity primary key,
+  fixture_run_id text not null references public.fixture_runs(run_id),
+  operation text not null
+    constraint aut0_app_simulator_operation_check check (operation in ('link_customer')),
+  mode text not null
+    constraint aut0_app_simulator_mode_check check (mode in ('immediate', 'delayed')),
+  response jsonb not null
+    constraint aut0_app_simulator_response_check check (crm_private.is_aut0_app_response(response)),
+  request_id uuid
+    constraint aut0_app_simulator_request_id_key unique,
+  calls integer not null default 0
+    constraint aut0_app_simulator_calls_check check (calls >= 0),
+  created_at timestamptz not null default now(),
+  constraint aut0_app_simulator_response_operation_check check (response ->> 'operation' = operation),
+  constraint aut0_app_simulator_bound_calls_check check ((request_id is null) = (calls = 0))
+);
+
 --
 -- Foreign keys
 --
@@ -923,3 +975,5 @@ create index crm_customer_setups_company_id_idx on public.crm_customer_setups (c
 create index crm_customer_setups_followup_task_id_idx on public.crm_customer_setups (followup_task_id);
 create index crm_customer_setups_fixture_run_id_idx
   on public.crm_customer_setups (fixture_run_id) where fixture_run_id is not null;
+create index aut0_app_simulator_run_operation_idx
+  on crm_private.aut0_app_simulator (fixture_run_id, operation, id);

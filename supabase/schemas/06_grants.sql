@@ -70,6 +70,11 @@ grant execute on function crm_private.move_solo_customer(bigint, bigint) to auth
 revoke all on function public.save_customer_setup(text, bigint, integer, jsonb) from public, anon;
 grant execute on function public.save_customer_setup(text, bigint, integer, jsonb) to authenticated, service_role;
 
+revoke all on function
+  crm_private.is_aut0_app_response(jsonb),
+  crm_private.call_aut0_app(text, uuid, text)
+from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -411,6 +416,8 @@ revoke all on table crm_private.pending_audit_histories from public, anon, authe
 revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
 revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
+revoke all on table crm_private.aut0_app_simulator from public, anon, authenticated, service_role;
+revoke all on sequence crm_private.aut0_app_simulator_id_seq from public, anon, authenticated, service_role;
 
 -- View grants
 grant all on table public.activity_log to authenticated;
