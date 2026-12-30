@@ -1,6 +1,12 @@
+import { memoryStore } from "ra-core";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import {
+  buildCompany,
+  buildContact,
+  createTestAuthProvider,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
 import { ContactShow } from "../contacts/ContactShow";
 import Header from "./Header";
 
@@ -52,6 +58,32 @@ const luminance = (color: string) => {
 const contrast = (a: string, b: string) => {
   const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
   return (light + 0.05) / (dark + 0.05);
+};
+
+const OPERATOR = "Riley Operator";
+
+const renderHeader = (fullName: string, theme = "light") =>
+  render(
+    <StoryWrapper
+      store={memoryStore({ theme })}
+      authProvider={{
+        ...createTestAuthProvider(),
+        getIdentity: async () => ({ id: 0, fullName }),
+      }}
+    >
+      <Header />
+    </StoryWrapper>,
+  );
+
+// toBeVisible() passes for a clipped element because it still has a box, so
+// check what is painted at each end of the text instead.
+const isPaintedInFull = (element: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const { left, right, top, height } = range.getBoundingClientRect();
+  return [left + 1, right - 1].every(
+    (x) => document.elementFromPoint(x, top + height / 2) === element,
+  );
 };
 
 describe("brand shell", () => {
@@ -125,6 +157,48 @@ describe("brand shell", () => {
     const search = screen.getByRole("button", { name: "Search", exact: true });
     expect(search.element().getBoundingClientRect().right).toBeLessThan(390);
   });
+
+  it.each(["light", "dark"])(
+    "shows the signed-in name in the %s header",
+    async (theme) => {
+      const screen = await renderHeader(OPERATOR, theme);
+
+      const name = screen.getByText(OPERATOR);
+      await expect.element(name).toBeInTheDocument();
+      await expect.poll(() => isPaintedInFull(name.element())).toBe(true);
+      expect(document.documentElement).toHaveClass(theme);
+    },
+  );
+
+  it.each([1279, 768])(
+    "shows the signed-in name in the user menu at %i px",
+    async (width) => {
+      await page.viewport(width, 800);
+      const screen = await renderHeader(OPERATOR);
+
+      await screen.getByRole("button", { name: "R", exact: true }).click();
+
+      const name = screen.getByRole("menu").getByText(OPERATOR);
+      await expect.element(name).toBeInTheDocument();
+      await expect.poll(() => isPaintedInFull(name.element())).toBe(true);
+    },
+  );
+
+  it.each([1280, 768])(
+    "keeps the header controls on screen beside a long name at %i px",
+    async (width) => {
+      await page.viewport(width, 800);
+
+      const screen = await renderHeader(`Riley ${UNBROKEN_NAME}`);
+
+      const avatar = screen.getByRole("button", { name: "R", exact: true });
+      await expect.element(avatar).toBeInViewport({ ratio: 1 });
+      await expect
+        .element(screen.getByRole("heading", { level: 1 }))
+        .toBeInViewport({ ratio: 1 });
+      expect(document.documentElement.scrollWidth).toBe(width);
+    },
+  );
 
   it.each(["light", "dark"])(
     "keeps text readable on every %s surface",

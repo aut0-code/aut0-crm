@@ -28,10 +28,13 @@ const logOut = async (page: Page, isMobile: boolean) => {
     await page.goto("/#/settings");
     await page.getByRole("button", { name: "Log out" }).click();
   } else {
+    // toBeVisible() passes for a clipped name, but a trial click needs the text
+    // itself to be on top at its center.
+    await page
+      .locator("header")
+      .getByText("Riley Operator", { exact: true })
+      .click({ trial: true });
     await page.getByRole("button", { name: "R", exact: true }).click();
-    await expect(
-      page.getByRole("menu").getByText("Riley Operator"),
-    ).toBeVisible();
     await page.getByRole("menuitem", { name: "Log out" }).click();
   }
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();

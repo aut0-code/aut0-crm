@@ -28,6 +28,7 @@ export type UserMenuProps = {
  *
  * Provides access to user-related actions such as profile, settings, and logout.
  * Displays the user's avatar and name from the identity provider, and includes a logout option.
+ * The name sits beside the avatar on wide screens and inside the menu on narrower ones.
  * Only displays in applications using authentication.
  *
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/usermenu UserMenu documentation}
@@ -47,6 +48,12 @@ export function UserMenu({ children }: UserMenuProps) {
 
   return (
     <UserMenuContext.Provider value={{ onClose: handleClose }}>
+      <span
+        className="ml-2 hidden max-w-80 truncate text-sm font-medium xl:block"
+        title={identity?.fullName}
+      >
+        {identity?.fullName}
+      </span>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger
           render={
@@ -67,7 +74,7 @@ export function UserMenu({ children }: UserMenuProps) {
           data-region="user-menu-opens-above-the-sidebar-card"
         >
           <DropdownMenuGroup>
-            <DropdownMenuLabel className="sr-only">
+            <DropdownMenuLabel className="xl:sr-only">
               {identity?.fullName}
             </DropdownMenuLabel>
           </DropdownMenuGroup>
