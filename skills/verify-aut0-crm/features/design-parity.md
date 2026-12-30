@@ -16,7 +16,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
    node scripts/fixtures/seedDesignParity.ts
    ```
 
-   It prints `seed_result=PASS`, `seed_status=created`, `seed_total_companies=61`, `seed_total_contacts=214`, `seed_total_deals=11`, `seed_total_open_deals=6` and `seed_total_pending_drafts=3`. `seed_skipped` names the values that have no column yet. While it lists `companies.company_type`, the `providers` and `rcm_companies` totals read `skipped:companies.company_type`.
+   It prints `seed_result=PASS`, `seed_status=created`, `seed_total_companies=61`, `seed_total_providers=54`, `seed_total_rcm_companies=7`, `seed_total_contacts=214`, `seed_total_deals=11`, `seed_total_open_deals=6` and `seed_total_pending_drafts=3`. `seed_skipped` names the values that have no column yet.
 2. Run the same command again. It prints `seed_status=unchanged` with the same totals.
 3. Write the browser script. It opens Chromium with the flags that reproduce the reference images, sets the viewport of the screen, the time zone and the fixed time before the first page load, and signs in as Riley Chen.
 

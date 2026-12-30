@@ -20,8 +20,7 @@ const INPUTS = {
   fee_percent: 15,
 };
 
-const isBeforeEstimates = (file: string) =>
-  file < "20261230150000_crm_deal_estimate.sql";
+const MIGRATION = "20261230150000_crm_deal_estimate.sql";
 
 let database: PGlite;
 let amountsBefore: unknown[];
@@ -35,7 +34,7 @@ const readAmounts = async () =>
   ).rows;
 
 beforeAll(async () => {
-  database = await createTestDatabase(isBeforeEstimates);
+  database = await createTestDatabase({ until: MIGRATION });
   await database.exec(`
     insert into auth.users (id, email) values ('${MEMBER}', 'member@example.invalid');
     insert into public.contacts (id, first_name) values (${ADA}, 'Ada'), (${BO}, 'Bo');
@@ -43,7 +42,7 @@ beforeAll(async () => {
       ('Empty', 'initial', null), ('Typed', 'initial', 12000), ('Zero', 'initial', 0);
   `);
   amountsBefore = await readAmounts();
-  await applyMigrations(database, (file) => !isBeforeEstimates(file));
+  await applyMigrations(database, { from: MIGRATION });
   amountsAfter = await readAmounts();
 }, 120_000);
 

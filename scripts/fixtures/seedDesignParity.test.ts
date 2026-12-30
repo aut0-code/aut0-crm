@@ -22,7 +22,6 @@ const AUTH_COLUMNS = `
 `;
 
 const SKIPPED = [
-  "companies.company_type",
   "companies.current_vendor",
   "contact_channels.type",
   "contacts.preferred_next_step",
@@ -30,8 +29,8 @@ const SKIPPED = [
 
 const TOTALS = {
   companies: 61,
-  providers: "skipped:companies.company_type",
-  rcm_companies: "skipped:companies.company_type",
+  providers: 54,
+  rcm_companies: 7,
   contacts: 214,
   deals: 11,
   open_deals: 6,
@@ -249,14 +248,21 @@ describe("the design parity seed", () => {
 it("loads a value once a column of its name exists", async () => {
   const { database, connection } = await openDatabase();
   await database.exec(
-    "alter table public.companies add column company_type text",
+    "alter table public.contacts add column preferred_next_step text",
   );
 
-  const { totals, skipped } = await seedDesignParity(connection);
+  const { skipped } = await seedDesignParity(connection);
 
-  expect(totals).toMatchObject({ providers: 54, rcm_companies: 7 });
+  const { rows } = await connection.query(
+    "select preferred_next_step from public.contacts where preferred_next_step is not null order by id",
+  );
+  expect(rows).toEqual(
+    data.contacts.flatMap(({ preferred_next_step }) =>
+      preferred_next_step ? [{ preferred_next_step }] : [],
+    ),
+  );
   expect(skipped).toEqual(
-    SKIPPED.filter((name) => name !== "companies.company_type"),
+    SKIPPED.filter((name) => name !== "contacts.preferred_next_step"),
   );
   await database.close();
 }, 120_000);

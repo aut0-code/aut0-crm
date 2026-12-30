@@ -143,6 +143,15 @@ create or replace trigger zzb_set_deal_estimate
     before insert or update on public.deals
     for each row execute function crm_private.set_deal_estimate();
 
+create or replace trigger zz_enforce_company_vendor
+    before insert or update on public.companies
+    for each row execute function crm_private.enforce_company_vendor();
+
+-- Runs after zz_enforce_account_link_scope, so a cross-scope link is reported first.
+create or replace trigger zza_promote_rcm_company
+    after insert on public.rcm_practice_links
+    for each row execute function crm_private.promote_rcm_company();
+
 create or replace trigger open_customer_setup
     after insert or update of stage on public.deals
     for each row
