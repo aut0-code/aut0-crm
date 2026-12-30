@@ -210,7 +210,7 @@ const IDENTITY_CUES = [
   /(?<!\bre)nam(?:e[sd]?|ing)(?![a-z])/i,
   /\b(?:initials|called|also known|a[\s./]*k[\s./]*a|alias(?:es|ed)?|identit(?:y|ies)|dob|born|birth ?(?:days?|dates?))\b/i,
   // "Patients call the office" names nobody, so call needs a person as its object.
-  /(?<!\bon )\bcall(?:s|ing)? (?:\S+ ){0,3}?(?:patients?|pts?|him|her|them|\w+sel(?:f|ves))\b/i,
+  /(?<!\bon )\bcall(?:s|ing)? (?:\S+ ){0,3}?(?:(?:in|out)?patients?|pts?|him|her|them|\w+sel(?:f|ves))\b/i,
 ];
 // A period after a short word, such as Dr., does not end the sentence.
 const SENTENCE_END = /(?<=\p{L}{4})[.;!?]\s/u;
@@ -224,8 +224,11 @@ const RECORD =
 const AS_OR_UNDER = /\b(?:as|under)\b/i;
 const ANY_PATIENT = /\b(?:(?:in|out)?patient|pt)s?\b/i;
 // "Patient volume" is about the business. "Patient needs" can be about a patient.
-const NO_BUSINESS_NOUN =
-  "(?! (?:base|care|cent(?:er|re)|clinic|concern|education|engagement|facility|feedback|flow|focused|group|growth|loyalty|mix|outcome|panel|population|practice|procedure|provider|rating|retention|review|safety|satisfaction|service|surgery|volume)s?\\b)";
+const BUSINESS_NOUN =
+  "(?:base|care|cent(?:er|re)|clinic|concern|education|engagement|facility|feedback|flow|focused|group|growth|loyalty|mix|outcome|panel|population|practice|procedure|provider|rating|retention|review|safety|satisfaction|service|surgery|volume)s?\\b";
+const NO_BUSINESS_NOUN = `(?! ${BUSINESS_NOUN})`;
+// "Outpatient surgical center" and "outpatient surgeon" name no patient either.
+const NO_FACILITY = `(?! (?:(?:hospital|medical|orthopedic|rehabilitation|surgical) )?(?:${BUSINESS_NOUN}|(?:department|surgeon|unit)s?\\b))`;
 const THE_PATIENT =
   "(?:the|this|these|those|both|our|two) (?:(?:in|out)?(?:patient|pt)|(?:\\p{L}+ )?(?:(?:in|out)?patient|pt)s)\\b";
 const PATIENT_AS_PERSON = new RegExp(
@@ -234,7 +237,7 @@ const PATIENT_AS_PERSON = new RegExp(
 );
 // Plain "patients", as in "accepting new patients", names no one in particular.
 const CERTAIN_PATIENT = new RegExp(
-  `\\b(?:${THE_PATIENT}|(?:patient|pt)\\b${NO_BUSINESS_NOUN})`,
+  `\\b(?:${THE_PATIENT}|(?:patient|pt)\\b${NO_BUSINESS_NOUN}|(?:in|out)patient\\b${NO_FACILITY})`,
   "iu",
 );
 /** Each cue counts if its words are in this order in one sentence, however far apart. */
