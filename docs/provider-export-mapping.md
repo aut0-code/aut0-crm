@@ -126,8 +126,8 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded. A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
 
 - `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
-- A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
-- A link fails the link check of a sales summary, for example because it has an access token.
+- A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too. The colon in `https://` does not make a label of the text before it. Inside a link, the label includes the path, so `/idr/report?page=2` is held.
+- A link fails the link check of a sales summary, for example because it has an access token. There are two exceptions to that check. An `http:` link is checked as if it were `https:`, and any website is allowed, not only the approved hosts. So a link that passes here can still be rejected as the `source_url` of a sales summary. The output keeps the link as it is in the export.
 - A link has an encoded character that cannot be read, such as `%E9`, a broken code beside a good one, or an HTML code such as `&#32;`. Links are decoded until no code is left, up to 10 times.
 - The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
 - The cell mentions a patient and has a phrase that introduces an alias, such as `known as`, `goes by`, `referred to as` or `call her`. The verb can have any form, and other words can stand between its parts, as in `known to us as`, but both parts must be in one sentence.
@@ -138,7 +138,7 @@ Names of a business, such as `brand name`, do not count as a patient's name, unl
 
 ### Research sources
 
-A `research_source` is a link, a short name or both. The name can have at most 80 characters. Links are taken out before the count, so a long report link is fine. A link cannot have encoded spaces or invisible characters. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+A `research_source` is a link, a short name or both. The name can have at most 80 characters. Links are taken out before the count, so a long report link is fine. A link cannot have encoded spaces or invisible characters. A plus counts as an encoded space after `?` or `#`, but not in the path, so `/report/A+B` is fine. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
 
 - a date, a website such as `directory.example.com`, or one or more sources in `KNOWN_SOURCES`, such as NPPES.
 - `Google` or `Google Maps`, alone or with one word in `LAST_RECORDS`, such as `Google Maps listing`.
@@ -150,7 +150,7 @@ One word that is not on the lists holds the prospect, whatever it means. So a re
 
 ## Limits
 
-- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens. Read the profiles and sources in a preview before an import.
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the profiles and sources in a preview before an import.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.

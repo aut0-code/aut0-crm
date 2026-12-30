@@ -139,16 +139,22 @@ export const toMailboxKey = (email: string) => {
 };
 
 const URL_IN_TEXT = /https?:\/\/\S+/gi;
-const LABEL = /([^.,;:=#|\n]+)[:=#]/g;
+// The colon of a link's scheme does not make the text before it a label.
+const LABEL = /([^.,;:=#|\n]+)(?!(?<=https?):\/\/)[:=#]/gi;
 const APOSTROPHE = /[\u2018\u2019\u201b\u2032\u02b9\u02bc\u00b4\u0060\uff07]/g;
 
 const PERCENT_CODE = /%[a-z\d]/i;
 const HTML_CODE = /&(?:#\w+|nbsp);/i;
 const MAX_DECODE_PASSES = 10;
 
-/** Null if a code is left that cannot be read, so callers can hold the link. */
+const readPlusAsSpace = (text: string) => text.replaceAll("+", " ");
+
+/**
+ * Null if a code is left that cannot be read, so callers can hold the link. A
+ * plus is a space in a query or fragment and a plain character in a path.
+ */
 const decodeUrl = (url: string, passes = MAX_DECODE_PASSES): string | null => {
-  const text = url.normalize("NFKC").replaceAll("+", " ");
+  const text = url.normalize("NFKC").replace(/[?#].*$/s, readPlusAsSpace);
   if (HTML_CODE.test(text)) return null;
   if (!PERCENT_CODE.test(text)) return text;
   if (passes === 0) return null;
@@ -186,7 +192,8 @@ const listReadings = (raw: string) =>
   [
     raw,
     collapseSpaces(raw),
-    raw.replace(URL_IN_TEXT, (url) => decodeUrl(url) ?? url),
+    // A note in a path can also be joined by pluses.
+    raw.replace(URL_IN_TEXT, (url) => readPlusAsSpace(decodeUrl(url) ?? url)),
   ].flatMap((text) => [text, toPlainText(text)]);
 
 export const hasPrivacyReason = (raw: string) =>
@@ -316,7 +323,8 @@ export const isSensitiveText = (raw: string) =>
   hasPrivacyReason(raw) || namesPatient(raw);
 
 const MAX_SOURCE_NAME_LENGTH = 80;
-const SOURCE_PART_BREAK = /[,;()]|\s[/+–-]+\s|(?<=\p{L}{2})\.(?:\s|$)/u;
+const SOURCE_PART_BREAK =
+  /[,;()]|(?<=\s)[/+\p{Pd}]+(?=\s)|(?<=\p{L}{2})\.(?:\s|$)/u;
 const SOURCE_DATE =
   /(?:^|\s)(?:(?:q[1-4]|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)\s)?(?:19|20)\d{2}(?:-\d{2}){0,2}$/;
 const SOURCE_HOST = /^(?:[a-z\d-]+\.)+(?:com|org|net|gov|edu|us)$/;
@@ -401,9 +409,9 @@ const isPlainLink = (url: string) => {
  */
 export const isSourceReference = (text: string) => {
   const urls = text.match(URL_IN_TEXT) ?? [];
-  const name = collapseSpaces(normalize(text.replace(URL_IN_TEXT, "")));
+  const name = normalize(text.replace(URL_IN_TEXT, ""));
   return (
-    name.length <= MAX_SOURCE_NAME_LENGTH &&
+    collapseSpaces(name).length <= MAX_SOURCE_NAME_LENGTH &&
     urls.every(isPlainLink) &&
     name.split(SOURCE_PART_BREAK).map(collapseSpaces).every(isSourceName)
   );

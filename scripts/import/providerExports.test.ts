@@ -1567,6 +1567,11 @@ describe("i1-privacy", () => {
     `Date of the patient's birth ${SECRET}`,
     `${LINK}?q=the%20patient%20goes%20by%20${SECRET}&v=%`,
     `${LINK}?q=the%2520patient%2520goes%2520by%2520${SECRET}`,
+    `${LINK}the+patient+goes+by+${SECRET}`,
+    `IDR status: ${LINK}report/${SECRET}`,
+    `Patient://${SECRET}`,
+    `Fixture IDR public use file ${LINK}report/7?token=${SECRET}`,
+    `http://research.example.invalid/report?token=${SECRET}`,
   ])("reads %j as sensitive", (text) => {
     expect(isSensitiveText(text)).toBe(true);
   });
@@ -1600,6 +1605,9 @@ describe("i1-privacy", () => {
     "Owned by two surgeons whose patients go to a fixture hospital",
     "Patients go under anesthesia in a fixture center",
     `Report ${LINK}?share=100%25`,
+    `Fixture IDR public use file ${LINK}report/7?page=2`,
+    "Fixture IDR public use file HTTP://research.example.invalid/report/7",
+    `NPPES ${LINK}report/7 Fixture IDR public use file ${LINK}report/8`,
   ])("reads %j as ordinary business wording", (text) => {
     expect(isSensitiveText(text)).toBe(false);
   });
@@ -1649,6 +1657,12 @@ describe("i1-privacy", () => {
     `${LINK}Omit%2520${SECRET}%2520listing`,
     `${LINK}?q=Omit&#32;${SECRET}&#32;listing`,
     `${LINK}?q=Omit%${"25".repeat(20)}20${SECRET}`,
+    `${LINK}report/A+B?q=Omit+${SECRET}+listing`,
+    `${LINK}report/7#Omit+${SECRET}+listing`,
+    `${LINK}report\uFF1Fq=Omit+${SECRET}+listing`,
+    `${LINK}report%3Fq=Omit+${SECRET}+listing`,
+    `Omit ${SECRET} listing - ${LINK}report/7`,
+    `NPPES - ${LINK}report/7 - omit ${SECRET}`,
   ])("rejects the source %j", (source) => {
     expect(isSourceReference(source)).toBe(false);
   });
@@ -1683,6 +1697,15 @@ describe("i1-privacy", () => {
     `Fixture registry ${LINK}report/${"a".repeat(60)}`,
     `${LINK}report/7?q=spine%2Fsurgery`,
     `${LINK}report/7?share=100%25`,
+    `NPPES - ${LINK}report/7`,
+    `NPPES \u2013 ${LINK}report/7`,
+    `NPPES \u2014 ${LINK}report/7`,
+    `${LINK}report/7 - NPPES`,
+    `NPPES - ${LINK}report/7 - Fixture registry`,
+    `${LINK}report/7 - ${LINK}report/8`,
+    `${LINK}report/A+B`,
+    `${LINK}report/A%2BB`,
+    `${LINK}report/A+B?page=2`,
   ])("accepts the source %j", (source) => {
     expect(isSourceReference(source)).toBe(true);
   });
@@ -1815,6 +1838,10 @@ describe("i1-privacy conversion", () => {
     "https://research.example.invalid/report/7?page=2",
     `${LINK}report/${"a".repeat(60)}`,
     "Fixture Board of Registration in Medicine",
+    `Fixture IDR public use file ${LINK}report/7`,
+    `NPPES - ${LINK}report/7`,
+    `${LINK}report/A+B`,
+    "http://research.example.invalid/report/7",
   ])("accepts the source %s", (research_source) => {
     convertSheets(withProspect({ research_source }));
 
