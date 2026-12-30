@@ -7,6 +7,7 @@
 - `supabase/functions/users/index.ts`, `roster.ts`
 - `supabase/functions/google-connect/index.ts`, `testProvider.ts`, `supabase/functions/_shared/googleConsent.ts`
 - `supabase/migrations/20261228070100_crm_google_cursors.sql`
+- `e2e/workspace-access.spec.ts`
 
 ## How to get to it
 
@@ -95,6 +96,34 @@ for (const { accountEmail, status, scopes, isDesignated } of data.data.connectio
 GOOGLE
 ```
 
+This sends changes straight to the server as the seeded ordinary member, without the page. It fails if any is accepted:
+
+```sh
+node --env-file=.env.e2e --input-type=module <<'DENIED'
+import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const { marker, ordinary, approver, password } = JSON.parse(readFileSync("test-results/workspace-access-seed.json", "utf8"));
+const db = createClient(url, key, { auth: { persistSession: false } });
+const signIn = await db.auth.signInWithPassword({ email: ordinary.email, password });
+if (signIn.error) throw signIn.error;
+const invitation = { email: `denied-${marker}@example.invalid`, first_name: "Denied", last_name: "Invitee", disabled: false, administrator: false };
+const start = { action: "start", accountEmail: "events@example.invalid", redirectUri: "http://127.0.0.1:5175/#/settings" };
+for (const [change, name, method, body] of [
+  ["invite", "users", "POST", invitation],
+  ["revoke Avery", "users", "PATCH", { sales_id: approver.id, disabled: true }],
+  ["connect", "google-connect", "POST", start],
+  ["disconnect", "google-connect", "POST", { action: "disconnect", accountEmail: "sales@example.invalid" }],
+]) {
+  const { error } = await db.functions.invoke(name, { method, body });
+  if (!error?.context?.status) throw error ?? new Error(`The server accepted: ${change}`);
+  const { code, message } = await error.context.json();
+  console.log(`${change}: ${error.context.status} ${code ?? message}`);
+}
+DENIED
+```
+
 Connections outlive a seed. Before each screen size, including the first, clear them on this disposable lane so that both accounts start as not connected:
 
 ```sh
@@ -125,9 +154,10 @@ Run the steps at 1280×800, then clear the connections, seed again and repeat th
 10. Log out and sign in as the approver, then open `<settings>`. **Google connections** lists `sales@example.invalid` and `events@example.invalid`. Both read `Not connected`, and `Not synced yet` for Gmail and for Calendar. Each has a **Connect** button.
 11. Using only the keyboard, press **Connect** on `sales@example.invalid`. Focus stays visible. The simulated consent returns to `/#/settings`. That account reads `Connected`, `Gmail read-only` and `Calendar read-only`, with its Gmail and Calendar sync state, **Reconnect** and **Disconnect**. `events@example.invalid` is unchanged. The address no longer holds `code` or `state`, and the page shows no token, credential or scope address. Reload: the account is still `Connected` and no error appears. The `google-connect` read shows `connected` with the two read-only scopes.
 12. Log out, sign in as the ordinary member and open `<settings>`. **Google connections** shows the same accounts and states, with no **Connect**, **Reconnect** or **Disconnect** button.
-13. Sign in as the approver again and press **Disconnect** on `sales@example.invalid`. It reads `Disconnected`, has **Reconnect** and no **Disconnect**. Reload: it is still `Disconnected` with **Reconnect**. The `google-connect` read shows `disconnected` with no scopes.
-14. Block requests to `/functions/v1/google-connect` in the browser and reload. **Google connections** says `Google connections could not be loaded.` with **Retry**, and **Access** still lists the members. Unblock them and press **Retry**: the accounts come back.
-15. On mobile only, wait two seconds, then run this in the browser console. It must print `false`:
+13. Run the independent reads, then the direct requests above, then the reads again. The direct requests print `401 Not Authorized` for the invitation and for revoking Avery, and `403 approval_forbidden` for connecting and for disconnecting. Both reads are the same as before: there is no `denied-` account, Avery is not disabled, `sales@example.invalid` is still `connected` and `events@example.invalid` is still `not_connected`.
+14. Sign in as the approver again and press **Disconnect** on `sales@example.invalid`. It reads `Disconnected`, has **Reconnect** and no **Disconnect**. Reload: it is still `Disconnected` with **Reconnect**. The `google-connect` read shows `disconnected` with no scopes.
+15. Block requests to `/functions/v1/google-connect` in the browser and reload. **Google connections** says `Google connections could not be loaded.` with **Retry**, and **Access** still lists the members. Unblock them and press **Retry**: the accounts come back.
+16. On mobile only, wait two seconds, then run this in the browser console. It must print `false`:
 
     ```js
     (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes(
@@ -135,8 +165,10 @@ Run the steps at 1280×800, then clear the connections, seed again and repeat th
     );
     ```
 
-16. List the recorded requests. The only host is 127.0.0.1.
+17. List the recorded requests. The only host is 127.0.0.1, and no path starts with `/functions/v1/google-delivery`.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, the ordinary member's read-only view, the connected and the disconnected Google account after reloading, and the ordinary member's Google connections, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, including `google-connect`, the request list with `code` and `state` values removed, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
+Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, the ordinary member's read-only view, the connected and the disconnected Google account after reloading, and the ordinary member's Google connections, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, including `google-connect`, the direct-request output from step 13, the request list with `code` and `state` values removed, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
+
+`e2e/workspace-access.spec.ts` is the automated regression for this journey. It deletes the lane's accounts, configuration and Google connections before each test, so run it on another lane, never on the one you are observing.
