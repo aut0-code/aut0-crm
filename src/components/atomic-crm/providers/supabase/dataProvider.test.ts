@@ -204,3 +204,87 @@ describe("provider edit", () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain("/rest/v1/contacts");
   });
 });
+
+describe("contact timeline", () => {
+  const fetchMock = vi.fn();
+  const pagination = { page: 2, perPage: 20 };
+  const sort = { field: "id", order: "ASC" } as const;
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  it("asks for one contact's outreach, newest first with the id as tie-break, 20 per page", async () => {
+    const rows = [
+      {
+        id: "event.7.42",
+        contact_id: 42,
+        occurred_at: "2026-12-01T10:00:00+00:00",
+        entry_kind: "call",
+        entry_group: "outreach",
+        event_id: 7,
+      },
+    ];
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(rows), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": "20-20/21",
+        },
+      }),
+    );
+
+    const result = await getDataProvider().getList("contact_timeline", {
+      filter: { contact_id: 42, entry_group: "outreach" },
+      pagination,
+      sort,
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe("/rest/v1/contact_timeline");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      contact_id: "eq.42",
+      entry_group: "eq.outreach",
+      order: "occurred_at.desc,id.desc.nullslast",
+      offset: "20",
+      limit: "20",
+    });
+    expect(result).toEqual({ data: rows, total: 21 });
+  });
+
+  it("asks for every group when the group is left undefined", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("[]", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": "*/0",
+        },
+      }),
+    );
+
+    await getDataProvider().getList("contact_timeline", {
+      filter: { contact_id: 42, entry_group: undefined },
+      pagination,
+      sort,
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get("contact_id")).toBe("eq.42");
+    expect(url.searchParams.has("entry_group")).toBe(false);
+  });
+
+  it("rejects a timeline read without a contact", async () => {
+    await expect(
+      getDataProvider().getList("contact_timeline", {
+        filter: { entry_group: "note" },
+        pagination,
+        sort,
+      }),
+    ).rejects.toThrow("contact_id");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

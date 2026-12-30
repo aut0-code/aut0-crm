@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { ContactTimelineEntry } from "../../types";
 import type { Db } from "./dataGenerator/types";
 import { createDataProvider } from "./dataProvider";
 
@@ -289,6 +290,188 @@ describe("fakerest dataProvider", () => {
 
       expect(data.config.lightModeLogo).toBe(lightCrop);
       expect(data.config.darkModeLogo).toBe(darkCrop);
+    });
+  });
+
+  describe("contact timeline", () => {
+    const createProvider = (db: object = {}) =>
+      createDataProvider({
+        db: {
+          contacts: [
+            { id: 1, first_seen: "2026-01-01T00:00:00.000Z", sales_id: 9 },
+            { id: 2, first_seen: "2026-01-02T00:00:00.000Z", sales_id: 9 },
+          ],
+          contact_notes: [
+            {
+              id: 1,
+              contact_id: 1,
+              text: "Asked for pricing",
+              date: "2026-03-01T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 2,
+              contact_id: 2,
+              text: "Other contact",
+              date: "2026-03-02T00:00:00.000Z",
+              sales_id: 9,
+            },
+          ],
+          deals: [
+            {
+              id: 5,
+              name: "Group agreement",
+              contact_ids: [2, 1],
+              created_at: "2026-02-01T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 6,
+              name: "Other deal",
+              contact_ids: [2],
+              created_at: "2026-02-02T00:00:00.000Z",
+              sales_id: 9,
+            },
+          ],
+          ...db,
+        } as unknown as Db,
+        latency: 0,
+        silent: true,
+      });
+    const listTimeline = (
+      dataProvider: ReturnType<typeof createProvider>,
+      filter: object,
+      page = 1,
+    ) =>
+      dataProvider.getList<ContactTimelineEntry>("contact_timeline", {
+        filter,
+        pagination: { page, perPage: 20 },
+        sort: { field: "id", order: "ASC" },
+      });
+
+    it("lists one contact's notes, added deals and the contact being added, newest first", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        contact_id: 1,
+      });
+
+      const shared = {
+        contact_id: 1,
+        actor_kind: "person",
+        actor_sales_id: 9,
+        direction: null,
+        interest: null,
+        source_url: null,
+        note_id: null,
+        draft_id: null,
+        deal_id: null,
+        event_id: null,
+      };
+      expect(total).toBe(3);
+      expect(data).toEqual([
+        {
+          ...shared,
+          id: "contact_note.1.1",
+          occurred_at: "2026-03-01T00:00:00.000Z",
+          entry_kind: "note",
+          entry_group: "note",
+          summary: "Asked for pricing",
+          note_id: 1,
+        },
+        {
+          ...shared,
+          id: "deal.5.1",
+          occurred_at: "2026-02-01T00:00:00.000Z",
+          entry_kind: "deal_added",
+          entry_group: "record",
+          summary: "Group agreement",
+          deal_id: 5,
+        },
+        {
+          ...shared,
+          id: "contact.1.1",
+          occurred_at: "2026-01-01T00:00:00.000Z",
+          entry_kind: "contact_added",
+          entry_group: "record",
+          summary: null,
+        },
+      ]);
+    });
+
+    it("filters by group", async () => {
+      const dataProvider = createProvider();
+
+      const records = await listTimeline(dataProvider, {
+        contact_id: 1,
+        entry_group: "record",
+      });
+      const outreach = await listTimeline(dataProvider, {
+        contact_id: 1,
+        entry_group: "outreach",
+      });
+
+      expect(records.data.map((entry) => entry.entry_kind)).toEqual([
+        "deal_added",
+        "contact_added",
+      ]);
+      expect(records.total).toBe(2);
+      expect(outreach).toEqual({ data: [], total: 0 });
+    });
+
+    it("never repeats or skips an entry across pages of 20 when times are equal", async () => {
+      const dataProvider = createProvider({
+        contact_notes: Array.from({ length: 45 }, (_, index) => ({
+          id: index + 1,
+          contact_id: 1,
+          text: `Note ${index + 1}`,
+          date: "2026-03-01T00:00:00.000Z",
+          sales_id: 9,
+        })),
+        deals: [],
+      });
+
+      const pages = await Promise.all(
+        [1, 2, 3].map((page) =>
+          listTimeline(dataProvider, { contact_id: 1 }, page),
+        ),
+      );
+
+      const noteIds = Array.from(
+        { length: 45 },
+        (_, index) => `contact_note.${index + 1}.1`,
+      );
+      expect(pages.map(({ data }) => data.length)).toEqual([20, 20, 6]);
+      expect(pages.map(({ total }) => total)).toEqual([46, 46, 46]);
+      expect(pages.flatMap(({ data }) => data.map(({ id }) => id))).toEqual([
+        ...noteIds.sort().reverse(),
+        "contact.1.1",
+      ]);
+    });
+
+    it("returns null for who did it when the note has no salesperson", async () => {
+      const dataProvider = createProvider({
+        contact_notes: [
+          {
+            id: 1,
+            contact_id: 1,
+            text: "Imported",
+            date: "2026-03-01T00:00:00.000Z",
+          },
+        ],
+      });
+
+      const { data } = await listTimeline(dataProvider, {
+        contact_id: 1,
+        entry_group: "note",
+      });
+
+      expect(data).toHaveLength(1);
+      expect(data[0]).toMatchObject({ actor_kind: null, actor_sales_id: null });
+    });
+
+    it("rejects a timeline read without a contact", async () => {
+      await expect(listTimeline(createProvider(), {})).rejects.toThrow(
+        "contact_id",
+      );
     });
   });
 });
