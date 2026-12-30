@@ -62,6 +62,15 @@ const STAGE_ERROR_KEYS: Record<string, string> = {
   crm_deal_not_found: "not_found",
 };
 
+export const getDealSaveErrorKey = (error: unknown): string => {
+  if (getHint(error) === "crm_deal_estimate_invalid") {
+    return "resources.deals.validation.estimate_refused";
+  }
+  return error instanceof Error && error.message
+    ? error.message
+    : "ra.notification.http_error";
+};
+
 export type DealStageMove = Pick<
   Deal,
   "stage" | "signed_on" | "signature_evidence" | "lost_reason"

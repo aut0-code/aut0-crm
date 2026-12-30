@@ -4,7 +4,7 @@ import { useId } from "react";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
-import { findDealLabel } from "./dealUtils";
+import { findDealLabel, getDealEstimate } from "./dealUtils";
 import { DealCard } from "./DealCard";
 
 export const DealColumn = ({
@@ -16,7 +16,10 @@ export const DealColumn = ({
   deals: Deal[];
   isPartial: boolean;
 }) => {
-  const totalAmount = deals.reduce((sum, deal) => sum + deal.amount, 0);
+  const totalAmount = deals.reduce(
+    (sum, deal) => sum + (getDealEstimate(deal) ?? 0),
+    0,
+  );
   const { dealStages, currency } = useConfigurationContext();
   const translate = useTranslate();
   const headingId = useId();

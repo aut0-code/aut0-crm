@@ -47,6 +47,8 @@ revoke all on function crm_private.set_contact_source_scope() from public, anon,
 
 revoke all on function crm_private.enforce_deal_stage() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.set_deal_estimate() from public, anon, authenticated, service_role;
+
 revoke all on function crm_private.enforce_company_vendor(), crm_private.promote_rcm_company()
 from public, anon, authenticated, service_role;
 

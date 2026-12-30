@@ -362,7 +362,12 @@ export const frenchCrmMessages = {
         company_id: "Entreprise",
         contact_ids: "Contacts",
         categories: "Catégories",
-        amount: "Budget",
+        amount: "Estimation annuelle",
+        fee_percent: "Honoraires (% des dossiers gagnés)",
+        term_months: "Durée (mois)",
+        cases_per_month: "Dossiers par mois",
+        win_rate_percent: "Taux de réussite (%)",
+        average_award: "Indemnité moyenne",
         expected_closing_date: "Date de clôture prévue",
         stage: "Étape",
         signed_on: "Signée le",
@@ -415,6 +420,12 @@ export const frenchCrmMessages = {
         title: "Importer des affaires",
       },
       invalid_date: "Date invalide",
+      validation: {
+        whole_number: "Doit être un nombre entier",
+        two_decimals: "Deux décimales au maximum",
+        estimate_refused:
+          "Non enregistrée : les honoraires et le taux de réussite doivent être compris entre 0 et 100, la durée doit être d'au moins un mois et aucun nombre ne peut être négatif.",
+      },
       no_closing_date: "Aucune date de clôture",
       deal_count: "%{smart_count} affaire |||| %{smart_count} affaires",
       partial_deal_count:

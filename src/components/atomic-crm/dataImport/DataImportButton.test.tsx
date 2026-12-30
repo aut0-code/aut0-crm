@@ -14,6 +14,7 @@ import {
   SingleResource,
   WithoutDealsResource,
 } from "./DataImportButton.stories";
+import dealsSample from "./deals_sample.csv?raw";
 import type { ImportRow, ProcessImportBatch } from "./types";
 import { useCompanyImport } from "./useCompanyImport";
 import { useDealImport } from "./useDealImport";
@@ -238,6 +239,38 @@ describe("DataImportButton", () => {
     expect(deals[1].stage).toBe("initial");
   });
 
+  it("imports the fee, the term and the estimate numbers of the sample file", async () => {
+    const [header, firstRow] = dealsSample.split("\n");
+    const dataProvider = createDataProvider({
+      db: createCrmDb(),
+      latency: 0,
+      silent: true,
+    });
+    const screen = await render(
+      <StoryWrapper dataProvider={dataProvider}>
+        <DataImportButton resource="deals" />
+      </StoryWrapper>,
+    );
+
+    await screen.getByRole("button", { name: "Import CSV" }).click();
+    await screen
+      .getByLabelText("CSV File")
+      .upload(csvFile("deals.csv", [header, firstRow, "No numbers"]));
+    await screen.getByRole("button", { name: "Start import" }).click();
+    await expect.element(screen.getByText(/Import complete/)).toBeVisible();
+
+    const { data: deals } = await listAll(dataProvider, "deals");
+    expect(deals[0]).toMatchObject({
+      fee_percent: 15,
+      term_months: 12,
+      cases_per_month: 60,
+      win_rate_percent: 70,
+      average_award: 1200,
+      amount: 90720,
+    });
+    expect(deals[1].amount).toBeUndefined();
+  });
+
   it.each(["0226-09-30", "2026-02-31", "not a date"])(
     "fails only the deal row whose closing date is %s",
     async (closingDate) => {
@@ -253,6 +286,29 @@ describe("DataImportButton", () => {
       expect(deals).toHaveLength(1);
       expect(deals[0].name).toBe("Valid");
       expect(deals[0].expected_closing_date).toBe("2026-09-30");
+    },
+  );
+
+  it.each([
+    ["term_months", "0.9", "1"],
+    ["cases_per_month", "-0.4", "0"],
+    ["average_award", "-0.4", "0"],
+    ["amount", "-0.4", "0"],
+  ])(
+    "fails only the deal row whose %s is %s, and keeps %s",
+    async (column, refused, accepted) => {
+      const { dataProvider, screen } = await renderImport(useDealImport, [
+        { name: "Refused", [column]: refused },
+        { name: "Valid", [column]: accepted },
+      ]);
+
+      await screen.getByRole("button", { name: "run import" }).click();
+      await expect.element(screen.getByText("imported")).toBeVisible();
+
+      const { data: deals } = await listAll(dataProvider, "deals");
+      expect(deals).toEqual([
+        expect.objectContaining({ name: "Valid", [column]: Number(accepted) }),
+      ]);
     },
   );
 

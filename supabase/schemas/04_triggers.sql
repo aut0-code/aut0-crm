@@ -139,6 +139,10 @@ create or replace trigger zza_enforce_deal_stage
     before insert or update on public.deals
     for each row execute function crm_private.enforce_deal_stage();
 
+create or replace trigger zzb_set_deal_estimate
+    before insert or update on public.deals
+    for each row execute function crm_private.set_deal_estimate();
+
 create or replace trigger zz_enforce_company_vendor
     before insert or update on public.companies
     for each row execute function crm_private.enforce_company_vendor();

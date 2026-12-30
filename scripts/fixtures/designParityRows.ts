@@ -15,6 +15,7 @@ type ParityDeal = Keyed & {
   company: string;
   created_at: string;
   stage: string;
+  estimate?: Values;
   contacts?: string[];
   notes?: (Values & { sales: string })[];
 };
@@ -228,7 +229,15 @@ const restrictionRows = ({ contacts }: ParityData): Row[] =>
 
 const dealRows = ({ deals }: ParityData): Row[] =>
   deals.flatMap(
-    ({ key, company, sales, contacts = [], notes = [], ...values }) => [
+    ({
+      key,
+      company,
+      sales,
+      estimate,
+      contacts = [],
+      notes = [],
+      ...values
+    }) => [
       {
         table: "deals",
         key,
@@ -238,6 +247,7 @@ const dealRows = ({ deals }: ParityData): Row[] =>
             signature_evidence: SIGNATURE_EVIDENCE,
           }),
           ...values,
+          ...estimate,
         },
         refs: {
           company_id: `companies/${company}`,

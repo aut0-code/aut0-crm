@@ -7,7 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
-import { formatDealCategories } from "./dealUtils";
+import { formatDealCategories, getDealEstimate } from "./dealUtils";
 import { useDealParticipants } from "./useDealParticipants";
 
 export const DealCard = ({ deal, index }: { deal: Deal; index: number }) => {
@@ -33,6 +33,7 @@ export const DealCardContent = ({
 }) => {
   const { dealCategories, currency } = useConfigurationContext();
   const redirect = useRedirect();
+  const hasEstimate = getDealEstimate(deal) != null;
   const handleClick = () => {
     redirect(`/deals/${deal.id}/show`, undefined, undefined, undefined, {
       _scrollToTop: false,
@@ -75,17 +76,19 @@ export const DealCardContent = ({
               </ReferenceField>
             </div>
             <p className="text-xs text-muted-foreground">
-              <NumberField
-                source="amount"
-                options={{
-                  notation: "compact",
-                  style: "currency",
-                  currency,
-                  currencyDisplay: "narrowSymbol",
-                  minimumSignificantDigits: 3,
-                }}
-              />
-              {deal.amount != null && deal.categories?.length ? ", " : ""}
+              {hasEstimate && (
+                <NumberField
+                  source="amount"
+                  options={{
+                    notation: "compact",
+                    style: "currency",
+                    currency,
+                    currencyDisplay: "narrowSymbol",
+                    minimumSignificantDigits: 3,
+                  }}
+                />
+              )}
+              {hasEstimate && deal.categories?.length ? ", " : ""}
               {formatDealCategories(dealCategories, deal.categories)}
             </p>
             <ParticipantCount deal={deal} />
