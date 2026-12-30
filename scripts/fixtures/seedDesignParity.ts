@@ -50,6 +50,7 @@ const toJsonLiteral = (value: unknown) =>
 const seedStatement = (data: ParityData, accounts: Account[], rows: Row[]) => `
 do $seed$
 declare
+  v_rows jsonb := ${toJsonLiteral(rows)};
   v_ids jsonb := '{}';
   v_users jsonb := '{}';
   v_account jsonb;
@@ -102,7 +103,7 @@ begin
   insert into public.configuration (id, config) values (1, ${toJsonLiteral(configurationOf(data))})
   on conflict (id) do update set config = configuration.config || excluded.config;
 
-  for v_item in select value from jsonb_array_elements(${toJsonLiteral(rows)}) loop
+  for v_item in select value from jsonb_array_elements(v_rows) loop
     v_values := v_item -> 'values';
     for v_ref in select * from jsonb_each(v_item -> 'refs') loop
       v_values := v_values || jsonb_build_object(v_ref.key, case jsonb_typeof(v_ref.value)
@@ -119,6 +120,17 @@ begin
     ) into v_id using v_values;
     v_ids := v_ids || jsonb_build_object(concat_ws('/', v_item ->> 'table', v_item ->> 'key'), v_id);
   end loop;
+
+  -- The insert stamped today and no recorder on the vendor facts.
+  alter table public.companies disable trigger zz_enforce_company_vendor;
+  update public.companies as company
+  set vendor_learned_on = (item #>> '{values,vendor_learned_on}')::date,
+    vendor_recorded_by = (v_ids -> (item #>> '{refs,vendor_recorded_by}'))::bigint
+  from jsonb_array_elements(v_rows) as item
+  where item ->> 'table' = 'companies'
+    and item -> 'values' ? 'vendor_arrangement'
+    and company.id = (v_ids -> ('companies/' || (item ->> 'key')))::bigint;
+  alter table public.companies enable trigger zz_enforce_company_vendor;
 
   alter table public.crm_outreach_approval_decisions disable trigger reject_outreach_decision_mutation;
   for v_draft in select value from jsonb_array_elements(${toJsonLiteral(data.drafts)}) loop

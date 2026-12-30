@@ -51,6 +51,13 @@ export type Sale = {
   password?: string;
 } & Pick<RaRecord, "id">;
 
+export type CompanyType = "provider" | "rcm";
+
+export type VendorArrangement = "not_known" | "in_house" | "outside_vendor";
+
+export type VendorType =
+  "law_firm" | "rcm_company" | "billing_company" | "other";
+
 export type Company = {
   name: string;
   logo: RAFile;
@@ -72,6 +79,17 @@ export type Company = {
   context_links?: string[];
   nb_contacts?: number;
   nb_deals?: number;
+  company_type?: CompanyType;
+  vendor_arrangement?: VendorArrangement | null;
+  vendor_name?: string | null;
+  vendor_type?: VendorType | null;
+  vendor_company_id?: Identifier | null;
+  vendor_handles?: string | null;
+  vendor_known?: string | null;
+  vendor_source?: string | null;
+  /** Set by the database when the vendor facts change, like `vendor_recorded_by`. */
+  vendor_learned_on?: string | null;
+  vendor_recorded_by?: Identifier | null;
 } & Pick<RaRecord, "id">;
 
 export type EmailAndType = {
@@ -225,6 +243,39 @@ export type Activity = RaRecord &
     | ActivityDealCreated
     | ActivityDealNoteCreated
   );
+
+export type ContactTimelineGroup = "note" | "outreach" | "record";
+
+export interface ContactTimelineFilter {
+  contact_id: Identifier;
+  entry_group?: ContactTimelineGroup;
+}
+
+export interface ContactTimelineEntry {
+  id: string;
+  contact_id: Identifier;
+  occurred_at: string;
+  entry_kind:
+    | "note"
+    | "email"
+    | "call"
+    | "text"
+    | "meeting"
+    | "draft"
+    | "deal_added"
+    | "contact_added";
+  entry_group: ContactTimelineGroup;
+  actor_kind: "person" | "agent" | null;
+  actor_sales_id: Identifier | null;
+  direction: "inbound" | "outbound" | null;
+  summary: string | null;
+  interest: "expressed" | "meeting_accepted" | null;
+  source_url: string | null;
+  note_id: Identifier | null;
+  draft_id: Identifier | null;
+  deal_id: Identifier | null;
+  event_id: Identifier | null;
+}
 
 export interface RAFile {
   src: string;

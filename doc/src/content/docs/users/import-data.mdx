@@ -31,12 +31,20 @@ When importing contacts, companies and tags will be automatically matched if the
 ### Companies
 
 ```csv
-name,sector,size,linkedin_url,website,phone_number,address,zipcode,city,state_abbr,country,description,revenue,tax_identifier
-Acme,Information Technology,50,https://www.linkedin.com/company/acme,https://acme.example,555-0100,1 Main Street,10001,New York,NY,USA,Long-time partner on print projects,5M,US-123456789
-Globex,Industrials,250,,https://globex.example,555-0111,42 Industrial Road,60601,Chicago,IL,USA,,20M,
+name,sector,size,linkedin_url,website,phone_number,address,zipcode,city,state_abbr,country,description,revenue,tax_identifier,company_type,vendor_arrangement,vendor_name,vendor_type,vendor_handles,vendor_known,vendor_source
+Acme,Information Technology,50,https://www.linkedin.com/company/acme,https://acme.example,555-0100,1 Main Street,10001,New York,NY,USA,Long-time partner on print projects,5M,US-123456789,Provider,Outside vendor,Example Billing Partners,Billing company,Billing,Contract ends in March,Told us on a call
+Globex,Industrials,250,,https://globex.example,555-0111,42 Industrial Road,60601,Chicago,IL,USA,,20M,,RCM company,,,,,,
 ```
 
 The `name` column is required. `sector` is matched against the company sectors configured in your CRM, either by stored value or by the label displayed in the app; a sector matching none of them is left empty.
+
+`company_type` is `Provider` or `RCM company`, and an empty one means `Provider`. The `vendor_` columns record who a provider uses today:
+
+- `vendor_arrangement` is `Not known`, `In house` or `Outside vendor`. The other vendor columns need it.
+- `vendor_name` and `vendor_type` go with `Outside vendor` only. The type is `Law firm`, `RCM company`, `Billing company` or `Other`.
+- `vendor_handles`, `vendor_known` and `vendor_source` hold short text.
+
+A row with an unknown value in `company_type`, `vendor_arrangement` or `vendor_type`, or with vendor columns on an RCM company, is not imported and counts as an error.
 
 ### Deals
 

@@ -73,6 +73,7 @@ export const buildSale = (overrides: Partial<Sale> = {}): Sale => ({
 export const buildCompany = (overrides: Partial<Company> = {}): Company => ({
   address: "1 Infinite Loop",
   city: "Cupertino",
+  company_type: "provider",
   country: "USA",
   created_at: "2025-01-01T09:00:00.000Z",
   description: "",

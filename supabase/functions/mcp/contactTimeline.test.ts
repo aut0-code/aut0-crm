@@ -6,6 +6,9 @@ import { applyMigrations, createTestDatabase, poolOf } from "./testDatabase.ts";
 
 const MIGRATION = "20261231000000_contact_timeline.sql";
 const AFTER_MIGRATION = "20261231000001";
+const ATTRIBUTION_MIGRATION =
+  "20261231000100_contact_timeline_draft_attribution.sql";
+const AFTER_ATTRIBUTION_MIGRATION = "20261231000101";
 const PARITY_DATA = path.resolve(
   import.meta.dirname,
   "../../../docs/design/crm-redesign/parity-data.json",
@@ -479,6 +482,57 @@ describe("contact timeline", () => {
     ]);
   });
 
+  it("credits the revision that first addressed a contact added in a later revision", async () => {
+    await insertLena();
+    await insertDraft(database, 51, [
+      {
+        prepared_at: "2026-12-10T00:00:00Z",
+        actor_type: "agent",
+        actor_sales_id: grok,
+        recipients: [{ contact_id: LENA, subject: "Rev 1 for Lena" }],
+      },
+      {
+        prepared_at: "2026-12-12T00:00:00Z",
+        actor_type: "human",
+        actor_sales_id: riley,
+        recipients: [
+          { contact_id: LENA, subject: "Rev 2 for Lena" },
+          { contact_id: TOMAS, subject: "Rev 2 added Tomas" },
+        ],
+      },
+    ]);
+
+    const draftsOf = async (contactId: number) =>
+      (await timelineOf(contactId))
+        .filter(({ entry_kind }) => entry_kind === "draft")
+        .map(({ id, occurred_at, actor_kind, actor_sales_id, summary }) => ({
+          id,
+          occurred_at,
+          actor_kind,
+          actor_sales_id,
+          summary,
+        }));
+
+    expect(await draftsOf(TOMAS)).toEqual([
+      {
+        id: "draft.51.2",
+        occurred_at: new Date("2026-12-12T00:00:00Z"),
+        actor_kind: "person",
+        actor_sales_id: riley,
+        summary: "Rev 2 added Tomas",
+      },
+    ]);
+    expect(await draftsOf(LENA)).toEqual([
+      {
+        id: "draft.51.1",
+        occurred_at: new Date("2026-12-10T00:00:00Z"),
+        actor_kind: "agent",
+        actor_sales_id: grok,
+        summary: "Rev 1 for Lena",
+      },
+    ]);
+  });
+
   it("lists an event once whether it matches directly, as a participant, or both", async () => {
     await insertLena();
     await insertEvent(database, { id: 31, contact_id: TOMAS });
@@ -712,6 +766,62 @@ describe("contact timeline", () => {
   });
 });
 
+interface CatalogItem {
+  kind: string;
+  name: string;
+  definition: unknown[];
+}
+
+const readCatalog = async (database: PGlite) => {
+  const { rows } = await database.query<CatalogItem>(`
+    select 'relation' as kind, relation.oid::regclass::text as name,
+      jsonb_build_array(relation.relkind, relation.relacl::text, relation.reloptions,
+        relation.relrowsecurity, pg_get_viewdef(relation.oid),
+        (select jsonb_agg(jsonb_build_array(attname, atttypid::regtype, attnotnull, attacl::text) order by attnum)
+         from pg_attribute where attrelid = relation.oid and attnum > 0)) as definition
+    from pg_class as relation
+    where relation.relnamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
+    union all
+    select 'function', oid::regprocedure::text, jsonb_build_array(md5(prosrc), proacl::text)
+    from pg_proc
+    where pronamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
+    union all
+    select 'constraint', conrelid::regclass || '.' || conname, to_jsonb(pg_get_constraintdef(oid))
+    from pg_constraint where conrelid <> 0
+    union all
+    select 'trigger', tgrelid::regclass || '.' || tgname, to_jsonb(pg_get_triggerdef(oid))
+    from pg_trigger where not tgisinternal
+    union all
+    select 'policy', schemaname || '.' || tablename || '.' || policyname, to_jsonb(policy)
+    from pg_policies as policy
+    order by 1, 2`);
+  return rows;
+};
+
+const readRows = async (database: PGlite) => {
+  const { rows: tables } = await database.query<{ name: string }>(`
+    select oid::regclass::text as name from pg_class
+    where relkind = 'r' and relnamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
+    order by 1`);
+  const stored: Record<string, unknown[]> = {};
+  for (const { name } of tables) {
+    const { rows } = await database.query<{ row: string }>(
+      `select record::text as row from ${name} as record order by 1`,
+    );
+    stored[name] = rows;
+  }
+  return stored;
+};
+
+const readGrants = async (database: PGlite) => {
+  const { rows } = await database.query(`
+    select grantee, string_agg(privilege_type, ',' order by privilege_type) as privileges
+    from information_schema.role_table_grants
+    where table_name = 'contact_timeline' and grantee <> grantor
+    group by grantee order by grantee`);
+  return rows;
+};
+
 it("adds only the view and its grants to a database with records", async () => {
   const database = await createTestDatabase({ until: MIGRATION });
   await database.exec(MEMBERS);
@@ -728,54 +838,15 @@ it("adds only the view and its grants to a database with records", async () => {
   await insertEvent(database, { id: 1, contact_id: LENA });
   await insertDraft(database, 1, [{ recipients: [{ contact_id: LENA }] }]);
 
-  const readCatalog = async () => {
-    const { rows } = await database.query<{ kind: string; name: string }>(`
-      select 'relation' as kind, relation.oid::regclass::text as name,
-        jsonb_build_array(relation.relkind, relation.relacl::text, relation.reloptions,
-          relation.relrowsecurity, pg_get_viewdef(relation.oid),
-          (select jsonb_agg(jsonb_build_array(attname, atttypid::regtype, attnotnull, attacl::text) order by attnum)
-           from pg_attribute where attrelid = relation.oid and attnum > 0)) as definition
-      from pg_class as relation
-      where relation.relnamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
-      union all
-      select 'function', oid::regprocedure::text, jsonb_build_array(md5(prosrc), proacl::text)
-      from pg_proc
-      where pronamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
-      union all
-      select 'constraint', conrelid::regclass || '.' || conname, to_jsonb(pg_get_constraintdef(oid))
-      from pg_constraint where conrelid <> 0
-      union all
-      select 'trigger', tgrelid::regclass || '.' || tgname, to_jsonb(pg_get_triggerdef(oid))
-      from pg_trigger where not tgisinternal
-      union all
-      select 'policy', schemaname || '.' || tablename || '.' || policyname, to_jsonb(policy)
-      from pg_policies as policy
-      order by 1, 2`);
-    return rows;
-  };
-  const readRows = async () => {
-    const { rows: tables } = await database.query<{ name: string }>(`
-      select oid::regclass::text as name from pg_class
-      where relkind = 'r' and relnamespace in ('public'::regnamespace, 'crm_private'::regnamespace)
-      order by 1`);
-    const stored: Record<string, unknown[]> = {};
-    for (const { name } of tables) {
-      const { rows } = await database.query<{ row: string }>(
-        `select record::text as row from ${name} as record order by 1`,
-      );
-      stored[name] = rows;
-    }
-    return stored;
-  };
-  const catalogBefore = await readCatalog();
-  const rowsBefore = await readRows();
+  const catalogBefore = await readCatalog(database);
+  const rowsBefore = await readRows(database);
 
   await applyMigrations(database, {
     from: MIGRATION,
     until: AFTER_MIGRATION,
   });
 
-  const catalogAfter = await readCatalog();
+  const catalogAfter = await readCatalog(database);
   const isAdded = ({ name }: { name: string }) =>
     !catalogBefore.some((existing) => existing.name === name);
   expect(rowsBefore.crm_activity_events).toHaveLength(1);
@@ -783,13 +854,51 @@ it("adds only the view and its grants to a database with records", async () => {
     { kind: "relation", name: "contact_timeline" },
   ]);
   expect(catalogAfter.filter((item) => !isAdded(item))).toEqual(catalogBefore);
-  expect(await readRows()).toEqual(rowsBefore);
-  const { rows: grants } = await database.query(`
-    select grantee, string_agg(privilege_type, ',' order by privilege_type) as privileges
-    from information_schema.role_table_grants
-    where table_name = 'contact_timeline' and grantee <> grantor
-    group by grantee order by grantee`);
-  expect(grants).toEqual([
+  expect(await readRows(database)).toEqual(rowsBefore);
+  expect(await readGrants(database)).toEqual([
+    { grantee: "authenticated", privileges: "SELECT" },
+    { grantee: "service_role", privileges: "SELECT" },
+  ]);
+  await database.close();
+}, 120_000);
+
+it("changes only the view definition when draft attribution is corrected", async () => {
+  const database = await createTestDatabase({ until: ATTRIBUTION_MIGRATION });
+  await insertRow(database, "contacts", { id: LENA, first_name: "Lena" });
+  await insertRow(database, "contacts", { id: TOMAS, first_name: "Tomas" });
+  await insertDraft(database, 1, [
+    { recipients: [{ contact_id: LENA }] },
+    { recipients: [{ contact_id: LENA }, { contact_id: TOMAS }] },
+  ]);
+  const catalogBefore = await readCatalog(database);
+  const rowsBefore = await readRows(database);
+
+  await applyMigrations(database, {
+    from: ATTRIBUTION_MIGRATION,
+    until: AFTER_ATTRIBUTION_MIGRATION,
+  });
+
+  const catalogAfter = await readCatalog(database);
+  const isTimeline = ({ name }: CatalogItem) => name === "contact_timeline";
+  const [before] = catalogBefore.filter(isTimeline);
+  const [after] = catalogAfter.filter(isTimeline);
+  const [kind, acl, options, rowSecurity, , columns] = before.definition;
+  expect(options).toEqual(["security_invoker=on"]);
+  expect(after.definition).toEqual([
+    kind,
+    acl,
+    options,
+    rowSecurity,
+    expect.any(String),
+    columns,
+  ]);
+  expect(after.definition).not.toEqual(before.definition);
+  expect(catalogAfter.filter((item) => !isTimeline(item))).toEqual(
+    catalogBefore.filter((item) => !isTimeline(item)),
+  );
+  expect(rowsBefore.crm_outreach_draft_revisions).toHaveLength(2);
+  expect(await readRows(database)).toEqual(rowsBefore);
+  expect(await readGrants(database)).toEqual([
     { grantee: "authenticated", privileges: "SELECT" },
     { grantee: "service_role", privileges: "SELECT" },
   ]);

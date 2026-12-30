@@ -24,9 +24,11 @@ import type {
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { getActivityLog } from "../commons/activity";
+import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { getCompanyAvatar } from "../commons/getCompanyAvatar";
 import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
+import { getContactTimeline } from "./contactTimeline";
 import { getSearchResults } from "./search";
 import type { CrmDataProvider } from "../types";
 import {
@@ -197,6 +199,15 @@ export const createDataProvider = ({
           filter.sales_id,
         );
         const { page, perPage } = pagination;
+        const start = (page - 1) * perPage;
+        return { data: all.slice(start, start + perPage), total: all.length };
+      }
+      if (resource === "contact_timeline") {
+        const { page, perPage } = params.pagination;
+        const all = await getContactTimeline(
+          withSupabaseFilterAdapter(baseDataProvider),
+          getContactTimelineFilter(params.filter),
+        );
         const start = (page - 1) * perPage;
         return { data: all.slice(start, start + perPage), total: all.length };
       }

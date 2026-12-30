@@ -1,3 +1,5 @@
+import type { MessageSchema } from "./types";
+
 const en = {
   nav: {
     label: "Main",
@@ -9,6 +11,11 @@ const en = {
     administrator: "Administrator",
     agent: "Agent",
     member: "Member",
+  },
+  more: "More",
+  date: {
+    yesterday: "Yesterday",
+    yesterday_inline: "yesterday",
   },
 } as const;
 
@@ -24,6 +31,11 @@ const fr = {
     agent: "Agent",
     member: "Membre",
   },
-};
+  more: "Plus",
+  date: {
+    yesterday: "Hier",
+    yesterday_inline: "hier",
+  },
+} satisfies MessageSchema<typeof en>;
 
 export const layoutMessages = { en, fr };

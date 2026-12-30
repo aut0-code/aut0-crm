@@ -1,0 +1,110 @@
+import { commands } from "vitest/browser";
+
+import { formatDateLabel, type DateLabelOptions } from "./formatDateLabel";
+
+const NOW = "2026-12-30T10:05:00-05:00";
+
+const label = (
+  value: string,
+  {
+    now = NOW,
+    ...options
+  }: Partial<Omit<DateLabelOptions, "now">> & {
+    now?: string;
+  } = {},
+) =>
+  formatDateLabel(value, {
+    kind: "event",
+    locale: "en",
+    yesterday: "Yesterday",
+    now: new Date(now),
+    ...options,
+  });
+
+describe("formatDateLabel", () => {
+  let originalTimezone: string;
+
+  beforeAll(() => {
+    originalTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  });
+
+  beforeEach(async () => {
+    await commands.setTimezone("America/New_York");
+  });
+
+  afterAll(async () => {
+    await commands.setTimezone(originalTimezone);
+  });
+
+  it.each([
+    ["2026-12-30T09:40:00-05:00", "9:40 AM"],
+    ["2026-12-30T00:00:00-05:00", "12:00 AM"],
+    ["2026-12-29T23:59:00-05:00", "Yesterday"],
+    ["2026-12-29T00:00:00-05:00", "Yesterday"],
+    ["2026-12-28T23:59:00-05:00", "Dec 28"],
+  ])("labels the event %s on its side of midnight as %s", (value, expected) => {
+    expect(label(value)).toBe(expected);
+  });
+
+  it("moves the midnight boundary with the viewer's time zone", async () => {
+    const value = "2026-12-30T04:30:00Z";
+    const now = "2026-12-30T14:00:00Z";
+
+    const inNewYork = label(value, { now });
+    await commands.setTimezone("Asia/Tokyo");
+    const inTokyo = label(value, { now });
+
+    expect(inNewYork).toBe("Yesterday");
+    expect(inTokyo).toBe("1:30 PM");
+  });
+
+  it.each([
+    ["2027-01-01T00:30:00-05:00", "2026-12-31T23:30:00-05:00", "Yesterday"],
+    ["2027-01-01T00:30:00-05:00", "2026-12-30T12:00:00-05:00", "Dec 30, 2026"],
+    ["2026-12-31T23:30:00-05:00", "2026-12-30T12:00:00-05:00", "Yesterday"],
+    ["2026-12-31T23:30:00-05:00", "2026-12-29T12:00:00-05:00", "Dec 29"],
+    ["2026-12-31T23:30:00-05:00", "2026-01-01T00:00:00-05:00", "Jan 1"],
+    ["2026-12-31T23:30:00-05:00", "2025-12-31T23:59:00-05:00", "Dec 31, 2025"],
+  ])("at %s labels the event %s as %s", (now, value, expected) => {
+    expect(label(value, { now })).toBe(expected);
+  });
+
+  it.each([
+    ["2026-12-22", "Dec 22"],
+    ["2026-12-29", "Dec 29"],
+    ["2026-12-30", "Dec 30"],
+    ["2027-01-14", "Jan 14"],
+    ["2027-12-29", "Dec 29"],
+    ["2027-12-30", "Dec 30, 2027"],
+    ["2028-01-14", "Jan 14, 2028"],
+  ])("labels the calendar day %s as %s", (value, expected) => {
+    expect(label(value, { kind: "day" })).toBe(expected);
+  });
+
+  it.each([
+    ["2026-12-28T10:00:00-05:00", "Dec 28"],
+    ["2026-12-29T10:00:00-05:00", "Dec 29"],
+    ["2026-12-30T14:00:00-05:00", "2:00 PM"],
+    ["2026-12-31T00:00:00-05:00", "Thu, Dec 31"],
+    ["2027-01-01T10:00:00-05:00", "Fri, Jan 1"],
+    ["2027-01-02T23:59:00-05:00", "Sat, Jan 2"],
+    ["2027-01-03T00:00:00-05:00", "Jan 3"],
+    ["2027-01-04T10:00:00-05:00", "Jan 4"],
+  ])("labels the follow-up due %s as %s", (value, expected) => {
+    expect(label(value, { kind: "due" })).toBe(expected);
+  });
+
+  it("uses French order, 24-hour times and a week that ends on Sunday", () => {
+    const french = { locale: "fr", yesterday: "Hier" };
+
+    expect(label("2026-12-30T09:40:00-05:00", french)).toBe("09:40");
+    expect(label("2026-12-29T09:40:00-05:00", french)).toBe("Hier");
+    expect(label("2026-12-28T09:40:00-05:00", french)).toBe("28 déc.");
+    expect(label("2028-01-14", { ...french, kind: "day" })).toBe(
+      "14 janv. 2028",
+    );
+    expect(label("2027-01-03T10:00:00-05:00", { ...french, kind: "due" })).toBe(
+      "dim. 3 janv.",
+    );
+  });
+});
