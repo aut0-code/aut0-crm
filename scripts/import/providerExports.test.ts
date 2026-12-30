@@ -1482,11 +1482,15 @@ const PRACTICE_BEFORE_NOUN = [
   `After registering her under ${SECRET}, staff had the inpatient practice moves to improve balance`,
   `After registering her under ${SECRET}, staff had an inpatient practice moves to improve balance`,
 ];
+const I_HELP_REVERSED = [
+  `After registering her under ${SECRET}, I help the new inpatient practice and repeat the breathing exercises`,
+];
 const PLACES_IN_CONTEXT = [
   "Registered as an outpatient surgical center a year ago",
   "Listed as the only outpatient surgeon the practice employs",
   "Listed as a consultant who helped an outpatient practice hire a surgeon",
   "Listed as a consultant who helped an outpatient practice and oversaw the merger",
+  "Listed as a consultant who helped an outpatient practice and offset the costs of expansion",
 ];
 const PLACES_AND_JOBS = [
   "surgical center",
@@ -1533,7 +1537,37 @@ const OWN_PAST_ACTIONS = [
   "successfully oversaw the merger",
   "set the strategy",
   "cut the costs",
+  "offset the costs of expansion",
+  "reset the schedule",
+  "upset the market",
+  "forecast the demand",
+  "undercut the rivals",
 ];
+const NAMED_JOBS = [
+  "a consultant who",
+  "consultants who",
+  "an advisor who",
+  "a firm that",
+  "a consultant and",
+  "the surgeon who",
+  "an attorney who",
+  "a CEO who",
+  "a practice administrator who",
+  "a managing partner who",
+  "a consultant in Boston who",
+];
+const HELPERS_WITH_NO_NAMED_JOB = [
+  "I help",
+  "I will help",
+  "I also help",
+  "we help",
+  "she helps",
+  "staff help",
+  "nurses who help",
+  "the team will help",
+  "to help",
+];
+const PLACE_LIKE_VERBS = ["practice", "group", "center", "service", "mix"];
 const REVERSED_CUES = [
   "After registering under",
   "After being registered under",
@@ -1689,6 +1723,11 @@ describe("i1-privacy", () => {
     ...VERBS_WITHOUT_ARTICLE,
     ...COORDINATED_VERBS,
     ...PRACTICE_BEFORE_NOUN,
+    ...I_HELP_REVERSED,
+    `Registered under ${SECRET}, I help the new inpatient practice but skip the exercises`,
+    `Registered as a ${SECRET}, our nurse who helped the new inpatient practice and set the timer`,
+    `Registered as a minor who will help one inpatient practice and repeat the exercises under ${SECRET}`,
+    `Registered under ${SECRET}, staff had an outpatient practice and repeat the program`,
     `Registered under ${SECRET}, staff said that they had an inpatient practice moves to improve balance`,
     `Registered under ${SECRET}, staff had an inpatient practice moves the therapist taught`,
     `Registered under ${SECRET}, staff gave the inpatient unit moves to improve balance`,
@@ -1783,6 +1822,10 @@ describe("i1-privacy", () => {
     "Listed as a surgeon with patient reviews on a fixture site",
     "As a surgeon, addresses patient concerns the same day",
     ...PLACES_IN_CONTEXT,
+    "Listed as a consultant who helped an outpatient practice and local schools",
+    "Listed as an attorney, helped an outpatient practice and its staff grow",
+    "Listed as a consultant hired to help an outpatient practice and train the staff",
+    "Listed as a consultant having helped an outpatient practice and beat the budget",
     "Listed as consultants who help an outpatient practice and oversee the merger",
     "Listed as a consultant who will also help an outpatient practice and oversee it",
     "Listed as a consultant who will help the outpatient group and imaging center",
@@ -1890,15 +1933,45 @@ describe("i1-privacy", () => {
     },
   );
 
-  it.each(["practice", "group", "center"])(
-    "accepts an outpatient %s when its consultant did a second thing",
-    (place) => {
-      const sentences = ["who helped", "and helped", "who watched"].flatMap(
-        (start) =>
+  it.each(HELPERS_WITH_NO_NAMED_JOB)(
+    "holds one reversed patient whose second verb follows %j",
+    (helper) => {
+      const sentences = [
+        "After registering her under",
+        "Listed as",
+        "Signed in under",
+        "Known under",
+      ].flatMap((cue) =>
+        ONE_PERSON.slice(0, 5).flatMap((person) =>
+          PLACE_LIKE_VERBS.flatMap((verb) =>
+            [
+              "repeat the breathing exercises",
+              "sort the forms",
+              "then set the timer",
+              "repeat breathing exercises",
+              "then rest",
+            ].map(
+              (second) =>
+                `${cue} ${SECRET}, ${helper} ${person} ${verb} and ${second}`,
+            ),
+          ),
+        ),
+      );
+
+      expect(sentences.filter((text) => !isSensitiveText(text))).toEqual([]);
+    },
+  );
+
+  it.each(NAMED_JOBS)(
+    "accepts an outpatient place when %j did a second thing",
+    (job) => {
+      const sentences = ["helped", "watched", "has helped"].flatMap((helped) =>
+        ["practice", "group", "center"].flatMap((place) =>
           OWN_PAST_ACTIONS.map(
             (action) =>
-              `Listed as a consultant ${start} an outpatient ${place} and ${action}`,
+              `Listed as ${job} ${helped} an outpatient ${place} and ${action}`,
           ),
+        ),
       );
 
       expect(sentences.filter(isSensitiveText)).toEqual([]);
@@ -2116,6 +2189,7 @@ describe("i1-privacy conversion", () => {
     ...VERBS_WITHOUT_ARTICLE,
     ...COORDINATED_VERBS,
     ...PRACTICE_BEFORE_NOUN,
+    ...I_HELP_REVERSED,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
@@ -2187,6 +2261,7 @@ describe("i1-privacy conversion", () => {
         ...VERBS_WITHOUT_ARTICLE,
         ...COORDINATED_VERBS,
         ...PRACTICE_BEFORE_NOUN,
+        ...I_HELP_REVERSED,
       ].map((text) => ({ ...cell, text })),
     ),
   )(

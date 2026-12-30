@@ -77,8 +77,13 @@ const HELPER = `(?:${HELPER_VERB}|that)`;
 const GIVE =
   "(?:g(?:ave|ives?|iving)|show(?:s|ed|ing)?|hand(?:s|ed|ing)|sen(?:ds?|t|ding)|t(?:each(?:es|ing)?|aught|ells?|old|elling))";
 
-/** "Listed as a consultant who helped" says what that consultant did. */
-const OWN_JOB = `\\bas (?:(?:an?|the) (?:\\S+ ){1,6}?|\\p{L}+s )(?:who|and) (?:(?:${ADVERB}|has|have|${MODAL}) ){0,2}`;
+const TITLE =
+  "(?:attorney|chair|coach|counsel|executive|president|principal|c[efiomt]o|(?!(?:elder|minor|teenager|\\p{L}*(?:brother|daughter|father|mother|sister))s?\\b)\\p{L}+(?:er|or|ist))s?\\b(?!')";
+const NAMED_JOB = `(?:${ORGANIZATION_OR_JOB}|${TITLE})`;
+const NO_PLURAL = "(?!\\p{L}*[^s\\s]s\\b)";
+// A new article or a plural after "as a" starts another noun, as in "as a X, our nurse who".
+const JOB_AFTER_AS = `\\bas (?:an? (?:(?!(?:${ARTICLE}|${POSSESSIVE})\\b)\\S+ ){0,5}?${NO_PLURAL}${NAMED_JOB}|the (?:[^\\s,]+ ){0,5}?${NAMED_JOB}|${ORGANIZATION_OR_JOB})(?: (?:at|for|from|in|of|with)(?: [^\\s,]+){1,4}?)?,?`;
+const OWN_JOB = `${JOB_AFTER_AS} (?:(?:who|that|and) (?:(?:${ADVERB}|has|have|${MODAL}) ){0,2}(?:\\p{L}+ to )?|(?:\\p{L}+ed )?to |having )`;
 const THE_ONE = "\\p{L}+ (?:in|out)patient";
 const toAfterVerb = (verb: string) =>
   `(?<=\\b${verb} (?:(?:only|both|just|even|${ADVERB}) )?${THE_ONE})`;
@@ -164,13 +169,14 @@ const IRREGULAR_PAST =
   "(?:ate|began|bore|bought|broke|brought|built|came|caught|chose|dealt|did|drank|drew|drove|dug|fed|fell|felt|fled|flew|forgot|fought|found|froze|gave|got|grew|had|heard|held|hid|hung|kept|knew|laid|led|left|lent|lost|made|meant|met|paid|ran|rode|rose|said|sat|saw|sent|shook|shot|sold|sought|spent|spoke|stood|stuck|struck|swept|taught|thought|threw|told|took|tore|went|withdrew|woke|won|wore|wrote)";
 const ANY_PAST = `(?:${PAST_FORM}|(?:for|mis|out|over|re|under|up|with)?${IRREGULAR_PAST})`;
 // "Set" is a past form too, as in "who helped an outpatient practice and set the plan".
-const OWN_PAST = `(?:cut|hit|let|put|quit|read|set|shut|split|spread)\\b(?<=${OWN_JOB}(?:had|heard|let|made|saw|\\p{L}+ed) (?:\\S+ ){1,14}\\p{L}+)`;
+const OWN_PAST = `(?:fore?|in|mis|off|out|over|re|sub|under|up|with)?(?:beat|bet|bid|broadcast|burst|cast|cost|cut|fit|hit|hurt|let|put|quit|read|rid|set|shed|shut|split|spread|thrust|wed)\\b(?<=${OWN_JOB}(?:had|heard|let|made|saw|\\p{L}+ed) (?:\\S+ ){1,14}\\p{L}+)`;
 /** "Had an outpatient group and sort the forms" joins two base forms. */
-const JOINED_BASE = `${LINK} (?:${ADVERB} ){0,2}(?!${OWN_PAST}|(?:${DESCRIBES_NOUN}){0,2}?${KNOWN_NOUN}(?!${OBJECT})(?! \\p{L}+s\\b)|(?:${ANY_PAST}|\\p{L}+(?:s|ing)|${ARTICLE}|${POSSESSIVE}|${PREPOSITION})\\b)\\p{L}+`;
-// "Will help an outpatient practice and train the staff" goes on with "will".
-const NOT_AFTER_WILL = `(?<!\\b(?:to|will|would|shall|should|can|could|may|might|must|who|I) (?:${ADVERB} )?(?=help\\b))`;
+const JOINED_BASE = `${LINK} (?:${ADVERB} ){0,2}(?!${OWN_PAST}|(?:(?!(?:${ARTICLE}|${POSSESSIVE})\\b)${DESCRIBES_NOUN}){0,2}?${KNOWN_NOUN}(?!${OBJECT})(?! \\p{L}+s\\b)|(?:${ANY_PAST}|\\p{L}+(?:s|ing)|${ARTICLE}|${POSSESSIVE}|${PREPOSITION})\\b)\\p{L}+`;
+const NOT_AFTER_OWN_JOB = `(?<!${OWN_JOB}(?=help\\b))`;
 const BASE_LIKE_PLACE = "(?:cent(?:er|re)|group|mix|practice|service)";
-const PATIENT_WITH_JOINED_BASE = `${NOT_AFTER_WILL}${HELPER} (?:${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)} ${BASE_LIKE_PLACE}(?:${JOINED_BASE}){1,3}${OBJECT}|(?:the|this|our) (?:in|out)patient ${BASE_LIKE_PLACE}${JOINED_BASE} \\p{L})`;
+const PATIENT_WITH_JOINED_BASE = `${NOT_AFTER_OWN_JOB}${HELPER} (?:${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)} ${BASE_LIKE_PLACE}(?:${JOINED_BASE}){1,3}${OBJECT}|(?:the|this|our) (?:in|out)patient ${BASE_LIKE_PLACE}${JOINED_BASE} \\p{L})`;
+// "I help an outpatient practice and repeat exercises" names no job, so it needs no object.
+const PATIENT_WITH_NO_JOB = `(?<!${OWN_JOB})${HELP} ${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)} ${BASE_LIKE_PLACE}(?:${JOINED_BASE} \\p{L}|${LINK} (?:then|later) (?!${ARTICLE}\\b)\\p{L}| but (?!not\\b)\\p{L}+ \\p{L})`;
 
 /** "Gave an outpatient care instructions" has a person and then a thing. */
 const PATIENT_AS_RECEIVER = `${GIVE} ${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})`)}(?! (?:${PLACE_NOUN}|${FACILITY_KIND}practice)) ${FACILITY}(?!${NOT_AN_ACTION})`;
@@ -178,7 +184,7 @@ const PATIENT_AS_RECEIVER = `${GIVE} ${toOnePatient(`(?:${SINGLE}|${ANY_NUMBER})
 /** Without "an", only an object shows a verb, as in "outpatient reviews the form". */
 const PATIENT_WITH_OBJECT = `(?<!\\b(?:${PREPOSITION}|best|excellent|good|great|high|strong|top) )${PATIENT} (?:(?:mixes|reviews)${OBJECT}|cares (?:about|for)\\b|focused on\\b)|(?<=^\\s*|[,;:.]\\s*)${PATIENT} (?:(?:groups|practices)|(?:groups|mixes|practices|reviews)(?:${LINK} (?:${ADVERB} )?${WORD_IN_S})+)${OBJECT}`;
 
-const PATIENT_IN_ACTION = `${PATIENT_WITH_VERB}|${PATIENT_AFTER_HELPER}|${PATIENT_WITH_JOINED_BASE}|${PATIENT_AS_RECEIVER}|${PATIENT_WITH_OBJECT}`;
+const PATIENT_IN_ACTION = `${PATIENT_WITH_VERB}|${PATIENT_AFTER_HELPER}|${PATIENT_WITH_JOINED_BASE}|${PATIENT_WITH_NO_JOB}|${PATIENT_AS_RECEIVER}|${PATIENT_WITH_OBJECT}`;
 
 export const PATIENT_AS_PERSON = new RegExp(
   `\\b(?:${THE_PATIENT}|${PATIENT_IN_ACTION}|${PATIENT}s?\\b${NO_BUSINESS_NOUN})`,
