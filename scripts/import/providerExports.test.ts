@@ -275,6 +275,36 @@ describe("i1-format", () => {
         "malformed_csv",
         (sheet) => Buffer.concat([encode(sheet), Buffer.from(`\n"${CANARY}`)]),
       ],
+      [
+        "a quote inside an unquoted cell",
+        "malformed_csv",
+        (sheet) =>
+          Buffer.concat([encode(sheet), Buffer.from(`\nx "${CANARY}, y"`)]),
+      ],
+      [
+        "text after a closing quote",
+        "malformed_csv",
+        (sheet) =>
+          Buffer.concat([encode(sheet), Buffer.from(`\n"${CANARY}" y,`)]),
+      ],
+      [
+        "a row that ends before the last column",
+        "uneven_row",
+        (sheet) =>
+          encode(
+            sheet.map((cells, row) =>
+              row === 1 ? [CANARY, ...cells.slice(2)] : cells,
+            ),
+          ),
+      ],
+      [
+        "a row with a blank cell past the header row",
+        "uneven_row",
+        (sheet) =>
+          encode(
+            sheet.map((cells, row) => (row === 1 ? [...cells, ""] : cells)),
+          ),
+      ],
       ["no content", "missing_column", () => Buffer.from("")],
     ];
 
@@ -309,6 +339,72 @@ describe("i1-format", () => {
 
     expect(result.exceptions).toEqual(FIXTURE_EXCEPTIONS);
     expect(result.resolved.accepted).toHaveLength(6);
+  });
+
+  it("reads a row that leaves out only a blank unknown column", () => {
+    const [headers, ...rows] = readFixtures().prospects;
+
+    const result = convertSheets({ prospects: [[...headers, ""], ...rows] });
+
+    expect(result.exceptions).toEqual(FIXTURE_EXCEPTIONS);
+    expect(result.resolved.accepted).toHaveLength(6);
+  });
+
+  it("does not lose a suppression flag to a missing comma", () => {
+    const last = ["notes", "research_source", "do_not_contact"];
+    const [headers, ...rows] = readFixtures().prospects;
+    const order = [...headers.filter((name) => !last.includes(name)), ...last];
+    const reordered = [headers, ...rows].map((cells) =>
+      order.map((name) => cells[headers.indexOf(name)]),
+    );
+    const intact = toCsv(
+      withCells(reordered, 4, { notes: "", research_source: "" }),
+    );
+    writeInput("prospects", intact);
+    convert();
+    expect(readRecords("master")[3]).toMatchObject({
+      "Prospect ID": "SYN-P04",
+      "Research Source": "",
+      "Do Not Contact": "Yes",
+    });
+
+    writeInput("prospects", intact.replace(/,,,Yes$/m, ",,Yes"));
+
+    expect(catchError(() => convert(path.join(root, "again"))).message).toBe(
+      "uneven_row in prospects.csv, row 5",
+    );
+  });
+
+  it("names the record of a stray quote after a quoted line break", () => {
+    writeInput(
+      "profiles",
+      [
+        "prospect_id,profile_summary,research_source",
+        'SYN-P01,"Two\nlines",',
+        'SYN-P02,Synthetic profile says "east, west"',
+      ].join("\n"),
+    );
+
+    expect(catchError(convert).message).toBe(
+      "malformed_csv in sales_profiles.csv, row 3",
+    );
+  });
+
+  it("keeps escaped quotes, commas and line breaks of a quoted cell", () => {
+    writeInput(
+      "profiles",
+      [
+        '"prospect_id","profile_summary",research_source',
+        'SYN-P01,"""East"", says ""west, or\nnorth""" ,""',
+        'SYN-P02,"",',
+      ].join("\r\n"),
+    );
+
+    convert();
+
+    expect(
+      readRecords("master").map((record) => record["Sales Profile"]),
+    ).toEqual(['"East", says "west, or north"', "", "", "", "", "", ""]);
   });
 
   it("reads every row of a file that mixes line endings", () => {
@@ -379,6 +475,20 @@ describe("i1-format", () => {
         "ambiguous_name",
         setProspect({ provider_name: "Alder MD" }),
       ],
+      ...[
+        "Alder RN",
+        "Alder NP",
+        "Alder PA-C",
+        "Alder FNP-BC",
+        "Alder crna",
+        "Alder PharmD",
+        "Alder MA",
+        "RN Alder",
+      ].map((name): [string, string, Partial<Sheets>] => [
+        `the credential in ${name}`,
+        "ambiguous_name",
+        setProspect({ provider_name: name }),
+      ]),
       [
         "a facility and a group that differ",
         "ambiguous_practice",
@@ -466,6 +576,158 @@ describe("i1-format", () => {
         { file: "prospects", row: 10, codes: ["ambiguous_name"] },
       ]);
       expect(result.resolved.accepted).not.toContain("SYN-P08");
+    });
+  });
+
+  it.each(["Synthetic Ma", "Synthetic Alder-Birch", "Rna Npata"])(
+    "accepts the plain name %s",
+    (name) => {
+      const result = convertSheets({
+        prospects: withCells(readFixtures().prospects, 1, {
+          provider_name: name,
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+    },
+  );
+
+  describe("a practice name that a held prospect also has", () => {
+    const [headers] = readFixtures().prospects;
+    const toProspect = (
+      id: string,
+      facility_name: string,
+      city: string,
+      cells: Record<string, string> = {},
+    ) => {
+      const values: Record<string, string> = {
+        prospect_id: id,
+        provider_name: "Synthetic Person",
+        facility_name,
+        city,
+        state: "MA",
+        ...cells,
+      };
+      return headers.map((header) => values[header] ?? "");
+    };
+    const convertPeople = (
+      people: string[][],
+      links: string[][],
+      quarantined: string[],
+    ) =>
+      convertSheets({
+        prospects: [headers, ...people],
+        working: [
+          readFixtures().working[0],
+          ...people.map(([id], index) => [id, `${index + 1}`, "", ""]),
+        ],
+        profiles: [readFixtures().profiles[0]],
+        firmLinks: [
+          readFixtures().firmLinks[0],
+          ...links.map(([id, firm]) => [id, firm, "RCM"]),
+        ],
+        npiQuarantine: [
+          readFixtures().npiQuarantine[0],
+          ...quarantined.map((id) => [id, "", ""]),
+        ],
+      });
+    const north = toProspect("SYN-A", "Fixture Firm", "North");
+    const south = toProspect("SYN-B", "Fixture Firm", "South");
+    const linked = toProspect("SYN-C", "Separate Clinic", "West");
+    const link = ["SYN-C", "Fixture Firm"];
+
+    it("leaves a firm at two visible places for the real resolver to reject", () => {
+      const result = convertPeople([north, south, linked], [link], []);
+
+      expect(result.resolved.accepted).toEqual(["SYN-A", "SYN-B"]);
+      expect(result.resolved.counts.rejectedByReason.ambiguous_rcm_firm).toBe(
+        1,
+      );
+    });
+
+    it("holds the prospect whose firm may be at the held place", () => {
+      const result = convertPeople([north, south, linked], [link], ["SYN-B"]);
+
+      expect(result.resolved.accepted).toEqual(["SYN-A"]);
+      expect(result.resolved.working).toEqual([
+        { sourceId: "SYN-A", workingPriority: 1 },
+      ]);
+      expect(result.held).toEqual([
+        { file: "prospects", row: 3, codes: ["quarantined"] },
+        { file: "prospects", row: 4, codes: ["held_namesake"] },
+        { file: "working", row: 3, codes: ["held_prospect"] },
+        { file: "working", row: 4, codes: ["held_prospect"] },
+      ]);
+    });
+
+    it.each<[string, string[][], string[][]]>([
+      [
+        "the held practice has no city",
+        [north, toProspect("SYN-B", "fixture firm", ""), linked],
+        [link],
+      ],
+      [
+        "only the held prospect has a practice of that name",
+        [south, linked],
+        [link],
+      ],
+      [
+        "the held name is one of two that differ",
+        [
+          north,
+          toProspect("SYN-B", "Other Clinic", "South", {
+            group_name: "Fixture Firm",
+          }),
+          linked,
+        ],
+        [link],
+      ],
+      [
+        "its own practice has no city",
+        [south, toProspect("SYN-C", "Fixture Firm", "")],
+        [],
+      ],
+      [
+        "it depends on a prospect held for the same reason",
+        [
+          north,
+          south,
+          toProspect("SYN-D", "Separate Clinic", "East"),
+          toProspect("SYN-E", "Separate Clinic", "West"),
+          toProspect("SYN-C", "Third Clinic", "West"),
+        ],
+        [
+          ["SYN-D", "Fixture Firm"],
+          ["SYN-C", "Separate Clinic"],
+        ],
+      ],
+    ])("holds the prospect when %s", (_, people, links) => {
+      const result = convertPeople(people, links, ["SYN-B"]);
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: people.length + 1,
+        codes: ["held_namesake"],
+      });
+      expect(result.resolved.accepted).not.toContain("SYN-C");
+    });
+
+    it("accepts the prospect when a kept one confirms the held place", () => {
+      const colleague = toProspect("SYN-B", "Fixture Firm", "North");
+
+      const result = convertPeople(
+        [north, colleague, linked],
+        [link],
+        ["SYN-B"],
+      );
+
+      expect(result.resolved.accepted).toEqual(["SYN-A", "SYN-C"]);
+    });
+
+    it("accepts a colleague whose own practice has a city and state", () => {
+      const result = convertPeople([north, south], [], ["SYN-B"]);
+
+      expect(result.resolved.accepted).toEqual(["SYN-A"]);
     });
   });
 

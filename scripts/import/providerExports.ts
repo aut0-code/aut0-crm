@@ -109,6 +109,7 @@ type ErrorCode =
   | "unreadable_file"
   | "invalid_encoding"
   | "malformed_csv"
+  | "uneven_row"
   | "missing_column"
   | "duplicate_column"
   | "unknown_column"
@@ -135,6 +136,7 @@ type HoldCode =
   | "unrepresentable_link"
   | "quarantined"
   | "shared_npi"
+  | "held_namesake"
   | "held_prospect";
 
 type SourceRow = {
@@ -190,6 +192,32 @@ const assertColumns = (file: FileKey, sheet: Sheet) => {
   }
 };
 
+/** A comma too few or too many moves the values after it into other columns. */
+const assertEvenRows = (file: FileKey, sheet: Sheet) => {
+  const [headers] = sheet;
+  const lastDeclared = Math.max(
+    ...columnsOf(file).map(({ header }) => headers.indexOf(header)),
+  );
+  const uneven = sheet.findIndex(
+    (cells) =>
+      cells.some(Boolean) &&
+      (cells.length <= lastDeclared || cells.length > headers.length),
+  );
+  if (uneven !== -1) {
+    const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
+    throw new ProviderExportError("uneven_row", filename, `row ${uneven + 1}`);
+  }
+};
+
+const QUOTED_CELL = /(?<=^|[,\n])"[^"]*"(?:"[^"]*")*(?=[^\S\n]*(?:[,\n]|$))/g;
+
+/** Papa Parse reports no error for a quote inside an unquoted cell. */
+const findStrayQuoteRow = (text: string) => {
+  const unquoted = text.replace(QUOTED_CELL, "");
+  const index = unquoted.indexOf('"');
+  return index === -1 ? null : unquoted.slice(0, index).split("\n").length;
+};
+
 const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
   // Papa Parse guesses one newline per file and would join rows if they mix.
@@ -198,14 +226,17 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
     delimiter: ",",
     newline: "\n",
   });
-  if (errors.length > 0) {
-    const position = `row ${(errors[0].row ?? 0) + 1}`;
+  const malformedRow =
+    errors.length > 0 ? (errors[0].row ?? 0) + 1 : findStrayQuoteRow(text);
+  if (malformedRow !== null) {
+    const position = `row ${malformedRow}`;
     throw new ProviderExportError("malformed_csv", filename, position);
   }
   const sheet = data.map((cells) =>
     cells.map((cell) => cell.replace(/\s+/g, " ").trim()),
   );
   assertColumns(file, sheet);
+  assertEvenRows(file, sheet);
 
   const [headers] = sheet;
   return sheet.flatMap((values, index) => {
@@ -213,7 +244,7 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
     const cells = Object.fromEntries(
       columnsOf(file).map(({ header }) => [
         header,
-        values[headers.indexOf(header)] ?? "",
+        values[headers.indexOf(header)],
       ]),
     );
     return [{ file, row: index + 1, id: cells.prospect_id || null, cells }];
@@ -237,13 +268,31 @@ const listDistinct = (values: readonly string[]) => {
 };
 
 const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
-const NAME_AFFIX = /^(dr|prof|mr|mrs|ms|md|do|dds|dmd|dpm|phd|jr|sr|ii|iii)$/i;
+const NAME_AFFIXES = new Set(
+  [
+    "dr doctor prof professor mr mrs ms miss mx jr sr ii iii iv esq",
+    "md do mbbs mbchb dds dmd bds dpm od dc nd dvm",
+    "facc facep facog facp facs faan faaos faap",
+    "rn lpn lvn np pa aprn arnp anp agnp fnp pmhnp whnp crnp cnp cnm cns crna",
+    "pt dpt ot otr otd slp aud rd rdn rph pharmd lac atc rt emt",
+    "psyd lcsw lmsw lmft lmhc lpc bcba",
+    "phd dnp dmsc scd edd drph jd mba mha mph msc bsc bsn msn",
+  ].flatMap((group) => group.split(" ")),
+);
+// Ma and Ba are also family names, so only capitals mean the degree.
+const DEGREE_IN_CAPITALS = /^(MA|BA)$/;
+
+const isAffix = (part: string) =>
+  part
+    .split("-")
+    .some(
+      (text) =>
+        NAME_AFFIXES.has(text.toLowerCase()) || DEGREE_IN_CAPITALS.test(text),
+    );
 
 const splitName = (name: string) => {
   const parts = name.split(" ");
-  const isPlain = parts.every(
-    (part) => NAME_PART.test(part) && !NAME_AFFIX.test(part),
-  );
+  const isPlain = parts.every((part) => NAME_PART.test(part) && !isAffix(part));
   return parts.length === 2 && isPlain ? parts : null;
 };
 
@@ -286,9 +335,76 @@ const findOwnCodes = (
   ];
 };
 
+const ownerOf = ({ id, row }: SourceRow) => id ?? row;
+
+/** A hold on one row of an ID holds every row of it. */
+const shareCodes = (prospects: readonly Prospect[]): Prospect[] => {
+  const byOwner = Map.groupBy(prospects, ({ source }) => ownerOf(source));
+  return prospects.map((prospect) => {
+    const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
+    return {
+      ...prospect,
+      codes: new Set(copies.flatMap(({ codes }) => [...codes])),
+    };
+  });
+};
+
+const hasLocation = ({ cells }: SourceRow) =>
+  cells.city !== "" && cells.state !== "";
+
+const listNames = (facts: readonly Fact[], header: CanonicalHeader) =>
+  readValues(facts, header).map(normalize);
+
+const listPlaces = ({ source, facts }: Prospect) =>
+  listNames(facts, "Practice Name").map((name) => ({
+    name,
+    key: hasLocation(source)
+      ? JSON.stringify([
+          name,
+          normalize(source.cells.city),
+          normalize(source.cells.state),
+        ])
+      : null,
+  }));
+
+/**
+ * The resolver finds a firm, or a practice without a location, by name among the
+ * prospects it sees. A held one could be at another place, so its namesakes wait.
+ */
+const holdNamesakes = (prospects: readonly Prospect[]): Prospect[] => {
+  const isKept = ({ codes }: Prospect) => codes.size === 0;
+  const keptKeys = new Set(
+    prospects
+      .filter(isKept)
+      .flatMap(listPlaces)
+      .map(({ key }) => key),
+  );
+  const unsettled = new Set(
+    prospects
+      .filter((prospect) => !isKept(prospect))
+      .flatMap(listPlaces)
+      .filter(({ key }) => key === null || !keptKeys.has(key))
+      .map(({ name }) => name),
+  );
+  const isNamesake = ({ source, facts }: Prospect) =>
+    [
+      ...listNames(facts, "RCM Firm"),
+      ...(hasLocation(source) ? [] : listNames(facts, "Practice Name")),
+    ].some((name) => unsettled.has(name));
+
+  const next = prospects.map((prospect) =>
+    isKept(prospect) && isNamesake(prospect)
+      ? { ...prospect, codes: new Set<HoldCode>(["held_namesake"]) }
+      : prospect,
+  );
+  const isSettled = next.every(
+    (prospect, index) => prospect === prospects[index],
+  );
+  return isSettled ? next : holdNamesakes(shareCodes(next));
+};
+
 const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
   const { prospects, working, profiles, firmLinks, npiQuarantine } = rows;
-  const ownerOf = ({ id, row }: SourceRow) => id ?? row;
   const byId = Map.groupBy(
     [...working, ...profiles, ...firmLinks],
     ({ id }) => id,
@@ -319,14 +435,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     return { source, facts, codes };
   });
 
-  const byOwner = Map.groupBy(decided, ({ source }) => ownerOf(source));
-  return decided.map((prospect) => {
-    const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
-    return {
-      ...prospect,
-      codes: new Set(copies.flatMap(({ codes }) => [...codes])),
-    };
-  });
+  return holdNamesakes(shareCodes(decided));
 };
 
 const toCanonicalCsv = (

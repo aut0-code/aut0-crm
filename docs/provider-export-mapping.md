@@ -59,9 +59,10 @@ A defective file stops the whole run with exit code 1, before anything is writte
 | Code | Meaning |
 | --- | --- |
 | `unreadable_file` | One of the five files is absent or cannot be read. |
-| `invalid_encoding`, `malformed_csv` | The file is not UTF-8, or its quoting is broken. |
+| `invalid_encoding`, `malformed_csv` | The file is not UTF-8, or its quoting is broken. A cell that contains a quote must be quoted as a whole, with each inner quote doubled: `"says ""east"""`. |
 | `missing_column`, `duplicate_column` | A declared column is absent, or is there twice. |
 | `unknown_column` | A column is not in the table above, or a cell lies past the header row. A column that is blank throughout, header included, is ignored. |
+| `uneven_row` | A row that is not blank ends before the last declared column, or has more cells than the header row. A comma too few or too many moves values into other columns, such as a `Yes` out of `do_not_contact`. |
 | `input_changed` | A file was edited during the run. Export again. |
 | `output_exists` | The output directory holds an earlier result. Use an empty one. |
 
@@ -71,12 +72,13 @@ A held prospect is in neither output file, and neither are its working rows. If 
 
 | Code | Meaning |
 | --- | --- |
-| `ambiguous_name` | The name is not two plain words, or one is a title or credential. |
+| `ambiguous_name` | The name is not two plain words, or one is a [title or credential](#titles-and-credentials). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
 | `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_prospect` | A working row of a held prospect. |
 
 The other codes only count. They hold nothing:
@@ -89,7 +91,16 @@ The other codes only count. They hold nothing:
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
 
+### Titles and credentials
+
+The list is `NAME_AFFIXES` in `scripts/import/providerExports.ts`. It holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD. Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+
+- The list is not complete. A credential that is not on it is read as a name, so check the names in a preview for others.
+- A family name that is spelled like a credential, such as Do, is held too.
+- `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
+
 ## Limits
 
-- The resolver cannot see a held prospect. If the held one was the only evidence that a practice name exists at two places, the resolver no longer calls the other one ambiguous. Settle the held rows, then convert again before anyone approves a preview.
+- The resolver cannot see a held prospect. `held_namesake` holds what depends on one, so settle the held rows and convert again to release it.
+- A row with the right number of cells in the wrong order cannot be detected.
 - Combining several facts, explicit direct channels, reconciliation by source row and suppression across files are later steps of this work.
