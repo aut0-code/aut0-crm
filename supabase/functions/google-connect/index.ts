@@ -49,9 +49,8 @@ const splitList = (raw: string | undefined) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-export const loadGoogleConsentConfig = (
-  getEnv: GetEnv,
-): GoogleConsentConfig => {
+/** The designated accounts may be empty: only a read can do without one. */
+const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConsentConfig => {
   const mode = parseConnectMode(getEnv);
   const accounts = splitList(getEnv("GOOGLE_DESIGNATED_ACCOUNTS"));
   const designatedAccounts = accounts
@@ -61,7 +60,6 @@ export const loadGoogleConsentConfig = (
   const clientId = getEnv("GOOGLE_OAUTH_CLIENT_ID")?.trim();
   const authorizationEndpoint = getEnv("GOOGLE_OAUTH_AUTH_URL")?.trim();
   if (
-    designatedAccounts.length === 0 ||
     designatedAccounts.length !== accounts.length ||
     allowedRedirectUris.length === 0 ||
     !clientId ||
@@ -77,6 +75,16 @@ export const loadGoogleConsentConfig = (
     authorizationEndpoint,
   };
   if (mode === "test" && !isSimulationConfig(config)) {
+    throw new GoogleConsentError("config_invalid");
+  }
+  return config;
+};
+
+export const loadGoogleConsentConfig = (
+  getEnv: GetEnv,
+): GoogleConsentConfig => {
+  const config = loadGoogleReadConfig(getEnv);
+  if (config.designatedAccounts.length === 0) {
     throw new GoogleConsentError("config_invalid");
   }
   return config;
@@ -186,13 +194,12 @@ type GoogleConnectDeps = Pick<GoogleConsentDeps, "store" | "now"> & {
   providers: Record<GoogleConnectMode, GoogleOAuthProvider>;
 };
 
-const loadConsentDeps = ({
-  getEnv,
-  providers,
-  ...deps
-}: GoogleConnectDeps): GoogleConsentDeps => ({
+const loadConsentDeps = (
+  { getEnv, providers, ...deps }: GoogleConnectDeps,
+  loadConfig = loadGoogleConsentConfig,
+): GoogleConsentDeps => ({
   ...deps,
-  config: loadGoogleConsentConfig(getEnv),
+  config: loadConfig(getEnv),
   provider: providers[parseConnectMode(getEnv)],
 });
 
@@ -216,10 +223,12 @@ const runCommand = async (
       loadDepsDespiteBrokenConfig(deps),
     );
   }
+  if (command.action === "list") {
+    const readDeps = loadConsentDeps(deps, loadGoogleReadConfig);
+    return { connections: await listConnections(principal, readDeps) };
+  }
   const consentDeps = loadConsentDeps(deps);
   switch (command.action) {
-    case "list":
-      return { connections: await listConnections(principal, consentDeps) };
     case "start":
       return startConnection(principal, command, consentDeps);
     case "callback":

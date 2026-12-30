@@ -783,6 +783,86 @@ export const englishCrmMessages = {
         pipeline_statuses: "Pipeline Statuses",
         stages: "Stages",
       },
+      google: {
+        connect: "Connect",
+        connect_account: "Connect %{account}",
+        connect_success: "%{account} is connected",
+        completing: "Finishing the Google connection",
+        description:
+          "Google accounts this workspace can read. Access through them is read-only.",
+        disconnect: "Disconnect",
+        disconnect_account: "Disconnect %{account}",
+        disconnect_success: "%{account} is disconnected",
+        disconnect_unconfirmed:
+          "%{account} is disconnected here, but Google did not confirm it. Remove the access in the Google account too.",
+        empty: "No Google accounts are designated for this workspace.",
+        errors: {
+          access_denied:
+            "Google access was not granted. Nothing was connected.",
+          account_conflict:
+            "This Google identity does not match the one already connected. Disconnect that account first.",
+          account_mismatch:
+            "Consent came from a different or unverified Google account. Sign in to Google with the listed account.",
+          account_not_designated:
+            "This Google account is not designated for this workspace.",
+          approval_forbidden: "Only approvers can change Google connections.",
+          complete: "The Google connection was not completed. Try again.",
+          config_invalid:
+            "Google connections are not set up on this server. Ask an administrator to check its configuration.",
+          connection_missing: "This Google account is not connected.",
+          consent_expired:
+            "This consent request has expired or was already used. Start again.",
+          disconnect: "The account was not disconnected. Try again.",
+          human_required: "Only people can view Google connections.",
+          load: "Google connections could not be loaded.",
+          provider_error: "Google could not complete the request. Try again.",
+          scopes_unexpected:
+            "Google did not grant exactly the read-only access that was requested. Start again.",
+          start: "The Google consent page could not be opened. Try again.",
+          state_actor_mismatch:
+            "Someone else started this consent request. Start your own.",
+        },
+        loading: "Loading Google connections",
+        reconnect: "Reconnect",
+        reconnect_account: "Reconnect %{account}",
+        reconnect_reasons: {
+          credential_missing: "The saved access is missing.",
+          provider_revoked: "Google revoked the access.",
+          scopes_changed: "The granted access has changed.",
+        },
+        scopes: {
+          calendar: "Calendar read-only",
+          gmail: "Gmail read-only",
+          other: "Unrecognized access",
+        },
+        sources: {
+          calendar: "Calendar sync",
+          gmail: "Gmail sync",
+        },
+        status: {
+          connected: "Connected",
+          disconnected: "Disconnected",
+          not_connected: "Not connected",
+          reconnect_needed: "Reconnect needed",
+        },
+        sync: {
+          backoff: "Waiting to retry",
+          idle: "Synced",
+          last_synced: "Last synced",
+          not_synced: "Not synced yet",
+          reconnect_required: "Stopped",
+          resync_required: "Full sync needed",
+          running: "Syncing",
+        },
+        sync_errors: {
+          access_revoked: "access was revoked",
+          cursor_expired: "the last position expired",
+          disconnected: "the account was disconnected",
+          processing_failed: "some items could not be processed",
+          provider_unavailable: "Google was unavailable",
+          rate_limited: "Google limited the requests",
+        },
+      },
       light_mode_logo: "Light Mode Logo",
       notes: {
         statuses: "Statuses",
@@ -800,6 +880,7 @@ export const englishCrmMessages = {
       sections: {
         access: "Access",
         branding: "Branding",
+        google_connections: "Google connections",
       },
       validation: {
         duplicate: "Duplicate %{display_name}: %{items}",

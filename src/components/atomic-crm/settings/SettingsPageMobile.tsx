@@ -51,6 +51,7 @@ import { config } from "../root/config";
 import { getSalesErrorNotification } from "../sales/salesErrorNotification";
 import type { SalesFormData } from "../types";
 import { AccessSettings } from "./AccessSettings";
+import { GoogleConnections } from "./GoogleConnections";
 
 const ChangePasswordButton = () => {
   const translate = useTranslate();
@@ -113,6 +114,7 @@ export const SettingsPageMobile = () => {
           <div className="space-y-6">
             <ProfileSection />
             <AccessSettings />
+            <GoogleConnections />
             <PreferencesSection />
             <InboundEmailSection />
             <McpServerSection />
