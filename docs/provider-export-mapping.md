@@ -1,0 +1,106 @@
+# Provider export mapping
+
+How to turn the five read-only provider research exports into the `master.csv` and `working.csv` that the one-time import reads (P2 and P8 in [product.md](product.md), and the [import runbook](import-runbook.md)).
+
+The conversion is offline. It reads five CSV files, writes two and has no database or network access. It converts what the canonical format can hold and flags the rest. It never guesses.
+
+## Run it
+
+Use Node 24 and the committed lockfile. The first argument holds the exports, the second receives the output:
+
+```sh
+node scripts/import/providerExports.ts scripts/import/fixtures/provider-exports "$(mktemp -d)"
+```
+
+This converts the fictional fixtures. **With real exports, both directories are private.** Keep them outside the repository, and never put a value from them in a ticket, log or commit.
+
+The command converts the exports, then runs the result through the import's real parser and resolver, against an empty CRM. It prints JSON with the mapping versions, SHA-256 digests and counts, without IDs or cell values:
+
+- `exceptions` counts what the converter flagged in each source file.
+- `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
+
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities and the source row of every held prospect.
+
+Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
+
+## Columns
+
+This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
+
+| File | Column | Becomes | Decision |
+| --- | --- | --- | --- |
+| all five | `prospect_id` | Prospect ID | The stable ID, and the only key between the files. |
+| `prospects.csv` | `npi` | NPI | Blank means unknown. |
+| | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. |
+| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. |
+| | `city`, `state` | Practice City, Practice State | |
+| | `specialty` | Specialty | |
+| | `lead_score` | Research Score | |
+| | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
+| | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
+| | `research_source` | Research Source | |
+| | `notes` | *left out* | Unreviewed text can hold case details. |
+| `working_list.csv` | `rank` | Working Priority | |
+| | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
+| | `Did we reach out to them?` | *left out* | It has no date, channel or outcome. |
+| `sales_profiles.csv` | `profile_summary` | Sales Profile | |
+| | `research_source` | *left out* | Research Source describes the prospect row. |
+| `prospect_firm_links.csv` | `firm_name` | RCM Firm | |
+| | `relationship_type` | *checked* | Must be `RCM`. |
+| `npi_quarantine.csv` | `npi` | *matched* | Finds the prospect by NPI, by its digits only. |
+| | `quarantine_reason` | *left out* | Free text about an identity problem. |
+
+Practice Zip, Direct Email, Direct Phone and the three Last Outreach columns have no source, so they stay blank.
+
+## Refusals
+
+A defective file stops the whole run with exit code 1, before anything is written. The message names the code, the file and the position, never a value.
+
+| Code | Meaning |
+| --- | --- |
+| `unreadable_file` | One of the five files is absent or cannot be read. |
+| `invalid_encoding`, `malformed_csv` | The file is not UTF-8, or its quoting is broken. A cell that contains a quote must be quoted as a whole, with each inner quote doubled: `"says ""east"""`. |
+| `missing_column`, `duplicate_column` | A declared column is absent, or is there twice. |
+| `unknown_column` | A column is not in the table above, or a cell lies past the header row. A column that is blank throughout, header included, is ignored. |
+| `uneven_row` | A row that is not blank ends before the last declared column, or has more cells than the header row. A comma too few or too many moves values into other columns, such as a `Yes` out of `do_not_contact`. |
+| `input_changed` | A file was edited during the run. Export again. |
+| `output_exists` | The output directory holds an earlier result. Use an empty one. |
+
+## Exceptions
+
+A held prospect is in neither output file, and neither are its working rows. If an ID has several rows, a hold on one holds them all.
+
+| Code | Meaning |
+| --- | --- |
+| `ambiguous_name` | The name is not two plain words, or one is a [title or credential](#titles-and-credentials). |
+| `ambiguous_practice` | `facility_name` and `group_name` differ. |
+| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. |
+| `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
+| `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
+| `shared_npi` | Two IDs claim one NPI. |
+| `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
+| `held_prospect` | A working row of a held prospect. |
+
+The other codes only count. They hold nothing:
+
+| Code | Meaning |
+| --- | --- |
+| `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
+| `orphan_row` | The row matches no prospect. |
+| `excluded_value:<column>` | A populated cell in a column that is left out. |
+
+Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
+
+### Titles and credentials
+
+The list is `NAME_AFFIXES` in `scripts/import/providerExports.ts`. It holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD. Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+
+- The list is not complete. A credential that is not on it is read as a name, so check the names in a preview for others.
+- A family name that is spelled like a credential, such as Do, is held too.
+- `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
+
+## Limits
+
+- The resolver cannot see a held prospect. `held_namesake` holds what depends on one, so settle the held rows and convert again to release it.
+- A row with the right number of cells in the wrong order cannot be detected.
+- Combining several facts, explicit direct channels, reconciliation by source row and suppression across files are later steps of this work.
