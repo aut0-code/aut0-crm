@@ -1,0 +1,21 @@
+[
+{"region":null,"tag":"div","box":[0,0,1440,900],"background":"#ffffff"},
+{"region":"form","tag":"form","box":[155.58,217.58,380,499.84],"gap":"16px"},
+{"region":"form","tag":"h1","box":[155.58,217.58,380,40.31],"text":"Welcome back","font":"600 36px/40.32px","spacing":"-0.72px","color":"#1a2e45"},
+{"region":"form","tag":"p","box":[155.58,263.89,380,21.75],"text":"Sign in to aut0 CRM.","font":"400 15px/21.75px","color":"#52525b"},
+{"region":"form","tag":"a","box":[155.58,307.64,380,46],"text":"Sign in with Google","font":"500 15px/21.75px","color":"#1f1f1f","background":"#ffffff","border":"1px #747775","radius":"8px","padding":"0px 12px","gap":"10px"},
+{"region":"form","tag":"svg","box":[267.2,320.64,20,20],"color":"#1f1f1f"},
+{"region":"form","tag":"div","box":[155.58,369.64,380,20.3],"text":"or use your email","font":"400 14px/20.3px","color":"#5f6875","gap":"12px"},
+{"region":"form","tag":"span","box":[155.58,379.28,125.53,1],"background":"#e4e4e7"},
+{"region":"form","tag":"span","box":[410.05,379.28,125.53,1],"background":"#e4e4e7"},
+{"region":"form","tag":"label","box":[155.58,405.94,380,20.3],"text":"Email","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":"form","tag":"input","box":[155.58,432.23,380,44],"text":"name@example.com","font":"400 16px/normal","color":"#1a2e45","background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":"form","tag":"label","box":[155.58,492.23,380,20.3],"text":"Password","font":"500 14px/20.3px","color":"#1a2e45"},
+{"region":"form","tag":"input","box":[155.58,518.53,380,44],"background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 12px"},
+{"region":"form","tag":"a","box":[155.58,578.53,380,46],"text":"Sign in","font":"500 14px/14px","color":"#ffffff","background":"#1a2e45","border":"1px #1a2e45","radius":"8px","padding":"0px 14px","gap":"7px"},
+{"region":"form","tag":"a","box":[289.5,640.53,112.14,20.3],"text":"Forgot password?","font":"500 14px/20.3px","color":"#2558c4"},
+{"region":"form","tag":"p","box":[155.58,676.83,380,40.59],"text":"Accounts are by invitation. Ask an administrator if you need access.","font":"400 14px/20.3px","color":"#5f6875"},
+{"region":"brand-panel","tag":"aside","box":[691.16,0,748.84,900],"background":"#152538","backgroundImage":"radial-gradient(70% 60% at 85% 12%, rgba(45, 106, 227, 0.75), rgba(45, 106, 227, 0)), radial-gradient(55% 50% at 100% 70%, rgba(46, 196, 182, 0.42), rgba(46, 196, 182, 0)), none","padding":"56px"},
+{"region":"brand-panel","tag":"p","box":[747.16,678.19,480,98.53],"text":"Every draft waits for a person to say yes.","font":"600 44px/49.28px","spacing":"-0.88px","color":"#ffffff"},
+{"region":"brand-panel","tag":"p","box":[747.16,794.72,440,49.28],"text":"Drafts, replies, follow-ups and agreements for the providers aut0 works with.","font":"400 17px/24.65px","color":"#d5dfec"}
+]

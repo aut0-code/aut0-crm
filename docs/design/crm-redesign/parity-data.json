@@ -1,0 +1,914 @@
+{
+  "about": "Fictional data shown in every reference image. Seed it only into a disposable local stack.",
+  "now": "2026-12-30T10:05:00-05:00",
+  "timezone": "America/New_York",
+  "viewer": "riley",
+  "configuration": {
+    "companySectors": [
+      "Anesthesiology",
+      "Emergency medicine",
+      "General surgery",
+      "Neurosurgery",
+      "Orthopedics",
+      "Radiology",
+      "Billing and disputes"
+    ],
+    "dealCategories": [
+      "Practice pilot"
+    ],
+    "noteStatusLabels": {
+      "cold": "Cold",
+      "warm": "Warm",
+      "hot": "Hot",
+      "in-contract": "In contract"
+    }
+  },
+  "sales": [
+    {
+      "key": "riley",
+      "first_name": "Riley",
+      "last_name": "Chen",
+      "email": "riley.chen@example.com",
+      "administrator": true,
+      "crm_role": "approver"
+    },
+    {
+      "key": "sam",
+      "first_name": "Sam",
+      "last_name": "Patel",
+      "email": "sam.patel@example.com"
+    },
+    {
+      "key": "grok",
+      "first_name": "Grok",
+      "last_name": "Bot",
+      "email": "grok.bot@example.com",
+      "crm_role": "agent"
+    }
+  ],
+  "companies": [
+    {
+      "key": "alder",
+      "name": "Alder Spine Center",
+      "company_type": "provider",
+      "sector": "Neurosurgery",
+      "city": "Portland",
+      "state_abbr": "OR",
+      "sales": "riley",
+      "contact_total": 2
+    },
+    {
+      "key": "bayline",
+      "name": "Bayline Surgical",
+      "company_type": "provider",
+      "sector": "General surgery",
+      "city": "San Diego",
+      "state_abbr": "CA",
+      "sales": "riley",
+      "contact_total": 4,
+      "current_vendor": {
+        "name": "Clearpath RCM",
+        "type": "RCM company",
+        "handles": "Billing and NSA disputes",
+        "learned_how": "Told us on a call",
+        "learned_on": "2026-12-15",
+        "learned_by": "riley",
+        "vendor_company": "clearpath"
+      }
+    },
+    {
+      "key": "clearpath",
+      "name": "Clearpath RCM",
+      "company_type": "rcm",
+      "sector": "Billing and disputes",
+      "city": "Austin",
+      "state_abbr": "TX",
+      "sales": "sam",
+      "contact_total": 4,
+      "size": "50 to 249 employees",
+      "website": "clearpathrcm.example",
+      "phone_number": "(555) 010-0160",
+      "created_at": "2026-12-02T09:00:00-05:00"
+    },
+    {
+      "key": "eastfield",
+      "name": "Eastfield Anesthesia",
+      "company_type": "provider",
+      "sector": "Anesthesiology",
+      "city": "Columbus",
+      "state_abbr": "OH",
+      "sales": "riley",
+      "contact_total": 3,
+      "current_vendor": {
+        "name": "In house",
+        "type": "In house"
+      }
+    },
+    {
+      "key": "harborview",
+      "name": "Harborview Anesthesia",
+      "company_type": "provider",
+      "sector": "Anesthesiology",
+      "city": "Seattle",
+      "state_abbr": "WA",
+      "sales": "riley",
+      "contact_total": 9,
+      "current_vendor": {
+        "name": "Northline Billing",
+        "type": "Billing company"
+      }
+    },
+    {
+      "key": "lakeside",
+      "name": "Lakeside Emergency Group",
+      "company_type": "provider",
+      "sector": "Emergency medicine",
+      "city": "Madison",
+      "state_abbr": "WI",
+      "sales": "sam",
+      "contact_total": 5,
+      "current_vendor": {
+        "name": "Clearpath RCM",
+        "type": "RCM company",
+        "handles": "Billing and NSA disputes",
+        "learned_how": "Named on their website",
+        "learned_on": "2026-12-11",
+        "learned_by": "sam",
+        "vendor_company": "clearpath"
+      }
+    },
+    {
+      "key": "northgate",
+      "name": "Northgate Imaging",
+      "company_type": "provider",
+      "sector": "Radiology",
+      "city": "Boise",
+      "state_abbr": "ID",
+      "sales": "sam",
+      "contact_total": 3
+    },
+    {
+      "key": "pinecrest",
+      "name": "Pinecrest Billing Partners",
+      "company_type": "rcm",
+      "sector": "Billing and disputes",
+      "city": "Nashville",
+      "state_abbr": "TN",
+      "sales": "sam",
+      "contact_total": 7
+    },
+    {
+      "key": "summit",
+      "name": "Summit Ortho",
+      "company_type": "provider",
+      "sector": "Orthopedics",
+      "city": "Denver",
+      "state_abbr": "CO",
+      "sales": "riley",
+      "contact_total": 4,
+      "size": "10 to 49 employees",
+      "website": "summitortho.example",
+      "phone_number": "(555) 010-0140",
+      "created_at": "2026-12-01T09:00:00-05:00",
+      "description": "Physician-owned group with four surgeons and an in-house billing lead.",
+      "current_vendor": {
+        "name": "Meridian Claims Law",
+        "type": "Law firm",
+        "handles": "NSA disputes",
+        "what_we_know": "Works on contingency. The group says updates are slow.",
+        "learned_how": "Learned on a call",
+        "learned_on": "2026-12-17",
+        "learned_by": "riley"
+      }
+    }
+  ],
+  "contacts": [
+    {
+      "key": "lena",
+      "first_name": "Lena",
+      "last_name": "Ortiz",
+      "title": "Orthopedic surgery",
+      "company": "summit",
+      "status": "hot",
+      "last_seen": "2026-12-30T09:40:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "lena.ortiz@example.com",
+          "scope": "direct",
+          "type": "Work"
+        },
+        {
+          "kind": "phone",
+          "value": "(555) 010-0142",
+          "scope": "direct",
+          "type": "Work"
+        },
+        {
+          "kind": "email",
+          "value": "frontdesk@example.com",
+          "scope": "shared",
+          "type": "Work",
+          "owner": "practice"
+        }
+      ],
+      "first_seen": "2026-12-12T09:00:00-05:00",
+      "tags": [
+        "Owner operator",
+        "Colorado"
+      ],
+      "background": "Surgeon owner. Shares buying decisions with one partner."
+    },
+    {
+      "key": "priya",
+      "first_name": "Priya",
+      "last_name": "Nair",
+      "title": "Director of operations",
+      "company": "clearpath",
+      "status": "hot",
+      "last_seen": "2026-12-29T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "priya.nair@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ]
+    },
+    {
+      "key": "marcus",
+      "first_name": "Marcus",
+      "last_name": "Webb",
+      "title": "Anesthesiology",
+      "company": "harborview",
+      "status": "hot",
+      "last_seen": "2026-12-28T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "phone",
+          "value": "(555) 010-0151",
+          "scope": "direct",
+          "type": "Work"
+        },
+        {
+          "kind": "email",
+          "value": "marcus.webb@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ],
+      "preferred_next_step": "phone"
+    },
+    {
+      "key": "dana",
+      "first_name": "Dana",
+      "last_name": "Ruiz",
+      "title": "Billing lead",
+      "company": "harborview",
+      "status": "warm",
+      "last_seen": "2026-12-22T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "dana.ruiz@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ]
+    },
+    {
+      "key": "owen",
+      "first_name": "Owen",
+      "last_name": "Blake",
+      "title": "Emergency medicine",
+      "company": "lakeside",
+      "status": "warm",
+      "last_seen": "2026-12-21T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "phone",
+          "value": "(555) 010-0171",
+          "scope": "shared",
+          "type": "Work"
+        },
+        {
+          "kind": "email",
+          "value": "owen.blake@example.com",
+          "scope": "shared",
+          "type": "Work"
+        }
+      ],
+      "preferred_next_step": "phone"
+    },
+    {
+      "key": "aisha",
+      "first_name": "Aisha",
+      "last_name": "Coleman",
+      "title": "Radiology",
+      "company": "northgate",
+      "status": "cold",
+      "last_seen": "2026-12-18T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "aisha.coleman@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ],
+      "restricted": true
+    },
+    {
+      "key": "tomas",
+      "first_name": "Tomas",
+      "last_name": "Berg",
+      "title": "Practice administrator",
+      "company": "summit",
+      "status": "in-contract",
+      "last_seen": "2026-12-17T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "tomas.berg@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ]
+    },
+    {
+      "key": "helen",
+      "first_name": "Helen",
+      "last_name": "Park",
+      "title": "Neurosurgery",
+      "company": "alder",
+      "status": "cold",
+      "last_seen": "2026-12-12T09:00:00-05:00",
+      "sales": "riley",
+      "channels": []
+    },
+    {
+      "key": "jonah",
+      "first_name": "Jonah",
+      "last_name": "Reed",
+      "title": "Revenue cycle manager",
+      "company": "clearpath",
+      "status": "cold",
+      "last_seen": "2026-12-10T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "jonah.reed@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ]
+    },
+    {
+      "key": "mara",
+      "first_name": "Mara",
+      "last_name": "Lindqvist",
+      "title": "Disputes team lead",
+      "company": "clearpath",
+      "status": "warm",
+      "last_seen": "2026-12-09T11:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "mara.lindqvist@example.com",
+          "scope": "direct",
+          "type": "Work"
+        }
+      ]
+    },
+    {
+      "key": "ravi",
+      "first_name": "Ravi",
+      "last_name": "Menon",
+      "title": "Hand surgery",
+      "company": "summit",
+      "status": "warm",
+      "last_seen": "2026-12-09T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "frontdesk@example.com",
+          "scope": "shared",
+          "type": "Work",
+          "owner": "practice"
+        }
+      ]
+    },
+    {
+      "key": "summit-office",
+      "first_name": "Summit Billing",
+      "last_name": "Office",
+      "title": "Shared inbox",
+      "company": "summit",
+      "status": "cold",
+      "last_seen": "2026-12-04T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "frontdesk@example.com",
+          "scope": "shared",
+          "type": "Work",
+          "owner": "practice"
+        }
+      ]
+    },
+    {
+      "key": "clearpath-office",
+      "first_name": "Clearpath",
+      "last_name": "Office",
+      "title": "Shared inbox",
+      "company": "clearpath",
+      "status": "cold",
+      "last_seen": "2026-12-02T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "hello@example.com",
+          "scope": "shared",
+          "type": "Work",
+          "owner": "practice"
+        }
+      ]
+    },
+    {
+      "key": "harborview-office",
+      "first_name": "Harborview",
+      "last_name": "Office",
+      "title": "Shared inbox",
+      "company": "harborview",
+      "status": "cold",
+      "last_seen": "2026-11-20T09:00:00-05:00",
+      "sales": "riley",
+      "channels": [
+        {
+          "kind": "email",
+          "value": "office@example.com",
+          "scope": "shared",
+          "type": "Work",
+          "owner": "practice"
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "contact": "marcus",
+      "type": "call",
+      "text": "Confirm who signs for the group",
+      "due_date": "2026-12-28T10:00:00-05:00",
+      "sales": "riley"
+    },
+    {
+      "contact": "dana",
+      "type": "verify-practice-contact",
+      "text": "Check the shared inbox still reaches billing",
+      "due_date": "2026-12-29T10:00:00-05:00",
+      "sales": "riley"
+    },
+    {
+      "contact": "lena",
+      "type": "demo",
+      "text": "Walk through the offer brief",
+      "due_date": "2026-12-30T14:00:00-05:00",
+      "sales": "riley"
+    },
+    {
+      "contact": "priya",
+      "type": "email",
+      "text": "Send the fee summary",
+      "due_date": "2026-12-30T17:00:00-05:00",
+      "sales": "riley"
+    },
+    {
+      "contact": "owen",
+      "type": "follow-up",
+      "text": "Ask about January start date",
+      "due_date": "2027-01-01T10:00:00-05:00",
+      "sales": "riley"
+    },
+    {
+      "contact": "lena",
+      "type": "follow-up",
+      "text": "Send sample case summary",
+      "due_date": "2027-01-04T10:00:00-05:00",
+      "sales": "sam"
+    }
+  ],
+  "deals": [
+    {
+      "key": "bayline-rollout",
+      "name": "Bayline group rollout",
+      "company": "bayline",
+      "stage": "initial",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": 64000,
+      "created_at": "2026-12-20T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-02-20",
+      "index": 0
+    },
+    {
+      "key": "hand-surgery",
+      "name": "Hand surgery add-on",
+      "company": "summit",
+      "stage": "initial",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": 18000,
+      "created_at": "2026-12-21T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-03-12",
+      "index": 1
+    },
+    {
+      "key": "emergency-trial",
+      "name": "Emergency group trial",
+      "company": "lakeside",
+      "stage": "initial",
+      "fee_percent": 18,
+      "term_months": 12,
+      "amount": null,
+      "created_at": "2026-12-22T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-02-06",
+      "index": 2
+    },
+    {
+      "key": "summit-pilot",
+      "name": "Summit Ortho pilot",
+      "company": "summit",
+      "stage": "in-discussion",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": 90720,
+      "created_at": "2026-12-19T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-01-29",
+      "estimate": {
+        "cases_per_month": 60,
+        "win_rate_percent": 70,
+        "average_award": 1200
+      },
+      "categories": [
+        "Practice pilot"
+      ],
+      "description": "Four surgeons at two locations.",
+      "contacts": [
+        "lena",
+        "tomas"
+      ],
+      "notes": [
+        {
+          "sales": "riley",
+          "date": "2026-12-28T09:00:00-05:00",
+          "text": "Wants the agreement to name both locations."
+        }
+      ],
+      "index": 0
+    },
+    {
+      "key": "harborview",
+      "name": "Harborview anesthesia",
+      "company": "harborview",
+      "stage": "in-discussion",
+      "fee_percent": 14,
+      "term_months": 12,
+      "amount": 140000,
+      "created_at": "2026-12-14T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-01-15",
+      "index": 1
+    },
+    {
+      "key": "clearpath-automation",
+      "name": "Clearpath dispute automation",
+      "company": "clearpath",
+      "stage": "in-discussion",
+      "fee_percent": 8,
+      "term_months": 12,
+      "amount": 75000,
+      "created_at": "2026-12-29T09:00:00-05:00",
+      "sales": "riley",
+      "expected_closing_date": "2027-02-02",
+      "index": 2
+    },
+    {
+      "key": "pinecrest",
+      "name": "Pinecrest partner plan",
+      "company": "pinecrest",
+      "stage": "won",
+      "fee_percent": 8,
+      "term_months": 12,
+      "amount": 110000,
+      "created_at": "2026-11-16T09:00:00-05:00",
+      "sales": "sam",
+      "signed_on": "2026-12-09",
+      "onboarded_on": "2026-12-15",
+      "first_used_on": "2026-12-20",
+      "index": 0
+    },
+    {
+      "key": "clearpath-starter",
+      "name": "Clearpath starter plan",
+      "company": "clearpath",
+      "stage": "won",
+      "fee_percent": 8,
+      "term_months": 12,
+      "amount": 45000,
+      "created_at": "2026-12-05T09:00:00-05:00",
+      "sales": "sam",
+      "signed_on": "2026-12-19",
+      "onboarded_on": "2026-12-28",
+      "index": 1
+    },
+    {
+      "key": "eastfield",
+      "name": "Eastfield anesthesia",
+      "company": "eastfield",
+      "stage": "won",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": 52000,
+      "created_at": "2026-12-01T09:00:00-05:00",
+      "sales": "riley",
+      "signed_on": "2026-12-22",
+      "index": 2
+    },
+    {
+      "key": "imaging",
+      "name": "Imaging group",
+      "company": "northgate",
+      "stage": "lost",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": null,
+      "created_at": "2026-11-20T09:00:00-05:00",
+      "sales": "sam",
+      "lost_reason": "Chose another vendor",
+      "index": 0
+    },
+    {
+      "key": "alder",
+      "name": "Alder evaluation",
+      "company": "alder",
+      "stage": "lost",
+      "fee_percent": 15,
+      "term_months": 12,
+      "amount": null,
+      "created_at": "2026-11-18T09:00:00-05:00",
+      "sales": "riley",
+      "lost_reason": "No budget this year",
+      "index": 1
+    }
+  ],
+  "contact_notes": [
+    {
+      "contact": "lena",
+      "sales": "sam",
+      "date": "2026-12-30T08:15:00-05:00",
+      "status": "hot",
+      "text": "Front office confirmed payer disputes are handled in house."
+    }
+  ],
+  "activity_events": [
+    {
+      "contact": "lena",
+      "channel": "email",
+      "direction": "inbound",
+      "interest": "meeting_accepted",
+      "occurred_at": "2026-12-30T09:40:00-05:00",
+      "summary": "Wants to see how offers are calculated."
+    },
+    {
+      "contact": "priya",
+      "channel": "email",
+      "direction": "inbound",
+      "interest": "expressed",
+      "occurred_at": "2026-12-29T15:10:00-05:00",
+      "summary": "Asked for pricing for their own disputes team."
+    },
+    {
+      "contact": "lena",
+      "channel": "call",
+      "direction": "outbound",
+      "actor": "riley",
+      "occurred_at": "2026-12-23T11:00:00-05:00",
+      "summary": "Left a voicemail with the office number."
+    },
+    {
+      "contact": "mara",
+      "channel": "call",
+      "direction": "outbound",
+      "actor": "sam",
+      "occurred_at": "2026-12-09T11:00:00-05:00",
+      "summary": "Eight people prepare offers by hand today."
+    }
+  ],
+  "drafts": [
+    {
+      "key": "anesthesia",
+      "channel": "email",
+      "subject": "Intro for the anesthesia group",
+      "recipients": [
+        {
+          "contact": "marcus",
+          "address": "marcus.webb@example.com",
+          "scope": "direct",
+          "body": "Hello Marcus,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        },
+        {
+          "contact": "dana",
+          "address": "dana.ruiz@example.com",
+          "scope": "direct",
+          "body": "Hello Dana,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        },
+        {
+          "contact": "harborview-office",
+          "address": "office@example.com",
+          "scope": "shared",
+          "body": "Hello there,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        }
+      ],
+      "versions": [
+        {
+          "version": 1,
+          "prepared_by": "grok",
+          "prepared_at": "2026-12-28T09:00:00-05:00",
+          "decision": {
+            "decision": "rejected",
+            "by": "riley",
+            "at": "2026-12-28T10:00:00-05:00",
+            "reason": "Shorten the opening."
+          }
+        },
+        {
+          "version": 2,
+          "prepared_by": "grok",
+          "prepared_at": "2026-12-30T08:12:00-05:00"
+        }
+      ]
+    },
+    {
+      "key": "call",
+      "channel": "email",
+      "subject": "Following up on our call",
+      "recipients": [
+        {
+          "contact": "lena",
+          "address": "lena.ortiz@example.com",
+          "scope": "direct",
+          "body": "Hello Lena,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        }
+      ],
+      "versions": [
+        {
+          "version": 1,
+          "prepared_by": "sam",
+          "prepared_at": "2026-12-29T16:00:00-05:00"
+        }
+      ]
+    },
+    {
+      "key": "underpaid",
+      "channel": "email",
+      "subject": "How underpaid claims get reopened",
+      "recipients": [
+        {
+          "contact": "summit-office",
+          "address": "frontdesk@example.com",
+          "scope": "shared",
+          "body": "Hello there,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        }
+      ],
+      "versions": [
+        {
+          "version": 1,
+          "prepared_by": "grok",
+          "prepared_at": "2026-12-28T12:00:00-05:00"
+        },
+        {
+          "version": 2,
+          "prepared_by": "grok",
+          "prepared_at": "2026-12-28T15:00:00-05:00"
+        },
+        {
+          "version": 3,
+          "prepared_by": "grok",
+          "prepared_at": "2026-12-29T14:00:00-05:00"
+        }
+      ]
+    },
+    {
+      "key": "january",
+      "channel": "email",
+      "subject": "January scheduling",
+      "recipients": [
+        {
+          "contact": "priya",
+          "address": "priya.nair@example.com",
+          "scope": "direct",
+          "body": "Hello Priya,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        }
+      ],
+      "versions": [
+        {
+          "version": 1,
+          "prepared_by": "sam",
+          "prepared_at": "2026-12-28T09:00:00-05:00",
+          "decision": {
+            "decision": "approved",
+            "by": "riley",
+            "at": "2026-12-28T11:00:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "key": "pricing",
+      "channel": "email",
+      "subject": "Pricing summary",
+      "recipients": [
+        {
+          "contact": "owen",
+          "address": "owen.blake@example.com",
+          "scope": "shared",
+          "body": "Hello Owen,\n\nYour group handles its own payer disputes, so I thought this might be useful. aut0 reads each case and prepares an offer with the reasoning written out, and your team makes the final decision.\n\nWould a 15 minute walkthrough next week be worthwhile?\n\nRiley"
+        }
+      ],
+      "versions": [
+        {
+          "version": 1,
+          "prepared_by": "sam",
+          "prepared_at": "2026-12-27T09:00:00-05:00",
+          "decision": {
+            "decision": "rejected",
+            "by": "riley",
+            "at": "2026-12-27T11:00:00-05:00"
+          }
+        }
+      ]
+    }
+  ],
+  "invitation": {
+    "first_name": "Sam",
+    "last_name": "Rivera",
+    "email": "sam.rivera@example.com"
+  },
+  "filler": {
+    "rule": "Adds rows that only affect totals. Filler companies are named so they sort after Summit Ortho, and filler contacts have last_seen before 2026-11-15 and status cold, no tasks, no channels and no deals, so none appears in a reference image. Filler companies have created_at and filler contacts first_seen before 2026-11-15.",
+    "companies": [
+      {
+        "name_pattern": "Test Practice {01..47}",
+        "company_type": "provider",
+        "count": 47
+      },
+      {
+        "name_pattern": "Test RCM {01..05}",
+        "company_type": "rcm",
+        "count": 5
+      }
+    ],
+    "contacts_in_listed_companies": {
+      "alder": 1,
+      "bayline": 4,
+      "eastfield": 3,
+      "harborview": 6,
+      "lakeside": 4,
+      "northgate": 2,
+      "pinecrest": 7
+    },
+    "contacts_in_filler_companies": 173
+  },
+  "expected_totals": {
+    "companies": 61,
+    "providers": 54,
+    "rcm_companies": 7,
+    "contacts": 214,
+    "deals": 11,
+    "open_deals": 6,
+    "pending_drafts": 3,
+    "stage_estimates": {
+      "initial": 82000,
+      "in-discussion": 305720,
+      "won": 207000
+    }
+  }
+}
