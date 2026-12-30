@@ -2224,6 +2224,18 @@ begin
       hint = 'crm_approval_forbidden';
   end if;
 
+  if new.decision = 'approved' and exists (
+    select 1
+    from public.crm_outreach_draft_recipients as recipient
+    join public.contact_restrictions as restriction on restriction.contact_id = recipient.contact_id
+    where recipient.revision_id = new.revision_id
+  ) then
+    raise exception using
+      errcode = '42501',
+      message = 'cannot approve an outreach draft for a do-not-contact recipient',
+      hint = 'crm_approval_recipient_restricted';
+  end if;
+
   new.decider_sales_id := v_decider.sales_id;
   new.decided_at := clock_timestamp();
   return new;
