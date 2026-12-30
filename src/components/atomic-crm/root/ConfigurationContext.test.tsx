@@ -52,9 +52,16 @@ const renderWithCachedConfiguration = (
 const getLogoSources = () =>
   [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
 
+const BRAND_NAME = /^(Atomic|aut0) CRM$/;
+
+const getVisibleLogoNames = () =>
+  [...document.querySelectorAll("img")]
+    .filter((img) => BRAND_NAME.test(img.alt) && img.checkVisibility())
+    .map((img) => img.alt);
+
 const getVisibleBrands = (screen: RenderResult) =>
   screen
-    .getByText(/^(Atomic|aut0) CRM$/)
+    .getByText(BRAND_NAME)
     .elements()
     .filter((element) => element.checkVisibility())
     .map((element) => element.textContent);
@@ -73,16 +80,34 @@ const WorkspaceHeader = () => {
 
 describe("inherited stock branding", () => {
   it.each([
-    { screenName: "desktop header", viewport: DESKTOP, children: <Header /> },
+    {
+      screenName: "desktop header",
+      viewport: DESKTOP,
+      children: <Header />,
+      titles: ["aut0 CRM"],
+    },
     {
       screenName: "mobile dashboard",
       viewport: MOBILE,
       children: <MobileDashboard />,
+      titles: ["aut0 CRM"],
     },
-    { screenName: "mobile login", viewport: MOBILE, children: <LoginPage /> },
+    // The sign-in design shows the logo without the title beside it.
+    {
+      screenName: "desktop login",
+      viewport: DESKTOP,
+      children: <LoginPage />,
+      titles: [],
+    },
+    {
+      screenName: "mobile login",
+      viewport: MOBILE,
+      children: <LoginPage />,
+      titles: [],
+    },
   ])(
     "shows the aut0 brand on the $screenName when the browser cached the old defaults",
-    async ({ viewport, children }) => {
+    async ({ viewport, children, titles }) => {
       await page.viewport(...viewport);
 
       const screen = await renderWithCachedConfiguration(
@@ -90,7 +115,8 @@ describe("inherited stock branding", () => {
         inheritedConfiguration,
       );
 
-      await expect.poll(() => getVisibleBrands(screen)).toEqual(["aut0 CRM"]);
+      await expect.poll(getVisibleLogoNames).toEqual(["aut0 CRM"]);
+      expect(getVisibleBrands(screen)).toEqual(titles);
       const logos = getLogoSources();
       expect(logos).toContain(defaultConfiguration.darkModeLogo);
       expect(logos).toContain(defaultConfiguration.lightModeLogo);
