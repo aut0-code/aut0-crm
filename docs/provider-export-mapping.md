@@ -31,14 +31,14 @@ This is version 2 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | --- | --- | --- | --- |
 | all five | `prospect_id` | Prospect ID | The stable ID, and the only key between the files. |
 | `prospects.csv` | `npi` | NPI | Blank means unknown. |
-| | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. |
-| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. |
-| | `city`, `state` | Practice City, Practice State | |
+| | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. A [placeholder or an organization](#names) is not a person. |
+| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. A [missing-value label](#missing-value-labels) counts as blank. |
+| | `city`, `state` | Practice City, Practice State | A [missing-value label](#missing-value-labels) counts as blank. |
 | | `specialty` | Specialty | |
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
-| | `research_source` | Research Source | |
+| | `research_source` | Research Source | Only a [short name or link](#sensitive-text). |
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
@@ -54,9 +54,15 @@ Practice Zip, Direct Email, Direct Phone and the three Last Outreach columns hav
 
 ### Combined values
 
-One ID can have several profiles from several sources. Sales Profile and Research Source hold every different value, sorted and joined with ` | `. A value that differs only in upper and lower case is written once. Nothing is cut: a Sales Profile over 500 characters, the limit in the CRM, holds the prospect.
+One ID can have several profiles from several sources. Sales Profile and Research Source hold every different value, sorted and joined with ` | `. A value that differs only in upper and lower case is written once, but a word with a digit, `/`, `_` or `=` is compared exactly, because the case of a link or document ID can matter. Nothing is cut: a Sales Profile over 500 characters, the limit in the CRM, holds the prospect.
+
+The result cannot say which source belongs to which profile. Unless a profile's own source is the only one, its row is flagged for [review](#review).
 
 Every other column takes one value for each ID. Two different ones hold the prospect, or the resolver rejects its rows as conflicting.
+
+### Missing-value labels
+
+Text such as `Not Provided`, `N/A`, `Unknown`, `Private Practice` or `-` names nothing. In `prospect_id`, `provider_name`, `facility_name`, `group_name`, `city`, `state` and `firm_name` it counts as blank, so two prospects never share a practice, a firm or an ID called `Unknown`. The usual rules for a blank value then apply. A value counts only if every word is in `MISSING_VALUE_WORDS` in `scripts/import/providerExportText.ts`, so `Unknown Creek Clinic` is kept.
 
 ## Refusals
 
@@ -78,15 +84,16 @@ A held prospect is in neither output file, and neither are its working rows. If 
 
 | Code | Meaning |
 | --- | --- |
-| `ambiguous_name` | The name is not two plain words, or one is a [title or credential](#titles-and-credentials). |
+| `ambiguous_name` | The name is not two plain words, or one is a [title, credential, placeholder or organization word](#names). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
 | `multiple_facts` | One ID has different RCM firms or answers to `Do we know them?`. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
 | `profile_too_long` | The Sales Profile is over 500 characters. |
-| `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
-| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. |
+| `sensitive_text` | A cell or combined value that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `unreviewed_source` | A `research_source` is not a short name or a link. See [Sensitive text](#sensitive-text). |
+| `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_prospect` | A working row of a held prospect. |
 
@@ -97,6 +104,7 @@ The other codes only count. They hold nothing:
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
+| `missing_value_label:<column>` | A [label](#missing-value-labels) that was read as blank. |
 
 ### Review
 
@@ -105,20 +113,34 @@ A review code holds nothing. `review` in the result lists the file, row and code
 | Code | Meaning |
 | --- | --- |
 | `undated_outreach` | `Did we reach out to them?` has an answer, Yes, No or other. The working row and its rank are kept and the Last Outreach columns stay blank. Look up the date, channel and outcome in the source. A blank cell means unknown and is not flagged. |
+| `unlinked_source` | The profile was combined with other sources, so the output does not show that this source, or no source, belongs to it. Look up the pair in the source row. |
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
 
-### Titles and credentials
+### Names
 
-The list is `NAME_AFFIXES` in `scripts/import/providerExports.ts`. It holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD. Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+Three lists in `scripts/import/providerExportText.ts` name the words that hold a prospect:
 
-- The list is not complete. A credential that is not on it is read as a name, so check the names in a preview for others.
-- A family name that is spelled like a credential, such as Do, is held too.
+- `NAME_AFFIXES` holds common titles, generational suffixes, and US clinical and academic credentials, such as MD, RN, NP, PA and PharmD.
+- `NAME_PLACEHOLDERS` holds words such as Unknown, Pending and Provider.
+- `ENTITY_WORDS` holds words of an organization, such as LLC, Clinic and Associates. A specialty, such as Radiology, counts too.
+
+Upper and lower case count the same, and one part of a hyphenated word is enough, as in `PA-C`.
+
+- The lists are not complete. A word that is not on them is read as a name, so check the names in a preview for others.
+- A family name that is spelled like a listed word, such as Do, is held too. Null and Na are held only when the whole name is a [label](#missing-value-labels).
 - `MA` and `BA` count only in capitals, because Ma and Ba are also family names.
 
 ### Sensitive text
 
-The screen is `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts`, the one that `save_prospect` uses for a sales profile. It reads every cell that would be written, before and after line breaks are removed. A sensitive cell in any row of an ID holds the prospect. A working row without a prospect is held alone.
+The screen starts with `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts`, the one that `save_prospect` uses for a sales profile. It reads every cell that would be written, before and after line breaks are removed, and every combined value. It also holds:
+
+- a label before `:`, `=` or `#` that names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
+- a link that fails the link check of a sales summary, for example because it has a patient field or an access token.
+
+A `research_source` must also be a short name, a link or both. A name has at most 80 characters, has only letters, digits and simple punctuation, and does not mention a patient. Other text is held as `unreviewed_source`.
+
+A sensitive cell in any row of an ID holds the prospect. A working row without a prospect is held alone.
 
 The screen looks for known patterns, such as `Patient:` or a claim number. It cannot recognize every sensitive sentence, so read the profiles in a preview before an import. An ID that looks like a case number, such as `IDR-1234`, is held too.
 

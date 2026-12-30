@@ -101,7 +101,7 @@ const FIXTURE_EXCEPTIONS = {
     orphan_row: 1,
     undated_outreach: 2,
   },
-  profiles: { orphan_row: 1 },
+  profiles: { orphan_row: 1, unlinked_source: 2 },
   firmLinks: { orphan_row: 1 },
   npiQuarantine: { "excluded_value:quarantine_reason": 1 },
 };
@@ -492,6 +492,22 @@ describe("i1-identity", () => {
         "ambiguous_name",
         setProspect({ provider_name: name }),
       ]),
+      ...[
+        "Not Provided",
+        "not-provided unknown",
+        "Unknown Alder",
+        "No Name",
+        "NA NA",
+        "Provider Pending",
+        "Fixture LLC",
+        "Fixture Clinic",
+        "Testville Radiology",
+        "Fixture-Alder Associates",
+      ].map((name): [string, string, Partial<Sheets>] => [
+        `the placeholder or entity ${name} without an NPI`,
+        "ambiguous_name",
+        setProspect({ provider_name: name, npi: "" }),
+      ]),
       [
         "a facility and a group that differ",
         "ambiguous_practice",
@@ -577,18 +593,22 @@ describe("i1-identity", () => {
     });
   });
 
-  it.each(["Synthetic Ma", "Synthetic Alder-Birch", "Rna Npata"])(
-    "accepts the plain name %s",
-    (name) => {
-      const result = convertSheets({
-        prospects: withCells(readFixtures().prospects, 1, {
-          provider_name: name,
-        }),
-      });
+  it.each([
+    "Synthetic Ma",
+    "Synthetic Alder-Birch",
+    "Rna Npata",
+    "Synthetic Null",
+    "Synthetic Na",
+    "Notley Grouper",
+  ])("accepts the plain name %s", (name) => {
+    const result = convertSheets({
+      prospects: withCells(readFixtures().prospects, 1, {
+        provider_name: name,
+      }),
+    });
 
-      expect(result.resolved.accepted).toContain("SYN-P01");
-    },
-  );
+    expect(result.resolved.accepted).toContain("SYN-P01");
+  });
 
   describe("a practice name that a held prospect also has", () => {
     const [headers] = readFixtures().prospects;
@@ -779,6 +799,16 @@ describe("i1-identity", () => {
         { phone: "+1 (555) 555-0102" },
         { phone: "555.555.0102" },
       ],
+      [
+        "one mailbox whose domain is in Unicode and in Punycode",
+        { email: "office@b\u00fccher.example" },
+        { email: "Office@XN--bcher-kva.example" },
+      ],
+      [
+        "a mailbox with and without the final dot of its domain",
+        { email: "office@example.com" },
+        { email: "office@example.com." },
+      ],
     ])("holds both practices that list %s", (_, first, second) => {
       const result = convertSheets({
         prospects: withCells(withCells(prospects, 1, first), 2, second),
@@ -798,6 +828,20 @@ describe("i1-identity", () => {
         "SYN-P08",
       ]);
       expect(readOutput("master")).not.toMatch(/SYN-P0[12]/);
+    });
+
+    it("accepts one practice that writes its domain in two forms", () => {
+      const result = convertSheets({
+        prospects: withCells(
+          withCells(prospects, 3, { email: "office@b\u00fccher.example" }),
+          4,
+          { email: "office@xn--bcher-kva.example" },
+        ),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P03", "SYN-P04"]),
+      );
     });
 
     it("holds two practices of one name in different cities", () => {
@@ -843,6 +887,121 @@ describe("i1-identity", () => {
       });
 
       expect(result.resolved.accepted).toContain("SYN-P01");
+    });
+  });
+
+  describe("a label that stands for a missing value", () => {
+    const { prospects, profiles, firmLinks } = readFixtures();
+    const LABELS = [
+      "Not Provided",
+      "N/A",
+      "n.a.",
+      "-",
+      "Unknown",
+      "UNKNOWN PRACTICE",
+      "not_listed",
+      "NotAvailable",
+      "Information not on file",
+      "To be determined",
+      "Private Practice",
+    ];
+    const withBoth = (cells: object) =>
+      withCells(withCells(prospects, 1, cells), 2, cells);
+
+    it.each(LABELS)("never becomes a practice when it is %s", (label) => {
+      const place = { facility_name: label, city: "Testville", state: "MA" };
+
+      const result = convertSheets({ prospects: withBoth(place) });
+
+      expect(result.held).toEqual(
+        expect.arrayContaining([
+          { file: "prospects", row: 2, codes: ["unverifiable_channel"] },
+          { file: "prospects", row: 3, codes: ["unverifiable_channel"] },
+        ]),
+      );
+      expect(result.exceptions.prospects).toMatchObject({
+        "missing_value_label:facility_name": 2,
+      });
+      expect(readOutput("master")).not.toMatch(/SYN-P0[12]/);
+    });
+
+    it("leaves the practice blank when no channel depends on it", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Not Provided",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P01", "SYN-P02"]),
+      );
+      expect(readRecords("master").slice(0, 2)).toMatchObject([
+        { "Practice Name": "" },
+        { "Practice Name": "" },
+      ]);
+    });
+
+    it("does not hide the practice that the other column names", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, { facility_name: "N/A" }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P04");
+    });
+
+    it("never locates two practices of one name in one unknown city", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Fixture Clinic",
+          city: "Unknown",
+          state: "N/A",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.counts.rejectedByReason.ambiguous_practice).toBe(
+        2,
+      );
+      expect(result.resolved.accepted).not.toContain("SYN-P01");
+    });
+
+    it("never becomes an RCM firm", () => {
+      const result = convertSheets({
+        firmLinks: [...firmLinks, ["SYN-P01", "Not Provided", "RCM"]],
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["unrepresentable_link"],
+      });
+    });
+
+    it("never becomes an ID that joins two files", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, { prospect_id: "Unknown" }),
+        profiles: [...profiles, ["Unknown", "Fixture profile", ""]],
+      });
+
+      expect(result.resolved.counts.rejectedByReason.missing_source_id).toBe(1);
+      expect(result.resolved.accepted).toHaveLength(5);
+      expect(readOutput("master")).not.toContain("Fixture profile");
+    });
+
+    it("keeps a practice whose name only contains such a word", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, {
+          facility_name: "Unknown Creek Clinic",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(readRecords("master")[0]["Practice Name"]).toBe(
+        "Unknown Creek Clinic",
+      );
     });
   });
 
@@ -980,6 +1139,62 @@ describe("i1-research", () => {
     });
   });
 
+  it("keeps sources whose paths differ only in case", () => {
+    const urls = ["ABC", "abc"].map(
+      (id) => `https://research.example.invalid/report/${id}`,
+    );
+
+    const result = convertSheets(
+      withProfiles(
+        ["SYN-P01", "Out of network", urls[0]],
+        ["SYN-P01", "Two fixture surgeons", urls[1]],
+      ),
+    );
+
+    expect(result.resolved.accepted).toContain("SYN-P01");
+    expect(readMaster("SYN-P01")?.["Research Source"]).toBe(
+      ["Synthetic directory", ...urls].join(" | "),
+    );
+  });
+
+  describe("the link between a profile and its source", () => {
+    const flag = (row: number) => ({
+      file: "profiles",
+      row,
+      codes: ["unlinked_source"],
+    });
+    const listFlags = ({ review }: ReturnType<typeof convert>) =>
+      review.filter(({ file }) => file === "profiles");
+
+    it.each([
+      ["as exported", ["Synthetic registry", "Synthetic survey"]],
+      ["swapped", ["Synthetic survey", "Synthetic registry"]],
+      ["one of them blank", ["", "Synthetic survey"]],
+    ])("is flagged when several sources combine, %s", (_, [first, second]) => {
+      const result = convertSheets(
+        withProfiles(
+          ["SYN-P01", "Out of network", first],
+          ["SYN-P01", "Two fixture surgeons", second],
+        ),
+      );
+
+      expect(listFlags(result)).toEqual([flag(2), flag(3)]);
+      expect(result.exceptions.profiles).toEqual({ unlinked_source: 2 });
+      expect(result.resolved.accepted).toContain("SYN-P01");
+    });
+
+    it("is not flagged when every part of the row has one source", () => {
+      const result = convertSheets(
+        withProfiles(
+          ["SYN-P01", "Out of network", "Synthetic directory"],
+          ["SYN-P01", "Two fixture surgeons", "synthetic directory"],
+        ),
+      );
+
+      expect(listFlags(result)).toEqual([]);
+    });
+  });
+
   it("holds combined profiles over 500 characters and never cuts them", () => {
     const toProfiles = (...lengths: number[]) =>
       withProfiles(
@@ -1033,6 +1248,7 @@ describe("i1-research", () => {
 
   it("flags each undated outreach answer and keeps its working row", () => {
     const result = convertSheets({
+      ...withProfiles(),
       working: [
         workingHeaders,
         ["SYN-P01", "1", "Yes", ""],
@@ -1074,6 +1290,37 @@ describe("i1-research", () => {
       ],
       ["a profile source", withProfiles(["SYN-P01", "", patient])],
       [
+        "a labelled patient field in a profile",
+        withProfiles(["SYN-P01", `Patient First Name: ${SECRET}`, ""]),
+      ],
+      [
+        "a patient field without a colon in a profile",
+        withProfiles(["SYN-P01", `Patient first name ${SECRET}`, ""]),
+      ],
+      [
+        "a full-width colon in a profile",
+        withProfiles(["SYN-P01", `Patient\uff1a ${SECRET}`, ""]),
+      ],
+      [
+        "text that two harmless profiles form together",
+        withProfiles(
+          ["SYN-P01", "On Tuesday", ""],
+          ["SYN-P01", `someone wrote: ${SECRET}`, ""],
+        ),
+      ],
+      ...[
+        "?patient_first_name=",
+        "?q=Patient%20First%20Name%3A%20",
+        "?token=",
+      ].map((query): [string, Partial<Sheets>] => [
+        `the link ${query} of a profile source`,
+        withProfiles([
+          "SYN-P01",
+          "",
+          `https://research.example.invalid/report${query}${SECRET}`,
+        ]),
+      ]),
+      [
         "an RCM firm",
         { firmLinks: [...firmLinks, ["SYN-P01", patient, "RCM"]] },
       ],
@@ -1095,6 +1342,53 @@ describe("i1-research", () => {
       expect(
         readOutput("master") + readOutput("working") + JSON.stringify(result),
       ).not.toContain(SECRET);
+    });
+
+    it.each([
+      ["a labelled value", "unreviewed_source", `First Name: ${SECRET}`],
+      ["a patient field", "sensitive_text", `Patient First Name: ${SECRET}`],
+      ["a patient", "unreviewed_source", `Patient ${SECRET}`],
+      [
+        "a passage",
+        "unreviewed_source",
+        `${"Fixture text ".repeat(7)}${SECRET}`,
+      ],
+    ])("holds a source that is %s, not a name or link", (_, code, text) => {
+      const again = path.join(root, "again");
+
+      const inProfile = convertSheets(withProfiles(["SYN-P01", "", text]));
+      writeInput("profiles", toCsv(profiles));
+      writeInput(
+        "prospects",
+        toCsv(withCells(prospects, 1, { research_source: text })),
+      );
+      const inProspect = convert(again);
+
+      for (const { held, resolved } of [inProfile, inProspect]) {
+        expect(held).toContainEqual({
+          file: "prospects",
+          row: 2,
+          codes: [code],
+        });
+        expect(resolved.accepted).not.toContain("SYN-P01");
+      }
+      expect(
+        readOutput("master") +
+          readOutput("master", again) +
+          JSON.stringify([inProfile, inProspect]),
+      ).not.toContain(SECRET);
+    });
+
+    it.each([
+      "Fixture registry (2026-05-01)",
+      "Fixture IDR public use file",
+      "https://research.example.invalid/report/7?page=2",
+      "Fixture registry https://research.example.invalid/report/7",
+    ])("accepts the source %s", (source) => {
+      const result = convertSheets(withProfiles(["SYN-P01", "", source]));
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(readMaster("SYN-P01")?.["Research Source"]).toContain(source);
     });
 
     it("in a working row without a prospect holds that row", () => {

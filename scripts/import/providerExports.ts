@@ -2,15 +2,24 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
-import { findTextReasons } from "../../supabase/functions/_shared/salesPrivacy.ts";
 import { type Sheet, SOURCE_MAPPING } from "./columns.ts";
 import { parseExports } from "./parse.ts";
+import {
+  collapseSpaces,
+  isMissingValueLabel,
+  isSensitiveText,
+  isSourceReference,
+  normalize,
+  splitName,
+  toMailboxKey,
+  toResearchKey,
+} from "./providerExportText.ts";
 import { resolveImport } from "./resolve.ts";
 
 type SheetName = "master" | "working";
 type CanonicalHeader = (typeof SOURCE_MAPPING)[SheetName][number]["header"];
 
-type ReviewCode = "undated_outreach";
+type ReviewCode = "undated_outreach" | "unlinked_source";
 
 type SourceColumn =
   | { header: string; use: "key" | "map"; to: readonly CanonicalHeader[] }
@@ -111,6 +120,16 @@ const COMBINED_HEADERS: readonly CanonicalHeader[] = [
 ];
 const COMBINED_SEPARATOR = " | ";
 const MAX_DATABASE_PROFILE_LENGTH = 500;
+// A label such as "Unknown" in these would name one practice, firm or ID for all.
+const LABELLED_HEADERS: readonly string[] = [
+  "prospect_id",
+  "provider_name",
+  "facility_name",
+  "group_name",
+  "city",
+  "state",
+  "firm_name",
+];
 
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
 
@@ -158,6 +177,7 @@ type HoldCode =
   | "shared_npi"
   | "profile_too_long"
   | "sensitive_text"
+  | "unreviewed_source"
   | "unverifiable_channel"
   | "held_namesake"
   | "held_prospect";
@@ -167,6 +187,7 @@ type SourceRow = {
   row: number;
   id: string | null;
   cells: Record<string, string>;
+  missingLabels: string[];
   isSensitive: boolean;
 };
 
@@ -244,12 +265,6 @@ const findStrayQuoteRow = (text: string) => {
   return index === -1 ? null : unquoted.slice(0, index).split("\n").length;
 };
 
-const collapseSpaces = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/** Collapsing joins lines, so it can hide a mail header or reveal other text. */
-const isSensitiveText = (raw: string) =>
-  [raw, collapseSpaces(raw)].some((text) => findTextReasons(text).length > 0);
-
 const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
   // Papa Parse guesses one newline per file and would join rows if they mix.
@@ -274,10 +289,14 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
     .map(({ header }) => headers.indexOf(header));
   return sheet.flatMap((values, index) => {
     if (index === 0 || values.every((value) => !value)) return [];
+    const read = (header: string) => values[headers.indexOf(header)];
+    const missingLabels = LABELLED_HEADERS.filter(
+      (header) => headers.includes(header) && isMissingValueLabel(read(header)),
+    );
     const cells = Object.fromEntries(
       columnsOf(file).map(({ header }) => [
         header,
-        values[headers.indexOf(header)],
+        missingLabels.includes(header) ? "" : read(header),
       ]),
     );
     return [
@@ -286,6 +305,7 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
         row: index + 1,
         id: cells.prospect_id || null,
         cells,
+        missingLabels,
         isSensitive: outputIndexes.some((column) =>
           isSensitiveText(data[index][column]),
         ),
@@ -294,49 +314,18 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   });
 };
 
-const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
-
 const compareText = (a: string, b: string) => {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 };
 
-const listDistinct = (values: readonly string[]) => {
+const listDistinct = (
+  values: readonly string[],
+  toKey: (value: string) => string,
+) => {
   const sorted = values.toSorted(compareText);
-  return sorted.filter(
-    (value, index) =>
-      sorted.findIndex((other) => normalize(other) === normalize(value)) ===
-      index,
-  );
-};
-
-const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
-const NAME_AFFIXES = new Set(
-  [
-    "dr doctor prof professor mr mrs ms miss mx jr sr ii iii iv esq",
-    "md do mbbs mbchb dds dmd bds dpm od dc nd dvm",
-    "facc facep facog facp facs faan faaos faap",
-    "rn lpn lvn np pa aprn arnp anp agnp fnp pmhnp whnp crnp cnp cnm cns crna",
-    "pt dpt ot otr otd slp aud rd rdn rph pharmd lac atc rt emt",
-    "psyd lcsw lmsw lmft lmhc lpc bcba",
-    "phd dnp dmsc scd edd drph jd mba mha mph msc bsc bsn msn",
-  ].flatMap((group) => group.split(" ")),
-);
-// Ma and Ba are also family names, so only capitals mean the degree.
-const DEGREE_IN_CAPITALS = /^(MA|BA)$/;
-
-const isAffix = (part: string) =>
-  part
-    .split("-")
-    .some(
-      (text) =>
-        NAME_AFFIXES.has(text.toLowerCase()) || DEGREE_IN_CAPITALS.test(text),
-    );
-
-const splitName = (name: string) => {
-  const parts = name.split(" ");
-  const isPlain = parts.every((part) => NAME_PART.test(part) && !isAffix(part));
-  return parts.length === 2 && isPlain ? parts : null;
+  const keys = sorted.map(toKey);
+  return sorted.filter((_, index) => keys.indexOf(keys[index]) === index);
 };
 
 const listFacts = ({ file, cells }: SourceRow): Fact[] =>
@@ -355,12 +344,19 @@ const isRepresentableLink = ({ cells }: SourceRow) =>
 const readValues = (facts: readonly Fact[], header: CanonicalHeader) =>
   listDistinct(
     facts.filter(({ to }) => to === header).map(({ value }) => value),
+    COMBINED_HEADERS.includes(header) ? toResearchKey : normalize,
   );
 
 const readCombined = (facts: readonly Fact[], header: CanonicalHeader) =>
   readValues(facts, header).join(COMBINED_SEPARATOR);
 
-type Prospect = { source: SourceRow; facts: Fact[]; codes: Set<HoldCode> };
+const readOutput = (facts: readonly Fact[], header: CanonicalHeader) =>
+  COMBINED_HEADERS.includes(header)
+    ? readCombined(facts, header)
+    : (readValues(facts, header)[0] ?? "");
+
+type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
+type Prospect = Carrier & { codes: Set<HoldCode> };
 
 const findOwnCodes = (
   { cells }: SourceRow,
@@ -386,6 +382,21 @@ const findOwnCodes = (
       : ["unrepresentable_link" as const]),
     ...(isTooLong ? ["profile_too_long" as const] : []),
   ];
+};
+
+/** Two harmless values can form sensitive text once they are combined. */
+const findTextCodes = ({ source, related, facts }: Carrier): HoldCode[] => {
+  const rows = [source, ...related];
+  const isSensitive =
+    rows.some((row) => row.isSensitive) ||
+    COMBINED_HEADERS.some((header) =>
+      isSensitiveText(readCombined(facts, header)),
+    );
+  if (isSensitive) return ["sensitive_text"];
+  const isReviewed = rows.every(({ cells }) =>
+    isSourceReference(cells.research_source ?? ""),
+  );
+  return isReviewed ? [] : ["unreviewed_source"];
 };
 
 const ownerOf = ({ id, row }: SourceRow) => id ?? row;
@@ -462,12 +473,10 @@ const toPhone = (text: string) =>
 const listChannels = ({ cells }: SourceRow) =>
   [
     { kind: "phone", value: toPhone(cells.phone) },
-    { kind: "email", value: normalize(cells.email) },
+    { kind: "email", value: toMailboxKey(cells.email) },
   ]
     .filter(({ value }) => value !== "")
     .map((channel) => JSON.stringify(channel));
-
-type Carrier = Pick<Prospect, "source" | "facts">;
 
 const readPlace = ({ source: { cells }, facts }: Carrier) => {
   const names = listNames(facts, "Practice Name");
@@ -504,7 +513,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     npiQuarantine.map(({ cells }) => toNpi(cells.npi)),
   );
 
-  const carriers = prospects.map((source) => {
+  const carriers = prospects.map((source): Carrier => {
     const related = source.id === null ? [] : (byId.get(source.id) ?? []);
     return {
       source,
@@ -514,7 +523,8 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
   });
   const unverifiable = findUnverifiableChannels(carriers);
 
-  const decided = carriers.map(({ source, related, facts }) => {
+  const decided = carriers.map((carrier): Prospect => {
+    const { source, related, facts } = carrier;
     const { id, cells } = source;
     const links = related.filter(({ file }) => file === "firmLinks");
     const npi = toNpi(cells.npi);
@@ -524,7 +534,6 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     // The resolver has this rule too, but it never sees a held prospect.
     const isShared =
       npi !== null && new Set((byNpi.get(npi) ?? []).map(ownerOf)).size > 1;
-    const isSensitive = [source, ...related].some((row) => row.isSensitive);
     const hasUnverifiable = listChannels(source).some((channel) =>
       unverifiable.has(channel),
     );
@@ -532,10 +541,10 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
-      ...(isSensitive ? ["sensitive_text" as const] : []),
+      ...findTextCodes(carrier),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
-    return { source, facts, codes };
+    return { ...carrier, codes };
   });
 
   return holdNamesakes(shareCodes(decided));
@@ -547,13 +556,7 @@ const toCanonicalCsv = (
 ) => {
   const headers = SOURCE_MAPPING[sheet].map(({ header }) => header);
   const rows = records
-    .map((facts) =>
-      headers.map((header) =>
-        COMBINED_HEADERS.includes(header)
-          ? readCombined(facts, header)
-          : (readValues(facts, header)[0] ?? ""),
-      ),
-    )
+    .map((facts) => headers.map((header) => readOutput(facts, header)))
     .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
   return `${Papa.unparse([headers, ...rows], { newline: "\n" })}\n`;
 };
@@ -563,7 +566,7 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
   const npis = new Set(rows.prospects.map(({ cells }) => toNpi(cells.npi)));
 
   return FILE_KEYS.flatMap((file) =>
-    rows[file].flatMap(({ id, cells }) => {
+    rows[file].flatMap(({ id, cells, missingLabels }) => {
       const npi = file === "npiQuarantine" ? toNpi(cells.npi) : null;
       const isKeyless = id === null && npi === null;
       const isMatched =
@@ -578,20 +581,47 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
           file,
           code: `excluded_value:${header}`,
         })),
+        ...missingLabels.map((header) => ({
+          file,
+          code: `missing_value_label:${header}`,
+        })),
       ];
     }),
   );
 };
 
-const listReviews = (rows: Record<FileKey, SourceRow[]>): Review[] =>
-  FILE_KEYS.flatMap((file) =>
-    rows[file].flatMap(({ row, cells }) => {
-      const codes = columnsOf(file).flatMap((column) =>
-        column.use === "review" && cells[column.header] ? [column.code] : [],
+/** The output lists the sources of an ID together, so it cannot say whose each is. */
+const findUnlinkedProfiles = (prospects: readonly Prospect[]) =>
+  new Set(
+    prospects.flatMap(({ related, facts }) => {
+      const combined = toResearchKey(readCombined(facts, "Research Source"));
+      return related.filter(
+        ({ file, cells }) =>
+          file === "profiles" &&
+          (cells.profile_summary || cells.research_source) &&
+          toResearchKey(cells.research_source) !== combined,
       );
+    }),
+  );
+
+const listReviews = (
+  rows: Record<FileKey, SourceRow[]>,
+  prospects: readonly Prospect[],
+): Review[] => {
+  const unlinked = findUnlinkedProfiles(prospects);
+  return FILE_KEYS.flatMap((file) =>
+    rows[file].flatMap((source) => {
+      const { row, cells } = source;
+      const codes: ReviewCode[] = [
+        ...columnsOf(file).flatMap((column) =>
+          column.use === "review" && cells[column.header] ? [column.code] : [],
+        ),
+        ...(unlinked.has(source) ? ["unlinked_source" as const] : []),
+      ];
       return codes.length > 0 ? [{ file, row, codes }] : [];
     }),
   );
+};
 
 const countEvents = (events: readonly RowEvent[]) =>
   mapFiles((file): Record<string, number> => {
@@ -625,7 +655,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
       codes: [isHeld(source) ? "held_prospect" : "sensitive_text"],
     })),
   ];
-  const review = listReviews(rows);
+  const review = listReviews(rows, prospects);
 
   return {
     held,
