@@ -1478,10 +1478,15 @@ const COORDINATED_VERBS = [
   `After registering under ${SECRET}, the inpatient groups or sorts the forms`,
   `After registering under ${SECRET}, an outpatient groups and sorts the forms`,
 ];
+const PRACTICE_BEFORE_NOUN = [
+  `After registering her under ${SECRET}, staff had the inpatient practice moves to improve balance`,
+  `After registering her under ${SECRET}, staff had an inpatient practice moves to improve balance`,
+];
 const PLACES_IN_CONTEXT = [
   "Registered as an outpatient surgical center a year ago",
   "Listed as the only outpatient surgeon the practice employs",
   "Listed as a consultant who helped an outpatient practice hire a surgeon",
+  "Listed as a consultant who helped an outpatient practice and oversaw the merger",
 ];
 const PLACES_AND_JOBS = [
   "surgical center",
@@ -1500,6 +1505,35 @@ const PLACE_CONTEXTS = [
   "with two surgeons",
 ];
 const BEFORE_BASE_VERB = ["had", "let", "watched", "asked that", "will have"];
+const BEFORE_PRACTICED_THING = [
+  "had",
+  "let",
+  "watched",
+  "helped",
+  "asked that",
+  "insisted",
+  "gave",
+  "assigned",
+  "will have",
+  "quietly had only",
+];
+const PRACTICED_THINGS = [
+  "moves to improve balance",
+  "switches between chairs",
+  "serves with a racket",
+  "offers of help",
+  "sets up to ten times",
+  "launch sequences",
+  "moves the therapist taught",
+];
+const OWN_PAST_ACTIONS = [
+  "oversaw the merger",
+  "undertook the merger",
+  "withdrew the offer",
+  "successfully oversaw the merger",
+  "set the strategy",
+  "cut the costs",
+];
 const REVERSED_CUES = [
   "After registering under",
   "After being registered under",
@@ -1654,6 +1688,14 @@ describe("i1-privacy", () => {
     `Registering under ${SECRET}, we had an outpatient review the form`,
     ...VERBS_WITHOUT_ARTICLE,
     ...COORDINATED_VERBS,
+    ...PRACTICE_BEFORE_NOUN,
+    `Registered under ${SECRET}, staff said that they had an inpatient practice moves to improve balance`,
+    `Registered under ${SECRET}, staff had an inpatient practice moves the therapist taught`,
+    `Registered under ${SECRET}, staff gave the inpatient unit moves to improve balance`,
+    `Registered under ${SECRET}, staff had the inpatient group moves to match the chart`,
+    `Registered under ${SECRET}, staff had the inpatient group by color`,
+    `Registered under ${SECRET}, staff helped the inpatient center on the mat`,
+    `Registered under ${SECRET}, staff had an outpatient practice and set the timer`,
     `Registered under ${SECRET}, the inpatient groups by color and sorts the forms`,
     `Registered under ${SECRET}, an outpatient groups by color`,
     `Registered under ${SECRET}, the inpatient doctors and signs the forms`,
@@ -1741,6 +1783,15 @@ describe("i1-privacy", () => {
     "Listed as a surgeon with patient reviews on a fixture site",
     "As a surgeon, addresses patient concerns the same day",
     ...PLACES_IN_CONTEXT,
+    "Listed as consultants who help an outpatient practice and oversee the merger",
+    "Listed as a consultant who will also help an outpatient practice and oversee it",
+    "Listed as a consultant who will help the outpatient group and imaging center",
+    "Listed as a consultant who noted that the outpatient practice needs a surgeon",
+    "Listed as a consultant who noted that an outpatient practice relies on the town",
+    "Listed as a consultant who helped an outpatient practice assess the merger",
+    "Listed as a surgeon and the outpatient practice hires nurses",
+    "Listed as a surgeon who had the outpatient center in Springfield",
+    "Listed as a surgeon who grew its outpatient services and oversaw the merger",
     "Registered as an outpatient services and imaging center",
     "Registered as an outpatient services & imaging center a year ago",
     "Listed as a surgeon who covers the inpatient unit and leads the clinic",
@@ -1824,6 +1875,33 @@ describe("i1-privacy", () => {
       );
 
       expect(sentences.filter((text) => !isSensitiveText(text))).toEqual([]);
+    },
+  );
+
+  it.each(BEFORE_PRACTICED_THING)(
+    "holds the reversed inpatient who practices something after %j",
+    (verb) => {
+      const sentences = PRACTICED_THINGS.map(
+        (thing) =>
+          `Registered under ${SECRET}, staff ${verb} the inpatient practice ${thing}`,
+      );
+
+      expect(sentences.filter((text) => !isSensitiveText(text))).toEqual([]);
+    },
+  );
+
+  it.each(["practice", "group", "center"])(
+    "accepts an outpatient %s when its consultant did a second thing",
+    (place) => {
+      const sentences = ["who helped", "and helped", "who watched"].flatMap(
+        (start) =>
+          OWN_PAST_ACTIONS.map(
+            (action) =>
+              `Listed as a consultant ${start} an outpatient ${place} and ${action}`,
+          ),
+      );
+
+      expect(sentences.filter(isSensitiveText)).toEqual([]);
     },
   );
 
@@ -2037,6 +2115,7 @@ describe("i1-privacy conversion", () => {
     ...ROUND_5_REVERSED,
     ...VERBS_WITHOUT_ARTICLE,
     ...COORDINATED_VERBS,
+    ...PRACTICE_BEFORE_NOUN,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
@@ -2107,6 +2186,7 @@ describe("i1-privacy conversion", () => {
         ...ROUND_5_REVERSED,
         ...VERBS_WITHOUT_ARTICLE,
         ...COORDINATED_VERBS,
+        ...PRACTICE_BEFORE_NOUN,
       ].map((text) => ({ ...cell, text })),
     ),
   )(

@@ -135,7 +135,8 @@ The screen reads every cell that would be written, in all five files, before and
   - One patient is a person when a form in -s that can be a verb follows, such as reviews, practices or cares, as in `After registering under ..., an outpatient reviews the form`.
   - One patient is a person when a base form such as review or practice follows and a word such as had, let, watched or `asked that` comes before the patient, as in `staff had the inpatient review consent forms`. The verb needs no article after it.
   - A second verb keeps the person, as in `the inpatient groups and sorts the forms`. A second place or job does not, as in `director of the outpatient groups and clinics`. The screen cannot always tell them apart, so `covers the outpatient services and supports the town` is held.
-  - After such a word, `practice` is the business when it has a verb of its own, as in `helped an outpatient practice hire a surgeon`.
+  - After such a word, `practice` is the business when it has a verb of its own, as in `helped an outpatient practice hire a surgeon`. A form in -s, such as `moves`, is a noun there, so `staff had the inpatient practice moves to improve balance` is about a person. `The inpatient practice` is also a person after any other verb, such as gave.
+  - A second verb in a past form belongs to the one who helped, so `a consultant who helped an outpatient practice and oversaw the merger` is accepted.
   - `the inpatient`, also with this, our or two, is a person unless a place or job ends the phrase, as in `the inpatient unit`, or a word such as of, at, as or runs comes before it, as in `director of the outpatient care team`.
   - A place or job stays one whatever comes after it, as in `an outpatient surgical center a year ago` or `the only outpatient surgeon the practice employs`.
   - `patient reviews` without `an` or a similar word is business wording unless an object follows, as in `outpatient reviews the form`.
