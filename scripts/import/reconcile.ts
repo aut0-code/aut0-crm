@@ -586,8 +586,7 @@ const compareProspect = (
     ),
     toOutcome(
       "profile",
-      (applied.isProfileEdited ||
-        applied.salesProfile === values.salesProfile) &&
+      (applied.isProfileEdited || applied.salesProfile === null) &&
         (applied.isRelationshipEdited ||
           applied.knownRelationship === values.knownRelationship),
     ),

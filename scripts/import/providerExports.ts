@@ -119,6 +119,8 @@ const RESEARCH_HEADERS: readonly CanonicalHeader[] = [
   "Research Source",
 ];
 
+const DEFAULT_DENY_HEADERS: readonly CanonicalHeader[] = ["Sales Profile"];
+
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
 
 const FILE_KEYS = Object.keys(PROVIDER_EXPORT_MAPPING.files) as FileKey[];
@@ -182,6 +184,12 @@ type SourceRow = {
 type Fact = { to: CanonicalHeader; value: string };
 type RowEvent = { file: FileKey; code: string };
 type Held = { file: FileKey; row: number; codes: HoldCode[] };
+
+type SummaryPendingReview = {
+  prospectId: string;
+  field: "profile_summary";
+  digest: string;
+};
 
 const EMPTY_CRM = { contacts: [], companies: [] };
 
@@ -589,7 +597,13 @@ const toCanonicalCsv = (
 ) => {
   const headers = SOURCE_MAPPING[sheet].map(({ header }) => header);
   const rows = records
-    .map((facts) => headers.map((header) => readValues(facts, header)[0] ?? ""))
+    .map((facts) =>
+      headers.map((header) =>
+        DEFAULT_DENY_HEADERS.includes(header)
+          ? ""
+          : (readValues(facts, header)[0] ?? ""),
+      ),
+    )
     .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
   return `${Papa.unparse([headers, ...rows], { newline: "\n" })}\n`;
 };
@@ -637,9 +651,29 @@ const countEvents = (events: readonly RowEvent[]) =>
     );
   });
 
+const listSummariesPendingReview = (
+  kept: readonly Prospect[],
+): SummaryPendingReview[] => {
+  const digests = new Map(
+    kept.flatMap(({ source: { id }, facts }) => {
+      const [summary] = readValues(facts, "Sales Profile");
+      return id !== null && summary ? [[id, digest(summary)] as const] : [];
+    }),
+  );
+  return [...digests]
+    .toSorted(([a], [b]) => compareText(a, b))
+    .map(([prospectId, summaryDigest]) => ({
+      prospectId,
+      field: "profile_summary",
+      digest: summaryDigest,
+    }));
+};
+
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const prospects = readProspects(rows);
-  const heldProspects = prospects.filter(({ codes }) => codes.size > 0);
+  const keptProspects = prospects.filter(isKept);
+  const summaryPendingReview = listSummariesPendingReview(keptProspects);
+  const heldProspects = prospects.filter((prospect) => !isKept(prospect));
   const heldIds = new Set(heldProspects.map(({ source }) => source.id));
   const isHeld = ({ id }: SourceRow) => id !== null && heldIds.has(id);
   const isWithheld = (row: SourceRow) => isHeld(row) || row.isSensitive;
@@ -658,18 +692,21 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
 
   return {
     held,
+    summaryPendingReview,
     exceptions: countEvents([
       ...findRowEvents(rows),
       ...held.flatMap(({ file, codes }) =>
         codes.map((code) => ({ file, code })),
       ),
+      ...summaryPendingReview.map((): RowEvent => ({
+        file: "prospects",
+        code: "summary_pending_review",
+      })),
     ]),
     outputs: {
       master: toCanonicalCsv(
         "master",
-        prospects
-          .filter(({ codes }) => codes.size === 0)
-          .map(({ facts }) => facts),
+        keptProspects.map(({ facts }) => facts),
       ),
       working: toCanonicalCsv(
         "working",
@@ -717,7 +754,7 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, exceptions, held } = convertRows(
+  const { outputs, exceptions, held, summaryPendingReview } = convertRows(
     mapFiles((file) => readRows(file, inputs[file])),
   );
   for (const file of FILE_KEYS) {
@@ -744,6 +781,7 @@ export const convertProviderExports = ({
     },
     exceptions,
     held,
+    summaryPendingReview,
     resolved: resolveOutputs(paths),
   };
 };
@@ -755,7 +793,8 @@ const runCommand = ([inputDir, outputDir]: readonly string[]) => {
     );
   }
   const {
-    held: _,
+    held: _held,
+    summaryPendingReview: _summaryPendingReview,
     resolved,
     ...evidence
   } = convertProviderExports({
