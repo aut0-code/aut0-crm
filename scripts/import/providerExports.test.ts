@@ -1461,6 +1461,10 @@ const ACTIVE_ALIASES = [
   `We address the patient as ${SECRET}`,
   `Staff listed the patient as ${SECRET}`,
 ];
+const REVERSED_ALIASES = [
+  `Under ${SECRET} we registered an outpatient`,
+  `Under ${SECRET} we registered the new inpatient`,
+];
 const REVIEWED_WORD_INSTRUCTIONS = [
   "Google the surgeon and open the hospital website",
   "State the license and registration in the listing",
@@ -1545,6 +1549,18 @@ describe("i1-privacy", () => {
     `The patient goes under ${SECRET}`,
     `The patient is known under ${SECRET}`,
     `We address the patient by ${SECRET}`,
+    ...REVERSED_ALIASES,
+    `We registered an outpatient under ${SECRET}`,
+    `We registered the new inpatient under ${SECRET}`,
+    `Under ${SECRET} an outpatient is registered`,
+    `Registered as ${SECRET}, one elderly inpatient returned`,
+    `We registered ${SECRET} as an outpatient`,
+    `Under ${SECRET} we registered an outpatient for surgery`,
+    `Under ${SECRET} we registered an outpatient surgical patient`,
+    `As ${SECRET} staff refer to a new outpatient`,
+    `By ${SECRET} another inpatient goes`,
+    `To ${SECRET} the new inpatient answers`,
+    `Nurses call the outpatient ${SECRET}`,
     `Patient a/k/a ${SECRET}`,
     `Patient aliased ${SECRET}`,
     `Naming the patient: ${SECRET}`,
@@ -1575,6 +1591,9 @@ describe("i1-privacy", () => {
     "Listed as a top doctor, with strong patient reviews",
     "Listed as accepting new patients",
     "Registered as an outpatient center",
+    "Registered as an outpatient surgical center",
+    "Listed as a top outpatient surgeon",
+    "Signed as director of an inpatient unit",
     "Registered as a nonprofit with high patient volume",
     "As a surgeon, addresses patient concerns",
     "Records patient outcomes as part of a fixture registry",
@@ -1707,6 +1726,7 @@ describe("i1-privacy conversion", () => {
     `Fixture\nSubject: ${SECRET}`,
     ...ALIASES,
     ...ACTIVE_ALIASES,
+    ...REVERSED_ALIASES,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
