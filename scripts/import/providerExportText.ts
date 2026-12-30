@@ -142,11 +142,20 @@ const URL_IN_TEXT = /https?:\/\/\S+/gi;
 const LABEL = /([^.,;:=#|\n]+)[:=#]/g;
 const APOSTROPHE = /[\u2018\u2019\u201b\u2032\u02b9\u02bc\u00b4\u0060\uff07]/g;
 
-const decodeUrl = (url: string) => {
+const PERCENT_CODE = /%[a-z\d]/i;
+const HTML_CODE = /&(?:#\w+|nbsp);/i;
+const MAX_DECODE_PASSES = 10;
+
+/** Null if a code is left that cannot be read, so callers can hold the link. */
+const decodeUrl = (url: string, passes = MAX_DECODE_PASSES): string | null => {
+  const text = url.normalize("NFKC").replaceAll("+", " ");
+  if (HTML_CODE.test(text)) return null;
+  if (!PERCENT_CODE.test(text)) return text;
+  if (passes === 0) return null;
   try {
-    return decodeURIComponent(url.replaceAll("+", " "));
+    return decodeUrl(decodeURIComponent(text), passes - 1);
   } catch {
-    return url;
+    return null;
   }
 };
 
@@ -158,7 +167,7 @@ const toPlainText = (text: string) =>
 
 const isSensitiveUrl = (text: string) => {
   const url = text.replace(/^http:/i, "https:");
-  if (!URL.canParse(url)) return true;
+  if (!URL.canParse(url) || decodeUrl(url) === null) return true;
   const { status } = validateSalesSummary(
     {
       direction: "outbound",
@@ -174,9 +183,11 @@ const isSensitiveUrl = (text: string) => {
 
 /** Collapsing joins lines, so it can hide a mail header or reveal other text. */
 const listReadings = (raw: string) =>
-  [raw, collapseSpaces(raw), raw.replace(URL_IN_TEXT, decodeUrl)].flatMap(
-    (text) => [text, toPlainText(text)],
-  );
+  [
+    raw,
+    collapseSpaces(raw),
+    raw.replace(URL_IN_TEXT, (url) => decodeUrl(url) ?? url),
+  ].flatMap((text) => [text, toPlainText(text)]);
 
 export const hasPrivacyReason = (raw: string) =>
   (raw.match(URL_IN_TEXT) ?? []).some(isSensitiveUrl) ||
@@ -195,8 +206,48 @@ const PATIENT_REFERENCES = [
   // PT in capitals can mean physical therapy.
   /\b[Pp]ts?\b/,
 ];
-const IDENTITY_CUE =
-  /(?<!\bre)name[sd]?(?![a-z])|\b(?:initials|called|goes by|known as|aka|a\.k\.a|alias(?:es)?|identity|identified as|dob|birthdays?|birth ?dates?|dates? of birth)\b/i;
+const IDENTITY_CUES = [
+  /(?<!\bre)nam(?:e[sd]?|ing)(?![a-z])/i,
+  /\b(?:initials|called|also known|a[\s./]*k[\s./]*a|alias(?:es|ed)?|identit(?:y|ies)|dob|born|birth ?(?:days?|dates?))\b/i,
+  // "Patients call the office" names nobody, so call needs a person as its object.
+  /(?<!\bon )\bcall(?:s|ing)? (?:\S+ ){0,3}?(?:patients?|pts?|him|her|them|\w+sel(?:f|ves))\b/i,
+];
+// A period after a short word, such as Dr., does not end the sentence.
+const SENTENCE_END = /(?<=\p{L}{4})[.;!?]\s/u;
+const KNOW = /(?<!\bwell )\bkn(?:ow(?:s|n|ing)?|ew)\b(?! for\b)/i;
+/** Each cue counts if its words are in this order in one sentence, however far apart. */
+const ORDERED_IDENTITY_CUES = [
+  [/\bdates?\b/i, /\bbirths?\b/i],
+  [/\bkn(?:ow(?:s|n|ing)?|ew)\b/i, /\b(?:as|by)\b/i],
+  [/\b(?:as|by|how|what|whom)\b/i, KNOW],
+  [/\b(?:go(?:es|ing|ne)?|went)\b(?! (?:home|above)\b)/i, /\bby\b/i],
+  [/\bidentif(?:y|ies|ied|ying)\b/i, /\b(?:as|by)\b/i],
+  [/\brefer(?:s|red|ring)? to\b/i, /\bas\b/i],
+  [/\b(?:whom|what)\b/i, /\bcall(?:s|ing)?\b/i],
+  [/\b(?:patient|pt)s?\b/i, /\b(?:answer|respond)(?:s|ed|ing)?\b/i, /\bto\b/i],
+  [
+    /\b(?:patient|pt)s?\b/i,
+    /\b(?:address|introduc|list|record|regist|sign)(?:s|es?|ed|ers?|ered|ing|ering)?\b/i,
+    /\b(?:as|under)\b/i,
+  ],
+];
+
+const hasInOrder = (sentence: string, [cue, ...later]: RegExp[]): boolean => {
+  if (!cue) return true;
+  const match = cue.exec(sentence);
+  return (
+    match !== null &&
+    hasInOrder(sentence.slice(match.index + match[0].length), later)
+  );
+};
+
+const hasIdentityCue = (words: string) =>
+  IDENTITY_CUES.some((cue) => cue.test(words)) ||
+  words
+    .split(SENTENCE_END)
+    .some((sentence) =>
+      ORDERED_IDENTITY_CUES.some((cues) => hasInOrder(sentence, cues)),
+    );
 
 const PATIENT_POSSESSIVE = /patient(?:'s|s')/i;
 const CONTACT_CUE = /\b(?:address|phone)\b/i;
@@ -209,7 +260,7 @@ export const namesPatient = (raw: string) =>
       .replace(BUSINESS_NAME, " ");
     return (
       (PATIENT_REFERENCES.some((pattern) => pattern.test(words)) &&
-        IDENTITY_CUE.test(words)) ||
+        hasIdentityCue(words)) ||
       (PATIENT_POSSESSIVE.test(words) && CONTACT_CUE.test(words))
     );
   });
@@ -222,69 +273,91 @@ const SOURCE_PART_BREAK = /[,;()]|\s[/+–-]+\s|(?<=\p{L}{2})\.(?:\s|$)/u;
 const SOURCE_DATE =
   /(?:^|\s)(?:(?:q[1-4]|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)\s)?(?:19|20)\d{2}(?:-\d{2}){0,2}$/;
 const SOURCE_HOST = /^(?:[a-z\d-]+\.)+(?:com|org|net|gov|edu|us)$/;
-const KNOWN_SOURCES =
-  /^(?:(?:nppes|pecos|cms|care compare|open payments|google maps|google|linkedin|doximity|healthgrades|webmd|zocdoc)(?:\s|$))+/;
-const SOURCE_AGENCY =
-  /(?:^|\s)(?:board|department) of (?:(?:registration|in|public|medical|osteopathic) ){0,3}(?:medicine|health|examiners|licensure)$/;
+const anyOf = (...groups: string[]) =>
+  `(?:${groups.flatMap((group) => group.split("|")).join("|")})`;
+const KNOWN_SOURCES = anyOf(
+  "nppes|pecos|cms|care compare|open payments",
+  "linkedin|doximity|healthgrades|webmd|zocdoc",
+);
 // Synthetic exports say "synthetic" or "fixture" where a real one has a place.
-const ORIGIN_WORDS = toWordSet(
-  "alabama alaska arizona arkansas california colorado connecticut delaware",
-  "florida georgia hawaii idaho illinois indiana iowa kansas kentucky",
-  "louisiana maine maryland massachusetts michigan minnesota mississippi",
-  "missouri montana nebraska nevada new hampshire jersey mexico york north",
-  "south carolina dakota ohio oklahoma oregon pennsylvania rhode island",
-  "tennessee texas utah vermont virginia washington west wisconsin wyoming",
-  "district columbia puerto rico guam",
-  "idr npi cms hhs ama aoa fsmb abms nppes pecos",
-  "national federal state county american synthetic fixture",
+const PLACES = anyOf(
+  "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware",
+  "florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky",
+  "louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi",
+  "missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico",
+  "new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania",
+  "rhode island|south carolina|south dakota|tennessee|texas|utah|vermont",
+  "virginia|washington|west virginia|wisconsin|wyoming|district of columbia",
+  "puerto rico|guam|synthetic|fixture",
 );
-const SOURCE_NOUNS = toWordSet(
-  "directory directories registry registries survey surveys file files",
-  "database databases dataset datasets list lists listing listings lookup",
-  "search finder roster index census catalog website webpage portal archive",
-  "journal magazine association society academy college board",
+const ORIGINS = anyOf(
+  `(?:(?:north|south|west) )?${PLACES}(?: state)?`,
+  "idr|npi|cms|hhs|ama|aoa|fsmb|abms|nppes|pecos",
+  "national|federal|county|american",
 );
-const DESCRIPTIVE_WORDS = toWordSet(
-  "of in and the & public use open access data city regional local",
-  "international medical medicine osteopathic health healthcare care clinical",
-  "clinic hospital physician physicians provider providers doctor doctors",
-  "surgeon surgeons surgery surgical dental nursing nurse specialty specialist",
-  "specialists practice practices practitioner practitioners group groups",
-  "facility facilities member members membership staff faculty alumni license",
-  "licenses licensed licensure licensing certification registration enrollment",
-  "identifier department examiners council online web official annual quarterly",
-  "monthly weekly insurance insurer payer network plan plans medicare medicaid",
-  "research business company professional trade conference event attendee",
-  "exhibitor speaker publication report reports",
+const RECORDS = anyOf(
+  "directory|directories|registry|registries|database|databases|dataset",
+  "datasets|roster|census|website|webpage|portal",
 );
-
-const isSourceWord = (word: string) =>
-  [ORIGIN_WORDS, SOURCE_NOUNS, DESCRIPTIVE_WORDS].some((words) =>
-    words.has(word),
-  );
+const LAST_RECORDS = anyOf(
+  RECORDS,
+  "survey|surveys|file|files|list|lists|listing|listings|lookup|search",
+  "finder|index|catalog|archive|journal|magazine",
+);
+const BODIES = anyOf("association|society|academy|college|board");
+const DESCRIPTIONS = anyOf(
+  ORIGINS,
+  BODIES,
+  "public|data|city|regional|local|international|medical|medicine|osteopathic",
+  "health|healthcare|clinical|clinic|hospital|physician|physicians|provider",
+  "providers|doctors|surgeon|surgeons|surgery|surgical|dental|nursing",
+  "specialty|specialist|specialists|practitioner|practitioners|facility",
+  "facilities|member|members|membership|faculty|alumni|licensed|licensure",
+  "certification|registration|enrollment|identifier|department|examiners",
+  "council|online|web|official|annual|quarterly|monthly|weekly|insurance",
+  "insurer|payer|medicare|medicaid|business|company|professional|conference",
+  "event|attendee|exhibitor|speaker|publication",
+  // These can be verbs, so they count only in a reviewed phrase.
+  "public use|open access|open data|open payments|health care|care compare",
+  "group practice|medical group|medical practice|medical staff|health plan",
+  "insurance plan|provider network|research council|medical research",
+  "trade association|annual report|registration in medicine",
+  `(?:care|doctor|group|license|licensing|network|nurse|plan|practice|staff)(?= ${LAST_RECORDS})`,
+);
+const AGENCY =
+  "(?:board|department) of (?:registration in |(?:public |medical |osteopathic ){0,2})(?:medicine|health|examiners|licensure)";
+const STATE_BODY = `state (?:(?:medical|osteopathic|nursing|dental|licensing|health) )?(?:board|department)`;
+const SOURCE_NAME = new RegExp(
+  `^(?:${[
+    `${KNOWN_SOURCES}(?: ${KNOWN_SOURCES})*`,
+    `google(?: maps)?(?: ${LAST_RECORDS})?`,
+    `(?:${KNOWN_SOURCES}|${ORIGINS}|${STATE_BODY})(?: (?:(?:of|and|&) )?${DESCRIPTIONS})*(?: (?:${RECORDS} )?${LAST_RECORDS}| ${BODIES}| ${AGENCY})`,
+    `state ${AGENCY}`,
+  ].join("|")})$`,
+);
 
 const isSourceName = (part: string) => {
   const name = part.replace(SOURCE_DATE, "").trim();
-  const rest = name.replace(KNOWN_SOURCES, "");
-  if (rest === "" || SOURCE_HOST.test(name)) return true;
-  const words = rest.split(" ");
-  return (
-    (rest !== name || ORIGIN_WORDS.has(words[0])) &&
-    words.every(isSourceWord) &&
-    (SOURCE_NOUNS.has(words[words.length - 1]) || SOURCE_AGENCY.test(rest))
-  );
+  return name === "" || SOURCE_HOST.test(name) || SOURCE_NAME.test(name);
+};
+
+const HIDDEN_BREAK = /[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+const isPlainLink = (url: string) => {
+  const text = decodeUrl(url);
+  return text !== null && !HIDDEN_BREAK.test(text);
 };
 
 /**
- * A source is a short name of reviewed words, a link or both. English has no closed
- * list of verbs, so an unlisted word is never read as part of a name.
+ * A source is a short name, a link or both. English has no closed list of verbs, so
+ * a name has only reviewed words, and a word that can be a verb only in a phrase.
  */
 export const isSourceReference = (text: string) => {
   const urls = text.match(URL_IN_TEXT) ?? [];
-  const name = normalize(text.replace(URL_IN_TEXT, ""));
+  const name = collapseSpaces(normalize(text.replace(URL_IN_TEXT, "")));
   return (
     name.length <= MAX_SOURCE_NAME_LENGTH &&
-    !urls.some((url) => /\s/.test(decodeUrl(url))) &&
+    urls.every(isPlainLink) &&
     name.split(SOURCE_PART_BREAK).map(collapseSpaces).every(isSourceName)
   );
 };
