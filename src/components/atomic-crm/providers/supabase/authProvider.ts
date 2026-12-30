@@ -6,25 +6,35 @@ import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
 import { getSupabaseClient } from "./supabase";
 
-const getBaseAuthProvider = () =>
-  supabaseAuthProvider(getSupabaseClient(), {
-    getIdentity: async ({ app_metadata }) => {
-      const sale = await getSale();
+const getBaseAuthProvider = (): AuthProvider => {
+  const baseAuthProvider: AuthProvider = supabaseAuthProvider(
+    getSupabaseClient(),
+    {
+      getIdentity: async ({ id: userId, app_metadata }) => {
+        const sale = await getSale();
 
-      if (sale == null) {
-        throw new Error();
-      }
+        if (sale == null) {
+          throw new Error();
+        }
 
-      return {
-        id: sale.id,
-        fullName: `${sale.first_name} ${sale.last_name}`,
-        avatar: sale.avatar?.src,
-        administrator: sale.administrator,
-        crmRole: app_metadata.crm_role,
-        actorType: app_metadata.actor_type,
-      };
+        // Another account signed in since the user was read.
+        if (sale.user_id !== userId) {
+          return baseAuthProvider.getIdentity!();
+        }
+
+        return {
+          id: sale.id,
+          fullName: `${sale.first_name} ${sale.last_name}`,
+          avatar: sale.avatar?.src,
+          administrator: sale.administrator,
+          crmRole: app_metadata.crm_role,
+          actorType: app_metadata.actor_type,
+        };
+      },
     },
-  });
+  );
+  return baseAuthProvider;
+};
 
 // To speed up checks, we cache the initialization state
 // and the current sale in the local storage. They are cleared on logout.

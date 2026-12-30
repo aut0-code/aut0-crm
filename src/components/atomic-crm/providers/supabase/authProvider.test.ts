@@ -697,6 +697,55 @@ describe("Supabase identity", () => {
       actorType: "agent",
     });
   });
+
+  describe("when another account signs in during the read", () => {
+    const member = buildSale({ id: 2, first_name: "Blake", user_id: "user-b" });
+    const memberIdentity = {
+      id: 2,
+      fullName: "Blake Test",
+      avatar: undefined,
+      administrator: false,
+      crmRole: undefined,
+      actorType: undefined,
+    };
+
+    beforeEach(() => {
+      signInAs("user-a", undefined, { crm_role: "approver" });
+    });
+
+    it("names the new account and its own role after a late sale reply", async () => {
+      const reply = deferSaleReply();
+      const pending = getAuthProvider().getIdentity!();
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      signInAs("user-b");
+      respondWithSale(member);
+      reply(activeMemberReply);
+
+      await expect(pending).resolves.toEqual(memberIdentity);
+    });
+
+    it("names the new account and its own role after a late user reply", async () => {
+      let replyUser = (_response: object) => {};
+      getUser.mockReturnValueOnce(
+        new Promise<object>((resolve) => {
+          replyUser = resolve;
+        }),
+      );
+      const pending = getAuthProvider().getIdentity!();
+
+      signInAs("user-b");
+      cacheSale(member);
+      replyUser({
+        data: {
+          user: { id: "user-a", app_metadata: { crm_role: "approver" } },
+        },
+        error: null,
+      });
+
+      await expect(pending).resolves.toEqual(memberIdentity);
+    });
+  });
 });
 
 describe("Supabase current sale cache", () => {

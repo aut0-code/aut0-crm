@@ -209,18 +209,34 @@ describe("inherited stock branding", () => {
     },
   );
 
-  it("keeps a customized title and logo in the desktop sidebar", async () => {
+  it.each(["Avery Practice", "Wolfeschlegelsteinhausenbergerdorff Practice"])(
+    "shows the customized title %s and logo in the desktop sidebar",
+    async (title) => {
+      await page.viewport(...DESKTOP);
+
+      const screen = await renderWithCachedConfiguration(<Sidebar />, {
+        ...defaultConfiguration,
+        title,
+        darkModeLogo: customLogo("white"),
+      });
+
+      const home = screen.getByRole("link", { name: title });
+      await expect.element(home.getByText(title)).toBeVisible();
+      expect(getLogoSources()).toContain(customLogo("white"));
+      const { scrollWidth, clientWidth } = home.element();
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    },
+  );
+
+  it("shows CRM next to the logo in the desktop sidebar for the stock title", async () => {
     await page.viewport(...DESKTOP);
 
-    const screen = await renderWithCachedConfiguration(<Sidebar />, {
-      ...defaultConfiguration,
-      title: "Avery Practice",
-      darkModeLogo: customLogo("white"),
-    });
+    const screen = await renderWithCachedConfiguration(
+      <Sidebar />,
+      defaultConfiguration,
+    );
 
-    await expect
-      .element(screen.getByRole("link", { name: "Avery Practice" }))
-      .toBeVisible();
-    expect(getLogoSources()).toContain(customLogo("white"));
+    const home = screen.getByRole("link", { name: "aut0 CRM" });
+    await expect.element(home.getByText("CRM", { exact: true })).toBeVisible();
   });
 });

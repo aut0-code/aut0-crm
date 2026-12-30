@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
 import { useConfigurationContext } from "../root/ConfigurationContext";
+import { defaultTitle } from "../root/defaultConfiguration";
 import { PersonCard } from "./PersonCard";
 
 type Section = {
@@ -66,10 +67,10 @@ export const Sidebar = () => {
         <img
           src={darkModeLogo}
           alt={title}
-          className="h-7 w-18 object-contain"
+          className="h-7 w-18 shrink-0 object-contain"
         />
-        <span className="pb-px text-[15px] leading-none font-medium text-sidebar-nav-highlight">
-          CRM
+        <span className="min-w-0 pb-px text-[15px] leading-none font-medium wrap-anywhere text-sidebar-nav-highlight">
+          {title === defaultTitle ? "CRM" : title}
         </span>
       </Link>
       <nav
