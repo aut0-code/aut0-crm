@@ -2,6 +2,7 @@ import type { PostgrestError } from "@supabase/supabase-js";
 import { HttpError, type Identifier } from "ra-core";
 
 import type { Contact, Sale } from "../../types";
+import type { ContactRestrictionCode } from "./compose-draft";
 import { getSupabaseClient } from "./supabase";
 
 export type ApprovalDecision = {
@@ -39,6 +40,7 @@ export type ApprovalRecipient = {
   channelScope: "direct" | "shared";
   subject: string | null;
   body: string;
+  restrictionCodes: ContactRestrictionCode[];
 };
 
 export type ApprovalDraft = ApprovalVersion & {
@@ -59,7 +61,13 @@ export type DecisionRequest = Pick<
   Pick<ApprovalDecision, "decision" | "reason">;
 
 export type DecisionErrorKey =
-  "stale" | "forbidden" | "conflict" | "invalid" | "not_found" | "unknown";
+  | "stale"
+  | "forbidden"
+  | "recipient_restricted"
+  | "conflict"
+  | "invalid"
+  | "not_found"
+  | "unknown";
 
 type DecisionRow = {
   id: Identifier;
@@ -92,6 +100,11 @@ type RecipientRow = {
   body: string;
 };
 
+type RestrictionRow = {
+  contact_id: Identifier;
+  reason_code: ContactRestrictionCode;
+};
+
 type QueueRevisionRow = RevisionRow & {
   recipients: Pick<RecipientRow, "recipient_address" | "subject">[];
 };
@@ -105,6 +118,7 @@ const DECISION_ERROR_KEYS: Record<string, DecisionErrorKey> = {
   crm_draft_stale_revision: "stale",
   crm_decision_content_mismatch: "stale",
   crm_approval_forbidden: "forbidden",
+  crm_approval_recipient_restricted: "recipient_restricted",
   crm_decision_conflict: "conflict",
   crm_decision_invalid: "invalid",
   crm_draft_not_found: "not_found",
@@ -291,11 +305,16 @@ export const fetchApprovalDraft = async (
   const current = revisions.find(({ id }) => id === draft.current_revision_id);
   if (!current) return null;
 
-  const [memberNames, contactNames] = await Promise.all([
+  const contactIds = recipients.map(({ contact_id }) => contact_id);
+  const [memberNames, contactNames, restrictions] = await Promise.all([
     readMemberNames(revisions),
-    readNames(
-      "contacts",
-      recipients.map(({ contact_id }) => contact_id),
+    readNames("contacts", contactIds),
+    readRows<RestrictionRow>(
+      supabase
+        .from("contact_restrictions")
+        .select("contact_id, reason_code")
+        .in("contact_id", contactIds)
+        .order("id"),
     ),
   ]);
   const decision = toDecision(current, memberNames);
@@ -315,6 +334,13 @@ export const fetchApprovalDraft = async (
       channelScope: recipient.channel_scope,
       subject: recipient.subject,
       body: recipient.body,
+      restrictionCodes: [
+        ...new Set(
+          restrictions
+            .filter(({ contact_id }) => contact_id === recipient.contact_id)
+            .map(({ reason_code }) => reason_code),
+        ),
+      ],
     })),
     history: revisions
       .map((revision) => toDecision(revision, memberNames))

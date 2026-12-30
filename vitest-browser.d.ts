@@ -8,5 +8,6 @@ declare module "vitest/internal/browser" {
     ): Promise<{ status: number; body: unknown }>;
     readSavedRows(query: string): Promise<unknown[]>;
     resetApprovals(): Promise<void>;
+    restrictContact(contactId: number, reasonCode: string): Promise<void>;
   }
 }
