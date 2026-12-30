@@ -626,6 +626,27 @@ describe("save_prospect", () => {
     );
   });
 
+  it("refuses company_type and current_vendor as input and changes nothing", async () => {
+    const practice = await createOrganization("Typed Clinic");
+    const readCompany = () =>
+      rowsOf("select * from public.companies where id = $1", [practice.id]);
+    const before = await readCompany();
+
+    for (const field of [
+      { company_type: "rcm" },
+      { current_vendor: "Ledger Billing" },
+    ]) {
+      await expect(
+        attempt({ ...practiceEdit(practice), name: "Renamed", ...field }),
+      ).rejects.toThrow(Object.keys(field)[0]);
+    }
+
+    expect(await readCompany()).toEqual(before);
+    expect(before).toMatchObject([
+      { name: "Typed Clinic", company_type: "provider", vendor_name: null },
+    ]);
+  });
+
   it("hides database details and the input when the save fails", async () => {
     const failing: SqlPool = {
       connect: async () => {

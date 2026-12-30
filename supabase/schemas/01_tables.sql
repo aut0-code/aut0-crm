@@ -49,7 +49,17 @@ create table public.companies (
     revenue text,
     tax_identifier text,
     logo jsonb,
-    fixture_run_id text references public.fixture_runs(run_id)
+    fixture_run_id text references public.fixture_runs(run_id),
+    company_type text not null default 'provider',
+    vendor_arrangement text,
+    vendor_name text,
+    vendor_type text,
+    vendor_company_id bigint,
+    vendor_handles text,
+    vendor_known text,
+    vendor_source text,
+    vendor_learned_on date,
+    vendor_recorded_by bigint
 );
 
 create table public.contacts (
@@ -768,6 +778,12 @@ create table public.crm_customer_setups (
 alter table public.companies
     add constraint companies_sales_id_fkey foreign key (sales_id) references public.sales(id);
 
+alter table public.companies
+    add constraint companies_vendor_company_id_fkey foreign key (vendor_company_id) references public.companies(id) on delete set null;
+
+alter table public.companies
+    add constraint companies_vendor_recorded_by_fkey foreign key (vendor_recorded_by) references public.sales(id) on delete set null;
+
 alter table public.contacts
     add constraint contacts_company_id_fkey foreign key (company_id) references public.companies(id) on update cascade on delete cascade;
 
@@ -853,6 +869,7 @@ create index deal_notes_deal_id_idx on public.deal_notes using btree (deal_id);
 create index deals_company_id_idx on public.deals using btree (company_id);
 create index sales_fixture_run_id_idx on public.sales using btree (fixture_run_id) where fixture_run_id is not null;
 create index companies_fixture_run_id_idx on public.companies using btree (fixture_run_id) where fixture_run_id is not null;
+create index companies_vendor_company_id_idx on public.companies using btree (vendor_company_id) where vendor_company_id is not null;
 create index contacts_fixture_run_id_idx on public.contacts using btree (fixture_run_id) where fixture_run_id is not null;
 create index contact_notes_fixture_run_id_idx on public.contact_notes using btree (fixture_run_id) where fixture_run_id is not null;
 create index deals_fixture_run_id_idx on public.deals using btree (fixture_run_id) where fixture_run_id is not null;

@@ -93,7 +93,17 @@ select
     c.tax_identifier,
     c.logo,
     count(distinct d.id) as nb_deals,
-    count(distinct co.id) as nb_contacts
+    count(distinct co.id) as nb_contacts,
+    c.company_type,
+    c.vendor_arrangement,
+    c.vendor_name,
+    c.vendor_type,
+    c.vendor_company_id,
+    c.vendor_handles,
+    c.vendor_known,
+    c.vendor_source,
+    c.vendor_learned_on,
+    c.vendor_recorded_by
 from public.companies c
     left join public.deals d on c.id = d.company_id
     left join public.contacts co on c.id = co.company_id
