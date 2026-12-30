@@ -214,7 +214,7 @@ export const Note = ({
                 e.stopPropagation();
                 setExpanded(!isExpanded);
               }}
-              className="text-primary text-sm mt-1 underline hover:no-underline cursor-pointer"
+              className="text-link text-sm mt-1 underline hover:no-underline cursor-pointer"
             >
               {isExpanded
                 ? translate("crm.common.show_less")

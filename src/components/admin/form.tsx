@@ -14,7 +14,7 @@ import {
   ValidationError,
   warning,
 } from "ra-core";
-import { Loader2, Save } from "lucide-react";
+import { RefreshCw, Save } from "lucide-react";
 import { FormProvider, useFormContext, useFormState } from "react-hook-form";
 import type { UseMutationOptions } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -62,7 +62,7 @@ function FormField({ className, id, name, ...props }: FormItemProps) {
     <FormItemContext.Provider value={contextValue}>
       <div
         data-slot="form-item"
-        className={cn("grid gap-2", className)}
+        className={cn("grid gap-1.5", className)}
         role="group"
         {...props}
       />
@@ -85,7 +85,7 @@ function FormLabel({
     <Label
       data-slot="form-label"
       data-error={!!error}
-      className={cn("data-[error=true]:text-destructive", className)}
+      className={className}
       htmlFor={formItemId}
       {...props}
     />
@@ -155,7 +155,7 @@ const FormError = ({ className, ...props }: React.ComponentProps<"p">) => {
     <p
       data-slot="form-message"
       id={formMessageId}
-      className={cn("text-destructive text-sm", className)}
+      className={cn("mt-1 text-destructive text-sm leading-[1.45]", className)}
       {...props}
     >
       <ValidationError error={err} />
@@ -253,20 +253,23 @@ const SaveButton = <RecordType extends RaRecord = RaRecord>(
       variant={variant}
       type={type}
       disabled={disabled}
+      aria-busy={isSubmitting || undefined}
       onClick={handleClick}
-      className={cn(
-        disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
-        className,
-      )}
+      // A busy button drops its border and its spinner is 1px smaller than the icon.
+      className={cn(isSubmitting && "pr-[17px]", className)}
       {...rest}
     >
-      {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : icon}
+      {isSubmitting ? (
+        <RefreshCw className="size-[15px] animate-spin motion-reduce:animate-none" />
+      ) : (
+        icon
+      )}
       {displayedLabel}
     </Button>
   );
 };
 
-const defaultIcon = <Save className="h-4 w-4" />;
+const defaultIcon = <Save />;
 
 interface Props<
   RecordType extends RaRecord = RaRecord,

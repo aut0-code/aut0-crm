@@ -44,6 +44,7 @@ const raSupabaseFrenchMessagesOverride = {
 
 const englishCatalog = mergeTranslations(
   englishMessages,
+  { ra: { auth: { logout: "Log out" } } },
   raSupabaseEnglishMessages,
   raSupabaseEnglishMessagesOverride,
   englishCrmMessages,
