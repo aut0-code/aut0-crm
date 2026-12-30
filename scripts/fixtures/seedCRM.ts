@@ -5,8 +5,14 @@
 //   sh scripts/check-local-crm.sh node scripts/fixtures/seedCRM.ts <run-id>
 //
 // VITE_SUPABASE_URL picks the stack by its API URL (default: lane slot 0). Only a
-// loopback URL is accepted. The accounts have no password: set one through the
-// local auth admin API to sign in.
+// loopback URL is accepted.
+//
+// To sign in as a seeded account:
+//   1. The accounts have no password: set one through the local auth admin API.
+//   2. Open /#/login on a synthetic lane. scripts/factory-boot.sh and every other
+//      boot that reads .env.e2e make one. Any other local stack needs
+//      VITE_SYNTHETIC_LANE=true, else it opens /#/sign-up while it holds only
+//      seeded accounts.
 //
 // Prints KEY=value evidence. Exit codes:
 //   0  the run holds exactly the expected cases

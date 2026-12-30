@@ -49,6 +49,8 @@ const ORDINARY_RECORDS = `
 
 let database: PGlite;
 let connection: Connection;
+let emptyInitState: Record<string, unknown>;
+let fixtureOnlyInitState: Record<string, unknown>;
 
 const rowsOf = async (sql: string) =>
   (await connection.query(sql)).rows as Record<string, unknown>[];
@@ -67,6 +69,18 @@ const rowsAs = async (userId: string, appMetadata: object, sql: string) => {
   }
 };
 
+const readInitStateAsAnon = async () => {
+  await database.exec("begin; set local role anon");
+  try {
+    const { rows } = await database.query<Record<string, unknown>>(
+      "select * from public.init_state",
+    );
+    return rows[0];
+  } finally {
+    await database.exec("rollback");
+  }
+};
+
 const idsOf = (runId: string) =>
   Object.fromEntries(
     identitiesOf(runId).map(({ role, userId }) => [role, userId]),
@@ -80,11 +94,36 @@ beforeAll(async () => {
       rows: (await database.query<Record<string, unknown>>(sql)).rows,
     }),
   };
+  emptyInitState = await readInitStateAsAnon();
   await seedCRM(connection, "synthetic-first");
+  fixtureOnlyInitState = await readInitStateAsAnon();
   await database.exec(ORDINARY_RECORDS);
 }, 120_000);
 
 afterAll(() => database?.close());
+
+describe("the state a visitor reads before signing in", () => {
+  it("is uninitialized without fixtures on an empty database", () => {
+    expect(emptyInitState).toEqual({
+      is_initialized: 0,
+      has_fixture_sales: false,
+    });
+  });
+
+  it("reports fixtures apart from real accounts on a fixture-only database", () => {
+    expect(fixtureOnlyInitState).toEqual({
+      is_initialized: 0,
+      has_fixture_sales: true,
+    });
+  });
+
+  it("is initialized once a real administrator signs up", async () => {
+    expect(await readInitStateAsAnon()).toEqual({
+      is_initialized: 1,
+      has_fixture_sales: true,
+    });
+  });
+});
 
 describe("a seeded run", () => {
   beforeEach(async () => {

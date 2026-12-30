@@ -262,9 +262,11 @@ where entry.kind = 'email'
 group by entry.channel_key, coalesce(contact.fixture_run_id, company.fixture_run_id);
 
 -- anon reads this before login, but RLS hides sales from anon: the definer
--- function exposes only whether a user exists.
+-- functions expose only whether a user exists and whether a fixture one does.
 create or replace view public.init_state with (security_invoker = on) as
-select public.is_initialized()::integer::bigint as is_initialized;
+select
+  public.is_initialized()::integer::bigint as is_initialized,
+  public.has_fixture_sales() as has_fixture_sales;
 
 -- One row for each source that has a snapshot, from its latest one with the manual edits applied.
 -- A contact with manual edits and no snapshot has one row with a null source.

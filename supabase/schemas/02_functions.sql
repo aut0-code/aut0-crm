@@ -907,6 +907,13 @@ begin
 end;
 $$;
 
+CREATE OR REPLACE FUNCTION "public"."has_fixture_sales"() RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+  select exists (select 1 from public.sales where fixture_run_id is not null);
+$$;
+
 CREATE OR REPLACE FUNCTION "public"."is_active_sale"() RETURNS boolean
     LANGUAGE "sql" STABLE
     SET "search_path" TO ''
