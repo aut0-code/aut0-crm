@@ -277,6 +277,27 @@ describe("contact timeline", () => {
     expect(url.searchParams.has("entry_group")).toBe(false);
   });
 
+  it("asks for the contact whose id is zero", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("[]", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": "*/0",
+        },
+      }),
+    );
+
+    await getDataProvider().getList("contact_timeline", {
+      filter: { contact_id: 0 },
+      pagination,
+      sort,
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get("contact_id")).toBe("eq.0");
+  });
+
   it("rejects a timeline read without a contact", async () => {
     await expect(
       getDataProvider().getList("contact_timeline", {

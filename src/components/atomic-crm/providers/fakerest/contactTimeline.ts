@@ -80,7 +80,6 @@ export const getContactTimeline = async (
         occurred_at: deal.created_at,
         entry_kind: "deal_added",
         entry_group: "record",
-        actor_sales_id: deal.sales_id,
         summary: deal.name,
         deal_id: deal.id,
       }),
@@ -92,7 +91,6 @@ export const getContactTimeline = async (
         occurred_at: contact.first_seen,
         entry_kind: "contact_added",
         entry_group: "record",
-        actor_sales_id: contact.sales_id,
       }),
     ),
   ]

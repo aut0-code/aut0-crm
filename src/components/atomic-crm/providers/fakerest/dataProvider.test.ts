@@ -356,8 +356,8 @@ describe("fakerest dataProvider", () => {
 
       const shared = {
         contact_id: 1,
-        actor_kind: "person",
-        actor_sales_id: 9,
+        actor_kind: null,
+        actor_sales_id: null,
         direction: null,
         interest: null,
         source_url: null,
@@ -374,6 +374,8 @@ describe("fakerest dataProvider", () => {
           occurred_at: "2026-03-01T00:00:00.000Z",
           entry_kind: "note",
           entry_group: "note",
+          actor_kind: "person",
+          actor_sales_id: 9,
           summary: "Asked for pricing",
           note_id: 1,
         },
@@ -468,8 +470,80 @@ describe("fakerest dataProvider", () => {
       expect(data[0]).toMatchObject({ actor_kind: null, actor_sales_id: null });
     });
 
-    it("rejects a timeline read without a contact", async () => {
-      await expect(listTimeline(createProvider(), {})).rejects.toThrow(
+    it("never names the current owner as who added a deal or contact", async () => {
+      const dataProvider = createProvider();
+      const readActors = async () => {
+        const { data } = await listTimeline(dataProvider, { contact_id: 1 });
+        return data.map(({ id, actor_kind, actor_sales_id }) => [
+          id,
+          actor_kind,
+          actor_sales_id,
+        ]);
+      };
+
+      const before = await readActors();
+      for (const [resource, id] of [
+        ["contacts", 1],
+        ["deals", 5],
+      ] as const) {
+        const { data: previousData } = await dataProvider.getOne(resource, {
+          id,
+        });
+        await dataProvider.update(resource, {
+          id,
+          data: { sales_id: 4 },
+          previousData,
+        });
+      }
+      const after = await readActors();
+
+      expect(before).toEqual([
+        ["contact_note.1.1", "person", 9],
+        ["deal.5.1", null, null],
+        ["contact.1.1", null, null],
+      ]);
+      expect(after).toEqual(before);
+    });
+
+    it("lists the timeline of the contact whose id is zero", async () => {
+      const dataProvider = createProvider({
+        contacts: [
+          { id: 0, first_seen: "2026-01-01T00:00:00.000Z" },
+          { id: 1, first_seen: "2026-01-02T00:00:00.000Z" },
+        ],
+        contact_notes: [
+          { id: 0, contact_id: 0, date: "2026-03-01T00:00:00.000Z" },
+          { id: 1, contact_id: 1, date: "2026-03-02T00:00:00.000Z" },
+        ],
+        deals: [
+          {
+            id: 0,
+            contact_ids: [0, 1],
+            created_at: "2026-02-01T00:00:00.000Z",
+          },
+          { id: 1, contact_ids: [1], created_at: "2026-02-02T00:00:00.000Z" },
+        ],
+      });
+
+      const { data, total } = await listTimeline(dataProvider, {
+        contact_id: 0,
+      });
+
+      expect(data.map(({ id }) => id)).toEqual([
+        "contact_note.0.0",
+        "deal.0.0",
+        "contact.0.0",
+      ]);
+      expect(total).toBe(3);
+    });
+
+    it.each([
+      {},
+      { contact_id: undefined },
+      { contact_id: null },
+      { contact_id: "" },
+    ])("rejects a timeline read without a contact: %o", async (filter) => {
+      await expect(listTimeline(createProvider(), filter)).rejects.toThrow(
         "contact_id",
       );
     });
