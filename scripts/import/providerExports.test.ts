@@ -11,6 +11,7 @@ import {
   PROVIDER_EXPORT_MAPPING,
   ProviderExportError,
 } from "./providerExports.ts";
+import { toResearchKey } from "./providerExportText.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
@@ -489,6 +490,23 @@ describe("i1-format", () => {
         "ambiguous_name",
         setProspect({ provider_name: name }),
       ]),
+      ...[
+        "Not Provided",
+        "not-provided unknown",
+        "Unknown Alder",
+        "No Name",
+        "NA NA",
+        "Provider Pending",
+        "First Last",
+        "Fixture LLC",
+        "Fixture Clinic",
+        "Testville Radiology",
+        "Fixture-Alder Associates",
+      ].map((name): [string, string, Partial<Sheets>] => [
+        `the placeholder or entity ${name} without an NPI`,
+        "ambiguous_name",
+        setProspect({ provider_name: name, npi: "" }),
+      ]),
       [
         "a facility and a group that differ",
         "ambiguous_practice",
@@ -579,18 +597,22 @@ describe("i1-format", () => {
     });
   });
 
-  it.each(["Synthetic Ma", "Synthetic Alder-Birch", "Rna Npata"])(
-    "accepts the plain name %s",
-    (name) => {
-      const result = convertSheets({
-        prospects: withCells(readFixtures().prospects, 1, {
-          provider_name: name,
-        }),
-      });
+  it.each([
+    "Synthetic Ma",
+    "Synthetic Alder-Birch",
+    "Rna Npata",
+    "Synthetic Null",
+    "Synthetic Na",
+    "Notley Grouper",
+  ])("accepts the plain name %s", (name) => {
+    const result = convertSheets({
+      prospects: withCells(readFixtures().prospects, 1, {
+        provider_name: name,
+      }),
+    });
 
-      expect(result.resolved.accepted).toContain("SYN-P01");
-    },
-  );
+    expect(result.resolved.accepted).toContain("SYN-P01");
+  });
 
   describe("a practice name that a held prospect also has", () => {
     const [headers] = readFixtures().prospects;
@@ -815,6 +837,603 @@ describe("i1-format", () => {
 
       expect(status).toBe(1);
       expect(stderr).toContain("Usage:");
+    });
+  });
+});
+
+describe("i1-identity", () => {
+  it("never presents a source phone or email as a direct channel", () => {
+    const { prospects } = readFixtures();
+
+    convert();
+
+    const master = readRecords("master");
+    expect(master).toHaveLength(7);
+    for (const record of master) {
+      const source = prospects.find(([id]) => id === record["Prospect ID"]);
+      expect(record).toMatchObject({
+        "Direct Email": "",
+        "Direct Phone": "",
+        "Practice Phone": source?.[prospects[0].indexOf("phone")],
+        "Practice Email": source?.[prospects[0].indexOf("email")],
+      });
+    }
+  });
+
+  it("keeps two people apart who share the channels of one practice", () => {
+    const { resolved } = convert();
+
+    const colleagues = readRecords("master").filter(
+      (record) => record["Practice Name"] === "Fixture Surgical Group",
+    );
+    expect(
+      colleagues.map((record) => [record["Prospect ID"], record.NPI]),
+    ).toEqual([
+      ["SYN-P03", "0000000203"],
+      ["SYN-P04", "0000000204"],
+    ]);
+    expect(new Set(colleagues.map((r) => r["Practice Email"])).size).toBe(1);
+    expect(resolved.accepted).toEqual(
+      expect.arrayContaining(["SYN-P03", "SYN-P04"]),
+    );
+  });
+
+  describe("a channel whose owner cannot be verified", () => {
+    const { prospects } = readFixtures();
+
+    it.each<[string, object, object]>([
+      [
+        "an email in another case",
+        { email: "EYE@example.com" },
+        { email: "eye@example.com" },
+      ],
+      [
+        "a phone in another format",
+        { phone: "+1 (555) 555-0102" },
+        { phone: "555.555.0102" },
+      ],
+      [
+        "one mailbox whose domain is in Unicode and in Punycode",
+        { email: "office@b\u00fccher.example" },
+        { email: "Office@XN--bcher-kva.example" },
+      ],
+      [
+        "a Unicode domain whose capital sigma ends a word",
+        { email: "office@\u03a3\u039f\u03a324.invalid" },
+        { email: "office@xn--24-ibcpb.invalid" },
+      ],
+      [
+        "a Unicode domain with a capital sharp s",
+        { email: "office@STRA\u1e9eE.invalid" },
+        { email: "office@xn--strae-oqa.invalid" },
+      ],
+      [
+        "a Unicode domain with a lunate sigma",
+        { email: "office@\u03c3\u03bf\u03f224.invalid" },
+        { email: "office@xn--24-ibcpb.invalid" },
+      ],
+      [
+        "a mailbox with and without the final dot of its domain",
+        { email: "office@example.com" },
+        { email: "office@example.com." },
+      ],
+      [
+        "two domains that the parser stores as one",
+        { email: "office@\u03a3\u039f\u03a324.invalid" },
+        { email: "office@\u03c3\u03bf\u03c224.invalid" },
+      ],
+      [
+        "a domain that the parser stores as the Punycode domain of the other",
+        { email: "office@\u03a3\u039f\u03a324.invalid" },
+        { email: "office@xn--24-ibcmd.invalid" },
+      ],
+    ])("holds both practices that list %s", (_, first, second) => {
+      const result = convertSheets({
+        prospects: withCells(withCells(prospects, 1, first), 2, second),
+      });
+
+      expect(result.held).toEqual(
+        expect.arrayContaining([
+          { file: "prospects", row: 2, codes: ["unverifiable_channel"] },
+          { file: "prospects", row: 3, codes: ["unverifiable_channel"] },
+          { file: "working", row: 3, codes: ["held_prospect"] },
+        ]),
+      );
+      expect(result.resolved.accepted).toEqual([
+        "SYN-P03",
+        "SYN-P04",
+        "SYN-P05",
+        "SYN-P08",
+      ]);
+      expect(readOutput("master")).not.toMatch(/SYN-P0[12]/);
+    });
+
+    it("accepts one practice that writes its domain in two forms", () => {
+      const result = convertSheets({
+        prospects: withCells(
+          withCells(prospects, 3, { email: "office@b\u00fccher.example" }),
+          4,
+          { email: "office@xn--bcher-kva.example" },
+        ),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P03", "SYN-P04"]),
+      );
+    });
+
+    it("keeps two domains apart that differ in a final sigma", () => {
+      const result = convertSheets({
+        prospects: withCells(
+          withCells(prospects, 1, {
+            email: "office@\u03c3\u03bf\u03c224.invalid",
+          }),
+          2,
+          { email: "office@xn--24-ibcpb.invalid" },
+        ),
+      });
+
+      expect(result.exceptions.prospects).toEqual(FIXTURE_EXCEPTIONS.prospects);
+    });
+
+    it("holds two practices of one name in different cities", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, { city: "Elsewhere" }),
+      });
+
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+      expect(result.resolved.accepted).not.toContain("SYN-P04");
+    });
+
+    it("counts a prospect that is held for another reason", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, { email: "foot@example.com" }),
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["unverifiable_channel"],
+      });
+    });
+
+    it("holds a prospect that names no practice for it", () => {
+      const withoutPractice = withCells(prospects, 1, { facility_name: "" });
+
+      const result = convertSheets({ prospects: withoutPractice });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["unverifiable_channel"],
+      });
+    });
+
+    it("accepts a prospect with neither a practice nor a channel", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, {
+          facility_name: "",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+    });
+  });
+
+  describe("a prospect that shares a channel or practice with a lost suppression", () => {
+    const { prospects, firmLinks, npiQuarantine } = readFixtures();
+    const HELD_COLLEAGUE = {
+      file: "prospects",
+      row: 4,
+      codes: ["held_suppression"],
+    };
+
+    it.each<[string, object]>([
+      ["another practice's email", { email: "solo@example.com" }],
+      [
+        "only its practice in common",
+        { email: "solo@example.com", phone: "555-0101" },
+      ],
+      ["an organization as its name", { provider_name: "Fixture LLC" }],
+      ["a label as its ID", { prospect_id: "Not Provided" }],
+    ])("is held when the suppressed prospect has %s", (_, cells) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, cells),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+      expect(readOutput("master")).not.toContain("SYN-P03");
+    });
+
+    const TOWNMATE = {
+      facility_name: "Fixture Surgical Group",
+      city: "Testville",
+      state: "MA",
+      do_not_contact: "Yes",
+    };
+    const withLostYes = withCells(prospects, 4, { email: "solo@example.com" });
+
+    it("is held when the resolver rejects the only other Yes", () => {
+      const result = convertSheets({
+        prospects: withCells(withLostYes, 5, {
+          ...TOWNMATE,
+          lead_score: "n/a",
+        }),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(result.resolved.counts.rejectedByReason.malformed_value).toBe(1);
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+    });
+
+    it("is accepted when the import accepts another Yes", () => {
+      const result = convertSheets({
+        prospects: withCells(withLostYes, 5, TOWNMATE),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P03", "SYN-P05"]),
+      );
+    });
+
+    it.each<[string, object]>([
+      ["a malformed score", { lead_score: "n/a" }],
+      ["a malformed NPI", { npi: "203" }],
+      ["a malformed ID", { prospect_id: "SYN P04" }],
+      ["an answer that is not Yes or No", { do_not_contact: "Y" }],
+    ])("is held when the resolver rejects the Yes for %s", (_, cells) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, cells),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(result.resolved.counts.master.rejected).toBe(2);
+      expect(result.resolved.accepted).not.toContain("SYN-P03");
+    });
+
+    it("is held when two rows of the suppressed ID conflict", () => {
+      const [, , , , suppressed] = prospects;
+      const conflicting = withCells([prospects[0], suppressed], 1, {
+        do_not_contact: "No",
+      })[1];
+
+      const result = convertSheets({ prospects: [...prospects, conflicting] });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+      expect(
+        result.resolved.counts.rejectedByReason.conflicting_source_id,
+      ).toBe(2);
+    });
+
+    it.each<[string, object]>([
+      ["only the city", { state: "" }],
+      ["neither city nor state", { city: "", state: "" }],
+    ])("is held when the suppressed prospect gives %s", (_, place) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, { ...place, phone: "", email: "" }),
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+    });
+
+    it("is accepted when that practice is in another city", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, {
+          city: "Elsewhere",
+          phone: "",
+          email: "",
+          lead_score: "n/a",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P03");
+    });
+
+    it("is held when the suppressed prospect is quarantined", () => {
+      const result = convertSheets({
+        npiQuarantine: [...npiQuarantine, ["SYN-P04", "", ""]],
+      });
+
+      expect(result.held).toContainEqual(HELD_COLLEAGUE);
+    });
+
+    it("is held when the suppressed prospect waits for a held namesake", () => {
+      const colleague = {
+        facility_name: "Fixture Spine Center",
+        city: "Mocksbury",
+        state: "CT",
+      };
+
+      const result = convertSheets({
+        prospects: withCells(withCells(prospects, 1, colleague), 5, {
+          do_not_contact: "Yes",
+        }),
+        firmLinks: [firmLinks[0], ["SYN-P05", "Fixture Hand Center", "RCM"]],
+      });
+
+      expect(result.held).toEqual(
+        expect.arrayContaining([
+          { file: "prospects", row: 2, codes: ["held_suppression"] },
+          { file: "prospects", row: 6, codes: ["held_namesake"] },
+        ]),
+      );
+    });
+
+    it.each(["No", ""])(
+      "is accepted when the held prospect says %j",
+      (do_not_contact) => {
+        const result = convertSheets({
+          prospects: withCells(prospects, 4, {
+            provider_name: "Fixture LLC",
+            do_not_contact,
+          }),
+        });
+
+        expect(result.resolved.accepted).toContain("SYN-P03");
+      },
+    );
+
+    it("is accepted when its own suppression still covers them", () => {
+      const result = convertSheets({
+        prospects: withCells(
+          withCells(prospects, 4, { provider_name: "Fixture LLC" }),
+          3,
+          { do_not_contact: "Yes" },
+        ),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P03");
+      expect(readRecords("master")[2]).toMatchObject({
+        "Prospect ID": "SYN-P03",
+        "Do Not Contact": "Yes",
+      });
+    });
+
+    it("is accepted when it has no channel to reach", () => {
+      const result = convertSheets({
+        prospects: withCells(
+          withCells(prospects, 4, { provider_name: "Fixture LLC" }),
+          3,
+          { phone: "", email: "" },
+        ),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P03");
+    });
+  });
+
+  describe("a label that stands for a missing value", () => {
+    const { prospects, profiles, firmLinks } = readFixtures();
+    const LABELS = [
+      "Not Provided",
+      "N/A",
+      "n.a.",
+      "-",
+      "Unknown",
+      "UNKNOWN PRACTICE",
+      "not_listed",
+      "NotAvailable",
+      "Information not on file",
+      "To be determined",
+      "Private Practice",
+      "N/A (Not Provided)",
+      "Not Provided - n.a.",
+      "N / A practice",
+      "#N/A",
+      "Practice: NA",
+      "Practice Name",
+      "See notes",
+    ];
+    const withBoth = (cells: object) =>
+      withCells(withCells(prospects, 1, cells), 2, cells);
+
+    it.each(LABELS)("never becomes a practice when it is %s", (label) => {
+      const place = { facility_name: label, city: "Testville", state: "MA" };
+
+      const result = convertSheets({ prospects: withBoth(place) });
+
+      expect(result.held).toEqual(
+        expect.arrayContaining([
+          { file: "prospects", row: 2, codes: ["unverifiable_channel"] },
+          { file: "prospects", row: 3, codes: ["unverifiable_channel"] },
+        ]),
+      );
+      expect(result.exceptions.prospects).toMatchObject({
+        "missing_value_label:facility_name": 2,
+      });
+      expect(readOutput("master")).not.toMatch(/SYN-P0[12]/);
+    });
+
+    it("leaves the practice blank when no channel depends on it", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Not Provided",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P01", "SYN-P02"]),
+      );
+      expect(readRecords("master").slice(0, 2)).toMatchObject([
+        { "Practice Name": "" },
+        { "Practice Name": "" },
+      ]);
+    });
+
+    it("does not hide the practice that the other column names", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, { facility_name: "N/A" }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P04");
+    });
+
+    it("never locates two practices of one name in one unknown city", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Fixture Clinic",
+          city: "Unknown",
+          state: "N/A",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.counts.rejectedByReason.ambiguous_practice).toBe(
+        2,
+      );
+      expect(result.resolved.accepted).not.toContain("SYN-P01");
+    });
+
+    it.each(["ID", "id"])("is not the state code %s", (state) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 2, { city: "Boise", state }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P02");
+      expect(readRecords("master")[1]).toMatchObject({
+        "Prospect ID": "SYN-P02",
+        NPI: "",
+        "Practice City": "Boise",
+        "Practice State": state,
+      });
+      expect(result.exceptions.prospects).toEqual(FIXTURE_EXCEPTIONS.prospects);
+    });
+
+    it("does not split one Idaho practice whose NPI is known for one person", () => {
+      const result = convertSheets({
+        prospects: withBoth({
+          facility_name: "Fixture Clinic",
+          city: "Boise",
+          state: "ID",
+        }),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P01", "SYN-P02"]),
+      );
+      expect(result.resolved.counts.rejectedByReason.ambiguous_practice).toBe(
+        0,
+      );
+    });
+
+    it.each(["Not Provided", "N/A", "NA", "State", "ID unknown"])(
+      "is still read as blank when the state is %s",
+      (state) => {
+        const result = convertSheets({
+          prospects: withCells(prospects, 2, { state }),
+        });
+
+        expect(readRecords("master")[1]["Practice State"]).toBe("");
+        expect(result.exceptions.prospects).toMatchObject({
+          "missing_value_label:state": 1,
+        });
+      },
+    );
+
+    it("never becomes an RCM firm", () => {
+      const result = convertSheets({
+        firmLinks: [...firmLinks, ["SYN-P01", "Not Provided", "RCM"]],
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["unrepresentable_link"],
+      });
+    });
+
+    it("never becomes an ID that joins two files", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, { prospect_id: "Unknown" }),
+        profiles: [...profiles, ["Unknown", "Fixture profile", ""]],
+      });
+
+      expect(result.resolved.counts.rejectedByReason.missing_source_id).toBe(1);
+      expect(result.resolved.accepted).toHaveLength(5);
+      expect(readOutput("master")).not.toContain("Fixture profile");
+    });
+
+    it.each([
+      "Unknown Creek Clinic",
+      "First State Clinic",
+      "Independent Physician Group",
+      "State Office",
+      "Null Clinic",
+      "The Other Clinic",
+    ])("keeps the practice %s", (name) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 1, {
+          facility_name: name,
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(readRecords("master")[0]["Practice Name"]).toBe(name);
+      expect(result.exceptions.prospects).toEqual(FIXTURE_EXCEPTIONS.prospects);
+    });
+
+    it("does not hide that such a practice differs from the group", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 2, {
+          facility_name: "First State Clinic",
+          group_name: "Fixture Harbor Group",
+        }),
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 3,
+        codes: ["ambiguous_practice"],
+      });
+    });
+  });
+
+  it.each([
+    ["Synthetic Directory", "synthetic directory", true],
+    ["Out of network", "out of network", true],
+    ["https://x.invalid/report/ABC", "https://x.invalid/report/abc", false],
+    ["Registry DOC_Ab", "Registry DOC_aB", false],
+    ["Registry id=Ab", "Registry id=aB", false],
+    ["Registry A1b", "Registry a1B", false],
+    ["REGISTRY DOC_Ab", "registry DOC_Ab", true],
+  ])("compares %s and %s as one research value: %s", (a, b, isSame) => {
+    expect(toResearchKey(a) === toResearchKey(b)).toBe(isSame);
+  });
+
+  describe("two profiles of one ID", () => {
+    const [headers] = readFixtures().profiles;
+    const convertProfiles = (...summaries: string[]) =>
+      convertSheets({
+        profiles: [headers, ...summaries.map((text) => ["SYN-P01", text, ""])],
+      });
+
+    it("are two facts when only the case of a link's path differs", () => {
+      const result = convertProfiles(
+        "See https://research.example.invalid/report/ABC",
+        "See https://research.example.invalid/report/abc",
+      );
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["multiple_facts"],
+      });
+      expect(readOutput("master")).not.toContain("SYN-P01");
+    });
+
+    it("are one fact when only the case of plain words differs", () => {
+      const result = convertProfiles("Out of network", "out of network");
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(readRecords("master")[0]["Sales Profile"]).toBe("Out of network");
     });
   });
 });

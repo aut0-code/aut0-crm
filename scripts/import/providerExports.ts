@@ -3,7 +3,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING } from "./columns.ts";
-import { parseExports } from "./parse.ts";
+import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
+import {
+  collapseSpaces,
+  isMissingValueLabel,
+  isStateCode,
+  normalize,
+  splitName,
+  toMailboxKey,
+  toResearchKey,
+} from "./providerExportText.ts";
 import { resolveImport } from "./resolve.ts";
 
 type SheetName = "master" | "working";
@@ -92,6 +101,22 @@ export const PROVIDER_EXPORT_MAPPING = {
   files: Record<string, { filename: string; columns: readonly SourceColumn[] }>;
 };
 
+// A label such as "Unknown" in these would name one practice, firm or ID for all.
+const LABELLED_HEADERS: readonly string[] = [
+  "prospect_id",
+  "provider_name",
+  "facility_name",
+  "group_name",
+  "city",
+  "state",
+  "firm_name",
+];
+
+const RESEARCH_HEADERS: readonly CanonicalHeader[] = [
+  "Sales Profile",
+  "Research Source",
+];
+
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
 
 const FILE_KEYS = Object.keys(PROVIDER_EXPORT_MAPPING.files) as FileKey[];
@@ -136,7 +161,9 @@ type HoldCode =
   | "unrepresentable_link"
   | "quarantined"
   | "shared_npi"
+  | "unverifiable_channel"
   | "held_namesake"
+  | "held_suppression"
   | "held_prospect";
 
 type SourceRow = {
@@ -144,11 +171,14 @@ type SourceRow = {
   row: number;
   id: string | null;
   cells: Record<string, string>;
+  missingLabels: string[];
 };
 
 type Fact = { to: CanonicalHeader; value: string };
 type RowEvent = { file: FileKey; code: string };
 type Held = { file: FileKey; row: number; codes: HoldCode[] };
+
+const EMPTY_CRM = { contacts: [], companies: [] };
 
 const digest = (content: string | Uint8Array) =>
   createHash("sha256").update(content).digest("hex");
@@ -232,68 +262,43 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
     const position = `row ${malformedRow}`;
     throw new ProviderExportError("malformed_csv", filename, position);
   }
-  const sheet = data.map((cells) =>
-    cells.map((cell) => cell.replace(/\s+/g, " ").trim()),
-  );
+  const sheet = data.map((cells) => cells.map(collapseSpaces));
   assertColumns(file, sheet);
   assertEvenRows(file, sheet);
 
   const [headers] = sheet;
   return sheet.flatMap((values, index) => {
     if (index === 0 || values.every((value) => !value)) return [];
+    const read = (header: string) => values[headers.indexOf(header)];
+    const missingLabels = LABELLED_HEADERS.filter(
+      (header) =>
+        headers.includes(header) &&
+        isMissingValueLabel(read(header)) &&
+        !(header === "state" && isStateCode(read(header))),
+    );
     const cells = Object.fromEntries(
       columnsOf(file).map(({ header }) => [
         header,
-        values[headers.indexOf(header)],
+        missingLabels.includes(header) ? "" : read(header),
       ]),
     );
-    return [{ file, row: index + 1, id: cells.prospect_id || null, cells }];
+    const id = cells.prospect_id || null;
+    return [{ file, row: index + 1, id, cells, missingLabels }];
   });
 };
-
-const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 
 const compareText = (a: string, b: string) => {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 };
 
-const listDistinct = (values: readonly string[]) => {
+const listDistinct = (
+  values: readonly string[],
+  toKey: (value: string) => string,
+) => {
   const sorted = values.toSorted(compareText);
-  return sorted.filter(
-    (value, index) =>
-      sorted.findIndex((other) => normalize(other) === normalize(value)) ===
-      index,
-  );
-};
-
-const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
-const NAME_AFFIXES = new Set(
-  [
-    "dr doctor prof professor mr mrs ms miss mx jr sr ii iii iv esq",
-    "md do mbbs mbchb dds dmd bds dpm od dc nd dvm",
-    "facc facep facog facp facs faan faaos faap",
-    "rn lpn lvn np pa aprn arnp anp agnp fnp pmhnp whnp crnp cnp cnm cns crna",
-    "pt dpt ot otr otd slp aud rd rdn rph pharmd lac atc rt emt",
-    "psyd lcsw lmsw lmft lmhc lpc bcba",
-    "phd dnp dmsc scd edd drph jd mba mha mph msc bsc bsn msn",
-  ].flatMap((group) => group.split(" ")),
-);
-// Ma and Ba are also family names, so only capitals mean the degree.
-const DEGREE_IN_CAPITALS = /^(MA|BA)$/;
-
-const isAffix = (part: string) =>
-  part
-    .split("-")
-    .some(
-      (text) =>
-        NAME_AFFIXES.has(text.toLowerCase()) || DEGREE_IN_CAPITALS.test(text),
-    );
-
-const splitName = (name: string) => {
-  const parts = name.split(" ");
-  const isPlain = parts.every((part) => NAME_PART.test(part) && !isAffix(part));
-  return parts.length === 2 && isPlain ? parts : null;
+  const keys = sorted.map(toKey);
+  return sorted.filter((_, index) => keys.indexOf(keys[index]) === index);
 };
 
 const listFacts = ({ file, cells }: SourceRow): Fact[] =>
@@ -312,9 +317,11 @@ const isRepresentableLink = ({ cells }: SourceRow) =>
 const readValues = (facts: readonly Fact[], header: CanonicalHeader) =>
   listDistinct(
     facts.filter(({ to }) => to === header).map(({ value }) => value),
+    RESEARCH_HEADERS.includes(header) ? toResearchKey : normalize,
   );
 
-type Prospect = { source: SourceRow; facts: Fact[]; codes: Set<HoldCode> };
+type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
+type Prospect = Carrier & { codes: Set<HoldCode> };
 
 const findOwnCodes = (
   { cells }: SourceRow,
@@ -355,24 +362,22 @@ const hasLocation = ({ cells }: SourceRow) =>
 const listNames = (facts: readonly Fact[], header: CanonicalHeader) =>
   readValues(facts, header).map(normalize);
 
+const toPracticeKey = (name: string, { cells }: SourceRow) =>
+  JSON.stringify([name, normalize(cells.city), normalize(cells.state)]);
+
 const listPlaces = ({ source, facts }: Prospect) =>
   listNames(facts, "Practice Name").map((name) => ({
     name,
-    key: hasLocation(source)
-      ? JSON.stringify([
-          name,
-          normalize(source.cells.city),
-          normalize(source.cells.state),
-        ])
-      : null,
+    key: hasLocation(source) ? toPracticeKey(name, source) : null,
   }));
+
+const isKept = ({ codes }: Prospect) => codes.size === 0;
 
 /**
  * The resolver finds a firm, or a practice without a location, by name among the
  * prospects it sees. A held one could be at another place, so its namesakes wait.
  */
-const holdNamesakes = (prospects: readonly Prospect[]): Prospect[] => {
-  const isKept = ({ codes }: Prospect) => codes.size === 0;
+const createNamesakeCheck = (prospects: readonly Prospect[]) => {
   const keptKeys = new Set(
     prospects
       .filter(isKept)
@@ -386,21 +391,127 @@ const holdNamesakes = (prospects: readonly Prospect[]): Prospect[] => {
       .filter(({ key }) => key === null || !keptKeys.has(key))
       .map(({ name }) => name),
   );
-  const isNamesake = ({ source, facts }: Prospect) =>
+  return ({ source, facts }: Prospect) =>
     [
       ...listNames(facts, "RCM Firm"),
       ...(hasLocation(source) ? [] : listNames(facts, "Practice Name")),
     ].some((name) => unsettled.has(name));
+};
 
-  const next = prospects.map((prospect) =>
-    isKept(prospect) && isNamesake(prospect)
-      ? { ...prospect, codes: new Set<HoldCode>(["held_namesake"]) }
-      : prospect,
+/** The resolver's practice for each ID that it accepts, in an empty CRM. */
+const resolvePractices = (prospects: readonly Prospect[]) => {
+  const staged = parseExportBytes({
+    master: Buffer.from(
+      toCanonicalCsv(
+        "master",
+        prospects.map(({ facts }) => facts),
+      ),
+    ),
+    working: Buffer.from(toCanonicalCsv("working", [])),
+  });
+  const { accepted } = resolveImport(staged, EMPTY_CRM);
+  return new Map(
+    accepted.map(({ sourceId, practice }) => [sourceId, practice]),
   );
+};
+
+/** The parser reads only Yes and No, so any other answer could be a Yes. */
+const mayBeSuppressed = ({ source }: Prospect) =>
+  !["", "no"].includes(normalize(source.cells.do_not_contact));
+
+const differs = (a: string, b: string) =>
+  a !== "" && b !== "" && normalize(a) !== normalize(b);
+
+const isElsewhere = ({ cells: a }: SourceRow, { cells: b }: SourceRow) =>
+  differs(a.city, b.city) || differs(a.state, b.state);
+
+/**
+ * Do Not Contact closes every channel of the practice, but the import reads it only
+ * from the prospects that the resolver accepts. A lost one may be meant for any
+ * practice of its name that is not clearly elsewhere.
+ */
+const createSuppressionCheck = (prospects: readonly Prospect[]) => {
+  const practices = resolvePractices(prospects.filter(isKept));
+  const findPractice = ({ source: { id } }: Prospect) =>
+    id === null ? undefined : practices.get(id);
+  const suppressed = prospects.filter(mayBeSuppressed);
+  const closed = new Set(suppressed.map(findPractice).filter(Boolean));
+  const lost = Map.groupBy(
+    suppressed
+      .filter(({ source: { id } }) => id === null || !practices.has(id))
+      .flatMap(({ source, facts }) =>
+        listNames(facts, "Practice Name").map((name) => ({ name, source })),
+      ),
+    ({ name }) => name,
+  );
+  return (prospect: Prospect) =>
+    !mayBeSuppressed(prospect) &&
+    listChannels(prospect.source).length > 0 &&
+    !closed.has(findPractice(prospect)) &&
+    listNames(prospect.facts, "Practice Name").some((name) =>
+      lost
+        .get(name)
+        ?.some(
+          ({ source }) =>
+            ownerOf(source) !== ownerOf(prospect.source) &&
+            !isElsewhere(prospect.source, source),
+        ),
+    );
+};
+
+/** Each hold can take away what another prospect depends on, so this repeats. */
+const holdDependents = (prospects: readonly Prospect[]): Prospect[] => {
+  const isNamesake = createNamesakeCheck(prospects);
+  const hasLostSuppression = createSuppressionCheck(prospects);
+
+  const next = prospects.map((prospect) => {
+    if (!isKept(prospect)) return prospect;
+    const codes = new Set<HoldCode>([
+      ...(isNamesake(prospect) ? ["held_namesake" as const] : []),
+      ...(hasLostSuppression(prospect) ? ["held_suppression" as const] : []),
+    ]);
+    return codes.size > 0 ? { ...prospect, codes } : prospect;
+  });
   const isSettled = next.every(
     (prospect, index) => prospect === prospects[index],
   );
-  return isSettled ? next : holdNamesakes(shareCodes(next));
+  return isSettled ? next : holdDependents(shareCodes(next));
+};
+
+const toPhone = (text: string) =>
+  text.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+
+const listChannels = ({ cells }: SourceRow) =>
+  [
+    { kind: "phone", value: toPhone(cells.phone) },
+    { kind: "email", value: toMailboxKey(cells.email) },
+    // The parser's lower case can turn one domain into another.
+    { kind: "email", value: toMailboxKey(parseEmail(cells.email) ?? "") },
+  ]
+    .filter(({ value }) => value !== "")
+    .map((channel) => JSON.stringify(channel));
+
+const readPlace = ({ source: { cells }, facts }: Carrier) => {
+  const names = listNames(facts, "Practice Name");
+  return names.length === 0
+    ? null
+    : JSON.stringify([names, normalize(cells.city), normalize(cells.state)]);
+};
+
+const findUnverifiableChannels = (carriers: readonly Carrier[]) => {
+  const uses = carriers.flatMap((carrier) =>
+    listChannels(carrier.source).map((channel) => ({
+      channel,
+      place: readPlace(carrier),
+    })),
+  );
+  const isUnverifiable = (places: readonly (string | null)[]) =>
+    places.includes(null) || new Set(places).size > 1;
+  return new Set(
+    [...Map.groupBy(uses, ({ channel }) => channel)]
+      .filter(([, group]) => isUnverifiable(group.map(({ place }) => place)))
+      .map(([channel]) => channel),
+  );
 };
 
 const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
@@ -415,10 +526,19 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     npiQuarantine.map(({ cells }) => toNpi(cells.npi)),
   );
 
-  const decided = prospects.map((source) => {
+  const carriers = prospects.map((source): Carrier => {
+    const related = source.id === null ? [] : (byId.get(source.id) ?? []);
+    return {
+      source,
+      related,
+      facts: [source, ...related].flatMap(listFacts),
+    };
+  });
+  const unverifiable = findUnverifiableChannels(carriers);
+
+  const decided = carriers.map((carrier): Prospect => {
+    const { source, related, facts } = carrier;
     const { id, cells } = source;
-    const related = id === null ? [] : (byId.get(id) ?? []);
-    const facts = [source, ...related].flatMap(listFacts);
     const links = related.filter(({ file }) => file === "firmLinks");
     const npi = toNpi(cells.npi);
     const isQuarantined =
@@ -427,15 +547,19 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     // The resolver has this rule too, but it never sees a held prospect.
     const isShared =
       npi !== null && new Set((byNpi.get(npi) ?? []).map(ownerOf)).size > 1;
+    const hasUnverifiable = listChannels(source).some((channel) =>
+      unverifiable.has(channel),
+    );
     const codes = new Set<HoldCode>([
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
+      ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
-    return { source, facts, codes };
+    return { ...carrier, codes };
   });
 
-  return holdNamesakes(shareCodes(decided));
+  return holdDependents(shareCodes(decided));
 };
 
 const toCanonicalCsv = (
@@ -454,7 +578,7 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
   const npis = new Set(rows.prospects.map(({ cells }) => toNpi(cells.npi)));
 
   return FILE_KEYS.flatMap((file) =>
-    rows[file].flatMap(({ id, cells }) => {
+    rows[file].flatMap(({ id, cells, missingLabels }) => {
       const npi = file === "npiQuarantine" ? toNpi(cells.npi) : null;
       const isKeyless = id === null && npi === null;
       const isMatched =
@@ -468,6 +592,10 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
         ...excluded.map(({ header }) => ({
           file,
           code: `excluded_value:${header}`,
+        })),
+        ...missingLabels.map((header) => ({
+          file,
+          code: `missing_value_label:${header}`,
         })),
       ];
     }),
@@ -530,10 +658,10 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
 };
 
 const resolveOutputs = (paths: Record<SheetName, string>) => {
-  const { accepted, working, counts } = resolveImport(parseExports(paths), {
-    contacts: [],
-    companies: [],
-  });
+  const { accepted, working, counts } = resolveImport(
+    parseExports(paths),
+    EMPTY_CRM,
+  );
   return {
     accepted: accepted.map(({ sourceId }) => sourceId),
     working: working.map(({ sourceId, workingPriority }) => ({
