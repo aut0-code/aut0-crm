@@ -8,7 +8,7 @@ import { getSupabaseClient } from "./supabase";
 
 const getBaseAuthProvider = () =>
   supabaseAuthProvider(getSupabaseClient(), {
-    getIdentity: async () => {
+    getIdentity: async ({ app_metadata }) => {
       const sale = await getSale();
 
       if (sale == null) {
@@ -19,6 +19,9 @@ const getBaseAuthProvider = () =>
         id: sale.id,
         fullName: `${sale.first_name} ${sale.last_name}`,
         avatar: sale.avatar?.src,
+        administrator: sale.administrator,
+        crmRole: app_metadata.crm_role,
+        actorType: app_metadata.actor_type,
       };
     },
   });

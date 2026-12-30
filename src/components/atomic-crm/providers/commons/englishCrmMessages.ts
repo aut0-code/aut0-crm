@@ -1,3 +1,5 @@
+import { layoutMessages } from "./messages/layout";
+
 export const englishCrmMessages = {
   resources: {
     companies: {
@@ -600,6 +602,7 @@ export const englishCrmMessages = {
     },
   },
   crm: {
+    layout: layoutMessages.en,
     action: {
       reset_password: "Reset Password",
     },

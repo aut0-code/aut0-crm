@@ -234,9 +234,7 @@ const openIdentity = async (page: Page, isMobile: boolean, member: Member) => {
     await expect(profile.getByText(member.email)).toBeVisible();
     return profile;
   }
-  await page
-    .getByRole("button", { name: member.first_name[0], exact: true })
-    .click();
+  await page.getByRole("button", { name: fullName(member) }).click();
   return page.getByRole("menu");
 };
 

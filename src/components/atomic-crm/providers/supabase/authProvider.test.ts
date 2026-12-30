@@ -68,8 +68,9 @@ const buildAccessToken = (sessionId: string, issuedAt = 0) =>
 const signInAs = (
   userId: string,
   accessToken = buildAccessToken(`session-of-${userId}`),
+  appMetadata = {},
 ) => {
-  const user = { id: userId };
+  const user = { id: userId, app_metadata: appMetadata };
   getSession.mockResolvedValue({
     data: { session: { user, access_token: accessToken } },
     error: null,
@@ -676,6 +677,25 @@ describe("Supabase errors after a logout", () => {
     getSession.mockResolvedValue({ data: { session: null }, error: null });
 
     await expect(authProvider.checkError(unauthorized)).rejects.toBeUndefined();
+  });
+});
+
+describe("Supabase identity", () => {
+  it("carries what the person card needs to name the role", async () => {
+    signInAs("user-a", undefined, {
+      crm_role: "approver",
+      actor_type: "agent",
+    });
+    respondWithSale(buildSale({ administrator: true }));
+
+    const identity = await getAuthProvider().getIdentity!();
+
+    expect(identity).toMatchObject({
+      fullName: "Avery Test",
+      administrator: true,
+      crmRole: "approver",
+      actorType: "agent",
+    });
   });
 });
 

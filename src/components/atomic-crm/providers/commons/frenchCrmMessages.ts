@@ -1,4 +1,5 @@
 import type { CrmMessages } from "./englishCrmMessages";
+import { layoutMessages } from "./messages/layout";
 
 export const frenchCrmMessages = {
   resources: {
@@ -616,6 +617,7 @@ export const frenchCrmMessages = {
     },
   },
   crm: {
+    layout: layoutMessages.fr,
     action: {
       reset_password: "Réinitialiser le mot de passe",
     },

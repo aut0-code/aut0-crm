@@ -1,6 +1,12 @@
 /* eslint-disable react-refresh/only-export-components */
 import { memoryStore, type AuthProvider, type Store } from "ra-core";
-import { useEffect, useMemo, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { MemoryRouter } from "react-router";
 import cloneDeep from "lodash/cloneDeep";
 import { toast } from "sonner";
@@ -153,6 +159,7 @@ export const StoryWrapper = ({
   data,
   dataProvider: dataProviderOverrides,
   initialEntries,
+  layout: Layout = Fragment,
   routing = "memory",
   silent = import.meta.env.MODE === "test",
   store: storeOverride,
@@ -162,6 +169,7 @@ export const StoryWrapper = ({
   data?: Partial<Db>;
   dataProvider?: Partial<ReturnType<typeof createDataProvider>>;
   initialEntries?: string[];
+  layout?: ComponentType<{ children: ReactNode }>;
   /** "hash" uses the address bar and browser history, as the deployed app does. */
   routing?: "memory" | "hash";
   silent?: boolean;
@@ -206,7 +214,7 @@ export const StoryWrapper = ({
       disableTelemetry
       layout={({ children }) => (
         <DataImportProvider>
-          {children}
+          <Layout>{children}</Layout>
           <Notification />
         </DataImportProvider>
       )}

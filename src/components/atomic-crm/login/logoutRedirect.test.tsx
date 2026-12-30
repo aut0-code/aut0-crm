@@ -86,7 +86,7 @@ describe("page opened by a sign-in retry", () => {
     await page.viewport(1280, 800);
     const screen = await openCrm("/profile");
 
-    await screen.getByRole("button", { name: "J", exact: true }).click();
+    await screen.getByRole("button", { name: /^Jane Doe/ }).click();
     await screen.getByRole("menuitem", { name: "Log out" }).click();
     await failSignInThenRetry(screen);
 
