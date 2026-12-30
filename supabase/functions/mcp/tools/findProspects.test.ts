@@ -26,6 +26,9 @@ const FIXTURES = `
     (4, 'Quiet Clinic', '555-010-4000', null),
     (9, 'Harbor Hidden', '${OFFICE_PHONE}', 'other-run');
 
+  insert into public.companies (id, name, vendor_arrangement, vendor_name) values
+    (5, 'Vendor Clinic', 'outside_vendor', 'Ledger Billing');
+
   insert into public.contacts
     (id, first_name, last_name, company_id, email_jsonb, phone_jsonb, fixture_run_id)
   values
@@ -165,6 +168,8 @@ describe("find_prospects", () => {
         ],
         contactable: true,
         suppressed: false,
+        company_type: "provider",
+        current_vendor: null,
       },
     ]);
     expect((await find({ organization_id: 3 })).candidates[0].accounts).toEqual(
@@ -173,6 +178,23 @@ describe("find_prospects", () => {
         { organization_id: 2, name: "Harbor Dermatology", role: "practice" },
       ],
     );
+  });
+
+  it("returns the company type and current vendor name of an organization", async () => {
+    const typeAndVendor = async (organization_id: number) => {
+      const { candidates } = await find({ organization_id });
+      return candidates.map(({ company_type, current_vendor }) => ({
+        company_type,
+        current_vendor,
+      }));
+    };
+
+    expect(await typeAndVendor(5)).toEqual([
+      { company_type: "provider", current_vendor: "Ledger Billing" },
+    ]);
+    expect(await typeAndVendor(3)).toEqual([
+      { company_type: "rcm", current_vendor: null },
+    ]);
   });
 
   it("finds a business by part of its name, with its providers", async () => {

@@ -284,6 +284,20 @@ describe("applying a reviewed preview", () => {
     expect(await readTables()).toEqual(firstTables);
   });
 
+  it("makes each rcm_key account an RCM company and each practice a provider", async () => {
+    await apply(SYNTHETIC);
+
+    expect(
+      await queryAll(
+        "select name, company_type from public.companies order by name",
+      ),
+    ).toEqual([
+      { name: "Fixture RCM Partners", company_type: "rcm" },
+      { name: "Fixture Solo Practice", company_type: "provider" },
+      { name: "Fixture Surgical Group", company_type: "provider" },
+    ]);
+  });
+
   it("traces the batch to its approval, digest, counts and rows", async () => {
     const { batchId } = await apply(SUPPRESSED);
 
