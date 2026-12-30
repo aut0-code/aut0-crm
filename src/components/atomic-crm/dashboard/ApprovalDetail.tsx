@@ -4,6 +4,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { Ban } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -181,6 +182,8 @@ const PROBLEM_MESSAGES: Record<DecisionProblem, string> = {
     "This draft changed after you opened it. Nothing was approved or sent. Review the new version.",
   forbidden:
     "You cannot decide this draft. Only a designated approver who did not prepare it can.",
+  recipient_restricted:
+    "A recipient is now marked do not contact. Nothing was approved or sent. Reload the draft to see the reason or reject it.",
   conflict: "This version was already decided.",
   invalid:
     "The reason was not accepted. Leave out patient, claim and account identifiers.",
@@ -190,6 +193,8 @@ const PROBLEM_MESSAGES: Record<DecisionProblem, string> = {
   not_refreshed:
     "The decision was saved, but this page could not be refreshed.",
 };
+
+const APPROVE_BLOCKED_ID = "approve-blocked-reason";
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
@@ -238,6 +243,9 @@ const DecisionForm = ({
       ? "not_refreshed"
       : null;
   const isBatch = draft.recipientCount > 1;
+  const isApproveBlocked = draft.recipients.some(
+    ({ restrictionCodes }) => restrictionCodes.length > 0,
+  );
 
   return (
     <section aria-label={title} className="flex flex-col gap-3">
@@ -290,9 +298,19 @@ const DecisionForm = ({
               onChange={(event) => setReason(event.target.value)}
             />
           </div>
+          {isApproveBlocked && (
+            <p id={APPROVE_BLOCKED_ID} className="text-sm text-destructive">
+              {translate("crm.approvals.approve_blocked", {
+                _: "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
+              })}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={decide.isPending}
+              disabled={decide.isPending || isApproveBlocked}
+              aria-describedby={
+                isApproveBlocked ? APPROVE_BLOCKED_ID : undefined
+              }
               onClick={() => decide.mutate("approved")}
             >
               {isBatch
@@ -337,6 +355,12 @@ const RecipientMessage = ({ recipient }: { recipient: ApprovalRecipient }) => {
               : translate("crm.approvals.shared", { _: "Shared" })}
           </Badge>
         </div>
+        {recipient.restrictionCodes.map((code) => (
+          <p key={code} className="flex gap-x-2 text-sm text-destructive">
+            <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {translate(`resources.contacts.outreach.reasons.${code}`)}
+          </p>
+        ))}
         {recipient.subject && (
           <h3 className="text-base font-semibold">{recipient.subject}</h3>
         )}

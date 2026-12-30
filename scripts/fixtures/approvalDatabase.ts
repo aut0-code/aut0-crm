@@ -33,6 +33,7 @@ const RESET = `
   delete from public.crm_outreach_draft_recipients;
   delete from public.crm_outreach_draft_revisions;
   delete from public.crm_outreach_drafts;
+  delete from public.contact_restrictions;
   reset session_replication_role;
 `;
 
@@ -147,4 +148,22 @@ const resetApprovals = async () => {
   await (await openDatabase()).exec(RESET);
 };
 
-export const approvalCommands = { requestCrm, readSavedRows, resetApprovals };
+const restrictContact = async (
+  _context: unknown,
+  contactId: number,
+  reasonCode: string,
+) => {
+  await (
+    await openDatabase()
+  ).query(
+    "insert into public.contact_restrictions (contact_id, source, reason_code) values ($1, 'manual', $2)",
+    [contactId, reasonCode],
+  );
+};
+
+export const approvalCommands = {
+  requestCrm,
+  readSavedRows,
+  resetApprovals,
+  restrictContact,
+};
