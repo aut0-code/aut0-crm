@@ -71,18 +71,24 @@ function getLocalStorage(): Storage | null {
   return null;
 }
 
-async function queryIsInitialized(): Promise<boolean> {
+async function queryInitState() {
   const initState = getSupabaseClient().from("init_state");
   if (isSyntheticLane(config)) {
     const { data } = await initState.select(
       "is_initialized, has_fixture_sales",
     );
     const row = data?.at(0);
-    return row?.is_initialized > 0 || row?.has_fixture_sales === true;
+    return {
+      hasRealSales: row?.is_initialized > 0,
+      hasFixtureSales: row?.has_fixture_sales === true,
+    };
   }
 
   const { data } = await initState.select("is_initialized");
-  return data?.at(0)?.is_initialized > 0;
+  return {
+    hasRealSales: data?.at(0)?.is_initialized > 0,
+    hasFixtureSales: false,
+  };
 }
 
 export async function getIsInitialized() {
@@ -92,13 +98,15 @@ export async function getIsInitialized() {
     return cachedValue === "true";
   }
 
-  const isInitialized = await queryIsInitialized();
+  const { hasRealSales, hasFixtureSales } = await queryInitState();
 
-  if (isInitialized) {
+  // Fixture runs get cleaned up and the lane flag can be turned off, so an answer
+  // that rests on fixtures alone is never cached.
+  if (hasRealSales) {
     storage?.setItem(IS_INITIALIZED_CACHE_KEY, "true");
   }
 
-  return isInitialized;
+  return hasRealSales || hasFixtureSales;
 }
 
 interface CurrentSession {

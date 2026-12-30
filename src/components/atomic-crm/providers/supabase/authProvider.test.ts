@@ -848,6 +848,43 @@ describe("Initialization by the kind of accounts a CRM holds", () => {
       await expect(getAuthProvider().checkAuth({})).resolves.toBeUndefined();
     },
   );
+
+  it.each([
+    {
+      name: "the last run is cleaned up",
+      leaveLane: () => respondWithSelectedInitState(EMPTY),
+    },
+    {
+      name: "the lane flag is turned off",
+      leaveLane: () => {
+        config.syntheticLane = false;
+      },
+    },
+    {
+      name: "the app points at a hosted CRM",
+      leaveLane: () => {
+        config.supabaseUrl = HOSTED_URL;
+      },
+    },
+  ])("stops counting fixture accounts once $name", async ({ leaveLane }) => {
+    config.syntheticLane = true;
+    respondWithSelectedInitState(FIXTURES_ONLY);
+    await expect(getIsInitialized()).resolves.toBe(true);
+
+    leaveLane();
+
+    await expect(getIsInitialized()).resolves.toBe(false);
+  });
+
+  it("remembers a real administrator on a synthetic lane", async () => {
+    config.syntheticLane = true;
+    respondWithSelectedInitState(REAL_ADMINISTRATOR);
+    await getIsInitialized();
+
+    await expect(getIsInitialized()).resolves.toBe(true);
+
+    expect(selectInitState).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Google sign-in", () => {
