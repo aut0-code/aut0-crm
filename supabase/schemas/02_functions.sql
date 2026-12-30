@@ -2722,25 +2722,34 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  -- Upper limits, because numeric also holds NaN and Infinity, which sort above every number.
+  v_max_integer constant numeric := 2147483647;
+  v_max_bigint constant numeric := 9223372036854775807;
 begin
   if (new.fee_percent is distinct from old.fee_percent and new.fee_percent not between 0 and 100)
     or (new.win_rate_percent is distinct from old.win_rate_percent and new.win_rate_percent not between 0 and 100)
-    or (new.term_months is distinct from old.term_months and new.term_months < 1)
-    or (new.cases_per_month is distinct from old.cases_per_month and new.cases_per_month < 0)
-    or (new.average_award is distinct from old.average_award and new.average_award < 0)
-    or (new.amount is distinct from old.amount and new.amount < 0)
+    or (new.term_months is distinct from old.term_months and new.term_months not between 1 and v_max_integer)
+    or (new.cases_per_month is distinct from old.cases_per_month
+      and new.cases_per_month not between 0 and v_max_integer)
+    or (new.average_award is distinct from old.average_award and new.average_award not between 0 and v_max_bigint)
+    or (new.amount is distinct from old.amount and new.amount not between 0 and v_max_bigint)
   then
     raise exception using errcode = '22023', message = 'invalid deal estimate', hint = 'crm_deal_estimate_invalid';
   end if;
 
-  -- Rounded here, because a numeric(5,2) column would round 100.001 to 100 before the check above.
+  -- Rounded here, because a numeric(5,2) or integer column would round 100.001 to 100, or -0.4 to 0, before the check.
   new.fee_percent := round(new.fee_percent, 2);
   new.win_rate_percent := round(new.win_rate_percent, 2);
+  new.term_months := round(new.term_months);
+  new.cases_per_month := round(new.cases_per_month);
+  new.average_award := round(new.average_award);
+  new.amount := round(new.amount);
 
   if num_nulls(new.cases_per_month, new.win_rate_percent, new.average_award, new.fee_percent) = 0 then
     new.amount := round(
       new.fee_percent * new.win_rate_percent * new.average_award * new.cases_per_month * 12 / 10000
-    );
+    )::bigint;
   elsif tg_op = 'UPDATE'
     and num_nulls(old.cases_per_month, old.win_rate_percent, old.average_award, old.fee_percent) = 0
     and new.amount is not distinct from old.amount

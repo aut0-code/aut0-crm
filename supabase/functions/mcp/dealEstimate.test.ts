@@ -28,8 +28,11 @@ let amountsBefore: unknown[];
 let amountsAfter: unknown[];
 
 const readAmounts = async () =>
-  (await database.query("select name, amount from public.deals order by name"))
-    .rows;
+  (
+    await database.query(
+      "select name, to_jsonb(amount) as amount from public.deals order by name",
+    )
+  ).rows;
 
 beforeAll(async () => {
   database = await createTestDatabase(isBeforeEstimates);
@@ -50,12 +53,13 @@ beforeEach(() => database.exec("delete from public.deals"));
 
 type Values = Record<string, unknown>;
 
+// As JSON, like the REST API, so numeric columns read as numbers.
 const readDeal = async (id: number) => {
-  const { rows } = await database.query<Values>(
-    "select * from public.deals where id = $1",
+  const { rows } = await database.query<{ deal: Values }>(
+    "select to_jsonb(deal) as deal from public.deals as deal where id = $1",
     [id],
   );
-  return rows[0];
+  return rows[0]?.deal;
 };
 
 const addDeal = async (values: Values = {}) => {
@@ -161,6 +165,10 @@ describe("the limits", () => {
     ["cases_per_month", -1],
     ["average_award", -1],
     ["amount", -1],
+    ["term_months", 2147483648],
+    ["cases_per_month", NaN],
+    ["average_award", Infinity],
+    ["amount", NaN],
   ];
 
   it.each(REFUSED)("refuses %s %s", async (name, value) => {
@@ -171,6 +179,49 @@ describe("the limits", () => {
     await expect(updateDeal(id, { [name]: value })).rejects.toMatchObject(
       refusal,
     );
+  });
+
+  it.each([
+    ["term_months", "0.9"],
+    ["cases_per_month", "-0.4"],
+    ["average_award", "-0.4"],
+    ["amount", "-0.4"],
+  ])("refuses %s %s before rounding it", async (name, value) => {
+    const refusal = { code: "22023", hint: "crm_deal_estimate_invalid" };
+    const id = await addDeal(INPUTS);
+    const before = await readDeal(id);
+
+    for (const [number, params] of [
+      [value, []],
+      ["$1::numeric", [value]],
+    ] as const) {
+      await expect(
+        database.query(
+          `insert into public.deals (name, stage, ${name}) values ('Bounds', 'initial', ${number})`,
+          [...params],
+        ),
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        database.query(
+          `update public.deals set ${name} = ${number} where id = ${id}`,
+          [...params],
+        ),
+      ).rejects.toMatchObject(refusal);
+    }
+    expect(await readDeal(id)).toEqual(before);
+  });
+
+  it("stores accepted decimals as whole numbers", async () => {
+    const { rows } = await database.query<{ id: number }>(`
+      insert into public.deals (name, stage, term_months, cases_per_month, average_award, amount)
+      values ('Decimals', 'initial', 1.4, 0.4, 1200.5, 4500.50) returning id`);
+
+    expect(await readDeal(rows[0].id)).toMatchObject({
+      term_months: 1,
+      cases_per_month: 0,
+      average_award: 1201,
+      amount: 4501,
+    });
   });
 
   it("accepts the values at the limits", async () => {
@@ -188,12 +239,12 @@ describe("the limits", () => {
   it("stores percentages inside the limits with two decimals", async () => {
     const id = await addDeal({ fee_percent: 99.999, win_rate_percent: 0.001 });
     expect(await readDeal(id)).toMatchObject({
-      fee_percent: "100.00",
-      win_rate_percent: "0.00",
+      fee_percent: 100,
+      win_rate_percent: 0,
     });
 
     expect(await updateDeal(id, { fee_percent: 12.345 })).toMatchObject({
-      fee_percent: "12.35",
+      fee_percent: 12.35,
     });
   });
 });
@@ -234,10 +285,10 @@ describe("deals opened and merged from participants", () => {
     );
 
     expect(merged).toMatchObject({
-      fee_percent: "10.00",
+      fee_percent: 10,
       term_months: 24,
       cases_per_month: 60,
-      win_rate_percent: "70.00",
+      win_rate_percent: 70,
       average_award: 1200,
       amount: 60480,
     });
@@ -250,7 +301,7 @@ describe("deals opened and merged from participants", () => {
     );
 
     expect(merged).toMatchObject({
-      fee_percent: "15.00",
+      fee_percent: 15,
       term_months: 12,
       cases_per_month: null,
       win_rate_percent: null,

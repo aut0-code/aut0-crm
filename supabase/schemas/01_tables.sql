@@ -221,7 +221,7 @@ create table public.deals (
     categories text[],
     stage text not null,
     description text,
-    amount bigint,
+    amount numeric,
     created_at timestamp with time zone not null default now(),
     updated_at timestamp with time zone not null default now(),
     archived_at timestamp with time zone,
@@ -235,10 +235,10 @@ create table public.deals (
     onboarded_on date,
     first_used_on date,
     fee_percent numeric,
-    term_months integer,
-    cases_per_month integer,
+    term_months numeric,
+    cases_per_month numeric,
     win_rate_percent numeric,
-    average_award bigint,
+    average_award numeric,
     -- Rejects implausible dates, e.g. typos such as 5-digit years, plus BC dates and infinity, which the UI cannot display
     constraint deals_expected_closing_date_range check (expected_closing_date between '1900-01-01' and '2900-12-31')
 );

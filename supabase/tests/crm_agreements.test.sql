@@ -275,7 +275,7 @@ select results_eq(
     left join public.deal_notes note on note.deal_id = deal.id
     left join public.tasks task on task.deal_id = deal.id
     where deal.id = pg_temp.deal('kept')$$,
-  $$values (500::bigint, E'Kept terms\n\nDuplicate terms', '{annual}'::text[], '2026-06-01'::date, -1::bigint, -1::bigint)$$,
+  $$values (500::numeric, E'Kept terms\n\nDuplicate terms', '{annual}'::text[], '2026-06-01'::date, -1::bigint, -1::bigint)$$,
   'the remaining deal keeps its own terms, fills its blanks and takes the note and follow-up'
 );
 select results_eq(
