@@ -1456,6 +1456,11 @@ const ALIASES = [
   `The patient is known to us as ${SECRET}`,
   `The patient prefers to go by ${SECRET}`,
 ];
+const ACTIVE_ALIASES = [
+  `We registered the patient under ${SECRET}`,
+  `We address the patient as ${SECRET}`,
+  `Staff listed the patient as ${SECRET}`,
+];
 const REVIEWED_WORD_INSTRUCTIONS = [
   "Google the surgeon and open the hospital website",
   "State the license and registration in the listing",
@@ -1515,6 +1520,31 @@ describe("i1-privacy", () => {
     `The patient answers to ${SECRET}`,
     `The patient signs as ${SECRET}`,
     `The patient was registered last week under ${SECRET}`,
+    ...ACTIVE_ALIASES,
+    `Staff recorded the pt as ${SECRET}`,
+    `They introduced both patients as ${SECRET}`,
+    `Staff list patients as ${SECRET}`,
+    `The clinic signed the patient in as ${SECRET}`,
+    `Registration of the patient is under ${SECRET}`,
+    `We registered the inpatient under ${SECRET}`,
+    `${SECRET} is what we registered the patient under`,
+    `Under ${SECRET} we registered the patient`,
+    `As ${SECRET} the patient is registered`,
+    `Under ${SECRET} the patient signs`,
+    `Listed as ${SECRET}, the patient returned`,
+    `Registered under ${SECRET}, the patients returned`,
+    `Registered as ${SECRET}, the patient needs surgery`,
+    `Listed under ${SECRET}, patient visits weekly`,
+    `Under ${SECRET} the two new patients are registered`,
+    `REGISTERED AS ${SECRET}, PATIENT RETURNED`,
+    `As ${SECRET} staff refer to the patient`,
+    `By ${SECRET} the patient goes`,
+    `By ${SECRET} staff identify the patient`,
+    `As ${SECRET} the patient identifies`,
+    `To ${SECRET} the patient answers`,
+    `The patient goes under ${SECRET}`,
+    `The patient is known under ${SECRET}`,
+    `We address the patient by ${SECRET}`,
     `Patient a/k/a ${SECRET}`,
     `Patient aliased ${SECRET}`,
     `Naming the patient: ${SECRET}`,
@@ -1543,6 +1573,13 @@ describe("i1-privacy", () => {
     "Patients go home the same day, supported by nurses",
     "Patients are referred by fixture clinics",
     "Listed as a top doctor, with strong patient reviews",
+    "Listed as accepting new patients",
+    "Registered as an outpatient center",
+    "Registered as a nonprofit with high patient volume",
+    "As a surgeon, addresses patient concerns",
+    "Records patient outcomes as part of a fixture registry",
+    "Owned by two surgeons whose patients go to a fixture hospital",
+    "Patients go under anesthesia in a fixture center",
     `Report ${LINK}?share=100%25`,
   ])("reads %j as ordinary business wording", (text) => {
     expect(isSensitiveText(text)).toBe(false);
@@ -1669,6 +1706,7 @@ describe("i1-privacy conversion", () => {
     `Patient\u2019s first and last names are ${SECRET}`,
     `Fixture\nSubject: ${SECRET}`,
     ...ALIASES,
+    ...ACTIVE_ALIASES,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
