@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(93);
+select plan(104);
 
 create function pg_temp.act_as(p_name text)
 returns void
@@ -397,6 +397,10 @@ select is(
 select is(
   pg_temp.read_setup(-25) ->> 'name', 'Test Second Practice', 'the corrected practice is proposed again'
 );
+select is(
+  pg_temp.progress(-25), '{"stage": "won", "version": 4, "draft": {"selected_contact_ids": [-939]}, "open_followups": 1}',
+  'the corrected practice keeps the draft that was saved for it'
+);
 
 select is(
   pg_temp.save('owner', 'shared-alpha', -23, 1, '{"customer_name": "Alpha", "confirm_customer_name": true}') ->> 'status',
@@ -479,6 +483,47 @@ select is(pg_temp.run_as('owner', 'delete from public.contacts where id = -933')
 select is(
   pg_temp.read_setup(-22), '{"status": "needs_confirmation", "name": "Ivy Test", "is_confirmed": false, "contacts": [-931]}',
   'the participant who is left is proposed and requires confirmation'
+);
+
+select is(
+  pg_temp.save('owner', 'pending-draft', -5, 1, '{"customer_name": "Flo Practice", "selected_contact_ids": [-917]}'),
+  pg_temp.saved('pending_review', 2, '{"customer_name": "Flo Practice", "selected_contact_ids": [-917]}'),
+  'a draft is saved while the setup is pending review'
+);
+select is(
+  pg_temp.run_as('owner', 'update public.deals set contact_ids = array[-920]::bigint[] where id = -5'), '1 rows',
+  'the participants of the pending deal are replaced by a confirmed solo customer'
+);
+select is(pg_temp.customer_of(-5), pg_temp.customer_of(-8), 'the resolved setup references the customer of the other agreement');
+select is(
+  pg_temp.progress(-5), '{"stage": "won", "version": 3, "draft": {}, "open_followups": 1}',
+  'the resolved setup drops the draft of the replaced participants'
+);
+select is(
+  pg_temp.save('owner', 'pending-resolved', -5, 3, pg_temp.progress(-5) -> 'draft' || '{"confirm_customer_name": true}') ->> 'status',
+  'open', 'the draft read back from the resolved setup is confirmed'
+);
+select is(pg_temp.read_setup(-8) ->> 'name', 'Sol Billing', 'that confirmation keeps the name of the other agreement');
+
+insert into public.contacts (id, first_name, last_name, avatar, fixture_run_id) values
+  (-942, 'Ria', 'Test', '{}', 'customer-proposal-test'), (-943, 'Ria Duplicate', 'Test', '{}', 'customer-proposal-test');
+insert into public.deals (id, name, contact_ids, stage, sales_id, fixture_run_id) values
+  (-32, 'Test Deal 32', '{-942}', 'in-discussion', -901, 'customer-proposal-test'),
+  (-33, 'Test Deal 33', '{-943}', 'in-discussion', -901, 'customer-proposal-test');
+select pg_temp.win(id) from unnest(array[-32, -33]) as id \g /dev/null
+select pg_temp.save('owner', 'merge-draft', -32, 1, '{"customer_name": "Old Ria", "selected_contact_ids": [-942]}') \g /dev/null
+select pg_temp.save('owner', 'merge-kept', -33, 1, '{"customer_name": "Ria Billing", "confirm_customer_name": true}') \g /dev/null
+select is(
+  pg_temp.run_as('owner', 'select public.merge_contacts(-942, -943)'), '1 rows', 'a solo customer with a draft is merged into a confirmed one'
+);
+select is(
+  pg_temp.read_setup(-32), '{"status": "open", "name": "Ria Billing", "is_confirmed": true, "contacts": [-943]}',
+  'the setup of the merged contact takes the confirmed customer'
+);
+select is(pg_temp.progress(-32) -> 'draft', '{}', 'the setup of the merged contact drops its draft');
+select is(
+  pg_temp.progress(-33) -> 'draft', '{"customer_name": "Ria Billing", "confirm_customer_name": true}',
+  'the setup of the merge winner keeps its draft'
 );
 select is_empty(
   $$select deal_id from public.crm_customer_setups where status <> 'pending_review' and customer_id is null$$,

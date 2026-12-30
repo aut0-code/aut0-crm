@@ -59,9 +59,9 @@ select results_eq(
 );
 select is((select count(*) from public.tasks where deal_id = -823), 1::bigint, 'the new win adds one follow-up');
 
-\ir ../migrations/20261229120000_crm_customer_setup_proposals.sql
+\ir ../migrations/20261229190000_crm_customer_setup_proposals.sql
 create temporary table after_proposals as select to_jsonb(setup) as setup from public.crm_customer_setups as setup;
-\ir ../migrations/20261229120000_crm_customer_setup_proposals.sql
+\ir ../migrations/20261229190000_crm_customer_setup_proposals.sql
 
 select results_eq(
   'select deal_id, status, customer_name from public.crm_customer_setups_summary',

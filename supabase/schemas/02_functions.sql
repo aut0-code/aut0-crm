@@ -2893,7 +2893,7 @@ begin
       -- The draft names the contacts and customer of the account it was saved for.
       draft = case
         when setup.company_id is distinct from v_deal.company_id
-          or (v_deal.company_id is null and setup.customer_id is distinct from v_customer.id and setup.customer_id is not null) then '{}'
+          or (v_deal.company_id is null and setup.customer_id is distinct from v_customer.id) then '{}'
         else setup.draft
       end,
       version = setup.version + 1,
@@ -2971,6 +2971,7 @@ begin
   end if;
   update public.crm_customer_setups as setup
   set customer_id = v_kept.id, status = crm_private.customer_setup_status(v_kept),
+    draft = case when setup.customer_id = v_kept.id then setup.draft else '{}' end,
     version = setup.version + 1, updated_at = now()
   where setup.customer_id = v_moved.id
     or (setup.customer_id = v_kept.id and setup.status <> crm_private.customer_setup_status(v_kept));
