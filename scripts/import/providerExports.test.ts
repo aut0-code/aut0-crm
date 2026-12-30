@@ -1465,6 +1465,39 @@ const REVERSED_ALIASES = [
   `Under ${SECRET} we registered an outpatient`,
   `Under ${SECRET} we registered the new inpatient`,
 ];
+const ROUND_5_REVERSED = [
+  `After registering under ${SECRET}, an outpatient reviews the form`,
+  `After being registered under ${SECRET}, the new inpatient reviews the form`,
+];
+const REVERSED_CUES = [
+  "After registering under",
+  "After being registered under",
+  "Listed as",
+  "Signed in under",
+  "Known under",
+  "Identified as",
+  "Referred to as",
+];
+const ONE_PERSON = [
+  "an outpatient",
+  "the new inpatient",
+  "a patient",
+  "one elderly inpatient",
+  "our pt",
+  "each inpatient",
+  "a 45-year-old outpatient",
+  "the clinic's outpatient",
+];
+const VERBS_AND_LOOKALIKE_NOUNS = [
+  ["reviews", "reviews"],
+  ["practices", "practices"],
+  ["services", "services"],
+  ["cares for", "care"],
+  ["concerns", "concerns"],
+  ["groups", "groups"],
+  ["mixes", "mix"],
+  ["focused on", "focused care"],
+];
 const REVIEWED_WORD_INSTRUCTIONS = [
   "Google the surgeon and open the hospital website",
   "State the license and registration in the listing",
@@ -1550,6 +1583,16 @@ describe("i1-privacy", () => {
     `The patient is known under ${SECRET}`,
     `We address the patient by ${SECRET}`,
     ...REVERSED_ALIASES,
+    ...ROUND_5_REVERSED,
+    `An outpatient reviews the form after registering under ${SECRET}`,
+    `After registering, an outpatient reviews the form under ${SECRET}`,
+    `Registered under ${SECRET}, an outpatient practices daily`,
+    `Registered under ${SECRET}, the inpatient focused intently`,
+    `Registered under ${SECRET}, an elderly, frail outpatient reviews the form`,
+    `Registered under ${SECRET}, an outpatient reviews clinic forms`,
+    `Registered under ${SECRET}, outpatient reviews the form`,
+    `Registered under ${SECRET}, patient focused on the form`,
+    `Registering under ${SECRET}, we had an outpatient review the form`,
     `We registered an outpatient under ${SECRET}`,
     `We registered the new inpatient under ${SECRET}`,
     `Under ${SECRET} an outpatient is registered`,
@@ -1599,6 +1642,15 @@ describe("i1-privacy", () => {
     "Registered as an outpatient surgical center",
     "Listed as a top outpatient surgeon",
     "Signed as director of an inpatient unit",
+    "Registered as an outpatient services center",
+    "Registered as an outpatient surgery center",
+    "Signed as director of the inpatient unit",
+    "Registered as the outpatient surgical center",
+    "Registered as a patient focused practice",
+    "Listed as a patient-focused doctor",
+    "Listed as a top doctor, strong patient reviews",
+    "Listed as a surgeon with patient reviews on a fixture site",
+    "As a surgeon, addresses patient concerns the same day",
     "Registered as a nonprofit with high patient volume",
     "As a surgeon, addresses patient concerns",
     "Records patient outcomes as part of a fixture registry",
@@ -1611,6 +1663,38 @@ describe("i1-privacy", () => {
   ])("reads %j as ordinary business wording", (text) => {
     expect(isSensitiveText(text)).toBe(false);
   });
+
+  describe.each(VERBS_AND_LOOKALIKE_NOUNS)(
+    "the class screen sees the verb %j after one reversed patient",
+    (verb, noun) => {
+      const listSentences = (action: string) =>
+        REVERSED_CUES.flatMap((cue) =>
+          ONE_PERSON.flatMap((person) =>
+            ["the form", "forms"].map(
+              (object) => `${cue} ${SECRET}, ${person} ${action} ${object}`,
+            ),
+          ),
+        );
+      const isMissed = (text: string) => !namesPatient(text);
+
+      it("and holds every sentence that the base screen misses", () => {
+        const sentences = listSentences(verb);
+
+        expect(sentences.filter(hasPrivacyReason)).toEqual([]);
+        expect(sentences.filter(isMissed)).toEqual([]);
+      });
+
+      it("and holds the same sentences with a plain verb", () => {
+        expect(listSentences("reads").filter(isMissed)).toEqual([]);
+      });
+
+      it(`and accepts "patient ${noun}" as business wording`, () => {
+        const text = `Listed as a top doctor, with strong patient ${noun}`;
+
+        expect(isSensitiveText(text)).toBe(false);
+      });
+    },
+  );
 
   it.each([
     ...INSTRUCTION_SOURCES,
@@ -1632,6 +1716,8 @@ describe("i1-privacy", () => {
     "Search file",
     "Synthetic use",
     ...REVIEWED_WORD_INSTRUCTIONS,
+    `After registering under ${SECRET}, an outpatient reviews the listing`,
+    `After being registered under ${SECRET}, the new inpatient reviews the directory`,
     "Google surgeon listing",
     "Google NPPES",
     "Google Healthgrades listing",
@@ -1750,6 +1836,7 @@ describe("i1-privacy conversion", () => {
     ...ALIASES,
     ...ACTIVE_ALIASES,
     ...REVERSED_ALIASES,
+    ...ROUND_5_REVERSED,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
@@ -1813,11 +1900,15 @@ describe("i1-privacy conversion", () => {
       .map(({ header }) => ({ file, header })),
   );
 
-  it.each(OUTPUT_CELLS)(
-    "never writes sensitive text from $header of $file",
-    ({ file, header }) => {
+  it.each(
+    OUTPUT_CELLS.flatMap((cell) =>
+      [PATIENT_NAMES, ...ROUND_5_REVERSED].map((text) => ({ ...cell, text })),
+    ),
+  )(
+    "never writes sensitive text from $header of $file: $text",
+    ({ file, header, text }) => {
       const result = convertSheets({
-        [file]: withCells(OUTPUT_ROWS[file]!, 1, { [header]: PATIENT_NAMES }),
+        [file]: withCells(OUTPUT_ROWS[file]!, 1, { [header]: text }),
       });
 
       const isOwnRow = header === "prospect_id";
