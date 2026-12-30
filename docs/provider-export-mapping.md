@@ -100,7 +100,7 @@ The other codes only count. They hold nothing:
 
 | Code | Meaning |
 | --- | --- |
-| `summary_pending_review` | The prospect is in the output with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
+| `summary_pending_review` | The resolver accepts the prospect with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
@@ -110,7 +110,7 @@ Everything else goes to the real parser and resolver unchanged, and they reject 
 
 ### Sales summaries
 
-No `profile_summary` is copied to the output, whatever it says. The [screen](#sensitive-text) cannot recognize every sensitive sentence, so passing it does not approve a summary. A prospect that is otherwise valid keeps its other fields, gets a blank Sales Profile and counts as `summary_pending_review`. A summary that the screen finds sensitive still holds the prospect and its working rows as `sensitive_text`, and gets no reference.
+No `profile_summary` is copied to the output, whatever it says. The [screen](#sensitive-text) cannot recognize every sensitive sentence, so passing it does not approve a summary. A prospect that the resolver accepts keeps its other fields, gets a blank Sales Profile and counts as `summary_pending_review`. One that it rejects is not counted and gets no reference. A summary that the screen finds sensitive still holds the prospect and its working rows as `sensitive_text`, and gets no reference.
 
 `convertProviderExports` returns one entry in `summaryPendingReview` for each flagged prospect. It is private, so the command does not print it. It has only:
 
@@ -118,7 +118,7 @@ No `profile_summary` is copied to the output, whatever it says. The [screen](#se
 - `field`: always `profile_summary`.
 - `digest`: the SHA-256 of the value, with each run of spaces and line breaks as one space and none at the ends. If the summaries of one ID differ only in case, it covers the first in code unit order.
 
-The import does not trust a workbook either. `applyImport` stores a blank Sales Profile even if `master.csv` holds one, and the comparison after it reports any imported profile as a mismatch. Only an approval record may supply a summary, and there is none yet.
+The import does not trust a workbook either. `applyImport` and the database function `apply_import_batch` store a blank Sales Profile even if they are given one. The comparison after the import reports a stored profile as a mismatch, unless a [manual research edit](import-runbook.md#outcomes) of the profile overrides it. Only an approval record may supply a summary, and there is none yet.
 
 ### Names
 

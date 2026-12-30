@@ -1986,7 +1986,38 @@ describe("i1-summary-pending-review", () => {
     expect(printed).not.toMatch(/SYN-P/);
   });
 
-  it("flags each kept prospect once and no other row", () => {
+  it.each<[string, (sheet: string[][]) => string[][], string]>([
+    [
+      "a malformed NPI",
+      (sheet) => withCells(sheet, 1, { npi: "invalid-npi" }),
+      "malformed_value",
+    ],
+    [
+      "a duplicate row that conflicts",
+      (sheet) => [...sheet, withCells(sheet, 1, { lead_score: "12" })[1]],
+      "conflicting_source_id",
+    ],
+  ])(
+    "flags no prospect that the resolver rejects for %s",
+    (_, edit, reason) => {
+      const { exceptions, resolved, summaryPendingReview } = convertSheets({
+        prospects: edit(prospects),
+      });
+
+      expect(readRecords("master")).toContainEqual(
+        expect.objectContaining({ "Prospect ID": "SYN-P01" }),
+      );
+      expect(resolved.accepted).not.toContain("SYN-P01");
+      expect(resolved.counts.rejectedByReason).toMatchObject({
+        [reason]: expect.any(Number),
+        quarantined_prospect: 1,
+      });
+      expect(summaryPendingReview).toEqual([]);
+      expect(exceptions.prospects).not.toHaveProperty("summary_pending_review");
+    },
+  );
+
+  it("flags each accepted prospect once and no other row", () => {
     const [headers] = profiles;
 
     const result = convertSheets({

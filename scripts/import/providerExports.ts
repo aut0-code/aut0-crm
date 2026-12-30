@@ -651,9 +651,7 @@ const countEvents = (events: readonly RowEvent[]) =>
     );
   });
 
-const listSummariesPendingReview = (
-  kept: readonly Prospect[],
-): SummaryPendingReview[] => {
+const listSummaries = (kept: readonly Prospect[]): SummaryPendingReview[] => {
   const digests = new Map(
     kept.flatMap(({ source: { id }, facts }) => {
       const [summary] = readValues(facts, "Sales Profile");
@@ -672,7 +670,6 @@ const listSummariesPendingReview = (
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const prospects = readProspects(rows);
   const keptProspects = prospects.filter(isKept);
-  const summaryPendingReview = listSummariesPendingReview(keptProspects);
   const heldProspects = prospects.filter((prospect) => !isKept(prospect));
   const heldIds = new Set(heldProspects.map(({ source }) => source.id));
   const isHeld = ({ id }: SourceRow) => id !== null && heldIds.has(id);
@@ -692,17 +689,13 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
 
   return {
     held,
-    summaryPendingReview,
-    exceptions: countEvents([
+    summaries: listSummaries(keptProspects),
+    events: [
       ...findRowEvents(rows),
       ...held.flatMap(({ file, codes }) =>
         codes.map((code) => ({ file, code })),
       ),
-      ...summaryPendingReview.map((): RowEvent => ({
-        file: "prospects",
-        code: "summary_pending_review",
-      })),
-    ]),
+    ],
     outputs: {
       master: toCanonicalCsv(
         "master",
@@ -754,7 +747,7 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, exceptions, held, summaryPendingReview } = convertRows(
+  const { outputs, events, held, summaries } = convertRows(
     mapFiles((file) => readRows(file, inputs[file])),
   );
   for (const file of FILE_KEYS) {
@@ -769,6 +762,11 @@ export const convertProviderExports = ({
   writeFileSync(paths.master, outputs.master, privateNewFile);
   writeFileSync(paths.working, outputs.working, privateNewFile);
 
+  const resolved = resolveOutputs(paths);
+  const summaryPendingReview = summaries.filter(({ prospectId }) =>
+    resolved.accepted.includes(prospectId),
+  );
+
   return {
     mappingVersion: PROVIDER_EXPORT_MAPPING.version,
     canonicalVersion: PROVIDER_EXPORT_MAPPING.canonicalVersion,
@@ -779,10 +777,16 @@ export const convertProviderExports = ({
         working: digest(outputs.working),
       },
     },
-    exceptions,
+    exceptions: countEvents([
+      ...events,
+      ...summaryPendingReview.map((): RowEvent => ({
+        file: "prospects",
+        code: "summary_pending_review",
+      })),
+    ]),
     held,
     summaryPendingReview,
-    resolved: resolveOutputs(paths),
+    resolved,
   };
 };
 

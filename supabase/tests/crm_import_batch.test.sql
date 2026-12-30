@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(84);
+select plan(85);
 
 create function pg_temp.run_as(p_role text, p_sql text)
 returns jsonb
@@ -168,6 +168,10 @@ select is(
     "restrictions": {"import:source_flag": 1, "manual:requested": 1}, "ineligible channels": 7
   }',
   'the first call stores every part of the batch'
+);
+select is_empty(
+  'select 1 from public.contact_research_snapshots where sales_profile is not null',
+  'the import stores no sales profile, because none is approved'
 );
 create temporary table after_apply as select pg_temp.census() as census;
 

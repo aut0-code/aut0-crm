@@ -21,7 +21,7 @@ import {
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import { applyImport, digestExports } from "./apply.ts";
 import { parseExports } from "./parse.ts";
-import { previewImport } from "./preview.ts";
+import { type Connection, previewImport } from "./preview.ts";
 import { convertProviderExports } from "./providerExports.ts";
 import { isSensitiveText } from "./providerExportText.ts";
 import { compareAppliedBatch } from "./reconcile.ts";
@@ -95,13 +95,8 @@ const readStagedProfile = (paths: Paths) =>
   parseExports(paths).master.find(({ values }) => values.sourceId === "SYN-P01")
     ?.values.salesProfile;
 
-const apply = async (paths: Paths) => {
-  const input = {
-    paths,
-    expected: EXPECTED,
-    connection: database,
-    scope: SCOPE,
-  };
+const apply = async (paths: Paths, connection: Connection = database) => {
+  const input = { paths, expected: EXPECTED, connection, scope: SCOPE };
   const { decisionDigest } = await previewImport(input);
   await database.exec("set role service_role");
   try {
@@ -113,6 +108,39 @@ const apply = async (paths: Paths) => {
         approvedBy: "operator-1",
       },
     });
+  } finally {
+    await database.exec("reset role");
+  }
+};
+
+const APPLY_CALL = "public.apply_import_batch($1::jsonb)";
+
+type Batch = { prospects: { source_id: string; sales_profile: unknown }[] };
+
+const captureBatch = async (paths: Paths): Promise<Batch> => {
+  const scratch = await template.clone();
+  const batches: string[] = [];
+  try {
+    await apply(paths, {
+      query: (sql: string, params?: unknown[]) => {
+        if (sql.includes(APPLY_CALL)) batches.push(params?.[0] as string);
+        return scratch.query(sql, params);
+      },
+    });
+  } finally {
+    await scratch.close();
+  }
+  return JSON.parse(batches[0]);
+};
+
+const callBatchFunction = async (batch: Batch) => {
+  await database.exec("set role service_role");
+  try {
+    const { rows } = await database.query<{ replayed: boolean }>(
+      `select replayed from ${APPLY_CALL}`,
+      [JSON.stringify(batch)],
+    );
+    return rows[0].replayed;
   } finally {
     await database.exec("reset role");
   }
@@ -169,7 +197,27 @@ describe("an unapproved summary never reaches the CRM", () => {
     expect(await listTablesWithSecret()).toEqual([]);
   });
 
-  it("and a stored one is a mismatch even if the workbook holds it", async () => {
+  it("by a direct call or replay of the batch function", async () => {
+    const batch = await captureBatch(writeWorkbookWithRawSummary());
+    expect(JSON.stringify(batch).includes(SECRET)).toBe(false);
+    const withSummary = {
+      ...batch,
+      prospects: batch.prospects.map((prospect) =>
+        prospect.source_id === "SYN-P01"
+          ? { ...prospect, sales_profile: SUMMARY }
+          : prospect,
+      ),
+    };
+    expect(JSON.stringify(withSummary).includes(SECRET)).toBe(true);
+
+    for (const isReplay of [false, true]) {
+      expect(await callBatchFunction(withSummary)).toBe(isReplay);
+      expect(await countProfiles()).toEqual({ prospects: 6, profiles: 0 });
+      expect(await listTablesWithSecret()).toEqual([]);
+    }
+  });
+
+  it("and a stored one is a mismatch until a manual edit overrides it", async () => {
     const paths = writeWorkbookWithRawSummary();
     await apply(paths);
     const compare = () =>
@@ -189,9 +237,15 @@ describe("an unapproved summary never reaches the CRM", () => {
     );
 
     const after = await compare();
+    await database.query(
+      `insert into public.contact_research_edits (contact_id, sales_profile)
+       select contact_id, '' from public.contact_sources where source_id = 'SYN-P01'`,
+    );
+    const overridden = await compare();
 
     expect(before.mismatches).toEqual([]);
     expect(after.mismatches).toEqual([{ check: "profile", position: 1 }]);
     expect(JSON.stringify(after).includes(SECRET)).toBe(false);
+    expect(overridden.mismatches).toEqual([]);
   });
 });
