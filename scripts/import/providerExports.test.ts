@@ -1353,6 +1353,18 @@ describe("i1-research", () => {
         "Patient\u2019s chart is",
         "The name of the patient is",
         "A patient named",
+        "Patient\u2019s first and last names are",
+        "Patient's first or last name is",
+        "Patients first and last names are",
+        "Patient first & last name",
+        "Patient's first/last name is",
+        "Patient's first, middle, and last names are",
+        "Patient's given as well as family name is",
+        "Patient's and guardian's names are",
+        "A patient whose first and last names are",
+        "The first and last names of both patients are",
+        "Patient's initials are",
+        "Patient's home address is",
       ].map((field): [string, Partial<Sheets>] => [
         `the wording "${field}" of a profile`,
         withProfiles(["SYN-P01", `${field} ${SECRET}`, ""]),
@@ -1372,6 +1384,7 @@ describe("i1-research", () => {
         "?patient_first_name=",
         "?q=Patient%20First%20Name%3A%20",
         "?q=Patient%E2%80%99s%20first%20name%20is%20",
+        "?q=Patient%E2%80%99s+first+and+last+names+are+",
         "?token=",
       ].map((query): [string, Partial<Sheets>] => [
         `the link ${query} of a profile source`,
@@ -1424,6 +1437,20 @@ describe("i1-research", () => {
         `Spoke with ${SECRET} about the registry`,
         `Unreviewed notes ${SECRET} https://research.example.invalid/report/7`,
         SECRET,
+        `Please update ${SECRET} listing`,
+        `PLEASE UPDATE ${SECRET} LISTING`,
+        `Update ${SECRET} listing`,
+        `Updating ${SECRET} listing`,
+        `Kindly refresh ${SECRET} directory`,
+        `Copied ${SECRET} listing`,
+        `NPPES update ${SECRET} listing`,
+        `Contact ${SECRET} registry`,
+        `Re-verify ${SECRET} listing`,
+        `Don\u2019t use ${SECRET} listing`,
+        `${SECRET} disputes new listing`,
+        `Fixture registry; correct ${SECRET} listing`,
+        `Update ${SECRET} Board of Medicine`,
+        `Please update ${SECRET} listing https://research.example.invalid/report/7`,
       ].map((text) => [`the short note "${text}"`, "unreviewed_source", text]),
     ])("holds a source that is %s, not a name or link", (_, code, text) => {
       const again = path.join(root, "again");
@@ -1462,6 +1489,10 @@ describe("i1-research", () => {
       "NPPES",
       "NPPES; Fixture state license lookup (May 2026)",
       "directory.example.com",
+      "Fixture Medical Research Council directory",
+      "CMS Open Payments dataset 2026",
+      "NPPES search",
+      "fixture medical board license lookup",
     ])("accepts the source %s", (source) => {
       const result = convertSheets(withProfiles(["SYN-P01", "", source]));
 
@@ -1485,6 +1516,8 @@ describe("i1-research", () => {
     it.each([
       "Handles claim disputes and appeals for fixture surgeons",
       "High patient volume and a strong brand name",
+      "Every patient's visit supports a strong brand name",
+      "First and last stop for patient care, a trusted name",
       "The surgeon\u2019s patients are mostly out of network",
     ])("does not include the ordinary business wording %s", (text) => {
       const result = convertSheets(withProfiles(["SYN-P01", text, ""]));

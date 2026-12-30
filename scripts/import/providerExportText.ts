@@ -120,9 +120,19 @@ export const toMailboxKey = (email: string) => {
 const URL_IN_TEXT = /https?:\/\/\S+/gi;
 const LABEL = /([^.,;:=#|\n]+)[:=#]/g;
 const APOSTROPHE = /[\u2018\u2019\u201b\u2032\u02b9\u02bc\u00b4\u0060\uff07]/g;
+// "first and last" or "first, middle/last" can stand before one field.
+const FIELD_QUALIFIER =
+  "(?:first|middle|last|full|given|family|sur|fore|maiden|birth|legal|preferred|other|real|own|complete|whose|the)";
+const FIELD_GAP = String.raw`[^a-z\d.!?;]*`;
+const FIELD_LIST = `(?:${FIELD_QUALIFIER}${FIELD_GAP}(?:(?:and|or|nor|plus|as|well)${FIELD_GAP})*)*`;
 const PATIENT_FIELDS = [
-  /(?<![a-z])patient(?:'?s'?)?[\s_-]*(?:(?:first|middle|last|full|given|family|sur|maiden|birth|legal|preferred)[\s_-]*)*(?:names?|id|mrn|dob|record|chart)(?![a-z])/i,
-  /(?<![a-z])names?\s+of\s+(?:(?:the|a|this|our)\s+)?patient/i,
+  new RegExp(
+    String.raw`(?<![a-z])patient(?:'?s'?)?[\s_(-]*${FIELD_LIST}(?:names?|initials|id|mrn|dob|record|chart)(?![a-z])`,
+    "i",
+  ),
+  // A possessive names the patient's own field, whatever stands in between.
+  /(?<![a-z])(?:patient|pt)(?:'s|s')(?:[^a-z.!?;]+[a-z]+){0,6}?[^a-z.!?;]+(?:(?<!(?:brand|trade|practice|clinic|firm|company|business|group)[\s-])names?|surnames?|initials|birthday|address|phone number)(?![a-z])/i,
+  /(?<![a-z])names?\s+of\s+(?:(?:the|a|an|this|that|these|those|our|his|her|their|one|both|all|each|every)\s+){0,2}patient/i,
   /(?<![a-z])patient\s+(?:(?:is|was)\s+)?(?:named|called)(?![a-z])/i,
 ];
 
@@ -185,10 +195,10 @@ const SOURCE_NAME = /^[\p{L}\p{M}\p{N} .,;&'’()/+–-]*$/u;
 const SOURCE_PART_BREAK =
   /[,;()]|\s[/+–-]+\s|(?<=\p{L}{2})(?<!\b(?:st|mt|ft))\.(?:\s|$)/iu;
 const SOURCE_DATE =
-  /(?:^|\s)(?:(?:q[1-4]|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)\s)?(?:19|20)\d{2}(?:-\d{2}){0,2}$/;
-const SOURCE_HOST = /^(?:[a-z\d-]+\.)+(?:com|org|net|gov|edu|us)$/;
+  /(?:^|\s)(?:(?:q[1-4]|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)\s)?(?:19|20)\d{2}(?:-\d{2}){0,2}$/i;
+const SOURCE_HOST = /^(?:[a-z\d-]+\.)+(?:com|org|net|gov|edu|us)$/i;
 const SOURCE_AGENCY =
-  /(?:^|\s)(?:board|department) of (?:(?:registration|in|public|medical|osteopathic) ){0,3}(?:medicine|health|examiners|licensure)$/;
+  /(?:^|\s)(?:board|department) of (?:(?:registration|in|public|medical|osteopathic) ){0,3}(?:medicine|health|examiners|licensure)$/i;
 const SOURCE_WORD = /^(?:\p{L}[\p{L}\p{M}\p{N}.&'’/-]*|&|\d{1,4})$/u;
 const SOURCE_NOUNS = toWordSet(
   "directory directories registry registries survey surveys file files",
@@ -224,21 +234,101 @@ const PROSE_WORDS = toWordSet(
   "notes comment comments memo message messages voicemail reminder todo",
   "today tomorrow yesterday morning afternoon evening lunch",
   "claim case chart",
+  "please pls plz kindly thanks thank urgent urgently asap immediately now",
+  "also just again never always dont doesnt didnt cant cannot wont lets",
+  "wrong incorrect outdated update updates updated updating refresh refreshed",
+  "remove removed delete deleted verify verified confirm confirmed fix fixed",
+);
+// An instruction starts with one of these. Later in a name, most are ordinary.
+const ACTION_WORDS = toWordSet(
+  "update refresh renew remove delete erase drop purge clear add append insert",
+  "include exclude fix correct amend edit revise modify change adjust replace",
+  "swap merge move copy transfer verify confirm validate ensure review audit",
+  "inspect examine compare match request require order obtain acquire get grab",
+  "fetch pull push take bring give make create build set reset put keep hold",
+  "save store use try look search research investigate resolve handle process",
+  "complete finish finalize prepare submit file upload download import export",
+  "print scan post publish share forward return reply respond contact notify",
+  "inform alert remind invite schedule reschedule arrange cancel stop start",
+  "begin open close reopen enter log record report mark flag tag label assign",
+  "claim escalate discuss clarify explain note list read write rewrite enrich",
+  "clean cleanup dedupe deduplicate consult reach phone fax mail dial ping",
+  "ignore skip avoid suppress hide unlist relist reinstate restore disable",
+  "enable activate deactivate approve reject deny dispute appeal bill pay",
+  "go chase track monitor trace locate gather collect retrieve run select",
+  "choose pick upgrade downgrade archive refer apply register enroll sign",
+  "subscribe unsubscribe recheck redo revisit recall block unblock rename",
+  "retire terminate withdraw revoke suspend pause resume retry reconfirm",
+  "reverify revalidate resubmit resend redact mask sync reconcile link attach",
+  "answer help assist work show display present provide supply offer describe",
+  "identify determine complain sue settle negotiate expedite prioritize route",
+  "redirect deliver mention quote cite credit charge refund warn advise",
+  "recommend suggest propose consider remember forget beware wait expect",
+);
+// After its first word, a name has only these and words with a capital.
+const DESCRIPTIVE_WORDS = toWordSet(
+  "of and the public use open access data state county city federal national",
+  "regional local international medical osteopathic health healthcare care",
+  "clinical clinic hospital physician physicians provider providers doctor",
+  "doctors surgeon surgeons surgery surgical dental nursing nurse specialty",
+  "specialist specialists practice practices practitioner practitioners group",
+  "groups facility facilities member members membership staff faculty alumni",
+  "license licenses licensed licensure licensing certification registration",
+  "enrollment online web official annual quarterly monthly weekly insurance",
+  "insurer payer network plan plans medicare medicaid research business",
+  "company professional trade conference event attendee exhibitor speaker",
+  "publication report reports",
 );
 
+/** Also finds "replace" in "replacing", "copy" in "copied", "drop" in "dropped". */
+const isActionWord = (word: string) => {
+  const stem = word.replace(/(?:e?s|e?d|ing)$/, "");
+  const forms = [word, stem, `${stem}e`, stem.replace(/i$/, "y")];
+  return [...forms, stem.replace(/(.)\1$/, "$1")].some((form) =>
+    ACTION_WORDS.has(form),
+  );
+};
+
+/** An instruction can end in a source noun, so every word must fit a name. */
+const isNameWord = (text: string, index: number, { length }: string[]) => {
+  const word = normalize(text);
+  const parts = word.replace(/['’]/g, "").split(/[-/]/);
+  return (
+    SOURCE_WORD.test(text) &&
+    !parts.some((part) => PROSE_WORDS.has(part)) &&
+    (index === 0
+      ? length === 1 || !parts.some(isActionWord)
+      : /[\p{Lu}\p{N}&]/u.test(text) ||
+        DESCRIPTIVE_WORDS.has(word) ||
+        SOURCE_NOUNS.has(word))
+  );
+};
+
+/** "Open" starts an instruction, but not in "CMS Open Payments dataset". */
+const dropKnownSource = (name: string): string => {
+  const known = [...KNOWN_SOURCES].find((source) =>
+    normalize(name).startsWith(`${source} `),
+  );
+  return known ? dropKnownSource(name.slice(known.length + 1)) : name;
+};
+
 const isSourceName = (part: string) => {
-  const text = normalize(part);
-  const name = text.replace(SOURCE_DATE, "").trim();
-  if (name === "" || KNOWN_SOURCES.has(name) || SOURCE_HOST.test(name)) {
+  const name = part.normalize("NFKC").replace(SOURCE_DATE, "").trim();
+  if (
+    name === "" ||
+    KNOWN_SOURCES.has(normalize(name)) ||
+    SOURCE_HOST.test(name)
+  ) {
     return true;
   }
-  const withoutAgency = name.replace(SOURCE_AGENCY, "");
+  const rest = dropKnownSource(name);
+  const withoutAgency = rest.replace(SOURCE_AGENCY, "");
   const words = withoutAgency.split(" ").filter(Boolean);
   const last = words.findLast((word) => !/^\d+$/.test(word)) ?? "";
   return (
     words.length <= MAX_SOURCE_NAME_WORDS &&
-    words.every((word) => SOURCE_WORD.test(word) && !PROSE_WORDS.has(word)) &&
-    (withoutAgency !== name || SOURCE_NOUNS.has(last))
+    words.every(isNameWord) &&
+    (withoutAgency !== rest || SOURCE_NOUNS.has(normalize(last)))
   );
 };
 

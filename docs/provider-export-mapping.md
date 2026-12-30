@@ -136,16 +136,16 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 The screen starts with `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts`, the one that `save_prospect` uses for a sales profile. It reads every cell that would be written, before and after line breaks are removed, and every combined value. It also holds:
 
 - a label before `:`, `=` or `#` that names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
-- a patient's name, ID, birth date, record or chart without a label, such as `Patient's first name is` or `name of the patient`. A straight, curly or missing apostrophe makes no difference.
+- a patient's name, ID, birth date, record or chart without a label, such as `Patient's first name is`, `Patient's first and last names are` or `name of the patient`. A straight, curly or missing apostrophe makes no difference. After `patient's` with an apostrophe, a name, initials, birthday, address or phone number within a few words is held too.
 - a link that fails the link check of a sales summary, for example because it has a patient field or an access token.
 
 A `research_source` must also be a short name, a link or both. A name has at most 80 characters, has only letters, digits and simple punctuation, and does not mention a patient. Each part of it, between commas, semicolons, brackets, spaced dashes or sentences, must be one of these:
 
-- a name of at most eight words that ends in a word such as directory, registry or file (`SOURCE_NOUNS`), or in an agency such as Board of Medicine. It has no word of a note, such as call, after or notes (`PROSE_WORDS`).
+- a name of at most eight words that ends in a word such as directory, registry or file (`SOURCE_NOUNS`), or in an agency such as Board of Medicine. It has no word of a note, such as call, please or notes (`PROSE_WORDS`), and does not start with an instruction, such as update or contact (`ACTION_WORDS`). After the first word, a word without a capital must be a usual one, such as public or license (`DESCRIPTIVE_WORDS`).
 - a source in `KNOWN_SOURCES`, such as NPPES, or a website such as `directory.example.com`.
 - a date.
 
-Other text is held as `unreviewed_source`, and so is a real source that the lists in `scripts/import/providerExportText.ts` do not know. Check it, then add it to `KNOWN_SOURCES` or use its link. A note that is worded like a name, or is inside a link, is not recognized, so read the sources in a preview too.
+Other text is held as `unreviewed_source`, and so is a real source that the lists in `scripts/import/providerExportText.ts` do not know. Check it, then add it to `KNOWN_SOURCES` or use its link. `Research registry` is held too, because it starts like an instruction. A note that is worded like a name, or is inside a link, is not recognized, so read the sources in a preview too.
 
 A sensitive cell in any row of an ID holds the prospect. A working row without a prospect is held alone.
 
