@@ -34,11 +34,20 @@ const SHOW_STATE: Record<string, (page: Page) => Promise<void>> = {
   [USER_MENU]: async (page) => {
     await page.getByRole("button", { name: "Open user menu" }).press("Enter");
     await expect(page.getByRole("menuitem", { name: "Profile" })).toBeFocused();
-    // The dark capture measures the menu, which grows while it opens.
-    await regionOf(page, USER_MENU).evaluate((menu) =>
-      Promise.all(menu.getAnimations().map(({ finished }) => finished)),
-    );
   },
+};
+
+/** A new state animates in, so a color or box read before the end is not its own. */
+const showState = async (page: Page, region: string) => {
+  await SHOW_STATE[region]?.(page);
+  await regionOf(page, region).evaluate((element) =>
+    Promise.all(
+      element
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.effect?.getTiming().iterations === 1)
+        .map(({ finished }) => finished),
+    ),
+  );
 };
 
 let storybook: ChildProcess;
@@ -109,7 +118,7 @@ for (const theme of THEMES) {
     }, testInfo) => {
       const options = { browser, testInfo, screen: SCREEN, theme };
       const page = await openStory(options);
-      await SHOW_STATE[region]?.(page);
+      await showState(page, region);
 
       await compareRegion({ ...options, page, region });
 
@@ -124,7 +133,7 @@ for (const theme of THEMES) {
     const options = { browser, testInfo, screen: SCREEN, theme };
     const board = await openBoard(options);
     const page = await openStory(options);
-    await SHOW_STATE.focus(page);
+    await showState(page, "focus");
 
     expect(await outlineOf(page)).toEqual(await outlineOf(board));
 
