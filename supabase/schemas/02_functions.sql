@@ -2470,6 +2470,7 @@ declare
   v_claim record;
   v_deal public.deals;
   v_from public.deals;
+  v_estimate public.deals;
 begin
   select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
   if v_claim.replayed then
@@ -2559,8 +2560,19 @@ begin
     end if;
     perform crm_private.move_deal_activity(v_from.id, v_deal.id, null);
     update public.deal_notes as note set deal_id = v_deal.id where note.deal_id = v_from.id;
+    v_estimate := case
+      when num_nonnulls(
+        nullif(v_deal.amount, 0), v_deal.cases_per_month, v_deal.win_rate_percent, v_deal.average_award
+      ) > 0 then v_deal
+      else v_from
+    end;
     update public.deals as deal
-    set amount = coalesce(deal.amount, v_from.amount),
+    set amount = v_estimate.amount,
+      cases_per_month = v_estimate.cases_per_month,
+      win_rate_percent = v_estimate.win_rate_percent,
+      average_award = v_estimate.average_award,
+      fee_percent = coalesce(deal.fee_percent, v_from.fee_percent),
+      term_months = coalesce(deal.term_months, v_from.term_months),
       expected_closing_date = coalesce(deal.expected_closing_date, v_from.expected_closing_date),
       onboarded_on = coalesce(deal.onboarded_on, v_from.onboarded_on),
       first_used_on = coalesce(deal.first_used_on, v_from.first_used_on),
@@ -2698,6 +2710,38 @@ begin
   end) is not true then
     raise exception using
       errcode = '22023', message = 'invalid deal close evidence', hint = 'crm_deal_close_evidence';
+  end if;
+
+  return new;
+end;
+$$;
+
+-- A trigger, because a failed CHECK constraint echoes the refused row.
+create or replace function crm_private.set_deal_estimate()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if (new.fee_percent is distinct from old.fee_percent and new.fee_percent not between 0 and 100)
+    or (new.win_rate_percent is distinct from old.win_rate_percent and new.win_rate_percent not between 0 and 100)
+    or (new.term_months is distinct from old.term_months and new.term_months < 1)
+    or (new.cases_per_month is distinct from old.cases_per_month and new.cases_per_month < 0)
+    or (new.average_award is distinct from old.average_award and new.average_award < 0)
+    or (new.amount is distinct from old.amount and new.amount < 0)
+  then
+    raise exception using errcode = '22023', message = 'invalid deal estimate', hint = 'crm_deal_estimate_invalid';
+  end if;
+
+  if num_nulls(new.cases_per_month, new.win_rate_percent, new.average_award, new.fee_percent) = 0 then
+    new.amount := round(
+      new.fee_percent * new.win_rate_percent * new.average_award * new.cases_per_month * 12 / 10000
+    );
+  elsif tg_op = 'UPDATE'
+    and num_nulls(old.cases_per_month, old.win_rate_percent, old.average_award, old.fee_percent) = 0
+    and new.amount is not distinct from old.amount
+  then
+    new.amount := null;
   end if;
 
   return new;

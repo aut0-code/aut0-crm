@@ -9,6 +9,7 @@ import {
   toConfiguredValues,
   toInteger,
   toIsoDate,
+  toNumber,
   toText,
 } from "./parseCell";
 import type { ImportCell, ImportRow, ProcessImportBatch } from "./types";
@@ -83,6 +84,11 @@ export function useDealImport(): ProcessImportBatch {
               description: toText(row.description),
               // amount lands in a bigint column, which rejects "4500.50"
               amount: toInteger(row.amount),
+              fee_percent: toNumber(row.fee_percent),
+              term_months: toInteger(row.term_months),
+              cases_per_month: toInteger(row.cases_per_month),
+              win_rate_percent: toNumber(row.win_rate_percent),
+              average_award: toInteger(row.average_award),
               expected_closing_date: toClosingDate(row.expected_closing_date),
               sales_id: identity?.id,
               index: indexes.get(row) ?? 0,

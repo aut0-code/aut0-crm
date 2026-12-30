@@ -1,4 +1,10 @@
-import { required, useRecordContext, useTranslate } from "ra-core";
+import {
+  maxValue,
+  minValue,
+  required,
+  useRecordContext,
+  useTranslate,
+} from "ra-core";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
@@ -13,8 +19,18 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { AutocompleteContactInput } from "../contacts/AutocompleteContactInput.tsx";
 import type { Deal } from "../types";
-import { findDealLabel, validateClosingDate } from "./dealUtils";
+import {
+  findDealLabel,
+  getDealEstimate,
+  validateClosingDate,
+  validateTwoDecimals,
+  validateWholeNumber,
+} from "./dealUtils";
 import { CLOSED_STAGES } from "./stages";
+
+const validateFee = [minValue(0), maxValue(100), validateTwoDecimals];
+const validateTerm = [minValue(1), validateWholeNumber];
+const validateEstimate = [minValue(0), validateWholeNumber];
 
 export const DealInputs = () => {
   const isMobile = useIsMobile();
@@ -65,7 +81,6 @@ const DealLinkedToInputs = () => {
 const DealMiscInputs = () => {
   const { dealCategories } = useConfigurationContext();
   const translate = useTranslate();
-  const isBudgetRequired = useRecordContext<Deal>()?.id == null;
   return (
     <div className="flex flex-col gap-4 flex-1">
       <h6 className="text-lg font-semibold">
@@ -80,10 +95,21 @@ const DealMiscInputs = () => {
         helperText={false}
       />
       <NumberInput
-        source="amount"
-        defaultValue={0}
+        source="fee_percent"
+        step={0.01}
+        validate={validateFee}
         helperText={false}
-        validate={isBudgetRequired ? required() : undefined}
+      />
+      <NumberInput
+        source="term_months"
+        validate={validateTerm}
+        helperText={false}
+      />
+      <NumberInput
+        source="amount"
+        format={(amount: number | null) => getDealEstimate({ amount }) ?? ""}
+        validate={validateEstimate}
+        helperText={false}
       />
       <DateInput
         validate={validateClosingDate}

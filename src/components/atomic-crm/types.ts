@@ -133,7 +133,7 @@ export type Deal = {
   categories: string[];
   stage: string;
   description: string;
-  amount: number;
+  amount: number | null;
   created_at: string;
   updated_at: string;
   archived_at?: string;
@@ -145,6 +145,11 @@ export type Deal = {
   lost_reason?: string | null;
   onboarded_on?: string | null;
   first_used_on?: string | null;
+  fee_percent?: number | null;
+  term_months?: number | null;
+  cases_per_month?: number | null;
+  win_rate_percent?: number | null;
+  average_award?: number | null;
 } & Pick<RaRecord, "id">;
 
 export type DealNote = {

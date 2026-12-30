@@ -26,9 +26,6 @@ const SKIPPED = [
   "companies.current_vendor",
   "contact_channels.type",
   "contacts.preferred_next_step",
-  "deals.estimate",
-  "deals.fee_percent",
-  "deals.term_months",
 ];
 
 const TOTALS = {

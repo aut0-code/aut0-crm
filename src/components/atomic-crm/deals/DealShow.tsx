@@ -31,6 +31,7 @@ import {
   findDealLabel,
   formatDealCategories,
   formatISODateString,
+  getDealEstimate,
   isPastISODateString,
 } from "./dealUtils";
 
@@ -59,6 +60,7 @@ const DealShowContent = () => {
   const record = useRecordContext<Deal>();
   if (!record) return null;
   const closingDate = record.expected_closing_date;
+  const estimate = getDealEstimate(record);
 
   return (
     <>
@@ -111,13 +113,13 @@ const DealShowContent = () => {
               </div>
             </div>
 
-            {record.amount != null && (
+            {estimate != null && (
               <div className="flex flex-col mr-10">
                 <span className="text-xs text-muted-foreground tracking-wide">
                   {translate("resources.deals.fields.amount")}
                 </span>
                 <span className="text-sm">
-                  {record.amount.toLocaleString("en-US", {
+                  {estimate.toLocaleString("en-US", {
                     notation: "compact",
                     style: "currency",
                     currency,

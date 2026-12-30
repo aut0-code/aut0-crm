@@ -51,7 +51,7 @@ export const NumberInput = (props: NumberInputProps) => {
     const numberValue = parse(value);
 
     setValue(value);
-    field.onChange(numberValue ?? 0);
+    field.onChange(numberValue);
   };
 
   const [value, setValue] = useState<string | undefined>(

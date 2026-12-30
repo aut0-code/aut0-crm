@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 import { FormToolbar } from "../layout/FormToolbar";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
+import { getDealSaveErrorKey } from "../providers/supabase/deal-pipeline";
 import type { Deal } from "../types";
 import { DealInputs } from "./DealInputs";
 
@@ -43,6 +44,8 @@ export const DealEdit = ({ open, id }: { open: boolean; id?: string }) => {
                   _scrollToTop: false,
                 });
               },
+              onError: (error) =>
+                notify(getDealSaveErrorKey(error), { type: "error" }),
             }}
           >
             <EditHeader />

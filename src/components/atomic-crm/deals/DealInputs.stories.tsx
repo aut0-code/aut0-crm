@@ -37,12 +37,14 @@ const defaultData = {
 export const CreateForm = ({
   children,
   data = defaultData,
+  onSave,
 }: {
   children?: ReactNode;
   data?: any;
+  onSave?: (deal: Deal) => void;
 }) => (
   <StoryWrapper data={data}>
-    <Create resource="deals">
+    <Create resource="deals" mutationOptions={{ onSuccess: onSave }}>
       <Form defaultValues={{ contact_ids: [], index: 0, sales_id: 0 }}>
         <DealInputs />
         <FormToolbar>
@@ -57,9 +59,11 @@ export const CreateForm = ({
 export const EditForm = ({
   stage = "won",
   onSave,
+  deal,
 }: {
   stage?: string;
   onSave?: (deal: Deal) => void;
+  deal?: Partial<Deal>;
 }) => (
   <StoryWrapper
     data={{
@@ -72,6 +76,7 @@ export const EditForm = ({
           contact_ids: [],
           onboarded_on: null,
           first_used_on: null,
+          ...deal,
         }),
       ],
     }}

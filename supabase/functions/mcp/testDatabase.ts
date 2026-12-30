@@ -75,13 +75,24 @@ const SUPABASE_STUBS = `
     grant all on functions to anon, authenticated, service_role;
 `;
 
-export async function createTestDatabase(): Promise<PGlite> {
-  const database = new PGlite({ extensions: { citext, pgcrypto, unaccent } });
-  await database.exec(SUPABASE_STUBS);
-  for (const file of readdirSync(MIGRATIONS).sort()) {
+type MigrationFilter = (file: string) => boolean;
+
+export async function applyMigrations(
+  database: PGlite,
+  isIncluded: MigrationFilter = () => true,
+): Promise<void> {
+  for (const file of readdirSync(MIGRATIONS).sort().filter(isIncluded)) {
     const sql = readFileSync(path.join(MIGRATIONS, file), "utf8");
     await database.exec(sql.replace(MISSING_EXTENSIONS, ""));
   }
+}
+
+export async function createTestDatabase(
+  isIncluded?: MigrationFilter,
+): Promise<PGlite> {
+  const database = new PGlite({ extensions: { citext, pgcrypto, unaccent } });
+  await database.exec(SUPABASE_STUBS);
+  await applyMigrations(database, isIncluded);
   return database;
 }
 

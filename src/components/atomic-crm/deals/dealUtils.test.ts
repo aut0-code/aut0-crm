@@ -2,6 +2,7 @@ import { commands } from "vitest/browser";
 
 import {
   formatISODateString,
+  getDealEstimate,
   isISODateString,
   isPastISODateString,
   validateClosingDate,
@@ -21,6 +22,16 @@ describe("validateClosingDate", () => {
       expect(validateClosingDate(value)).toBe("resources.deals.invalid_date");
     },
   );
+});
+
+describe("getDealEstimate", () => {
+  it.each([
+    [90720, 90720],
+    [0, null],
+    [null, null],
+  ])("reads an amount of %s as %s", (amount, estimate) => {
+    expect(getDealEstimate({ amount })).toBe(estimate);
+  });
 });
 
 describe("isISODateString", () => {

@@ -14,6 +14,7 @@ import {
   SingleResource,
   WithoutDealsResource,
 } from "./DataImportButton.stories";
+import dealsSample from "./deals_sample.csv?raw";
 import type { ImportRow, ProcessImportBatch } from "./types";
 import { useCompanyImport } from "./useCompanyImport";
 import { useDealImport } from "./useDealImport";
@@ -236,6 +237,38 @@ describe("DataImportButton", () => {
     expect(deals[1].company_id).toBe(companies[0].id);
     // stage is required, so an empty cell falls back to the first stage
     expect(deals[1].stage).toBe("initial");
+  });
+
+  it("imports the fee, the term and the estimate numbers of the sample file", async () => {
+    const [header, firstRow] = dealsSample.split("\n");
+    const dataProvider = createDataProvider({
+      db: createCrmDb(),
+      latency: 0,
+      silent: true,
+    });
+    const screen = await render(
+      <StoryWrapper dataProvider={dataProvider}>
+        <DataImportButton resource="deals" />
+      </StoryWrapper>,
+    );
+
+    await screen.getByRole("button", { name: "Import CSV" }).click();
+    await screen
+      .getByLabelText("CSV File")
+      .upload(csvFile("deals.csv", [header, firstRow, "No numbers"]));
+    await screen.getByRole("button", { name: "Start import" }).click();
+    await expect.element(screen.getByText(/Import complete/)).toBeVisible();
+
+    const { data: deals } = await listAll(dataProvider, "deals");
+    expect(deals[0]).toMatchObject({
+      fee_percent: 15,
+      term_months: 12,
+      cases_per_month: 60,
+      win_rate_percent: 70,
+      average_award: 1200,
+      amount: 90720,
+    });
+    expect(deals[1].amount).toBeUndefined();
   });
 
   it.each(["0226-09-30", "2026-02-31", "not a date"])(

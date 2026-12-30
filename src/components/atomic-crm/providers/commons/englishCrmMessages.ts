@@ -347,7 +347,12 @@ export const englishCrmMessages = {
         company_id: "Company",
         contact_ids: "Contacts",
         categories: "Categories",
-        amount: "Budget",
+        amount: "Yearly estimate",
+        fee_percent: "Fee (% of wins)",
+        term_months: "Term (months)",
+        cases_per_month: "Cases a month",
+        win_rate_percent: "Win rate (%)",
+        average_award: "Average award",
         expected_closing_date: "Expected closing date",
         stage: "Stage",
         signed_on: "Signed on",
@@ -400,6 +405,12 @@ export const englishCrmMessages = {
         title: "Import deals",
       },
       invalid_date: "Invalid date",
+      validation: {
+        whole_number: "Must be a whole number",
+        two_decimals: "Use at most two decimals",
+        estimate_refused:
+          "Not saved: the fee and win rate must be from 0 to 100, the term at least one month, and no number can be negative.",
+      },
       no_closing_date: "No closing date",
       deal_count: "%{smart_count} deal |||| %{smart_count} deals",
       partial_deal_count:
