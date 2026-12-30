@@ -2683,6 +2683,45 @@ begin
 end;
 $$;
 
+create or replace function crm_private.propose_customer(
+  p_company_id bigint,
+  p_contact_ids bigint[],
+  p_fixture_run_id text
+)
+returns public.crm_customers
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_customer public.crm_customers;
+begin
+  if p_company_id is not null then
+    insert into public.crm_customers (company_id, name, fixture_run_id)
+    select company.id, case when company.name ~ '\S' then company.name end, p_fixture_run_id
+    from public.companies as company
+    where company.id = p_company_id
+      and company.fixture_run_id is not distinct from p_fixture_run_id
+      and not exists (select from public.rcm_practice_links where rcm_company_id = company.id)
+    on conflict (company_id) do nothing;
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.company_id = p_company_id
+      and not exists (select from public.rcm_practice_links where rcm_company_id = p_company_id);
+  elsif cardinality(p_contact_ids) = 1 then
+    insert into public.crm_customers (contact_id, name, fixture_run_id)
+    select contact.id, case when full_name ~ '\S' then btrim(full_name) end, p_fixture_run_id
+    from public.contacts as contact, concat_ws(' ', contact.first_name, contact.last_name) as full_name
+    where contact.id = p_contact_ids[1]
+    on conflict (contact_id) do nothing;
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.contact_id = p_contact_ids[1];
+  end if;
+  return v_customer;
+end;
+$$;
+
 -- SECURITY DEFINER: members cannot write setups.
 CREATE OR REPLACE FUNCTION "crm_private"."open_customer_setup"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
@@ -2691,11 +2730,14 @@ CREATE OR REPLACE FUNCTION "crm_private"."open_customer_setup"() RETURNS "trigge
 declare
   v_prior_reason constant text := coalesce(current_setting('crm.audit_reason', true), '');
   v_owner_id bigint;
-  v_contact_id bigint;
+  v_participants bigint[];
+  v_customer public.crm_customers;
   v_setup_id bigint;
   v_task_id bigint;
 begin
-  if tg_op = 'UPDATE' and old.stage = 'won' then
+  if tg_op = 'UPDATE' and (
+    old.stage = 'won' or exists (select from public.crm_customer_setups where deal_id = new.id)
+  ) then
     return null;
   end if;
 
@@ -2707,30 +2749,40 @@ begin
   order by member.id is not distinct from new.sales_id desc
   limit 1;
 
-  select contact.id into v_contact_id
-  from unnest(new.contact_ids) with ordinality as participant(id, position)
-  join public.contacts as contact on contact.id = participant.id
-  where contact.fixture_run_id is not distinct from new.fixture_run_id
-  order by participant.position
-  limit 1
-  for key share of contact;
+  select array_agg(contact.id order by array_position(new.contact_ids, contact.id)) into v_participants
+  from (
+    select id
+    from public.contacts
+    where id = any(new.contact_ids) and fixture_run_id is not distinct from new.fixture_run_id
+    order by id
+    for key share
+  ) as contact;
 
-  insert into public.crm_customer_setups (deal_id, company_id, status, fixture_run_id)
+  if v_owner_id is not null and cardinality(v_participants) > 0 then
+    v_customer := crm_private.propose_customer(new.company_id, v_participants, new.fixture_run_id);
+  end if;
+
+  insert into public.crm_customer_setups (deal_id, company_id, customer_id, status, fixture_run_id)
   values (
-    new.id, new.company_id,
-    case when num_nonnulls(v_owner_id, v_contact_id) = 2 then 'open' else 'pending_review' end,
+    new.id, new.company_id, v_customer.id,
+    case
+      when v_customer.id is null then 'pending_review'
+      when v_customer.name_confirmed_at is not null
+        or (v_customer.company_id is not null and v_customer.name is not null) then 'open'
+      else 'needs_confirmation'
+    end,
     new.fixture_run_id
   )
   on conflict (deal_id) do nothing
   returning id into v_setup_id;
-  if v_setup_id is null or v_owner_id is null or v_contact_id is null then
+  if v_setup_id is null or v_owner_id is null or v_participants is null then
     return null;
   end if;
 
   perform set_config('crm.audit_reason', 'followup_scheduled', true);
   insert into public.tasks (contact_id, deal_id, sales_id, type, text, due_date, fixture_run_id)
   values (
-    v_contact_id, new.id, v_owner_id, 'follow-up', 'Start customer setup: ' || new.name,
+    v_participants[1], new.id, v_owner_id, 'follow-up', 'Start customer setup: ' || new.name,
     now() + interval '1 day', new.fixture_run_id
   )
   returning id into v_task_id;
@@ -2773,6 +2825,155 @@ begin
     end if;
   end loop;
   return old;
+end;
+$$;
+
+create or replace function crm_private.keep_solo_customer()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_customer public.crm_customers;
+  v_contact_id bigint;
+  v_existing_id bigint;
+begin
+  select * into v_customer from public.crm_customers where contact_id = old.id for update;
+  if not found then
+    return old;
+  end if;
+
+  select contact.id into v_contact_id
+  from public.crm_customer_setups as setup
+  join public.deals as deal on deal.id = setup.deal_id
+  join public.contacts as contact on contact.id = any(deal.contact_ids)
+  where setup.customer_id = v_customer.id
+    and contact.id <> old.id
+    and contact.fixture_run_id is not distinct from v_customer.fixture_run_id
+  order by setup.id, array_position(deal.contact_ids, contact.id)
+  limit 1
+  for key share of contact;
+  if not found then
+    return old;
+  end if;
+
+  select id into v_existing_id from public.crm_customers where contact_id = v_contact_id for update;
+  if not found then
+    update public.crm_customers set contact_id = v_contact_id, updated_at = now() where id = v_customer.id;
+    return old;
+  end if;
+
+  update public.crm_customer_setups set customer_id = v_existing_id where customer_id = v_customer.id;
+  update public.crm_customers
+  set name = v_customer.name, name_confirmed_at = v_customer.name_confirmed_at, updated_at = now()
+  where id = v_existing_id and name_confirmed_at is null and v_customer.name_confirmed_at is not null;
+  return old;
+end;
+$$;
+
+create or replace function public.save_customer_setup(
+  p_request_key text,
+  p_setup_id bigint,
+  p_expected_version integer,
+  p_draft jsonb
+)
+returns table (
+  setup_id bigint, customer_id bigint, status text, version integer, draft jsonb, replayed boolean
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_is_service constant boolean := crm_private.current_request_principal() like 'service:%';
+  v_request_hash text;
+  v_claim record;
+  v_setup public.crm_customer_setups;
+  v_name text;
+begin
+  if (p_setup_id is not null and p_expected_version >= 1) is not true then
+    raise exception using errcode = '22023', message = 'invalid customer setup version';
+  end if;
+  if (
+    jsonb_typeof(p_draft) = 'object'
+    and octet_length(p_draft::text) <= 16384
+    and jsonb_typeof(coalesce(p_draft -> 'customer_name', 'null')) in ('string', 'null')
+    and length(coalesce(p_draft ->> 'customer_name', '')) <= 200
+    and jsonb_typeof(coalesce(p_draft -> 'confirm_customer_name', 'false')) = 'boolean'
+    and jsonb_typeof(coalesce(p_draft -> 'selected_contact_ids', 'null')) in ('array', 'null')
+    and not exists (
+      select
+      from jsonb_array_elements(
+        case jsonb_typeof(p_draft -> 'selected_contact_ids')
+          when 'array' then p_draft -> 'selected_contact_ids' else '[]'
+        end
+      ) as selected(contact_id)
+      where selected.contact_id::text !~ '^-?[0-9]{1,18}$'
+    )
+  ) is not true then
+    raise exception using
+      errcode = '22023', message = 'invalid customer setup draft', hint = 'crm_customer_setup_draft';
+  end if;
+
+  v_request_hash := crm_private.request_payload_hash(jsonb_build_object(
+    'setup_id', p_setup_id, 'expected_version', p_expected_version, 'draft', p_draft
+  ));
+  select * into v_claim
+  from crm_private.claim_request_key('save_customer_setup', p_request_key, v_request_hash);
+
+  select setup.* into v_setup
+  from public.crm_customer_setups as setup
+  where setup.id = p_setup_id
+    and (v_is_service or setup.fixture_run_id is not distinct from crm_private.current_fixture_run_id())
+  for update;
+  if not found then
+    raise exception using
+      errcode = '22023', message = 'customer setup not found', hint = 'crm_customer_setup_not_found';
+  end if;
+
+  if v_claim.replayed then
+    return query select
+      v_setup.id, v_setup.customer_id, v_setup.status, v_setup.version, v_setup.draft, true;
+    return;
+  end if;
+
+  if v_setup.version <> p_expected_version then
+    raise exception using
+      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+  end if;
+
+  if (p_draft ->> 'confirm_customer_name')::boolean then
+    if v_setup.status = 'pending_review' or v_setup.customer_id is null then
+      raise exception using
+        errcode = '22023', message = 'customer setup is pending review', hint = 'crm_customer_setup_pending_review';
+    end if;
+
+    select case when p_draft ? 'customer_name' then p_draft ->> 'customer_name' else customer.name end into v_name
+    from public.crm_customers as customer
+    where customer.id = v_setup.customer_id
+    for update;
+    if (v_name ~ '\S') is not true then
+      raise exception using
+        errcode = '22023', message = 'customer name is required', hint = 'crm_customer_setup_name_required';
+    end if;
+
+    update public.crm_customers as customer
+    set name = btrim(v_name, E' \t\r\n'), name_confirmed_at = now(), updated_at = now()
+    where customer.id = v_setup.customer_id;
+    v_setup.status := 'open';
+  end if;
+
+  update public.crm_customer_setups as setup
+  set draft = p_draft, status = v_setup.status, version = setup.version + 1, updated_at = now()
+  where setup.id = v_setup.id
+  returning setup.* into v_setup;
+
+  perform crm_private.complete_request_key(
+    'save_customer_setup', p_request_key, v_request_hash, 'crm_customer_setups', v_setup.id, gen_random_uuid()
+  );
+  return query select
+    v_setup.id, v_setup.customer_id, v_setup.status, v_setup.version, v_setup.draft, false;
 end;
 $$;
 

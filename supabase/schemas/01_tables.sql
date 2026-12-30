@@ -719,6 +719,24 @@ create table public.crm_match_queue (
   )
 );
 
+create table public.crm_customers (
+  id bigint generated always as identity primary key,
+  company_id bigint
+    constraint crm_customers_company_id_key unique
+    references public.companies(id) on update cascade on delete cascade,
+  contact_id bigint
+    constraint crm_customers_contact_id_key unique
+    references public.contacts(id) on update cascade on delete cascade,
+  name text
+    constraint crm_customers_name_check check (name ~ '\S'),
+  name_confirmed_at timestamptz,
+  fixture_run_id text references public.fixture_runs(run_id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint crm_customers_account_check check (num_nonnulls(company_id, contact_id) = 1),
+  constraint crm_customers_confirmed_name_check check (name_confirmed_at is null or name is not null)
+);
+
 create table public.crm_customer_setups (
   id bigint generated always as identity primary key,
   deal_id bigint not null
@@ -726,11 +744,21 @@ create table public.crm_customer_setups (
     references public.deals(id) on update cascade on delete cascade,
   company_id bigint references public.companies(id) on update cascade on delete set null,
   status text not null
-    constraint crm_customer_setups_status_check check (status in ('open', 'pending_review')),
+    constraint crm_customer_setups_status_check check (status in ('open', 'needs_confirmation', 'pending_review')),
   followup_task_id bigint references public.tasks(id) on update cascade on delete set null,
   fixture_run_id text references public.fixture_runs(run_id),
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  customer_id bigint references public.crm_customers(id) on update cascade on delete set null,
+  draft jsonb not null default '{}'
+    constraint crm_customer_setups_draft_check check (jsonb_typeof(draft) = 'object'),
+  version integer not null default 1
+    constraint crm_customer_setups_version_check check (version >= 1),
+  invited_at timestamptz,
+  onboarded_on date
+    constraint crm_customer_setups_onboarded_on_check check (onboarded_on between '1900-01-01' and '2900-12-31'),
+  first_used_on date
+    constraint crm_customer_setups_first_used_on_check check (first_used_on between '1900-01-01' and '2900-12-31')
 );
 
 --
@@ -864,6 +892,9 @@ create unique index crm_delivery_attempts_live_key
   on public.crm_delivery_attempts (revision_id) where state <> 'failed';
 create index crm_delivery_attempts_fixture_run_id_idx
   on public.crm_delivery_attempts (fixture_run_id) where fixture_run_id is not null;
+create index crm_customers_fixture_run_id_idx
+  on public.crm_customers (fixture_run_id) where fixture_run_id is not null;
+create index crm_customer_setups_customer_id_idx on public.crm_customer_setups (customer_id);
 create index crm_customer_setups_company_id_idx on public.crm_customer_setups (company_id);
 create index crm_customer_setups_followup_task_id_idx on public.crm_customer_setups (followup_task_id);
 create index crm_customer_setups_fixture_run_id_idx
