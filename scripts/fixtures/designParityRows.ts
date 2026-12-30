@@ -5,6 +5,16 @@ import path from "node:path";
 export type Values = Record<string, unknown>;
 type Keyed = Values & { key: string; sales: string };
 type Channel = { kind: string; value: string; scope: string; type: string };
+type ParityVendor = {
+  name: string;
+  type: string;
+  handles?: string;
+  what_we_know?: string;
+  learned_how?: string;
+  learned_on?: string;
+  learned_by?: string;
+  vendor_company?: string;
+};
 type ParityContact = Keyed & {
   company: string;
   channels: Channel[];
@@ -34,7 +44,11 @@ export type ParityData = {
     administrator?: boolean;
     crm_role?: string;
   })[];
-  companies: (Keyed & { contact_total: number; size?: string })[];
+  companies: (Keyed & {
+    contact_total: number;
+    size?: string;
+    current_vendor?: ParityVendor;
+  })[];
   contacts: ParityContact[];
   tasks: (Values & { contact: string; sales: string })[];
   deals: ParityDeal[];
@@ -92,6 +106,11 @@ const COMPANY_SIZES: Record<string, number> = {
   "10 to 49 employees": 50,
   "50 to 249 employees": 250,
 };
+const VENDOR_TYPES: Record<string, string> = {
+  "Law firm": "law_firm",
+  "RCM company": "rcm_company",
+  "Billing company": "billing_company",
+};
 // A saved noteStatuses list replaces defaultNoteStatuses, so the colors are repeated here.
 const NOTE_STATUS_COLORS: Record<string, string> = {
   cold: "#7dbde8",
@@ -144,18 +163,47 @@ export const configurationOf = ({ configuration }: ParityData) => ({
   ),
 });
 
+const vendorValues = (vendor: ParityVendor): Values =>
+  vendor.type === "In house"
+    ? { vendor_arrangement: "in_house" }
+    : {
+        vendor_arrangement: "outside_vendor",
+        vendor_name: vendor.name,
+        vendor_type: VENDOR_TYPES[vendor.type],
+        vendor_handles: vendor.handles,
+        vendor_known: vendor.what_we_know,
+        vendor_source: vendor.learned_how,
+        vendor_learned_on: vendor.learned_on,
+      };
+
+const vendorCompaniesFirst = (companies: ParityData["companies"]) => [
+  ...companies.filter(({ current_vendor }) => !current_vendor),
+  ...companies.filter(({ current_vendor }) => current_vendor),
+];
+
 const companyRows = ({ companies }: ParityData): Row[] =>
-  companies.map(({ key, sales, contact_total: _, size, ...values }) => ({
-    table: "companies",
-    key,
-    values: {
-      created_at: UNDATED,
-      logo: NO_IMAGE,
-      ...values,
-      ...(size && { size: COMPANY_SIZES[size] }),
-    },
-    refs: { sales_id: `sales/${sales}` },
-  }));
+  vendorCompaniesFirst(companies).map(
+    ({ key, sales, contact_total: _, size, current_vendor, ...values }) => ({
+      table: "companies",
+      key,
+      values: {
+        created_at: UNDATED,
+        logo: NO_IMAGE,
+        ...values,
+        ...(size && { size: COMPANY_SIZES[size] }),
+        ...(current_vendor && vendorValues(current_vendor)),
+      },
+      refs: {
+        sales_id: `sales/${sales}`,
+        ...(current_vendor?.vendor_company && {
+          vendor_company_id: `companies/${current_vendor.vendor_company}`,
+        }),
+        ...(current_vendor?.learned_by && {
+          vendor_recorded_by: `sales/${current_vendor.learned_by}`,
+        }),
+      },
+    }),
+  );
 
 const directChannels = (channels: Channel[], kind: string, field: string) =>
   channels

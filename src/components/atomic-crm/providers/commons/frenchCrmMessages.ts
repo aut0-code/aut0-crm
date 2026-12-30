@@ -25,6 +25,16 @@ export const frenchCrmMessages = {
         description: "Description",
         context_links: "URLs de contexte",
         sales_id: "Responsable de compte",
+        company_type: "Type",
+        vendor_arrangement: "Organisation",
+        vendor_name: "Nom du prestataire",
+        vendor_type: "Type de prestataire",
+        vendor_company_id: "Prestataire dans le CRM",
+        vendor_handles: "Prend en charge",
+        vendor_known: "Ce que nous savons",
+        vendor_source: "Comment nous l'avons appris",
+        vendor_learned_on: "Date de l'information",
+        vendor_recorded_by: "Enregistré par",
       },
       empty: {
         description: "Il semble que la liste de vos entreprises soit vide.",
@@ -57,6 +67,31 @@ export const frenchCrmMessages = {
         ten_to_forty_nine_employees: "10-49 employés",
         fifty_to_two_hundred_forty_nine_employees: "50-249 employés",
         two_hundred_fifty_or_more_employees: "250 employés ou plus",
+      },
+      company_types: {
+        provider: "Prestataire de soins",
+        rcm: "Société RCM",
+      },
+      vendor_arrangements: {
+        not_known: "Inconnue",
+        in_house: "En interne",
+        outside_vendor: "Prestataire externe",
+      },
+      vendor_types: {
+        law_firm: "Cabinet d'avocats",
+        rcm_company: "Société RCM",
+        billing_company: "Société de facturation",
+        other: "Autre",
+      },
+      vendor: {
+        title: "Prestataire actuel",
+        description:
+          "Pour notre propre contexte. Rien n'est connecté à ce prestataire.",
+        learned_on: "Appris le %{date}",
+        learned_on_by: "Appris le %{date} par %{name}",
+        clear: "Effacer les informations du prestataire",
+        clear_before_rcm:
+          "Effacez les informations du prestataire avant de transformer cette entreprise en société RCM.",
       },
       billing_links: {
         title: "Relations de facturation",

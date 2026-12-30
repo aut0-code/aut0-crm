@@ -2,14 +2,20 @@ import { useCallback } from "react";
 import { useDataProvider, useGetIdentity } from "ra-core";
 
 import { mapSizeToCategory } from "../companies/sizes";
+import {
+  companyTypes,
+  vendorArrangements,
+  vendorTypes,
+} from "../companies/vendorFacts";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { createEachRow } from "./createEachRow";
-import { toConfiguredValue, toNumber, toText } from "./parseCell";
+import { toConfiguredValue, toKnownValue, toNumber, toText } from "./parseCell";
 import type { ImportCell, ProcessImportBatch } from "./types";
 
 /**
  * Creates a company per CSV row. Unknown columns are ignored, missing ones are
- * left empty — except `name`, which the database requires.
+ * left empty — except `name`, which the database requires. A company without a
+ * type becomes a provider.
  */
 export function useCompanyImport(): ProcessImportBatch {
   const { companySectors } = useConfigurationContext();
@@ -19,7 +25,7 @@ export function useCompanyImport(): ProcessImportBatch {
   return useCallback(
     (batch) =>
       createEachRow(
-        batch.map((row) =>
+        batch.map(async (row) =>
           dataProvider.create("companies", {
             data: {
               name: toText(row.name),
@@ -36,6 +42,25 @@ export function useCompanyImport(): ProcessImportBatch {
               description: toText(row.description),
               revenue: toText(row.revenue),
               tax_identifier: toText(row.tax_identifier),
+              company_type: toKnownValue(
+                row.company_type,
+                companyTypes,
+                "company_type",
+              ),
+              vendor_arrangement: toKnownValue(
+                row.vendor_arrangement,
+                vendorArrangements,
+                "vendor_arrangement",
+              ),
+              vendor_name: toText(row.vendor_name),
+              vendor_type: toKnownValue(
+                row.vendor_type,
+                vendorTypes,
+                "vendor_type",
+              ),
+              vendor_handles: toText(row.vendor_handles),
+              vendor_known: toText(row.vendor_known),
+              vendor_source: toText(row.vendor_source),
               sales_id: identity?.id,
               created_at: new Date().toISOString(),
             },

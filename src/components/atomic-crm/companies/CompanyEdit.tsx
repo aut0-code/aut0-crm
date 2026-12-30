@@ -4,6 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { CompanyInputs } from "./CompanyInputs";
 import { CompanyAside } from "./CompanyAside";
 import { FormToolbar } from "../layout/FormToolbar";
+import { toVendorPayload } from "./vendorFacts";
 
 export const CompanyEdit = () => (
   <EditBase
@@ -14,7 +15,7 @@ export const CompanyEdit = () => (
       if (values.website && !values.website.startsWith("http")) {
         values.website = `https://${values.website}`;
       }
-      return values;
+      return toVendorPayload(values);
     }}
   >
     <div className="mt-2 flex gap-8">

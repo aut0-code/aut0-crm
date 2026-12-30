@@ -25,6 +25,16 @@ export const englishCrmMessages = {
         description: "Description",
         context_links: "Context links",
         sales_id: "Account manager",
+        company_type: "Type",
+        vendor_arrangement: "Arrangement",
+        vendor_name: "Vendor name",
+        vendor_type: "Vendor type",
+        vendor_company_id: "Vendor in the CRM",
+        vendor_handles: "Handles",
+        vendor_known: "What we know",
+        vendor_source: "How we learned it",
+        vendor_learned_on: "Date learned",
+        vendor_recorded_by: "Recorded by",
       },
       empty: {
         description: "It seems your company list is empty.",
@@ -57,6 +67,31 @@ export const englishCrmMessages = {
         ten_to_forty_nine_employees: "10-49 employees",
         fifty_to_two_hundred_forty_nine_employees: "50-249 employees",
         two_hundred_fifty_or_more_employees: "250 or more employees",
+      },
+      company_types: {
+        provider: "Provider",
+        rcm: "RCM company",
+      },
+      vendor_arrangements: {
+        not_known: "Not known",
+        in_house: "In house",
+        outside_vendor: "Outside vendor",
+      },
+      vendor_types: {
+        law_firm: "Law firm",
+        rcm_company: "RCM company",
+        billing_company: "Billing company",
+        other: "Other",
+      },
+      vendor: {
+        title: "Current vendor",
+        description:
+          "For our own context. Nothing is connected to this vendor.",
+        learned_on: "Learned on %{date}",
+        learned_on_by: "Learned on %{date} by %{name}",
+        clear: "Clear vendor facts",
+        clear_before_rcm:
+          "Clear the vendor facts before changing this company to an RCM company.",
       },
       billing_links: {
         title: "Billing relationships",
