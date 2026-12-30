@@ -128,23 +128,28 @@ The screen reads every cell that would be written, in all five files, before and
 - `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
 - A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too.
 - A link fails the link check of a sales summary, for example because it has an access token.
+- A link has an encoded character that cannot be read, such as `%E9`, a broken code beside a good one, or an HTML code such as `&#32;`. Links are decoded until no code is left, up to 10 times.
 - The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
+- The cell mentions a patient and has a phrase that introduces an alias, such as `known as`, `goes by`, `referred to as` or `call her`. The verb can have any form, and other words can stand between its parts, as in `known to us as`, but both parts must be in one sentence.
 - The cell has `patient's` and an address or phone.
 
-Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction` is one example. Reword it in the export and convert again.
+Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction` and `Known for patient care as well as speed` are examples. Reword it in the export and convert again.
 
 ### Research sources
 
-A `research_source` is a link, a short name or both, of at most 80 characters. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+A `research_source` is a link, a short name or both. The name can have at most 80 characters. Links are taken out before the count, so a long report link is fine. A link cannot have encoded spaces or invisible characters. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
 
-- a date, a website such as `directory.example.com`, or a source in `KNOWN_SOURCES`, such as NPPES.
-- a name that starts with a word in `ORIGIN_WORDS` or a known source, ends with a word in `SOURCE_NOUNS` or an agency such as Board of Medicine, and has only words from those lists and `DESCRIPTIVE_WORDS`.
+- a date, a website such as `directory.example.com`, or one or more sources in `KNOWN_SOURCES`, such as NPPES.
+- `Google` or `Google Maps`, alone or with one word in `LAST_RECORDS`, such as `Google Maps listing`.
+- a name that starts with an entry in `ORIGINS`, a known source or a state board or department, and ends with a word in `LAST_RECORDS` or `BODIES` or an agency such as Board of Medicine. Between them it has only entries in `DESCRIPTIONS`, joined by nothing, `of`, `and` or `&`.
 
-One word that is not on the lists holds the prospect, whatever it means. So a real publisher that nobody has reviewed is held too, such as `Acme provider directory`. Use its link, or add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can start an instruction to `ORIGIN_WORDS`. `synthetic` and `fixture` are there for the fictional exports.
+A word that can also be a verb, such as open, use, report or license, counts only in a phrase that `DESCRIPTIONS` lists, such as `public use`, or, for a few such as license, right before the last word, as in `license lookup`. `State` counts only after a place or before a board or department. So `State license listing` is held, and `Fixture state license lookup` is not.
+
+One word that is not on the lists holds the prospect, whatever it means. So a real publisher that nobody has reviewed is held too, such as `Acme provider directory`. Use its link, or add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can be a verb on its own. Add the phrase it belongs to. `synthetic` and `fixture` are there for the fictional exports.
 
 ## Limits
 
-- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is a note in the path of a link, unless it has encoded spaces. Read the profiles and sources in a preview before an import.
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens. Read the profiles and sources in a preview before an import.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.

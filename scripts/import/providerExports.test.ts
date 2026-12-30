@@ -1452,6 +1452,17 @@ const INSTRUCTION_SOURCES = [
   `Disregard ${SECRET} listing`,
   `Omit ${SECRET} listing`,
 ];
+const ALIASES = [
+  `The patient is known to us as ${SECRET}`,
+  `The patient prefers to go by ${SECRET}`,
+];
+const REVIEWED_WORD_INSTRUCTIONS = [
+  "Google the surgeon and open the hospital website",
+  "State the license and registration in the listing",
+];
+const LINK = "https://research.example.invalid/";
+const UNREADABLE_INSTRUCTION = `${LINK}?q=Omit%20${SECRET}%20listing&v=%`;
+const DOUBLE_ENCODED_INSTRUCTION = `${LINK}?q=Omit%2520${SECRET}%2520listing`;
 
 describe("i1-privacy", () => {
   it("the base screen alone misses the round 4 cases", () => {
@@ -1485,6 +1496,31 @@ describe("i1-privacy", () => {
     `Patient First Name: ${SECRET}`,
     `On Tuesday | someone wrote: ${SECRET}`,
     `https://research.example.invalid/report?token=${SECRET}`,
+    ...ALIASES,
+    `The patient, known to Dr. Fixture and the staff as ${SECRET}`,
+    `Staff know this patient as ${SECRET}`,
+    `We knew the patient by ${SECRET}`,
+    `${SECRET} is how staff know the patient`,
+    `As ${SECRET} the patient is known`,
+    `The patient went for years by ${SECRET}`,
+    `Our patient has always gone by ${SECRET}`,
+    `The patient is going by ${SECRET}`,
+    `Nurses call the patient ${SECRET}`,
+    `The patient asks us to call her ${SECRET}`,
+    `The patient calls himself ${SECRET}`,
+    `A patient whom the nurses call ${SECRET}`,
+    `The patient identifies as ${SECRET}`,
+    `Staff identify the patient by ${SECRET}`,
+    `The patient is referred to by staff as ${SECRET}`,
+    `The patient answers to ${SECRET}`,
+    `The patient signs as ${SECRET}`,
+    `The patient was registered last week under ${SECRET}`,
+    `Patient a/k/a ${SECRET}`,
+    `Patient aliased ${SECRET}`,
+    `Naming the patient: ${SECRET}`,
+    `Date of the patient's birth ${SECRET}`,
+    `${LINK}?q=the%20patient%20goes%20by%20${SECRET}&v=%`,
+    `${LINK}?q=the%2520patient%2520goes%2520by%2520${SECRET}`,
   ])("reads %j as sensitive", (text) => {
     expect(isSensitiveText(text)).toBe(true);
   });
@@ -1497,6 +1533,17 @@ describe("i1-privacy", () => {
     "Handles claim disputes and appeals for fixture surgeons",
     "PT clinic, known as a fixture of the town",
     "Renamed in 2023, and the patient base is stable",
+    "Known for patient care and short waits",
+    "Serves as chief of surgery and is known for patient care",
+    "Well known for patient outcomes. Serves as a fixture director",
+    "Patients call the office directly, and staff call back the same day",
+    "On-call surgeon with high patient volume",
+    "A surgeon who knows patient needs",
+    "Goes above and beyond for patients, supported by staff",
+    "Patients go home the same day, supported by nurses",
+    "Patients are referred by fixture clinics",
+    "Listed as a top doctor, with strong patient reviews",
+    `Report ${LINK}?share=100%25`,
   ])("reads %j as ordinary business wording", (text) => {
     expect(isSensitiveText(text)).toBe(false);
   });
@@ -1520,6 +1567,32 @@ describe("i1-privacy", () => {
     "List synthetic directory",
     "Search file",
     "Synthetic use",
+    ...REVIEWED_WORD_INSTRUCTIONS,
+    "Google surgeon listing",
+    "Google NPPES",
+    "Google Healthgrades listing",
+    "State hospital license listing",
+    "NPPES open hospital website",
+    "NPPES state the license in the listing",
+    "CMS report provider listing",
+    "Open Payments; use the hospital website",
+    "American doctors use hospital directory",
+    "Florida physicians file insurance list",
+    "Fixture registry, access the member portal",
+    "Fixture list surgeon directory",
+    "New surgeon listing",
+    UNREADABLE_INSTRUCTION,
+    DOUBLE_ENCODED_INSTRUCTION,
+    `${LINK}?q=Omit%252520${SECRET}%252520listing`,
+    `${LINK}?q=Omit%252B${SECRET}%252Blisting`,
+    `${LINK}?q=Omit%20${SECRET}%20listing&v=%E9`,
+    `${LINK}?q=Omit%2520${SECRET}%2520listing&v=%25`,
+    `${LINK}?q=Omit%u0020${SECRET}%u0020listing`,
+    `${LINK}?q=Omit\uFF0520${SECRET}\uFF0520listing`,
+    `${LINK}?q=Omit%E2%80%8B${SECRET}%E2%80%8Blisting`,
+    `${LINK}Omit%2520${SECRET}%2520listing`,
+    `${LINK}?q=Omit&#32;${SECRET}&#32;listing`,
+    `${LINK}?q=Omit%${"25".repeat(20)}20${SECRET}`,
   ])("rejects the source %j", (source) => {
     expect(isSourceReference(source)).toBe(false);
   });
@@ -1539,8 +1612,35 @@ describe("i1-privacy", () => {
     "Google Maps listing",
     "fixture medical board license lookup",
     "New Hampshire Board of Medicine",
+    "Google",
+    "Google Maps",
+    "State Board of Medicine",
+    "State medical board directory",
+    "New York State Department of Health",
+    "Fixture Board of Medical Examiners license lookup",
+    "Fixture College of Physicians and Surgeons member directory",
+    "Fixture health plan provider directory",
+    "Fixture practice directory",
+    "North Florida surgeon directory",
+    "Healthgrades surgeon listing",
+    `${LINK}report/${"a".repeat(60)}`,
+    `Fixture registry ${LINK}report/${"a".repeat(60)}`,
+    `${LINK}report/7?q=spine%2Fsurgery`,
+    `${LINK}report/7?share=100%25`,
   ])("accepts the source %j", (source) => {
     expect(isSourceReference(source)).toBe(true);
+  });
+});
+
+describe("i1-privacy source length", () => {
+  const words = "fixture ".repeat(3) + "synthetic ".repeat(5);
+  const link = `${LINK}report/${"a".repeat(60)}`;
+
+  it("counts the 80 characters of the name without its link", () => {
+    expect(`${words}roster`).toHaveLength(80);
+    expect(isSourceReference(`${words}roster ${link}`)).toBe(true);
+    expect(isSourceReference(`${words}listing ${link}`)).toBe(false);
+    expect(isSourceReference(`${words}listing`)).toBe(false);
   });
 });
 
@@ -1568,6 +1668,7 @@ describe("i1-privacy conversion", () => {
     `Patient\u2019s first name is ${SECRET}`,
     `Patient\u2019s first and last names are ${SECRET}`,
     `Fixture\nSubject: ${SECRET}`,
+    ...ALIASES,
   ])("holds the prospect of the profile summary %j", (summary) => {
     const result = convertSheets(withProfile(summary));
 
@@ -1585,6 +1686,8 @@ describe("i1-privacy conversion", () => {
     ...INSTRUCTION_SOURCES,
     `Unreviewed notes - call ${SECRET} after lunch`,
     `Please update ${SECRET} listing`,
+    ...REVIEWED_WORD_INSTRUCTIONS,
+    DOUBLE_ENCODED_INSTRUCTION,
   ])("holds the prospect of the source %j", (research_source) => {
     const result = convertSheets(withProspect({ research_source }));
 
@@ -1592,6 +1695,23 @@ describe("i1-privacy conversion", () => {
       file: "prospects",
       row: 2,
       codes: ["unreviewed_source"],
+    });
+    expect(readAccepted()).not.toContain("SYN-P01");
+    expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it.each([
+    ["prospects", "research_source"],
+    ["profiles", "profile_summary"],
+  ] as const)("holds a link in %s %s that cannot be read", (file, header) => {
+    const result = convertSheets({
+      [file]: withCells(sheets[file], 1, { [header]: UNREADABLE_INSTRUCTION }),
+    });
+
+    expect(result.held).toContainEqual({
+      file: "prospects",
+      row: 2,
+      codes: ["sensitive_text"],
     });
     expect(readAccepted()).not.toContain("SYN-P01");
     expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
@@ -1635,6 +1755,7 @@ describe("i1-privacy conversion", () => {
   it.each([
     "Fixture IDR public use file",
     "https://research.example.invalid/report/7?page=2",
+    `${LINK}report/${"a".repeat(60)}`,
     "Fixture Board of Registration in Medicine",
   ])("accepts the source %s", (research_source) => {
     convertSheets(withProspect({ research_source }));
