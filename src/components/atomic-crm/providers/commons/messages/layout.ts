@@ -26,6 +26,7 @@ const en = {
     sign_out_hint: "End this session",
   },
   date: {
+    today: "Today",
     yesterday: "Yesterday",
     yesterday_inline: "yesterday",
   },
@@ -58,6 +59,7 @@ const fr = {
     sign_out_hint: "Terminer cette session",
   },
   date: {
+    today: "Aujourd’hui",
     yesterday: "Hier",
     yesterday_inline: "hier",
   },

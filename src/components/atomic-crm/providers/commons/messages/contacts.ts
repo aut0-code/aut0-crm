@@ -22,6 +22,25 @@ const en = {
     attach_file: "Attach a file",
     save: "Save note",
   },
+  table: {
+    name: "Name",
+    practice: "Practice",
+    reach: "Reach",
+    status: "Status",
+    follow_ups: "Follow-ups",
+    last_activity: "Last activity",
+    next_step: "Next step",
+    select_all: "Select all contacts",
+    select_one: "Select %{name}",
+    no_follow_ups: "None",
+    no_next_step: "Unavailable",
+    channel_status: {
+      direct: "Direct",
+      shared: "Shared office",
+      blocked: "Do not contact",
+      none: "No channel",
+    },
+  },
 } as const;
 
 const fr = {
@@ -45,6 +64,25 @@ const fr = {
     status: "Statut : %{status}",
     attach_file: "Joindre un fichier",
     save: "Enregistrer la note",
+  },
+  table: {
+    name: "Nom",
+    practice: "Cabinet",
+    reach: "Accès",
+    status: "Statut",
+    follow_ups: "Relances",
+    last_activity: "Dernière activité",
+    next_step: "Prochaine étape",
+    select_all: "Sélectionner tous les contacts",
+    select_one: "Sélectionner %{name}",
+    no_follow_ups: "Aucune",
+    no_next_step: "Indisponible",
+    channel_status: {
+      direct: "Direct",
+      shared: "Cabinet partagé",
+      blocked: "Ne pas contacter",
+      none: "Aucun canal",
+    },
   },
 } satisfies MessageSchema<typeof en>;
 
