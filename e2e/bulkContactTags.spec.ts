@@ -37,7 +37,9 @@ test("user adds a tag to several contacts", async ({
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveTitle(/aut0 CRM/);
-  await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Contacts", exact: true }),
+  ).toBeVisible();
 
   await menu.goToContacts();
   await expect(page.getByText("Ada Lovelace")).toBeVisible();

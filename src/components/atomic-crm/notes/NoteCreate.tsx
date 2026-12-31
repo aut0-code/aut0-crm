@@ -11,7 +11,7 @@ import {
   type RaRecord,
 } from "ra-core";
 import { useFormContext } from "react-hook-form";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { SaveButton } from "@/components/admin/form";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +35,7 @@ export const NoteCreate = ({
   const resource = useResourceContext();
   const record = useRecordContext();
   const { identity } = useGetIdentity();
+  const [defaultValues] = useState(() => ({ date: getCurrentDate() }));
 
   if (!record || !identity) return null;
 
@@ -42,7 +43,7 @@ export const NoteCreate = ({
 
   return (
     <CreateBase resource={resource} redirect={false}>
-      <Form>
+      <Form defaultValues={defaultValues}>
         <div className={cn("space-y-3", className)}>
           <NoteInputs
             defaultStatus={defaultStatus}
@@ -83,7 +84,10 @@ export const NoteCreateButton = ({
   const [update] = useUpdate();
   const notify = useNotify();
   const { identity } = useGetIdentity();
-  const { reset } = useFormContext();
+  const {
+    reset,
+    formState: { dirtyFields },
+  } = useFormContext();
   const { refetch } = useListContext();
 
   if (!record || !identity) return null;
@@ -133,7 +137,12 @@ export const NoteCreateButton = ({
         ...data,
         [foreignKeyMapping[reference]]: record.id,
         sales_id: identity.id,
-        date: new Date(data.date || getCurrentDate()).toISOString(),
+        // The default date is when the form opened, cut to the minute, so the note
+        // would sort below records created before it.
+        date: (dirtyFields.date && data.date
+          ? new Date(data.date)
+          : new Date()
+        ).toISOString(),
       })}
       mutationOptions={{
         onSuccess: handleSuccess,

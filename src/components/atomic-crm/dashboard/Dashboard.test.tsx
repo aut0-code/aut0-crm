@@ -24,7 +24,7 @@ describe("Dashboard", () => {
     {
       state: "with activity",
       data: { contacts: [contact], contact_notes: [note] },
-      landmark: "Latest Activity",
+      landmark: "Latest activity",
     },
     {
       state: "without any note",

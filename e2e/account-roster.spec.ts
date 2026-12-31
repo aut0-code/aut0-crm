@@ -140,7 +140,9 @@ const test = base.extend<{ workspace: Workspace }>({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Contacts", exact: true }),
+    ).toBeVisible();
 
     await cb({ group, secondPractice, firm, annex, doctors, manager });
   },
@@ -309,7 +311,7 @@ test("changes a company to RCM company and keeps its people, deals and links", a
   dismissToast,
   workspace: { group, firm },
 }) => {
-  test.skip(isMobile, "The mobile account page has no Edit company button");
+  test.skip(isMobile, "The company type is saved the same way on mobile");
   await linkInDatabase(firm, group);
   await insert("deals", {
     name: "Synthetic pilot",

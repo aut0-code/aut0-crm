@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyHeader.tsx`, `CompanyTypePill.tsx`, `CompanyContactsMobile.tsx`
+- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyHeader.tsx`, `CompanyTypePill.tsx`
 - `src/components/atomic-crm/companies/CompanyRoster.tsx`, `useCompanyRoster.ts`
 - `src/components/atomic-crm/companies/CompanyEdit.tsx`, `CompanyInputs.tsx`, `CompanyVendorInputs.tsx`, `vendorFacts.ts`
 - `src/components/atomic-crm/companies/AccountLinks.tsx`, `useAccountLinks.ts`
@@ -85,7 +85,7 @@ console.log("deals of the group:", count);
 READ
 ```
 
-Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile account page has no **Edit company** button. On mobile, the edit page opens only by its address, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. The roster is in the **Contacts** tab. The billing links are behind **More company actions** (the `...` button in the header), then **Billing relationships**, which opens a dialog. Following a link in the dialog opens that account and closes the dialog, and a reload closes it too, so open it again on each page.
+Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only. On mobile, **Edit** on the **Details** card opens the same edit page, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. The whole roster is in the **Contacts** tab. The **Overview** tab shows its first five contacts at both sizes. The billing links are behind **More company actions** (the `...` button in the header), then **Billing relationships**, which opens a dialog. Following a link in the dialog opens that account and closes the dialog, and a reload closes it too, so open it again on each page.
 
 1. Open the group. Its tabs read `Overview`, `Contacts 3`, `Deals 1` and `Activity`. Open **Contacts**. The roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`.
 2. Open **Billing relationships** from the header menu. Under **Billing / RCM firms**, open Ledger RCM. The dialog closes. Open **Billing relationships** again: its **Client practices** are the group and Northside Practice.

@@ -5,6 +5,7 @@
 - `docs/design/crm-redesign/**`: the reference images, `parity-data.json`, `regions.json` and `compare.mjs`
 - `scripts/fixtures/seedDesignParity.ts`, `scripts/fixtures/designParityRows.ts`
 - `src/components/atomic-crm/contacts/ContactList.tsx`
+- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyAside.tsx`, `CompanyRoster.tsx`, `CurrentVendorCard.tsx`
 
 ## How to get to it
 

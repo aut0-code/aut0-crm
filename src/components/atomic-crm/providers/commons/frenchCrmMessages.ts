@@ -380,12 +380,6 @@ export const frenchCrmMessages = {
           shared: "Partagé",
         },
       },
-      hot: {
-        empty_change_status:
-          'Changez le statut d\'un contact en ajoutant une note à ce contact et en cliquant sur "afficher les options".',
-        empty_hint: 'Les contacts avec un statut "chaud" apparaîtront ici.',
-        title: "Contacts chauds",
-      },
     },
     deals: {
       name: "Affaire |||| Affaires",
@@ -710,7 +704,6 @@ export const frenchCrmMessages = {
     },
     dashboard: {
       deals_pipeline: "Pipeline des affaires",
-      latest_activity: "Dernière activité",
       latest_activity_error:
         "Erreur lors du chargement de la dernière activité",
       latest_notes: "Mes dernières notes",
