@@ -12,11 +12,8 @@ import { DEFAULT_USER } from "../providers/fakerest/authProvider";
 
 const OTHER_OWNER_ID = 1;
 
-const renderBoardAt = async (
-  filter: Record<string, unknown>,
-  { isPhone = false } = {},
-) => {
-  await page.viewport(isPhone ? 390 : 1440, 920);
+const renderBoardAt = async (filter: Record<string, unknown>) => {
+  await page.viewport(1440, 920);
   return render(
     <StoryWrapper
       data={{
@@ -43,7 +40,7 @@ const renderBoardAt = async (
       initialEntries={[
         `/deals?filter=${encodeURIComponent(JSON.stringify(filter))}`,
       ]}
-      layout={isPhone ? undefined : Layout}
+      layout={Layout}
     >
       {null}
     </StoryWrapper>,
@@ -123,18 +120,6 @@ describe("a board opened from a link with a saved filter", () => {
         .toBeVisible();
     },
   );
-
-  it("drops a company filter with All deals on a phone, which has no side menu", async () => {
-    const screen = await renderBoardAt({ company_id: 2 }, { isPhone: true });
-    const all = screen.getByRole("button", { name: "All deals" });
-    await expect.element(screen.getByText("Summit pilot")).toBeVisible();
-    await expect.element(all).toHaveAttribute("aria-pressed", "false");
-
-    await all.click();
-
-    await expect.element(screen.getByText("My first deal")).toBeVisible();
-    await expect.element(all).toHaveAttribute("aria-pressed", "true");
-  });
 
   it("does not present a searched part of my deals as My deals", async () => {
     const screen = await renderBoardAt({

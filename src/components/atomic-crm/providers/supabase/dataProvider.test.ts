@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { CompanyTimelineEntry } from "../../types";
 import { getDataProvider } from "./dataProvider";
 
 const rpc = vi.fn();
@@ -375,6 +376,143 @@ describe("contact timeline", () => {
         sort,
       }),
     ).rejects.toThrow("contact_id");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("company timeline", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  const respondWith = (rows: CompanyTimelineEntry[], range: string) =>
+    fetchMock.mockResolvedValue(
+      Response.json(rows, { headers: { "Content-Range": range } }),
+    );
+  const listTimeline = (filter: object) =>
+    getDataProvider().getList<CompanyTimelineEntry>("company_timeline", {
+      filter,
+      pagination: { page: 2, perPage: 20 },
+      sort: { field: "id", order: "ASC" },
+    });
+  const getRequestedUrl = () => new URL(String(fetchMock.mock.calls[0][0]));
+
+  it("asks for one company's history, newest first with the id as tie-break, 20 per page", async () => {
+    const shared = {
+      company_id: 42,
+      contact_id: null,
+      actor_kind: null,
+      actor_sales_id: null,
+      direction: null,
+      summary: null,
+      interest: null,
+      source_url: null,
+      note_id: null,
+      draft_id: null,
+      deal_id: null,
+      event_id: null,
+      inbox_address: null,
+    };
+    const rows: CompanyTimelineEntry[] = [
+      {
+        ...shared,
+        id: "event.7.42",
+        occurred_at: "2026-12-05T10:00:00+00:00",
+        entry_kind: "email",
+        entry_group: "outreach",
+        direction: "inbound",
+        event_id: 7,
+        inbox_address: "office@example.com",
+      },
+      {
+        ...shared,
+        id: "deal_note.4.42",
+        occurred_at: "2026-12-04T10:00:00+00:00",
+        entry_kind: "deal_note",
+        entry_group: "note",
+        note_id: 4,
+        deal_id: 5,
+      },
+      {
+        ...shared,
+        id: "contact_note.3.42",
+        contact_id: 9,
+        occurred_at: "2026-12-03T10:00:00+00:00",
+        entry_kind: "note",
+        entry_group: "note",
+        note_id: 3,
+      },
+      {
+        ...shared,
+        id: "deal.5.42",
+        occurred_at: "2026-12-02T10:00:00+00:00",
+        entry_kind: "deal_added",
+        entry_group: "record",
+        deal_id: 5,
+      },
+      {
+        ...shared,
+        id: "company.42.42",
+        occurred_at: "2026-12-01T10:00:00+00:00",
+        entry_kind: "company_added",
+        entry_group: "record",
+        actor_kind: "person",
+        actor_sales_id: 2,
+      },
+    ];
+    respondWith(rows, "20-24/25");
+
+    const result = await listTimeline({ company_id: 42 });
+
+    expect(getRequestedUrl().pathname).toBe("/rest/v1/company_timeline");
+    expect(Object.fromEntries(getRequestedUrl().searchParams)).toEqual({
+      company_id: "eq.42",
+      order: "occurred_at.desc,id.desc.nullslast",
+      offset: "20",
+      limit: "20",
+    });
+    expect(result).toEqual({ data: rows, total: 25 });
+  });
+
+  it.each([
+    [{ entry_group: "note" }, "eq.note", null],
+    [{ entry_group: undefined }, null, null],
+    [{ "entry_kind@neq": "company_added" }, null, "neq.company_added"],
+  ])(
+    "narrows the history by group and kind: %o",
+    async (filter, group, kind) => {
+      respondWith([], "*/0");
+
+      await listTimeline({ company_id: 42, ...filter });
+
+      const { searchParams } = getRequestedUrl();
+      expect(searchParams.get("company_id")).toBe("eq.42");
+      expect(searchParams.get("entry_group")).toBe(group);
+      expect(searchParams.get("entry_kind")).toBe(kind);
+    },
+  );
+
+  it("asks for the company whose id is zero", async () => {
+    respondWith([], "*/0");
+
+    await listTimeline({ company_id: 0 });
+
+    expect(getRequestedUrl().searchParams.get("company_id")).toBe("eq.0");
+  });
+
+  it.each([
+    {},
+    { company_id: undefined },
+    { company_id: null },
+    { company_id: "" },
+  ])("rejects a history read without a company: %o", async (filter) => {
+    await expect(listTimeline(filter)).rejects.toThrow(
+      "company_timeline requires a company_id filter",
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

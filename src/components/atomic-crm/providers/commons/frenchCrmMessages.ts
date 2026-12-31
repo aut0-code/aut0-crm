@@ -457,6 +457,7 @@ export const frenchCrmMessages = {
           "Où l'accord signé est conservé. N'indiquez aucun détail de patient, de dossier ou d'e-mail.",
         reason_placeholder:
           "Un motif court. N'indiquez aucun détail de patient, de dossier ou d'e-mail.",
+        invalid_date: "Saisissez une date comme 30 déc. 2026",
         future_date: "La date de signature ne peut pas être dans le futur",
         updated: "Étape mise à jour",
         edit_help: "Changez l'étape depuis la page de l'affaire.",

@@ -23,6 +23,7 @@ import type {
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
+import { getCompanyTimelineFilter } from "../commons/companyTimeline";
 import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
@@ -40,6 +41,13 @@ const getBaseDataProvider = () =>
     supabaseClient: getSupabaseClient(),
     sortOrder: "asc,desc.nullslast" as any,
   });
+
+// Imported contacts share one date: without the id tie-break, their order changes with the page size
+const withIdTieBreak = (sort: GetListParams["sort"]) => {
+  if (!sort || sort.field === "id") return sort;
+  const direction = sort.order === "ASC" ? "asc" : "desc.nullslast";
+  return { ...sort, field: `${sort.field}.${direction},id` };
+};
 
 const processCompanyLogo = async (params: any) => {
   const logo = params.data.logo;
@@ -81,7 +89,10 @@ const getDataProviderWithCustomMethods = () => {
       if (resource === "contacts") {
         return getProspectList(
           (contactParams) =>
-            baseDataProvider.getList("contacts_summary", contactParams),
+            baseDataProvider.getList("contacts_summary", {
+              ...contactParams,
+              sort: withIdTieBreak(contactParams.sort),
+            }),
           params,
         );
       }
@@ -108,6 +119,13 @@ const getDataProviderWithCustomMethods = () => {
           ...params,
           filter: getContactTimelineFilter(params.filter),
           // ra-data-postgrest sorts on one field, so the id tie-break is part of it
+          sort: { field: "occurred_at.desc,id", order: "DESC" },
+        });
+      }
+      if (resource === "company_timeline") {
+        return baseDataProvider.getList("company_timeline", {
+          ...params,
+          filter: getCompanyTimelineFilter(params.filter),
           sort: { field: "occurred_at.desc,id", order: "DESC" },
         });
       }

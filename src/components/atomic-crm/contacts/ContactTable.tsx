@@ -24,6 +24,11 @@ import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ProspectOutreachLink } from "./ProspectOutreachLink";
 import { useContactLabel } from "./useContactLabel";
+import type {
+  ContactListPlace,
+  ContactListQuery,
+  ContactListState,
+} from "./useContactListNavigation";
 
 const STATUS_MEANINGS: Record<string, ChipMeaning> = {
   cold: "cold",
@@ -43,6 +48,16 @@ const MIDDLE_BUTTON = 1;
 
 export const ContactTable = ({ contacts }: { contacts: Contact[] }) => {
   const translate = useTranslate();
+  const { page, perPage, sort, filterValues, displayedFilters } =
+    useListContext();
+  const listQuery: ContactListQuery = {
+    filter: filterValues,
+    displayedFilters,
+    sort: sort.field,
+    order: sort.order,
+    page,
+    perPage,
+  };
   const { selectedIds, onSelect, toggleItem } = useRowSelection(contacts);
   const pageIds = contacts.map(({ id }) => id);
   const selectedCount = pageIds.filter((id) => selectedIds.includes(id)).length;
@@ -117,10 +132,14 @@ export const ContactTable = ({ contacts }: { contacts: Contact[] }) => {
         columns={columns}
         className={COMPACT_CELLS}
       >
-        {contacts.map((contact) => (
+        {contacts.map((contact, index) => (
           <RecordContextProvider key={contact.id} value={contact}>
             <ContactRow
               contact={contact}
+              listPlace={{
+                query: listQuery,
+                index: (page - 1) * perPage + index,
+              }}
               isSelected={selectedIds.includes(contact.id)}
               onToggle={toggleItem}
             />
@@ -173,10 +192,12 @@ const preventTextSelectionAndAutoscroll = (event: MouseEvent) => {
 
 const ContactRow = ({
   contact,
+  listPlace,
   isSelected,
   onToggle,
 }: {
   contact: Contact;
+  listPlace: ContactListPlace;
   isSelected: boolean;
   onToggle: (id: Identifier, isRange: boolean) => void;
 }) => {
@@ -185,8 +206,8 @@ const ContactRow = ({
   const dateLabel = useDateLabel();
   const name = useContactLabel()(contact);
   const recordPath = `/contacts/${contact.id}/show`;
+  const recordState: ContactListState = { contactList: listPlace };
   const recordHref = useHref(recordPath);
-  const channelStatus = contact.prospect?.channel_status;
 
   const openRecord = (event: MouseEvent) => {
     const isSelectingText = !window.getSelection()?.isCollapsed;
@@ -195,7 +216,7 @@ const ContactRow = ({
       window.open(recordHref, "_blank", "noopener");
       return;
     }
-    navigate(recordPath);
+    navigate(recordPath, { state: recordState });
   };
 
   return (
@@ -217,6 +238,7 @@ const ContactRow = ({
         >
           <Link
             to={recordPath}
+            state={recordState}
             className="flex min-w-0 items-center gap-[11px] text-inherit no-underline"
           >
             <span aria-hidden className="@max-[900px]:hidden">
@@ -244,14 +266,7 @@ const ContactRow = ({
         />
       </td>
       <td>
-        {channelStatus && (
-          <StatusChip
-            meaning={channelStatus}
-            label={translate(
-              `crm.contacts.table.channel_status.${channelStatus}`,
-            )}
-          />
-        )}
+        <ContactReachChip contact={contact} />
       </td>
       {/* At some widths, "In contract" needs part of the cell's padding. */}
       <td className="pr-1!">
@@ -280,13 +295,34 @@ const ContactRow = ({
   );
 };
 
-const ContactStatusChip = ({ status }: { status: string }) => {
+export const ContactReachChip = ({ contact }: { contact: Contact }) => {
+  const translate = useTranslate();
+  const channelStatus = contact.prospect?.channel_status;
+  if (!channelStatus) return null;
+  return (
+    <StatusChip
+      meaning={channelStatus}
+      label={translate(`crm.contacts.table.channel_status.${channelStatus}`)}
+    />
+  );
+};
+
+export const ContactStatusChip = ({
+  status,
+  fallbackLabel = null,
+}: {
+  status: string | null;
+  /** Labels a status that is unset or no longer configured. Without it, that status has no chip. */
+  fallbackLabel?: string | null;
+}) => {
   const { noteStatuses } = useConfigurationContext();
   const label = noteStatuses.find(({ value }) => value === status)?.label;
   return (
     <StatusChip
-      meaning={STATUS_MEANINGS[status] ?? CUSTOM_STATUS_MEANING}
-      label={label ?? null}
+      meaning={
+        status ? (STATUS_MEANINGS[status] ?? CUSTOM_STATUS_MEANING) : "tag"
+      }
+      label={label?.trim() ? label : fallbackLabel}
       isTruncated
     />
   );

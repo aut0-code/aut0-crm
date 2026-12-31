@@ -203,25 +203,18 @@ export const ProspectFilterSummary = () => {
     <>
       {practiceId != null && (
         <ActiveFilterButton
-          className="w-auto justify-between h-8"
           label={practice?.name ?? "resources.contacts.filters.practice"}
           value={{ company_id: practiceId }}
         />
       )}
       {specialty != null && (
         <ActiveFilterButton
-          className="w-auto justify-between h-8"
           label={<span>{specialty}</span>}
           value={{ "title@ilike": specialty }}
         />
       )}
       {CONTACTABILITY_FILTERS.map(({ label, value }) => (
-        <ActiveFilterButton
-          key={label}
-          className="w-auto justify-between h-8"
-          label={label}
-          value={value}
-        />
+        <ActiveFilterButton key={label} label={label} value={value} />
       ))}
     </>
   );

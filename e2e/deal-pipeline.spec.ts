@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
+import { format } from "date-fns";
 import { expect, test as base } from "./fixtures";
 
 const adminSupabase = createClient(
@@ -89,13 +90,37 @@ const test = base.extend<{ practice: Practice }>({
   },
 });
 
+const PHONE_BREAKPOINT = 768;
+
+const isPhone = (page: Page) => page.viewportSize()!.width < PHONE_BREAKPOINT;
+
 const stageColumn = (page: Page, stage: string) =>
   page.getByRole("region", { name: stage, exact: true });
 
-const dealCard = (page: Page, stage: string, dealName: string) =>
-  stageColumn(page, stage).getByRole("button", {
-    name: new RegExp(`^${dealName}`),
-  });
+const stageButton = (page: Page, stage: string) =>
+  page
+    .getByRole("group", { name: "Stage", exact: true })
+    .getByRole("button", { name: new RegExp(`^${stage} \\d+$`) });
+
+const expectStageCount = (page: Page, stage: string, count: number) =>
+  isPhone(page)
+    ? expect(stageButton(page, stage)).toHaveText(`${stage} ${count}`)
+    : expect(stageColumn(page, stage)).toContainText(
+        count === 1 ? "1 deal" : `${count} deals`,
+      );
+
+const revealDealCard = async (page: Page, stage: string, dealName: string) => {
+  const name = new RegExp(`^${dealName}`);
+  if (!isPhone(page)) {
+    return stageColumn(page, stage).getByRole("button", { name });
+  }
+  await stageButton(page, stage).click();
+  await expect(stageButton(page, stage)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  return page.getByRole("main").getByRole("link", { name });
+};
 
 const dealSheet = (page: Page, dealName: string) =>
   page.getByRole("dialog", { name: dealName, exact: true });
@@ -151,6 +176,38 @@ const closeDeal = async (page: Page, dealName: string) => {
   await expect(sheet).toBeHidden();
 };
 
+const openDealForm = async (page: Page, { harbor, harborId }: Practice) => {
+  const form = page.getByRole("dialog");
+  if (isPhone(page)) {
+    await page.goto(`/#/companies/${harborId}/show`);
+    await page.getByRole("link", { name: "New deal" }).click();
+    return form;
+  }
+  await page.getByRole("link", { name: "New deal" }).click();
+  await form.getByRole("combobox", { name: "Company" }).click();
+  await page.getByRole("option", { name: harbor }).click();
+  return form;
+};
+
+const startDiscussionFromList = async (page: Page, dealName: string) => {
+  const card = await revealDealCard(page, "Initial", dealName);
+  if (isPhone(page)) {
+    await card.click();
+    const sheet = dealSheet(page, dealName);
+    await sheet.getByRole("button", { name: "Move to In discussion" }).click();
+    await expect(sheet.getByRole("button", { name: "Mark won" })).toBeVisible();
+    await closeDeal(page, dealName);
+    await expect(page).toHaveURL(/#\/deals\?stage=initial$/);
+    return;
+  }
+  await card.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText(/You have lifted an item/)).toBeAttached();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText(/You have moved the item from/)).toBeAttached();
+  await page.keyboard.press("Space");
+};
+
 test("links two doctors into one agreement and keeps an independent one", async ({
   page,
   practice,
@@ -163,21 +220,18 @@ test("links two doctors into one agreement and keeps an independent one", async 
   expect(blakeDealId).not.toBe(groupDealId);
 
   await page.goto("/#/deals");
-  await expect(stageColumn(page, "Initial")).toContainText("2 deals");
+  await expectStageCount(page, "Initial", 2);
 
   await openDeal(page, groupDealId, harbor);
   await expectParticipants(page, ["Avery"], practice);
   await addParticipant(page, "Blake", practice);
   await expectParticipants(page, ["Avery", "Blake"], practice);
   await closeDeal(page, harbor);
-  await expect(stageColumn(page, "Initial")).toContainText("1 deal");
-  await expect(dealCard(page, "Initial", harbor)).toHaveCount(1);
+  await expectStageCount(page, "Initial", 1);
+  await expect(await revealDealCard(page, "Initial", harbor)).toHaveCount(1);
 
-  await page.getByRole("link", { name: "New Deal" }).click();
-  const form = page.getByRole("dialog");
+  const form = await openDealForm(page, practice);
   await form.getByRole("textbox", { name: "Name" }).fill(caseyDealName);
-  await form.getByRole("combobox", { name: "Company" }).click();
-  await page.getByRole("option", { name: harbor }).click();
   await form.getByLabel("Fee, % of wins").fill("15");
   await chooseTerm(page, "1 year");
   await expect(form.getByLabel(/estimate|budget|amount/i)).toHaveCount(0);
@@ -191,30 +245,31 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await page.getByRole("option", { name: `Casey Doctor-${marker}` }).click();
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(form).toBeHidden();
-  await expect(stageColumn(page, "Initial")).toContainText("2 deals");
+  await expectStageCount(page, "Initial", 2);
 
-  await dealCard(page, "Initial", harbor).focus();
-  await page.keyboard.press("Space");
-  await expect(page.getByText(/You have lifted an item/)).toBeAttached();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByText(/You have moved the item from/)).toBeAttached();
-  await page.keyboard.press("Space");
-  await expect(dealCard(page, "In discussion", harbor)).toHaveCount(1);
+  await startDiscussionFromList(page, harbor);
+  await expect(await revealDealCard(page, "In discussion", harbor)).toHaveCount(
+    1,
+  );
   await expect
     .poll(async () => (await readDeals()).map(({ stage }) => stage).sort())
     .toEqual(["in-discussion", "initial"]);
 
   await page.reload();
 
-  await expect(dealCard(page, "In discussion", harbor)).toHaveCount(1);
-  await expect(dealCard(page, "Initial", caseyDealName)).toHaveCount(1);
-  await expect(stageColumn(page, "In discussion")).toContainText("1 deal");
-  await expect(stageColumn(page, "Initial")).toContainText("1 deal");
-  await dealCard(page, "In discussion", harbor).click();
+  await expect(await revealDealCard(page, "In discussion", harbor)).toHaveCount(
+    1,
+  );
+  await expect(
+    await revealDealCard(page, "Initial", caseyDealName),
+  ).toHaveCount(1);
+  await expectStageCount(page, "In discussion", 1);
+  await expectStageCount(page, "Initial", 1);
+  await (await revealDealCard(page, "In discussion", harbor)).click();
   await expect(dealSheet(page, harbor)).toBeVisible();
   await expectParticipants(page, ["Avery", "Blake"], practice);
   await closeDeal(page, harbor);
-  await dealCard(page, "Initial", caseyDealName).click();
+  await (await revealDealCard(page, "Initial", caseyDealName)).click();
   await expect(dealSheet(page, `Casey agreement ${marker}`)).toBeVisible();
   await expectParticipants(page, ["Casey"], practice);
   await page.getByRole("link", { name: "Edit", exact: true }).click();
@@ -314,7 +369,9 @@ test("shows the empty board when there are no deals", async ({
 
   await expect(page.getByText("No deals found")).toBeVisible();
   await expect(page.getByRole("link", { name: "Create deal" })).toBeVisible();
-  await expect(stageColumn(page, "Initial")).toHaveCount(0);
+  await expect(
+    isPhone(page) ? stageButton(page, "Initial") : stageColumn(page, "Initial"),
+  ).toHaveCount(0);
   expect(await readDeals()).toEqual([]);
 });
 
@@ -434,27 +491,25 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   await openDeal(page, wonDealId, harbor);
   await page.getByRole("button", { name: "Move to In discussion" }).click();
   await page.getByRole("button", { name: "Mark won" }).click();
-  await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Mark won" })
-    .click();
-  await expect(actionForm(page, "Mark won").getByText("Required")).toHaveCount(
-    2,
-  );
+  const winForm = actionForm(page, "Mark won");
+  const submitWin = winForm.getByRole("button", { name: "Mark won" });
+  const signatureDate = winForm.getByLabel("Signature date");
+  await expect(signatureDate).toHaveValue(format(new Date(), "MMM d, yyyy"));
+  await submitWin.click();
+  await expect(winForm.getByText("Required")).toHaveCount(1);
+  await signatureDate.fill("");
+  await expect(winForm.getByText("Required")).toHaveCount(2);
   expect(await winWithoutEvidence(wonDealId, practice)).toMatchObject({
     hint: "crm_deal_close_evidence",
   });
   expect(await readOutcome(wonDealId)).toEqual(OPEN_OUTCOME);
 
-  await actionForm(page, "Mark won")
-    .getByLabel("Signature date")
-    .fill("2026-01-15");
-  await actionForm(page, "Mark won")
+  await signatureDate.fill("Jan 15, 2026");
+  await winForm
     .getByLabel("Signature evidence")
     .fill("Countersigned agreement on file");
-  await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Mark won" })
-    .click();
-  await expect(actionForm(page, "Mark won")).toBeHidden();
+  await submitWin.click();
+  await expect(winForm).toBeHidden();
   await openDeal(page, lostDealId, harbor);
   await page.getByRole("button", { name: "Mark lost" }).click();
   await actionForm(page, "Mark lost")
@@ -497,8 +552,8 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   await expectStep(page, "First use", "Mar 5");
   await expect(recordFirstUse).toBeHidden();
   await closeDeal(page, harbor);
-  await expect(stageColumn(page, "Won")).toContainText("1 deal");
-  await expect(stageColumn(page, "Lost")).toContainText("1 deal");
+  await expectStageCount(page, "Won", 1);
+  await expectStageCount(page, "Lost", 1);
 
   expect(await readOutcome(wonDealId)).toEqual({
     stage: "won",
@@ -590,7 +645,7 @@ test("shows the estimate it is about to save, then the same one after reload", a
   await expect(sheet.getByText("About $91K a year")).toBeVisible();
   await expect(sheet.getByText("15% of wins")).toBeVisible();
   await closeDeal(page, harbor);
-  await expect(dealCard(page, "Initial", harbor)).toContainText(
+  await expect(await revealDealCard(page, "Initial", harbor)).toContainText(
     "Est. $91K a year",
   );
 });

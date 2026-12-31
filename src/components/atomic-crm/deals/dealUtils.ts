@@ -7,6 +7,8 @@ export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
   return dealStage?.label;
 };
 
+export const getToday = (): string => format(new Date(), "yyyy-MM-dd");
+
 export const MONTHS_PER_YEAR = 12;
 
 export const NEW_DEAL_TERMS = {

@@ -35,6 +35,7 @@ export const useContactOutreach = (contact?: Contact) => {
   return {
     prospect: prospect.prospect,
     outreach: data,
+    isTrusted,
     isAllowed:
       prospect.canReachOut &&
       (!isEnabled || (isTrusted && data.actor === "human")),

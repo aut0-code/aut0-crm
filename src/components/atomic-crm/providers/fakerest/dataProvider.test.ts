@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ContactTimelineEntry } from "../../types";
+import type { CompanyTimelineEntry, ContactTimelineEntry } from "../../types";
 import type { Db } from "./dataGenerator/types";
 import { createDataProvider } from "./dataProvider";
 
@@ -754,6 +754,285 @@ describe("fakerest dataProvider", () => {
     ])("rejects a timeline read without a contact: %o", async (filter) => {
       await expect(listTimeline(createProvider(), filter)).rejects.toThrow(
         "contact_id",
+      );
+    });
+  });
+
+  describe("company timeline", () => {
+    const createProvider = (db: object = {}) =>
+      createDataProvider({
+        db: {
+          companies: [
+            { id: 1, created_at: "2026-01-01T00:00:00.000Z", sales_id: 8 },
+            { id: 2, created_at: "2026-01-02T00:00:00.000Z", sales_id: 8 },
+          ],
+          contacts: [
+            { id: 11, company_id: 1 },
+            { id: 12, company_id: 2 },
+            { id: 13, company_id: null },
+          ],
+          contact_notes: [
+            {
+              id: 1,
+              contact_id: 11,
+              text: "Asked for pricing",
+              date: "2026-03-01T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 2,
+              contact_id: 12,
+              text: "Other company",
+              date: "2026-03-02T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 3,
+              contact_id: 13,
+              text: "No company",
+              date: "2026-03-03T00:00:00.000Z",
+              sales_id: 9,
+            },
+          ],
+          deals: [
+            {
+              id: 5,
+              name: "Group agreement",
+              company_id: 1,
+              contact_ids: [11, 12],
+              created_at: "2026-02-01T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 6,
+              name: "Other deal",
+              company_id: 2,
+              contact_ids: [11],
+              created_at: "2026-02-02T00:00:00.000Z",
+              sales_id: 9,
+            },
+          ],
+          deal_notes: [
+            {
+              id: 1,
+              deal_id: 5,
+              text: "Sent the terms",
+              date: "2026-04-01T00:00:00.000Z",
+              sales_id: 9,
+            },
+            {
+              id: 2,
+              deal_id: 6,
+              text: "Other terms",
+              date: "2026-04-02T00:00:00.000Z",
+              sales_id: 9,
+            },
+          ],
+          ...db,
+        } as unknown as Db,
+        latency: 0,
+        silent: true,
+      });
+    const listTimeline = (
+      dataProvider: ReturnType<typeof createProvider>,
+      filter: object,
+      page = 1,
+    ) =>
+      dataProvider.getList<CompanyTimelineEntry>("company_timeline", {
+        filter,
+        pagination: { page, perPage: 20 },
+        sort: { field: "id", order: "ASC" },
+      });
+
+    it("lists one company's contact notes, deals, deal notes and the company being added, newest first", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        company_id: 1,
+      });
+
+      const shared = {
+        company_id: 1,
+        contact_id: null,
+        actor_kind: "person",
+        actor_sales_id: 9,
+        direction: null,
+        interest: null,
+        source_url: null,
+        note_id: null,
+        draft_id: null,
+        deal_id: null,
+        event_id: null,
+        inbox_address: null,
+      } as const;
+      const expected: CompanyTimelineEntry[] = [
+        {
+          ...shared,
+          id: "deal_note.1.1",
+          occurred_at: "2026-04-01T00:00:00.000Z",
+          entry_kind: "deal_note",
+          entry_group: "note",
+          summary: "Sent the terms",
+          note_id: 1,
+          deal_id: 5,
+        },
+        {
+          ...shared,
+          id: "contact_note.1.1",
+          contact_id: 11,
+          occurred_at: "2026-03-01T00:00:00.000Z",
+          entry_kind: "note",
+          entry_group: "note",
+          summary: "Asked for pricing",
+          note_id: 1,
+        },
+        {
+          ...shared,
+          id: "deal.5.1",
+          occurred_at: "2026-02-01T00:00:00.000Z",
+          entry_kind: "deal_added",
+          entry_group: "record",
+          actor_kind: null,
+          actor_sales_id: null,
+          summary: "Group agreement",
+          deal_id: 5,
+        },
+        {
+          ...shared,
+          id: "company.1.1",
+          occurred_at: "2026-01-01T00:00:00.000Z",
+          entry_kind: "company_added",
+          entry_group: "record",
+          actor_sales_id: 8,
+          summary: null,
+        },
+      ];
+      expect(data).toEqual(expected);
+      expect(total).toBe(4);
+    });
+
+    it("moves a contact's notes to the company the contact joins", async () => {
+      const dataProvider = createProvider();
+      const { data: previousData } = await dataProvider.getOne("contacts", {
+        id: 11,
+      });
+
+      await dataProvider.update("contacts", {
+        id: 11,
+        data: { company_id: 2 },
+        previousData,
+      });
+
+      const listNoteIds = async (company_id: number) => {
+        const { data } = await listTimeline(dataProvider, { company_id });
+        return data
+          .filter(({ entry_kind }) => entry_kind === "note")
+          .map(({ id }) => id);
+      };
+      expect(await listNoteIds(1)).toEqual([]);
+      expect(await listNoteIds(2)).toEqual([
+        "contact_note.2.2",
+        "contact_note.1.2",
+      ]);
+    });
+
+    it.each([
+      ["note", ["deal_note", "note"]],
+      ["record", ["deal_added", "company_added"]],
+      ["outreach", []],
+    ])("filters by the %s group", async (entry_group, kinds) => {
+      const { data, total } = await listTimeline(createProvider(), {
+        company_id: 1,
+        entry_group,
+      });
+
+      expect(data.map(({ entry_kind }) => entry_kind)).toEqual(kinds);
+      expect(total).toBe(kinds.length);
+    });
+
+    it("leaves an excluded kind out before it counts and pages", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        company_id: 1,
+        "entry_kind@neq": "company_added",
+      });
+
+      expect(data.map(({ entry_kind }) => entry_kind)).toEqual([
+        "deal_note",
+        "note",
+        "deal_added",
+      ]);
+      expect(total).toBe(3);
+    });
+
+    it("never repeats or skips an entry across pages of 20 when times are equal", async () => {
+      const dataProvider = createProvider({
+        contact_notes: Array.from({ length: 45 }, (_, index) => ({
+          id: index + 1,
+          contact_id: 11,
+          date: "2026-03-01T00:00:00.000Z",
+        })),
+        deals: [],
+        deal_notes: [],
+      });
+
+      const pages = await Promise.all(
+        [1, 2, 3].map((page) =>
+          listTimeline(dataProvider, { company_id: 1 }, page),
+        ),
+      );
+
+      const noteIds = Array.from(
+        { length: 45 },
+        (_, index) => `contact_note.${index + 1}.1`,
+      );
+      expect(pages.map(({ data }) => data.length)).toEqual([20, 20, 6]);
+      expect(pages.map(({ total }) => total)).toEqual([46, 46, 46]);
+      expect(pages.flatMap(({ data }) => data.map(({ id }) => id))).toEqual([
+        ...noteIds.sort().reverse(),
+        "company.1.1",
+      ]);
+    });
+
+    it("lists the history of the company whose id is zero", async () => {
+      const dataProvider = createProvider({
+        companies: [
+          { id: 0, created_at: "2026-01-01T00:00:00.000Z" },
+          { id: 1, created_at: "2026-01-02T00:00:00.000Z" },
+        ],
+        contacts: [
+          { id: 0, company_id: 0 },
+          { id: 11, company_id: 1 },
+        ],
+        contact_notes: [
+          { id: 0, contact_id: 0, date: "2026-03-01T00:00:00.000Z" },
+          { id: 1, contact_id: 11, date: "2026-03-02T00:00:00.000Z" },
+        ],
+        deals: [
+          { id: 0, company_id: 0, created_at: "2026-02-01T00:00:00.000Z" },
+          { id: 5, company_id: 1, created_at: "2026-02-02T00:00:00.000Z" },
+        ],
+        deal_notes: [
+          { id: 0, deal_id: 0, date: "2026-04-01T00:00:00.000Z" },
+          { id: 1, deal_id: 5, date: "2026-04-02T00:00:00.000Z" },
+        ],
+      });
+
+      const { data } = await listTimeline(dataProvider, { company_id: 0 });
+
+      expect(data.map(({ id }) => id)).toEqual([
+        "deal_note.0.0",
+        "contact_note.0.0",
+        "deal.0.0",
+        "company.0.0",
+      ]);
+    });
+
+    it.each([
+      {},
+      { company_id: undefined },
+      { company_id: null },
+      { company_id: "" },
+    ])("rejects a history read without a company: %o", async (filter) => {
+      await expect(listTimeline(createProvider(), filter)).rejects.toThrow(
+        "company_timeline requires a company_id filter",
       );
     });
   });

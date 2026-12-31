@@ -3,6 +3,7 @@ import type { MessageSchema } from "./types";
 const en = {
   title: "Contacts",
   unnamed: "Contact #%{id}",
+  no_status: "No status",
   import: "Import",
   new: "New contact",
   search: "Search contacts",
@@ -22,6 +23,7 @@ const en = {
     count: "%{smart_count} selected",
     clear: "Clear selection",
   },
+  no_match_description: "Remove a filter to see more people.",
   totals: {
     at_companies: "%{people} at %{companies}",
     people: "%{smart_count} person |||| %{smart_count} people",
@@ -51,6 +53,14 @@ const en = {
     last_activity: "Last activity",
     follow_ups: "Follow-ups",
     has_open_follow_ups: "Has open follow-ups",
+  },
+  navigator: {
+    status_title: "%{status} contacts",
+    filtered_title: "Filtered contacts",
+    previous: "Previous contact",
+    next: "Next contact",
+    loading: "Loading contacts",
+    back: "Back to the list",
   },
   table: {
     name: "Name",
@@ -91,6 +101,44 @@ const en = {
     edit_tag: "Edit %{tag}",
     remove_tag: "Remove %{tag}",
   },
+  research: {
+    title: "Provider research",
+    loading: "Loading provider research",
+    load_error: "Provider research could not be loaded.",
+    unavailable: "Research not available",
+    captured: "Captured %{date}",
+    edited: "Edited in the CRM: %{fields}",
+    priority: "Priority",
+    npi: "NPI",
+    sales_profile: "Sales profile",
+    accounts: "Practices and firms",
+    billing_firm: "Billing firm",
+    score: "Score: %{name}",
+    edited_fields: {
+      sales_profile: "sales profile",
+      in_working_cohort: "priority",
+      relationship_flags: "relationships",
+    },
+    flags: {
+      known: "Known relationship",
+    },
+    scores: {
+      research: "Research",
+      working_priority: "Working priority",
+    },
+    answers: {
+      yes: "Yes",
+      no: "No",
+      unknown: "Unknown",
+    },
+    suppression: {
+      label: "Suppression",
+      suppressed: "Suppressed",
+      not_suppressed: "Not suppressed",
+      checking: "Checking",
+      unchecked: "Could not be checked",
+    },
+  },
   timeline: {
     title: "Timeline",
     filter_label: "Filter the timeline",
@@ -129,6 +177,7 @@ const en = {
 const fr = {
   title: "Contacts",
   unnamed: "Contact n° %{id}",
+  no_status: "Aucun statut",
   import: "Importer",
   new: "Nouveau contact",
   search: "Rechercher des contacts",
@@ -148,6 +197,7 @@ const fr = {
     count: "%{smart_count} sélectionné |||| %{smart_count} sélectionnés",
     clear: "Effacer la sélection",
   },
+  no_match_description: "Retirez un filtre pour voir plus de personnes.",
   totals: {
     at_companies: "%{people} dans %{companies}",
     people: "%{smart_count} personne |||| %{smart_count} personnes",
@@ -177,6 +227,14 @@ const fr = {
     last_activity: "Dernière activité",
     follow_ups: "Relances",
     has_open_follow_ups: "Avec relances en cours",
+  },
+  navigator: {
+    status_title: "Contacts %{status}",
+    filtered_title: "Contacts filtrés",
+    previous: "Contact précédent",
+    next: "Contact suivant",
+    loading: "Chargement des contacts",
+    back: "Retour à la liste",
   },
   table: {
     name: "Nom",
@@ -216,6 +274,44 @@ const fr = {
     edit_tags: "Modifier les étiquettes : %{tags}",
     edit_tag: "Modifier %{tag}",
     remove_tag: "Retirer %{tag}",
+  },
+  research: {
+    title: "Recherche sur le praticien",
+    loading: "Chargement de la recherche sur le praticien",
+    load_error: "La recherche sur le praticien n'a pas pu être chargée.",
+    unavailable: "Recherche non disponible",
+    captured: "Relevé le %{date}",
+    edited: "Modifié dans le CRM : %{fields}",
+    priority: "Prioritaire",
+    npi: "NPI",
+    sales_profile: "Profil commercial",
+    accounts: "Cabinets et sociétés",
+    billing_firm: "Société de facturation",
+    score: "Score : %{name}",
+    edited_fields: {
+      sales_profile: "profil commercial",
+      in_working_cohort: "priorité",
+      relationship_flags: "relations",
+    },
+    flags: {
+      known: "Relation connue",
+    },
+    scores: {
+      research: "Recherche",
+      working_priority: "Priorité de travail",
+    },
+    answers: {
+      yes: "Oui",
+      no: "Non",
+      unknown: "Inconnu",
+    },
+    suppression: {
+      label: "Exclusion de la prospection",
+      suppressed: "Exclu",
+      not_suppressed: "Non exclu",
+      checking: "Vérification",
+      unchecked: "Vérification impossible",
+    },
   },
   timeline: {
     title: "Chronologie",

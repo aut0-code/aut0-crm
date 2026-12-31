@@ -81,7 +81,7 @@ const serveViews = (views: Record<string, object[]> = {}) => {
     ],
     ...views,
   };
-  readView.mockImplementation((view) => Response.json(rows[view]));
+  readView.mockImplementation((view) => Response.json(rows[view] ?? []));
 };
 
 const signIn = (app_metadata: object) =>

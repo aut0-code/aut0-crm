@@ -43,24 +43,21 @@ const contact = buildContact({
   phone_jsonb: [{ number: PHONE, type: "Work" }],
 });
 
-const serveViews = ({ isRestricted = false } = {}) =>
-  readView.mockImplementation(async (view) =>
-    Response.json(
-      view === "contact_restrictions"
-        ? isRestricted
-          ? [{ contact_id: 1 }]
-          : []
-        : [
-            {
-              contact_id: 1,
-              scope: "direct",
-              kind: "phone",
-              value: PHONE,
-              is_eligible: !isRestricted,
-            },
-          ],
-    ),
-  );
+const serveViews = ({ isRestricted = false } = {}) => {
+  const rows: Record<string, object[]> = {
+    contact_restrictions: isRestricted ? [{ contact_id: 1 }] : [],
+    contact_outreach_eligibility: [
+      {
+        contact_id: 1,
+        scope: "direct",
+        kind: "phone",
+        value: PHONE,
+        is_eligible: !isRestricted,
+      },
+    ],
+  };
+  readView.mockImplementation(async (view) => Response.json(rows[view] ?? []));
+};
 
 const failView = (failingView: string) => {
   serveViews({ isRestricted: true });
@@ -83,17 +80,11 @@ const failViewOnce = (failingView: string) => {
   });
 };
 
-const mobileList = {
-  restrictedLabel: "Blocked",
-  surface: "mobile list",
-  isMobile: true,
-  failingView: "contact_outreach_eligibility",
-  page: (
-    <ResourceContextProvider value="contacts">
-      <ContactListMobile />
-    </ResourceContextProvider>
-  ),
-};
+const mobileListPage = (
+  <ResourceContextProvider value="contacts">
+    <ContactListMobile />
+  </ResourceContextProvider>
+);
 const desktopList = {
   surface: "desktop list",
   isMobile: false,
@@ -116,9 +107,10 @@ const desktopRecord = {
   ...mobileRecord,
   surface: "desktop record",
   isMobile: false,
+  restrictedLabel: "Not contactable",
 };
 
-const renderReachable = async (page: ReactNode, isMobile: boolean) => {
+const renderContact = async (page: ReactNode, isMobile: boolean) => {
   mockIsMobile.mockReturnValue(isMobile);
   const crm = createDataProvider({
     db: createCrmDb({ contacts: [contact] }),
@@ -155,13 +147,18 @@ const renderReachable = async (page: ReactNode, isMobile: boolean) => {
         link.getAttribute("href"),
       ),
     ).size;
-  await expect.poll(phoneLinks).toBe(1);
   return {
     screen,
     phoneLinks,
     refresh: () =>
       queryClient!.refetchQueries({ queryKey: ["contacts"], type: "active" }),
   };
+};
+
+const renderReachable = async (page: ReactNode, isMobile: boolean) => {
+  const rendered = await renderContact(page, isMobile);
+  await expect.poll(rendered.phoneLinks).toBe(1);
+  return rendered;
 };
 
 describe("outreach after a refresh of a reachable contact", () => {
@@ -174,7 +171,7 @@ describe("outreach after a refresh of a reachable contact", () => {
     };
   });
 
-  it.each([mobileList, mobileRecord])(
+  it.each([mobileRecord])(
     "is withdrawn on the $surface when $failingView fails, until a read succeeds",
     async ({ page, isMobile, failingView }) => {
       const { screen, phoneLinks, refresh } = await renderReachable(
@@ -209,7 +206,7 @@ describe("outreach after a refresh of a reachable contact", () => {
     },
   );
 
-  it.each([mobileList, mobileRecord])(
+  it.each([mobileRecord])(
     "is withdrawn on the $surface when the check cannot finish offline",
     async ({ page, isMobile, failingView }) => {
       const { phoneLinks, refresh } = await renderReachable(page, isMobile);
@@ -222,7 +219,7 @@ describe("outreach after a refresh of a reachable contact", () => {
     },
   );
 
-  it.each([mobileList, desktopList, mobileRecord, desktopRecord])(
+  it.each([desktopList, mobileRecord, desktopRecord])(
     "is withdrawn on the $surface when the contact is now restricted",
     async ({ page, isMobile, restrictedLabel }) => {
       const { screen, phoneLinks, refresh } = await renderReachable(
@@ -237,4 +234,54 @@ describe("outreach after a refresh of a reachable contact", () => {
       expect(phoneLinks()).toBe(0);
     },
   );
+});
+
+describe("the mobile list, which has no outreach links", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    serveViews();
+    return () => {
+      onlineManager.setOnline(true);
+      vi.restoreAllMocks();
+    };
+  });
+
+  it.each([
+    { state: "online", isOnline: true },
+    { state: "offline", isOnline: false },
+  ])(
+    "keeps its contacts readable when a refresh fails $state",
+    async ({ isOnline }) => {
+      const { screen, phoneLinks, refresh } = await renderContact(
+        mobileListPage,
+        true,
+      );
+      const row = screen.getByRole("link", { name: /^Avery Test/ });
+      await expect.element(row).toMatchTextContent("Direct");
+
+      onlineManager.setOnline(isOnline);
+      failView("contact_outreach_eligibility");
+      const refreshed = refresh();
+      if (isOnline) await refreshed;
+
+      await expect.element(row).toBeVisible();
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      expect(phoneLinks()).toBe(0);
+    },
+  );
+
+  it("marks a contact that is now restricted", async () => {
+    const { screen, phoneLinks, refresh } = await renderContact(
+      mobileListPage,
+      true,
+    );
+    const row = screen.getByRole("link", { name: /^Avery Test/ });
+    await expect.element(row).toMatchTextContent("Direct");
+
+    serveViews({ isRestricted: true });
+    await refresh();
+
+    await expect.element(row).toMatchTextContent("Do not contact");
+    expect(phoneLinks()).toBe(0);
+  });
 });

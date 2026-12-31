@@ -52,7 +52,7 @@ const assertSucceeded = ({ error, status }: QueryResult) => {
   if (error) throw new HttpError(error.message, status, error);
 };
 
-const readRows = async <Row>(
+export const readRows = async <Row>(
   query: PromiseLike<QueryResult & { data: unknown }>,
 ): Promise<Row[]> => {
   const result = await query;

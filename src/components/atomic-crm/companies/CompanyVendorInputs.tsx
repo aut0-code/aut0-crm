@@ -16,13 +16,13 @@ import { useGetSalesName } from "../sales/useGetSalesName";
 import type { Company } from "../types";
 import {
   hasVendorFacts,
+  MAX_VENDOR_TEXT_LENGTH,
   NO_VENDOR_FACTS,
   vendorArrangementChoices,
   vendorTypeChoices,
 } from "./vendorFacts";
 
-// Keep in sync with crm_private.is_sales_summary in supabase/schemas/01_tables.sql
-const validateVendorText = maxLength(500);
+const validateVendorText = maxLength(MAX_VENDOR_TEXT_LENGTH);
 
 const RCM_COMPANIES = { "company_type@eq": "rcm" };
 

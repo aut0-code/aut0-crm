@@ -27,7 +27,6 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import type { Company, Contact, Sale, Tag } from "../types";
-import { ContactEmpty } from "./ContactEmpty";
 import { withDirectChannels } from "./directChannels";
 import { DataImportButton } from "../dataImport/DataImportButton";
 import {
@@ -41,11 +40,7 @@ import {
 } from "./ContactListFilter";
 import { ContactListEmpty } from "./ContactListStates";
 import { ContactSelectionBar } from "./ContactSelectionBar";
-import {
-  DesktopCohortSwitch,
-  ProspectCohortSwitch,
-} from "./ProspectCohortSwitch";
-import { InfinitePagination } from "../misc/InfinitePagination";
+import { ProspectCohortSwitch, ProspectCount } from "./ProspectCohortSwitch";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import { useClearAllFilters } from "../misc/useClearAllFilters";
 import MobileHeader from "../layout/MobileHeader";
@@ -235,7 +230,7 @@ const ContactSortMenu = () => {
 
 const ContactListBar = ({ clearCount }: { clearCount: number }) => (
   <div data-region="filters" className="flex flex-wrap items-center gap-2.5">
-    <DesktopCohortSwitch />
+    <ProspectCohortSwitch />
     <div className="max-w-[280px] flex-[1_1_200px]">
       <FilterLiveForm key={clearCount}>
         <ContactSearchField />
@@ -311,15 +306,7 @@ export const ContactListMobile = () => {
 
 const ContactListLayoutMobile = () => {
   const translate = useTranslate();
-  const {
-    isPending,
-    isPlaceholderData,
-    data,
-    error,
-    filterValues,
-    displayedFilters,
-    setFilters,
-  } = useListContext();
+  const { filterValues, displayedFilters, setFilters } = useListContext();
   const { clearCount, clearAllFilters } = useClearAllFilters();
 
   // No search box here to show or clear a name search set on desktop or in a URL
@@ -330,40 +317,27 @@ const ContactListLayoutMobile = () => {
     }
   });
 
-  const hasFilters = filterValues && Object.keys(filterValues).length > 0;
-
-  if (
-    !isPending &&
-    !isPlaceholderData &&
-    !error &&
-    !data?.length &&
-    !hasFilters
-  ) {
-    return <ContactEmpty />;
-  }
-
   return (
     <div>
       <MobileHeader>
         {/* No name search here: the header's global search finds contacts */}
-        <div className="flex flex-1 items-center justify-between">
-          <h1 className="text-xl font-semibold">
-            {translate("resources.contacts.name", { smart_count: 2 })}
-          </h1>
-          <ContactListFilter key={clearCount} />
-        </div>
+        <h1 className="flex-1 text-[21px] font-semibold tracking-[-0.01em]">
+          {translate("crm.contacts.title")}
+        </h1>
+        <ContactListFilter
+          key={clearCount}
+          summary={<ProspectCount className="min-h-5 text-muted-foreground" />}
+        />
       </MobileHeader>
       <MobileContent>
-        <div className="mb-4">
-          <ProspectCohortSwitch />
-        </div>
-        <ContactListFilterSummary />
-        <ContactListContentMobile onClearFilters={clearAllFilters} />
-        {!error && (
-          <div className="flex justify-center">
-            <InfinitePagination />
+        <div className="flex flex-col gap-4">
+          <div className="flex">
+            <ProspectCohortSwitch size="phone" />
+            <ProspectCount className="sr-only" />
           </div>
-        )}
+          <ContactListFilterSummary />
+          <ContactListContentMobile onClearFilters={clearAllFilters} />
+        </div>
       </MobileContent>
     </div>
   );

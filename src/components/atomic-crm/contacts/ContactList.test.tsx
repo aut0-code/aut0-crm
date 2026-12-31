@@ -26,7 +26,15 @@ import {
   TableRows,
 } from "./ContactList.stories";
 import {
+  BOARD_NOW,
+  MobileEmpty,
   MobileError,
+  LONG_TEXT,
+  MobileLoading,
+  MobileLongText,
+  MobileNoMatch,
+  MobileProspects,
+  MobileSparseContacts,
   MobileSuccess,
   MobileWithNameSearch,
 } from "./ContactList.mobile.stories";
@@ -882,10 +890,197 @@ describe("ContactList", () => {
     });
   });
 
-  describe("header on mobile", () => {
-    beforeAll(() => {
-      page.viewport(375, 667);
+  describe("on mobile", () => {
+    beforeEach(async () => {
+      await page.viewport(390, 844);
+      return () => page.viewport(1280, 800);
     });
+
+    it("shows each contact as one full-width link with practice, last activity, reach and status", async () => {
+      vi.setSystemTime(BOARD_NOW);
+      const screen = await render(<MobileProspects />);
+
+      await expect
+        .poll(() => readMobileRows(screen))
+        .toEqual([
+          ["Lena Ortiz", "Summit Ortho", "Today", "Direct", "Hot"],
+          ["Priya Nair", "Clearpath RCM", "Yesterday", "Direct", "Hot"],
+          ["Marcus Webb", "Harborview Anesthesia", "Dec 28", "Direct", "Hot"],
+          ["Dana Ruiz", "Harborview Anesthesia", "Dec 22", "Direct", "Warm"],
+          [
+            "Owen Blake",
+            "Lakeside Emergency Group",
+            "Dec 21",
+            "Shared office",
+            "Warm",
+          ],
+          [
+            "Aisha Coleman",
+            "Northgate Imaging",
+            "Dec 18",
+            "Do not contact",
+            "Cold",
+          ],
+        ]);
+      expect(outreachLinksIn(screen)).toHaveLength(0);
+      const rows = screen.getByRole("listitem").elements();
+      expect(
+        rows.map((row) => row.querySelectorAll("a, button").length),
+      ).toEqual(rows.map(() => 1));
+    });
+
+    it("places the switch, rows and hairlines as the phone contacts board does", async () => {
+      vi.setSystemTime(BOARD_NOW);
+      const screen = await render(<MobileProspects />);
+      await expect.poll(() => readMobileRows(screen)).toHaveLength(6);
+      await expect.element(screen.getByText("Summit Ortho")).toBeVisible();
+
+      const cohort = screen.getByRole("group", { name: "Cohort" });
+      const { x, y, height } = cohort.element().getBoundingClientRect();
+      expect([x, y, height]).toEqual([16, 80, 52]);
+      for (const button of cohort.getByRole("button").elements()) {
+        expect(button.getBoundingClientRect().height).toBe(44);
+      }
+      const list = regionBox(screen, "list");
+      expect([list.x, list.y, list.width]).toEqual([0, 148, 390]);
+      expect(list.height).toBeCloseTo(602.88, 0);
+      const row = screen.getByRole("listitem").first().element();
+      const { borderBottomWidth, borderRadius } = getComputedStyle(row);
+      expect([borderBottomWidth, borderRadius]).toEqual(["1px", "0px"]);
+      const avatar = row.querySelector('[data-slot="avatar"]')!;
+      expect(avatar.getBoundingClientRect().width).toBe(42);
+    });
+
+    it("keeps the avatar and both chips on contacts without a name or a configured status", async () => {
+      const screen = await render(<MobileSparseContacts />);
+      await expect.element(screen.getByText("Contact #1")).toBeVisible();
+
+      const readMarkers = (name: string) => {
+        const row = screen
+          .getByRole("listitem")
+          .filter({ hasText: name })
+          .element();
+        const avatar = row.querySelector('[data-slot="avatar"]');
+        return {
+          avatarWidth: avatar?.getBoundingClientRect().width,
+          hasAvatarContent:
+            !!avatar?.querySelector("svg") || !!avatar?.textContent,
+          chips: [...row.querySelectorAll("span.rounded-full.border")].map(
+            (chip) => chip.textContent,
+          ),
+        };
+      };
+
+      const drawn = { avatarWidth: 42, hasAvatarContent: true };
+      expect({
+        unset: readMarkers("Contact #1"),
+        blank: readMarkers("Contact #2"),
+        unconfigured: readMarkers("Avery"),
+        configured: readMarkers("Blake"),
+      }).toEqual({
+        unset: { ...drawn, chips: ["Do not contact", "No status"] },
+        blank: { ...drawn, chips: ["Do not contact", "No status"] },
+        unconfigured: { ...drawn, chips: ["Do not contact", "retired"] },
+        configured: { ...drawn, chips: ["Do not contact", "Hot"] },
+      });
+    });
+
+    it("announces the count without showing it on the list, and shows it in the sheet", async () => {
+      const screen = await render(<ProspectsMobile />);
+      const counts = screen.getByText(/^\d prospects?$/);
+      await expect.element(counts).toHaveTextContent("3 prospects");
+      expect(counts.elements().map(isPainted)).toEqual([false]);
+
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      const sheet = screen.getByRole("dialog");
+      const sheetCount = sheet.getByText(/^\d prospects?$/);
+      await expect.element(sheetCount).toHaveTextContent("3 prospects");
+      expect(isPainted(sheetCount.element())).toBe(true);
+      await sheet.getByRole("button", { name: "Not contactable" }).click();
+
+      await expect.element(sheetCount).toHaveTextContent("1 prospect");
+    });
+
+    it("marks the filter button only while a filter of the sheet is applied", async () => {
+      const screen = await render(<ProspectsMobile />);
+      const filterButton = screen.getByRole("button", { name: "Add filter" });
+      const dot = () =>
+        filterButton.element().querySelector('[data-slot="filter-dot"]');
+      await screen.getByRole("button", { name: "Priority" }).click();
+      await expect.element(screen.getByText("2 prospects")).toBeVisible();
+      await expect.element(filterButton).toHaveAccessibleDescription("");
+      expect(dot()).toBeNull();
+
+      await filterButton.click();
+      const sheet = screen.getByRole("dialog");
+      await sheet
+        .getByRole("button", { name: "Contactable", exact: true })
+        .click();
+      await sheet.getByRole("button", { name: "Confirm" }).click();
+      await expect
+        .element(filterButton)
+        .toHaveAccessibleDescription("1 applied");
+      expect(dot()).not.toBeNull();
+
+      await filterButton.click();
+      await sheet.getByRole("button", { name: "Clear filters" }).click();
+      await expect.element(filterButton).toHaveAccessibleDescription("");
+      expect(dot()).toBeNull();
+      await expect
+        .element(screen.getByRole("button", { name: "Priority" }))
+        .toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("shows a skeleton at once while contacts load", async () => {
+      const screen = await render(<MobileLoading />);
+
+      await expect.element(screen.getByRole("status")).toBeVisible();
+      await expect
+        .element(screen.getByRole("group", { name: "Cohort" }))
+        .toBeVisible();
+    });
+
+    it("invites to create the first contact under the header when there is none", async () => {
+      const screen = await render(<MobileEmpty />);
+
+      await expect
+        .element(screen.getByRole("heading", { name: "No contacts found" }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("heading", { name: "Contacts" }))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "New contact" }).click();
+      await expect.element(screen.getByRole("dialog")).toBeVisible();
+    });
+
+    it("offers to clear the filters when no contact matches", async () => {
+      const screen = await render(<MobileNoMatch />);
+      await expect
+        .element(screen.getByText("Remove a filter to see more people."))
+        .toBeVisible();
+
+      await screen
+        .getByRole("button", { name: "Clear search and filters" })
+        .click();
+
+      await expect.element(screen.getByText("Ada Lovelace")).toBeVisible();
+    });
+
+    it.each([320, 390])(
+      "never scrolls sideways on a %i px screen",
+      async (width) => {
+        await page.viewport(width, 844);
+        const screen = await render(<MobileLongText />);
+        const practice = screen
+          .getByRole("listitem")
+          .getByText(LONG_TEXT, { exact: true });
+        await expect.element(practice).toBeVisible();
+
+        const { scrollWidth, clientWidth } = screen.getByRole("main").element();
+        expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      },
+    );
 
     it("leaves name search to the global search, keeping filters", async () => {
       const screen = await render(<MobileSuccess />);
@@ -911,11 +1106,11 @@ describe("ContactList", () => {
       await screen.getByRole("button", { name: "Confirm" }).click();
 
       await expect.element(screen.getByText("1 prospect")).toBeVisible();
-      await expect.element(screen.getByText("Shared")).toBeVisible();
+      await expect.element(screen.getByText("Shared office")).toBeVisible();
       await screen.getByRole("button", { name: "cardio" }).click();
       await expect.element(screen.getByText("2 prospects")).toBeVisible();
       await screen.getByRole("button", { name: "Harbor" }).click();
-      await expect.element(screen.getByText("Blocked")).toBeVisible();
+      await expect.element(screen.getByText("Do not contact")).toBeVisible();
     });
 
     it("clears a filter typed just before pressing Clear filters", async () => {
@@ -936,12 +1131,6 @@ describe("ContactList", () => {
         .not.toBeInTheDocument();
       await screen.getByRole("button", { name: "Add filter" }).click();
       await expect.element(specialty).toHaveValue("");
-    });
-
-    it("offers email or call outreach, but none for a blocked prospect", async () => {
-      const screen = await render(<ProspectsMobile />);
-
-      await expectOutreachLinks(screen);
     });
 
     it("clears a zero-result filter from the list, without the sheet", async () => {
@@ -966,9 +1155,13 @@ describe("ContactList", () => {
     it("offers a retry instead of an empty list when loading contacts fails", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const screen = await render(<MobileError />);
+      const alert = screen.getByRole("alert");
 
       await expect
-        .element(screen.getByRole("button", { name: "Retry" }))
+        .element(alert.getByText("Error loading contacts"))
+        .toBeVisible();
+      await expect
+        .element(alert.getByRole("button", { name: "Retry" }))
         .toBeVisible();
       await expect
         .element(screen.getByText("No contacts found"))
@@ -1046,11 +1239,30 @@ const pickSideFilter = async (screen: Screen, name: string, option: string) => {
 const waitForFilterDebounce = () =>
   new Promise((resolve) => setTimeout(resolve, 800));
 
-const expectOutreachLinks = async (screen: Screen) => {
-  await expect.element(screen.getByText("Casey Test")).toBeVisible();
-  const links = Array.from(
+const outreachLinksIn = (screen: Screen) =>
+  Array.from(
     screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
   );
+
+const readMobileRows = (screen: Screen) =>
+  screen
+    .getByRole("listitem")
+    .elements()
+    .map((row) =>
+      (row as HTMLElement).innerText.split(/\n+/).filter(Boolean).slice(1),
+    );
+
+const regionBox = (screen: Screen, region: string) =>
+  screen.container
+    .querySelector(`[data-region="${region}"]`)!
+    .getBoundingClientRect();
+
+const isPainted = (element: Element) =>
+  element.getBoundingClientRect().height > 1;
+
+const expectOutreachLinks = async (screen: Screen) => {
+  await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  const links = outreachLinksIn(screen);
   expect(
     links.map((link) => [link.textContent, link.getAttribute("href")]),
   ).toEqual([

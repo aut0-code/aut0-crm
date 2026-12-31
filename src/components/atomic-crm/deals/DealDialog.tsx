@@ -1,5 +1,7 @@
-import { Form, useTranslate } from "ra-core";
+import { RefreshCw } from "lucide-react";
+import { Form, type FormProps, useTranslate } from "ra-core";
 import type { ComponentProps, ReactNode } from "react";
+import type { FieldValues } from "react-hook-form";
 
 import { SaveButton } from "@/components/admin/form";
 import { Button } from "@/components/ui/button";
@@ -38,6 +40,70 @@ export const DealDialogActions = ({
       </DialogClose>
       {children}
     </DialogFooter>
+  );
+};
+
+export const DealActionError = ({ message }: { message?: string }) => {
+  const translate = useTranslate();
+  return message ? (
+    <p role="alert" className="text-sm text-destructive">
+      {translate(message)}
+    </p>
+  ) : null;
+};
+
+type DealActionContentProps = Omit<
+  ComponentProps<typeof DealDialogContent>,
+  "title" | "onSubmit" | "children"
+> &
+  Pick<FormProps, "record"> & {
+    onSubmit: (values: FieldValues) => void;
+    title: string;
+    submitLabel?: string;
+    errorKey?: string;
+    isPending?: boolean;
+    children: ReactNode;
+  };
+
+export const DealActionContent = ({
+  title,
+  submitLabel,
+  record,
+  onSubmit,
+  errorKey,
+  isPending = false,
+  children,
+  ...props
+}: DealActionContentProps) => {
+  const translate = useTranslate();
+  return (
+    <DealDialogContent {...props}>
+      <Form
+        record={record}
+        onSubmit={onSubmit}
+        noValidate
+        disableInvalidFormNotification
+        className="flex flex-col gap-4"
+      >
+        <DialogTitle>{title}</DialogTitle>
+        {children}
+        <DealActionError message={errorKey} />
+        <DealDialogActions>
+          <Button
+            type="submit"
+            size="lg"
+            disabled={isPending}
+            focusableWhenDisabled
+            aria-busy={isPending || undefined}
+          >
+            {isPending && (
+              <RefreshCw className="animate-spin motion-reduce:animate-none" />
+            )}
+            {submitLabel ?? translate("ra.action.save")}
+          </Button>
+        </DealDialogActions>
+      </Form>
+    </DealDialogContent>
   );
 };
 

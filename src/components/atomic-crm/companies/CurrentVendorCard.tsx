@@ -1,9 +1,9 @@
 import { Pencil, Plus } from "lucide-react";
 import { useTranslate } from "ra-core";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { StatusChip } from "../misc/redesign/StatusChip";
@@ -11,18 +11,42 @@ import { useDateLabel } from "../misc/redesign/useDateLabel";
 import { useGetSalesName } from "../sales/useGetSalesName";
 import type { Company } from "../types";
 import { useVendorName } from "./companyWording";
+import { CurrentVendorDialog } from "./CurrentVendorDialog";
 
-export const CurrentVendorCard = ({ company }: { company: Company }) => {
-  if (company.company_type === "rcm") return null;
-  return !company.vendor_arrangement ||
-    company.vendor_arrangement === "not_known" ? (
-    <UnknownVendorCard company={company} />
-  ) : (
-    <KnownVendorCard company={company} />
+export const CurrentVendorCard = ({ company }: { company: Company }) =>
+  company.company_type === "rcm" ? null : <ProviderVendor company={company} />;
+
+const ProviderVendor = ({ company }: { company: Company }) => {
+  const translate = useTranslate();
+  const groupRef = useRef<HTMLDivElement>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const onEdit = () => setIsEditing(true);
+
+  return (
+    <div
+      ref={groupRef}
+      role="group"
+      aria-label={translate("resources.companies.vendor.title")}
+      tabIndex={-1}
+      className="outline-none"
+    >
+      {!company.vendor_arrangement ||
+      company.vendor_arrangement === "not_known" ? (
+        <UnknownVendorCard onAdd={onEdit} />
+      ) : (
+        <KnownVendorCard company={company} onEdit={onEdit} />
+      )}
+      <CurrentVendorDialog
+        company={company}
+        isOpen={isEditing}
+        onOpenChange={setIsEditing}
+        savedFocusRef={groupRef}
+      />
+    </div>
   );
 };
 
-const UnknownVendorCard = ({ company }: { company: Company }) => {
+const UnknownVendorCard = ({ onAdd }: { onAdd: () => void }) => {
   const translate = useTranslate();
   return (
     <SectionCard
@@ -32,31 +56,36 @@ const UnknownVendorCard = ({ company }: { company: Company }) => {
       <p className="mt-2 mb-3.5 text-[15px] text-foreground-soft">
         {translate("crm.companies.vendor.not_known")}
       </p>
-      <Link
-        to={`/companies/${company.id}`}
-        className={cn(buttonVariants({ variant: "secondary" }))}
-      >
+      <Button type="button" variant="secondary" onClick={onAdd}>
         <Plus aria-hidden />
         {translate("crm.companies.vendor.add")}
-      </Link>
+      </Button>
     </SectionCard>
   );
 };
 
-const KnownVendorCard = ({ company }: { company: Company }) => {
+const KnownVendorCard = ({
+  company,
+  onEdit,
+}: {
+  company: Company;
+  onEdit: () => void;
+}) => {
   const translate = useTranslate();
   const { vendor_handles, vendor_type, vendor_known } = company;
   return (
     <SectionCard
       title={translate("resources.companies.vendor.title")}
       action={
-        <Link
-          to={`/companies/${company.id}`}
-          className={cn(buttonVariants({ variant: "secondary" }), "h-8")}
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-8"
+          onClick={onEdit}
         >
           <Pencil aria-hidden />
           {translate("ra.action.edit")}
-        </Link>
+        </Button>
       }
       data-region="current-vendor"
     >

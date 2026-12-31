@@ -17,6 +17,7 @@ const INVITEE_DOMAIN = "example.com";
 const EXPIRED_LINK = "/set-password?error=otp_expired";
 const JOIN = "Join aut0 CRM";
 const GOOGLE = "Continue with Google";
+const BRAND_PANEL = '[data-region="brand-panel"]';
 const REFUSED_RETURN = "?error=server_error&error_code=unexpected_failure";
 
 let inviteLink: string;
@@ -94,6 +95,28 @@ for (const theme of THEMES) {
       testInfo,
       screen: "invite",
       region: "form",
+      theme,
+    });
+    await page.context().close();
+  });
+
+  test(`the invitation shows the empty brand panel of the ${theme} sign-in reference`, async ({
+    browser,
+  }, testInfo) => {
+    const page = await openLink(browser, testInfo, {
+      link: inviteLink,
+      heading: JOIN,
+      theme,
+    });
+
+    const panel = page.locator(BRAND_PANEL);
+    await expect(panel).toBeVisible();
+    await expect(panel).toBeEmpty();
+    await compareRegion({
+      page,
+      testInfo,
+      screen: "sign-in",
+      region: "brand-panel",
       theme,
     });
     await page.context().close();
@@ -199,7 +222,9 @@ test("the invitation offers only a password while Google is off", async ({
   await page.context().close();
 });
 
-test("the invitation never scrolls sideways", async ({ browser }, testInfo) => {
+test("the invitation hides the brand panel on a phone and never scrolls sideways", async ({
+  browser,
+}, testInfo) => {
   const page = await openLink(browser, testInfo, {
     link: inviteLink,
     heading: JOIN,
@@ -209,6 +234,9 @@ test("the invitation never scrolls sideways", async ({ browser }, testInfo) => {
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await expect(page.locator(BRAND_PANEL)).toBeVisible({
+      visible: width >= 768,
+    });
     await expectNoSidewaysScroll(page, width);
   }
   await page.context().close();

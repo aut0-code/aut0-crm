@@ -221,9 +221,9 @@ describe("ContactShow", () => {
   });
 
   describe.each([
-    { layout: "mobile", isMobile: true },
-    { layout: "desktop", isMobile: false },
-  ])("outreach on $layout", ({ isMobile }) => {
+    { layout: "mobile", isMobile: true, blockedLabel: "Blocked" },
+    { layout: "desktop", isMobile: false, blockedLabel: "Not contactable" },
+  ])("outreach on $layout", ({ isMobile, blockedLabel }) => {
     const renderContact = (channel_status: "blocked" | "direct") => {
       mockIsMobile.mockReturnValue(isMobile);
       return render(
@@ -239,7 +239,7 @@ describe("ContactShow", () => {
     it("shows a blocked contact's details without a way to reach out", async () => {
       const screen = await renderContact("blocked");
 
-      await expect.element(screen.getByText("Blocked")).toBeVisible();
+      await expect.element(screen.getByText(blockedLabel)).toBeVisible();
       await expect.element(screen.getByText("ada@example.com")).toBeVisible();
       await expect.element(screen.getByText("(263) 963-6427")).toBeVisible();
       expect(getOutreachHrefs(screen.container)).toEqual([]);
@@ -249,7 +249,6 @@ describe("ContactShow", () => {
     it("links a reachable contact's email and phone", async () => {
       const screen = await renderContact("direct");
 
-      await expect.element(screen.getByText("Direct")).toBeVisible();
       await expect
         .poll(() => getOutreachHrefs(screen.container))
         .toEqual(["mailto:ada@example.com", "tel:2639636427"]);

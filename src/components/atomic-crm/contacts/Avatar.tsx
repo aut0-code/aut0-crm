@@ -4,7 +4,7 @@ import {
   Avatar as ShadcnAvatar,
 } from "@/components/ui/avatar";
 import { useRecordContext } from "ra-core";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import {
   getAvatarColorIndex,
@@ -22,6 +22,8 @@ export const Avatar = (props: {
   width?: number;
   height?: number;
   title?: string;
+  /** Fills the circle of a contact without a name. Without it, that contact has no avatar. */
+  fallback?: ReactNode;
 }) => {
   const record = useRecordContext<PersonRecord>(props);
   const src = record?.avatar?.src;
@@ -30,7 +32,7 @@ export const Avatar = (props: {
     .join(" ");
   // If we come from company page, the record is defined (to pass the company as a prop),
   // but neither of those fields are and this lead to an error when creating contact.
-  if (!isUploadedImageSrc(src) && !name) {
+  if (!isUploadedImageSrc(src) && !name && !props.fallback) {
     return null;
   }
 
@@ -40,6 +42,7 @@ export const Avatar = (props: {
       src={src}
       size={props.width ?? props.height ?? 40}
       title={props.title}
+      fallback={props.fallback}
     />
   );
 };
@@ -48,11 +51,13 @@ export const PersonAvatar = ({
   name,
   src,
   size,
+  fallback,
   ...props
 }: {
   name: string;
   src?: string;
   size: number;
+  fallback?: ReactNode;
 } & Pick<ComponentProps<"span">, "title" | "aria-hidden">) => {
   const colorIndex = getAvatarColorIndex(name);
 
@@ -71,7 +76,7 @@ export const PersonAvatar = ({
           fontSize: Math.round(size * LETTERS_RATIO),
         }}
       >
-        {getAvatarInitials(name)}
+        {getAvatarInitials(name) || fallback}
       </AvatarFallback>
     </ShadcnAvatar>
   );

@@ -199,8 +199,8 @@ const savedChannels = (page: Page) =>
 const channelOnRecord = (page: Page, value: string) =>
   page.getByRole("group", { name: value, exact: true });
 
-/** The desktop record leaves this line to the channels that Reach lists. */
-const expectContactability = (page: Page, text: string) =>
+/** The desktop record leaves the badge and this line to the channels that Reach lists. */
+const expectOnPhoneOnly = (page: Page, text: string) =>
   expect(page.getByText(text, { exact: true })).toHaveCount(
     isMobile(page) ? 1 : 0,
   );
@@ -250,8 +250,8 @@ for (const viewport of VIEWPORTS) {
       await save("Element created");
 
       await expect(page.getByText(NO_CHANNEL_ON_RECORD)).toBeVisible();
-      await expect(page.getByText("No channel", { exact: true })).toBeVisible();
-      await expectContactability(page, "Not contactable");
+      await expectOnPhoneOnly(page, "No channel");
+      await expectOnPhoneOnly(page, "Not contactable");
       const created = await readSaved(lastName);
       expect(created.company_id).not.toBeNull();
       expect(created.channels).toEqual([]);
@@ -268,8 +268,8 @@ for (const viewport of VIEWPORTS) {
       await expect(channelOnRecord(page, officeEmail)).toContainText(
         "Shared office",
       );
-      await expect(page.getByText("Shared", { exact: true })).toBeVisible();
-      await expectContactability(page, "Contactable");
+      await expectOnPhoneOnly(page, "Shared");
+      await expectOnPhoneOnly(page, "Contactable");
       const sharedRow = {
         contact_id: null,
         company_id: created.company_id,
@@ -305,7 +305,7 @@ for (const viewport of VIEWPORTS) {
         "Shared office",
       );
       await expect(channelOnRecord(page, DIRECT_PHONE)).toContainText("Direct");
-      await expectContactability(page, "Contactable");
+      await expectOnPhoneOnly(page, "Contactable");
       expect(saved).toEqual({
         ...created,
         channels: [
@@ -464,7 +464,7 @@ for (const viewport of VIEWPORTS) {
       await page.unroute(CHANNEL_READ);
       await retry.click();
       await expect(page.getByText(NO_CHANNEL_ON_RECORD)).toBeVisible();
-      await expectContactability(page, "Not contactable");
+      await expectOnPhoneOnly(page, "Not contactable");
       await expect(retry).toBeHidden();
     });
   });

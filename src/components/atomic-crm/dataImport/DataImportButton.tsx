@@ -2,6 +2,7 @@ import { Upload } from "lucide-react";
 import { useTranslate } from "ra-core";
 import type { ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import { useDataImportContext } from "./DataImportProvider";
 import type { ImportableResourceName } from "./useImportableResources";
@@ -15,11 +16,16 @@ export const DataImportButton = ({
   resource,
   label,
   variant = "outline",
+  className,
+  onClick,
+  ...props
 }: {
   resource?: ImportableResourceName;
   label?: string;
-  variant?: ComponentProps<typeof Button>["variant"];
-}) => {
+} & Omit<
+  ComponentProps<typeof Button>,
+  "children" | "disabled" | "resource" | "title"
+>) => {
   const translate = useTranslate();
   const { resources, isImporting, openDialog } = useDataImportContext();
   const available = resource
@@ -31,11 +37,15 @@ export const DataImportButton = ({
 
   return (
     <Button
+      {...props}
       variant={variant}
-      onClick={() => openDialog(resource)}
+      onClick={(event) => {
+        onClick?.(event);
+        openDialog(resource);
+      }}
       disabled={isImporting}
       title={isImporting ? translate("crm.data_import.in_progress") : undefined}
-      className="cursor-pointer"
+      className={cn("cursor-pointer", className)}
     >
       <Upload />
       {label ??
