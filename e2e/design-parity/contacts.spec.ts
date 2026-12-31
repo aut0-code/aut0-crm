@@ -4,6 +4,7 @@ import {
   expectRegionMatches,
   openScreen,
   seedParityData,
+  startClock,
   type Theme,
 } from "./parity";
 import { regionOf, setUpStorybook } from "./storybook";
@@ -126,6 +127,7 @@ test("the list shows each state in place of its rows", async ({
   await expect(regionOf(page, SELECTION_BAR)).toContainText("3 selected");
   await expect(regionOf(page, SELECTION_BAR)).toBeInViewport({ ratio: 1 });
 
+  await startClock(page);
   await page.getByPlaceholder("Search contacts").fill("UnmatchedQuery");
   await expect(regionOf(page, NO_MATCH)).toBeVisible();
 
