@@ -16,6 +16,7 @@ import { OAuthConsentPage } from "@/components/supabase/oauth-consent-page";
 import companies from "../companies";
 import contacts from "../contacts";
 import { ApprovalDetail } from "../dashboard/ApprovalDetail";
+import { ApprovalDetailMobile } from "../dashboard/ApprovalDetailMobile";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
 import {
   ApprovalsSplit,
@@ -343,7 +344,10 @@ const MobileAdmin = ({
           />
           <Route path={ChangelogPage.path} element={<ChangelogPage />} />
           <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />
-          <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+          <Route
+            path={ApprovalDetail.path}
+            element={<ApprovalDetailMobile />}
+          />
         </CustomRoutes>
         <Resource
           name="contacts"

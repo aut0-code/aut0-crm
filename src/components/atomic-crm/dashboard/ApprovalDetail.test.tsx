@@ -193,6 +193,8 @@ const region = (name: string) =>
   page.getByRole("main").getByRole("region", { name, exact: true });
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
+const recipientPart = (surface: string) =>
+  region(surface === "mobile" ? "Recipient" : "Recipients");
 // The person card in the sidebar is a button that names the approver.
 const decisionButtons = () =>
   page.getByRole("main").getByRole("button", { name: /approve|reject/i });
@@ -228,445 +230,494 @@ beforeEach(async () => {
   await commands.resetApprovals();
 }, DATABASE_START_MS);
 
-describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
-  beforeEach(async () => {
-    await page.viewport(width, height);
-  });
-
-  it("saves each decision for the exact texts shown and lists it after a reload", async () => {
-    const choices = [
-      {
-        messages: [write(JORDAN, "Intro")],
-        action: "Approve",
-        decision: "approved",
-        badge: "Approved",
-        reason: "Checked the synthetic intro",
-        outcome: "You approved version 1. Any edit needs a new decision.",
-      },
-      {
-        messages: [write(MORGAN, "Follow-up")],
-        action: "Reject",
-        decision: "rejected",
-        badge: "Rejected",
-        reason: "The synthetic follow-up is too early",
-        outcome: "You rejected version 1. Any edit needs a new decision.",
-      },
-      {
-        messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
-        action: "Approve all 2 recipients",
-        decision: "approved",
-        badge: "Approved",
-        reason: "Checked both synthetic texts",
-        outcome:
-          "You approved version 1 for all 2 recipients. Any edit needs a new decision.",
-      },
-    ];
-    const saved = [];
-
-    for (const { messages, action, reason, decision, outcome } of choices) {
-      const draft = await prepare(messages);
-      const screen = await openAs(AVERY, "/approvals");
-      await region("Pending").getByRole("link").click();
-      for (const [index, { body, recipient_address }] of messages.entries()) {
-        if (index > 0) await button("Next recipient").click();
-        await expectText(region("Recipients"), recipient_address);
-        await expectMessage(body);
-      }
-      await userEvent.fill(page.getByLabelText("Reason (optional)"), reason);
-      await button(action).click();
-      await expectDecision(`Version 1 was ${decision}`);
-      await expect
-        .element(region("Decision"))
-        .toMatchTextContent(new RegExp(`^${outcome}$`));
-      await expect.element(decisionButtons()).not.toBeInTheDocument();
-      await screen.unmount();
-      saved.push({
-        ...draft,
-        recipient_count: messages.length,
-        decision,
-        reason,
-        decider: "Avery",
-      });
-    }
-
-    expect(await readDecisions()).toEqual(saved);
-    expect(await readDeliveryAttempts()).toEqual([]);
-    await openAs(AVERY, "/approvals");
-    await expect
-      .element(page.getByText("No drafts are waiting for approval"))
-      .toBeVisible();
-    for (const { messages, badge } of choices) {
-      const decided = region("Decided")
-        .getByRole("link")
-        .filter({ hasText: messages[0].subject });
-      await expectText(decided, `${badge} by Avery Approver, `);
-    }
-    const { messages, reason } = choices[0];
-    await region("Decided")
-      .getByRole("link")
-      .filter({ hasText: messages[0].subject })
-      .click();
-    await expectDecision("Version 1 was approved");
-    await expect
-      .element(page.getByText(new RegExp(`: "${reason}"$`)))
-      .toBeVisible();
-    await expect.element(region("Decision")).not.toBeInTheDocument();
-  });
-
-  it("refuses a stale approval without saving a decision or delivering", async () => {
-    const message = write(JORDAN, "Intro");
-    const revisedBody = "This is the second synthetic version.";
-    const { draft_id, revision_id } = await prepare([message]);
-    await openAs(AVERY, `/approvals/${draft_id}`);
-    await expect.element(button("Approve")).toBeVisible();
-    const revised = await callAs(TAYLOR, "revise_outreach_draft", {
-      p_draft_id: draft_id,
-      p_expected_revision_id: revision_id,
-      p_recipients: [{ ...message, body: revisedBody }],
+describe.each(VIEWPORTS)(
+  "Approvals on $surface",
+  ({ surface, width, height }) => {
+    beforeEach(async () => {
+      await page.viewport(width, height);
     });
-    expect(revised.status).toBe(200);
 
-    await button("Approve").click();
-
-    const alert = page.getByRole("alert");
-    await expectText(
-      alert,
-      "This draft changed after you opened it. Nothing was approved or sent.",
-    );
-    await expect.element(alert).toHaveFocus();
-    await expectMessage(message.body);
-    await expect.element(decisionButtons()).not.toBeInTheDocument();
-    expect(await readDecisions()).toEqual([]);
-
-    await button("Load the new version").click();
-    await expectMessage(revisedBody);
-    await expect.element(button("Approve")).toBeVisible();
-    expect(await readDecisions()).toEqual([]);
-    expect(await readDeliveryAttempts()).toEqual([]);
-  });
-
-  it.each([
-    {
-      batch: "a single draft",
-      messages: [write(MORGAN, "Intro")],
-      approveName: "Approve",
-      rejectName: "Reject",
-    },
-    {
-      batch: "a batch with one such recipient",
-      messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
-      approveName: "Approve all 2 recipients",
-      rejectName: "Reject all 2 recipients",
-    },
-  ])(
-    "refuses to approve a do-not-contact recipient but saves a rejection: $batch",
-    async ({ messages, approveName, rejectName }) => {
-      const draft = await prepare(messages);
-      await commands.restrictContact(MORGAN, "requested");
-
-      const refusal = await approve(draft);
-
-      expect(refusal).toMatchObject({
-        status: 403,
-        body: {
-          message:
-            "cannot approve an outreach draft for a do-not-contact recipient",
-          hint: "crm_approval_recipient_restricted",
-        },
-      });
-      expect(await readDecisions()).toEqual([]);
-
-      await openAs(AVERY, `/approvals/${draft.draft_id}`);
-      const restricted = region("Recipients")
-        .getByRole("listitem")
-        .filter({ hasText: "Do not contact" });
-      await expectText(
-        restricted,
-        "Do not contact: this person asked not to be contacted.",
-      );
-      await expectText(restricted, "Morgan Prospect");
-      const banner = page.getByRole("alert");
-      await expectText(
-        banner,
-        "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
-      );
-      await expect
-        .element(banner.getByRole("button", { name: rejectName, exact: true }))
-        .toBeVisible();
-      await expect.element(button(approveName)).not.toBeInTheDocument();
-      await userEvent.fill(
-        page.getByLabelText("Reason (optional)"),
-        "Asked not to be contacted",
-      );
-      await button(rejectName).click();
-
-      await expectDecision("Version 1 was rejected");
-      expect(await readDecisions()).toEqual([
+    it("saves each decision for the exact texts shown and lists it after a reload", async () => {
+      const choices = [
         {
+          messages: [write(JORDAN, "Intro")],
+          action: "Approve",
+          decision: "approved",
+          badge: "Approved",
+          reason: "Checked the synthetic intro",
+          outcome: "You approved version 1. Any edit needs a new decision.",
+        },
+        {
+          messages: [write(MORGAN, "Follow-up")],
+          action: "Reject",
+          decision: "rejected",
+          badge: "Rejected",
+          reason: "The synthetic follow-up is too early",
+          outcome: "You rejected version 1. Any edit needs a new decision.",
+        },
+        {
+          messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
+          action: "Approve all 2 recipients",
+          decision: "approved",
+          badge: "Approved",
+          reason: "Checked both synthetic texts",
+          outcome:
+            "You approved version 1 for all 2 recipients. Any edit needs a new decision.",
+        },
+      ];
+      const saved = [];
+
+      for (const { messages, action, reason, decision, outcome } of choices) {
+        const draft = await prepare(messages);
+        const screen = await openAs(AVERY, "/approvals");
+        await region("Pending").getByRole("link").click();
+        for (const [index, { body, recipient_address }] of messages.entries()) {
+          if (index > 0) await button("Next recipient").click();
+          await expectText(recipientPart(surface), recipient_address);
+          await expectMessage(body);
+        }
+        await userEvent.fill(page.getByLabelText("Reason (optional)"), reason);
+        await button(action).click();
+        await expectDecision(`Version 1 was ${decision}`);
+        await expect
+          .element(region("Decision"))
+          .toMatchTextContent(new RegExp(`^${outcome}$`));
+        await expect.element(decisionButtons()).not.toBeInTheDocument();
+        await screen.unmount();
+        saved.push({
           ...draft,
           recipient_count: messages.length,
-          decision: "rejected",
-          reason: "Asked not to be contacted",
+          decision,
+          reason,
           decider: "Avery",
+        });
+      }
+
+      expect(await readDecisions()).toEqual(saved);
+      expect(await readDeliveryAttempts()).toEqual([]);
+      await openAs(AVERY, "/approvals");
+      await expect
+        .element(page.getByText("No drafts are waiting for approval"))
+        .toBeVisible();
+      for (const { messages, badge } of choices) {
+        const decided = region("Decided")
+          .getByRole("link")
+          .filter({ hasText: messages[0].subject });
+        await expectText(decided, `${badge} by Avery Approver, `);
+      }
+      const { messages, reason } = choices[0];
+      await region("Decided")
+        .getByRole("link")
+        .filter({ hasText: messages[0].subject })
+        .click();
+      await expectDecision("Version 1 was approved");
+      await expect
+        .element(page.getByText(new RegExp(`: "${reason}"$`)))
+        .toBeVisible();
+      await expect.element(region("Decision")).not.toBeInTheDocument();
+    });
+
+    it("refuses a stale approval without saving a decision or delivering", async () => {
+      const message = write(JORDAN, "Intro");
+      const revisedBody = "This is the second synthetic version.";
+      const { draft_id, revision_id } = await prepare([message]);
+      await openAs(AVERY, `/approvals/${draft_id}`);
+      await expect.element(button("Approve")).toBeVisible();
+      const revised = await callAs(TAYLOR, "revise_outreach_draft", {
+        p_draft_id: draft_id,
+        p_expected_revision_id: revision_id,
+        p_recipients: [{ ...message, body: revisedBody }],
+      });
+      expect(revised.status).toBe(200);
+
+      await button("Approve").click();
+
+      const alert = page.getByRole("alert");
+      await expectText(
+        alert,
+        "This draft changed after you opened it. Nothing was approved or sent.",
+      );
+      await expect.element(alert).toHaveFocus();
+      await expectMessage(message.body);
+      await expect.element(decisionButtons()).not.toBeInTheDocument();
+      expect(await readDecisions()).toEqual([]);
+
+      await button("Load the new version").click();
+      await expectMessage(revisedBody);
+      await expect.element(button("Approve")).toBeVisible();
+      expect(await readDecisions()).toEqual([]);
+      expect(await readDeliveryAttempts()).toEqual([]);
+    });
+
+    it.each([
+      {
+        batch: "a single draft",
+        messages: [write(MORGAN, "Intro")],
+        approveName: "Approve",
+        rejectName: "Reject",
+      },
+      {
+        batch: "a batch with one such recipient",
+        messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
+        approveName: "Approve all 2 recipients",
+        rejectName: "Reject all 2 recipients",
+      },
+    ])(
+      "refuses to approve a do-not-contact recipient but saves a rejection: $batch",
+      async ({ messages, approveName, rejectName }) => {
+        const draft = await prepare(messages);
+        await commands.restrictContact(MORGAN, "requested");
+
+        const refusal = await approve(draft);
+
+        expect(refusal).toMatchObject({
+          status: 403,
+          body: {
+            message:
+              "cannot approve an outreach draft for a do-not-contact recipient",
+            hint: "crm_approval_recipient_restricted",
+          },
+        });
+        expect(await readDecisions()).toEqual([]);
+
+        await openAs(AVERY, `/approvals/${draft.draft_id}`);
+        if (surface === "mobile" && messages.length > 1) {
+          await button("Next recipient").click();
+        }
+        const restricted =
+          surface === "mobile"
+            ? region("Recipient")
+            : region("Recipients")
+                .getByRole("listitem")
+                .filter({ hasText: "Do not contact" });
+        await expectText(
+          restricted,
+          "Do not contact: this person asked not to be contacted.",
+        );
+        await expectText(restricted, "Morgan Prospect");
+        const banner = page.getByRole("alert");
+        await expectText(
+          banner,
+          "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
+        );
+        await expect
+          .element(
+            banner.getByRole("button", { name: rejectName, exact: true }),
+          )
+          .toBeVisible();
+        await expect.element(button(approveName)).not.toBeInTheDocument();
+        await userEvent.fill(
+          page.getByLabelText("Reason (optional)"),
+          "Asked not to be contacted",
+        );
+        await button(rejectName).click();
+
+        await expectDecision("Version 1 was rejected");
+        expect(await readDecisions()).toEqual([
+          {
+            ...draft,
+            recipient_count: messages.length,
+            decision: "rejected",
+            reason: "Asked not to be contacted",
+            decider: "Avery",
+          },
+        ]);
+      },
+    );
+
+    it("refuses an approval when the recipient was restricted after the page opened", async () => {
+      const { draft_id } = await prepare([write(MORGAN, "Intro")]);
+      await openAs(AVERY, `/approvals/${draft_id}`);
+      await expect.element(button("Approve")).toBeEnabled();
+      await commands.restrictContact(MORGAN, "legal");
+
+      await button("Approve").click();
+
+      const alert = page.getByRole("alert");
+      await expectText(
+        alert,
+        "A recipient is now marked do not contact. Nothing was approved or sent.",
+      );
+      await expect.element(alert).toHaveFocus();
+      await expect.element(decisionButtons()).not.toBeInTheDocument();
+      expect(await readDecisions()).toEqual([]);
+
+      await button("Reload the draft").click();
+      await expectText(
+        recipientPart(surface),
+        "Do not contact: there is a legal restriction.",
+      );
+      await expect.element(button("Reject")).toBeEnabled();
+      await expect.element(button("Approve")).not.toBeInTheDocument();
+      expect(await readDecisions()).toEqual([]);
+    });
+
+    it("approves an unrestricted recipient while another contact is do-not-contact", async () => {
+      const { draft_id } = await prepare([write(JORDAN, "Intro")]);
+      await commands.restrictContact(MORGAN, "requested");
+      await openAs(AVERY, `/approvals/${draft_id}`);
+
+      await button("Approve").click();
+
+      await expectDecision("Version 1 was approved");
+      expect(await readDecisions()).toMatchObject([
+        { draft_id, decision: "approved" },
+      ]);
+    });
+
+    it("gives an ordinary teammate no approval action on the page or the server", async () => {
+      const message = write(JORDAN, "Intro");
+      const { draft_id, revision_id, content_hash } = await prepare([message]);
+
+      await openAs(TAYLOR, `/approvals/${draft_id}`);
+
+      await expectMessage(message.body);
+      await expect
+        .element(page.getByText(/was (approved|rejected)/))
+        .not.toBeInTheDocument();
+      await expect.element(decisionButtons()).not.toBeInTheDocument();
+      await expect.element(reasonField()).not.toBeInTheDocument();
+      await expectText(
+        region("Decision"),
+        "You cannot decide this draft. Only a designated approver who did not prepare it can.",
+      );
+      const refusal = await callAs(TAYLOR, "decide_outreach_draft", {
+        p_draft_id: draft_id,
+        p_revision_id: revision_id,
+        p_content_hash: content_hash,
+        p_decision: "approved",
+      });
+      expect(refusal.body).toMatchObject({ hint: "crm_approval_forbidden" });
+      expect(await readDecisions()).toEqual([]);
+      expect(await readDeliveryAttempts()).toEqual([]);
+    });
+
+    it("shows the empty state when no draft exists", async () => {
+      await openAs(AVERY, "/approvals");
+
+      await expect
+        .element(page.getByText("No drafts are waiting for approval"))
+        .toBeVisible();
+      await expect.element(region("Decided")).not.toBeInTheDocument();
+    });
+  },
+);
+
+describe.each(VIEWPORTS)(
+  "Draft review on $surface",
+  ({ surface, width, height }) => {
+    const isPhone = surface === "mobile";
+    const readMessage = () =>
+      (region("Message").element() as HTMLElement).innerText;
+    const recipientRows = () => region("Recipients").getByRole("listitem");
+
+    beforeEach(async () => {
+      await page.viewport(width, height);
+    });
+
+    it("steps through every recipient's message with the keyboard", async () => {
+      const messages = [JORDAN, MORGAN, CASEY].map((id) => write(id, "Update"));
+      const { draft_id } = await prepare(messages);
+      await openAs(AVERY, `/approvals/${draft_id}`);
+      const names = ["Jordan Prospect", "Morgan Prospect", "Casey Prospect"];
+      const expectShown = async (index: number) => {
+        const { subject, body, recipient_address } = messages[index];
+        const heading = isPhone
+          ? `Recipient ${index + 1} of 3`
+          : `Message to ${names[index]}`;
+        await expect
+          .element(page.getByRole("heading", { name: heading }))
+          .toBeVisible();
+        if (isPhone) {
+          await expectText(region("Recipient"), names[index]);
+          await expectText(region("Recipient"), recipient_address);
+        } else {
+          await expectText(region("Message"), `${index + 1} of 3`);
+        }
+        expect(readMessage().endsWith(`${subject}\n\n${body}`)).toBe(true);
+      };
+      await expectShown(0);
+
+      (button("Previous recipient").element() as HTMLElement).focus();
+      await userEvent.tab();
+      await expect.element(button("Next recipient")).toHaveFocus();
+      for (const index of [1, 2, 0]) {
+        await userEvent.keyboard("{Enter}");
+        await expectShown(index);
+      }
+      await userEvent.tab({ shift: true });
+      await expect.element(button("Previous recipient")).toHaveFocus();
+      for (const index of [2, 1]) {
+        await userEvent.keyboard(" ");
+        await expectShown(index);
+      }
+    });
+
+    it("starts again at the first message when a new version is loaded", async () => {
+      const messages = [write(JORDAN, "Update"), write(MORGAN, "Update")];
+      const draft = await prepare(messages);
+      await openAs(AVERY, `/approvals/${draft.draft_id}`);
+      await button("Next recipient").click();
+      const reader = region(isPhone ? "Recipient" : "Message");
+      await expectText(reader, "Morgan Prospect");
+      await revise(draft, [write(JORDAN, "Shorter update")]);
+
+      await button("Approve all 2 recipients").click();
+      await button("Load the new version").click();
+
+      await expectText(reader, "Jordan Prospect");
+      await expectMessage(write(JORDAN, "Shorter update").body);
+      await expect.element(button("Next recipient")).not.toBeInTheDocument();
+      await expect
+        .element(button("Previous recipient"))
+        .not.toBeInTheDocument();
+    });
+
+    it("shows long names and addresses in full with their channel scope", async () => {
+      const longAddress = `${"maximiliana.alexandrina.".repeat(2)}${"x".repeat(12)}@${"northern-region.".repeat(6)}example.invalid`;
+      const { draft_id } = await prepare([
+        write(JORDAN, "Update"),
+        {
+          ...write(MAXIMILIANA, "Update"),
+          recipient_address: longAddress,
+          channel_scope: "shared",
+          company_id: HARBORVIEW_OFFICE,
         },
       ]);
-    },
-  );
 
-  it("refuses an approval when the recipient was restricted after the page opened", async () => {
-    const { draft_id } = await prepare([write(MORGAN, "Intro")]);
-    await openAs(AVERY, `/approvals/${draft_id}`);
-    await expect.element(button("Approve")).toBeEnabled();
-    await commands.restrictContact(MORGAN, "legal");
+      await openAs(AVERY, `/approvals/${draft_id}`);
 
-    await button("Approve").click();
-
-    const alert = page.getByRole("alert");
-    await expectText(
-      alert,
-      "A recipient is now marked do not contact. Nothing was approved or sent.",
-    );
-    await expect.element(alert).toHaveFocus();
-    await expect.element(decisionButtons()).not.toBeInTheDocument();
-    expect(await readDecisions()).toEqual([]);
-
-    await button("Reload the draft").click();
-    await expectText(
-      region("Recipients"),
-      "Do not contact: there is a legal restriction.",
-    );
-    await expect.element(button("Reject")).toBeEnabled();
-    await expect.element(button("Approve")).not.toBeInTheDocument();
-    expect(await readDecisions()).toEqual([]);
-  });
-
-  it("approves an unrestricted recipient while another contact is do-not-contact", async () => {
-    const { draft_id } = await prepare([write(JORDAN, "Intro")]);
-    await commands.restrictContact(MORGAN, "requested");
-    await openAs(AVERY, `/approvals/${draft_id}`);
-
-    await button("Approve").click();
-
-    await expectDecision("Version 1 was approved");
-    expect(await readDecisions()).toMatchObject([
-      { draft_id, decision: "approved" },
-    ]);
-  });
-
-  it("gives an ordinary teammate no approval action on the page or the server", async () => {
-    const message = write(JORDAN, "Intro");
-    const { draft_id, revision_id, content_hash } = await prepare([message]);
-
-    await openAs(TAYLOR, `/approvals/${draft_id}`);
-
-    await expectMessage(message.body);
-    await expect
-      .element(page.getByText(/was (approved|rejected)/))
-      .not.toBeInTheDocument();
-    await expect.element(decisionButtons()).not.toBeInTheDocument();
-    await expect.element(reasonField()).not.toBeInTheDocument();
-    await expectText(
-      region("Decision"),
-      "You cannot decide this draft. Only a designated approver who did not prepare it can.",
-    );
-    const refusal = await callAs(TAYLOR, "decide_outreach_draft", {
-      p_draft_id: draft_id,
-      p_revision_id: revision_id,
-      p_content_hash: content_hash,
-      p_decision: "approved",
+      if (!isPhone) {
+        await expectText(
+          region("Recipients").getByRole("heading"),
+          "2 recipients",
+        );
+      }
+      const direct = isPhone ? region("Recipient") : recipientRows().nth(0);
+      const shared = isPhone ? region("Recipient") : recipientRows().nth(1);
+      await expectText(direct, `prospect-${JORDAN}@example.invalid`);
+      await expect.element(direct.getByText("Direct")).toBeVisible();
+      if (isPhone) await button("Next recipient").click();
+      await expect.element(shared.getByText("Shared office")).toBeVisible();
+      const row = shared.element().getBoundingClientRect();
+      for (const text of [
+        "Maximiliana-Alexandrina Featherstonehaugh-Cholmondeley of the Northern Region",
+        longAddress,
+      ]) {
+        const element = shared.getByText(text, { exact: true }).element();
+        const { overflow, textOverflow } = getComputedStyle(element);
+        expect([overflow, textOverflow]).toEqual(["visible", "clip"]);
+        expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+        expect(element.getBoundingClientRect().right).toBeLessThan(row.right);
+      }
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     });
-    expect(refusal.body).toMatchObject({ hint: "crm_approval_forbidden" });
-    expect(await readDecisions()).toEqual([]);
-    expect(await readDeliveryAttempts()).toEqual([]);
-  });
 
-  it("shows the empty state when no draft exists", async () => {
-    await openAs(AVERY, "/approvals");
-
-    await expect
-      .element(page.getByText("No drafts are waiting for approval"))
-      .toBeVisible();
-    await expect.element(region("Decided")).not.toBeInTheDocument();
-  });
-});
-
-describe.each(VIEWPORTS)("Draft review on $surface", ({ width, height }) => {
-  const readMessage = () =>
-    (region("Message").element() as HTMLElement).innerText;
-  const recipientRows = () => region("Recipients").getByRole("listitem");
-
-  beforeEach(async () => {
-    await page.viewport(width, height);
-  });
-
-  it("steps through every recipient's message with the keyboard", async () => {
-    const messages = [JORDAN, MORGAN, CASEY].map((id) => write(id, "Update"));
-    const { draft_id } = await prepare(messages);
-    await openAs(AVERY, `/approvals/${draft_id}`);
-    const names = ["Jordan Prospect", "Morgan Prospect", "Casey Prospect"];
-    const expectShown = async (index: number) => {
+    it("names the newest earlier decision and opens all of them, newest first", async () => {
+      const first = await prepare([write(JORDAN, "First")]);
+      await decide(first, "rejected", "Shorten the opening.");
+      const second = await revise(first, [write(JORDAN, "Second")]);
+      await decide(second, "approved");
+      const third = await revise(second, [write(JORDAN, "Third")]);
+      await decide(third, "rejected", "Too early");
+      await revise(third, [write(JORDAN, "Fourth")]);
+      await openAs(AVERY, `/approvals/${first.draft_id}`);
       await expect
         .element(
-          region("Message").getByRole("heading", {
-            name: `Message to ${names[index]}`,
-          }),
+          page.getByText(
+            isPhone
+              ? /^Version 4, prepared by Taylor Teammate at [^.]+$/
+              : /^Version 4, prepared by Taylor Teammate at [^.]+\. Version 3 was rejected at [^.]+: "Too early"$/,
+          ),
         )
         .toBeVisible();
-      const text = readMessage();
-      expect(text).toContain(`${index + 1} of 3`);
-      const { subject, body } = messages[index];
-      expect(text.endsWith(`${subject}\n\n${body}`)).toBe(true);
-    };
-    await expectShown(0);
+      const history = page.getByRole("list", { name: "Decision history" });
+      await expect.element(history).not.toBeInTheDocument();
 
-    (button("Previous recipient").element() as HTMLElement).focus();
-    await userEvent.tab();
-    await expect.element(button("Next recipient")).toHaveFocus();
-    for (const index of [1, 2, 0]) {
-      await userEvent.keyboard("{Enter}");
-      await expectShown(index);
-    }
-    await userEvent.tab({ shift: true });
-    await expect.element(button("Previous recipient")).toHaveFocus();
-    for (const index of [2, 1]) {
-      await userEvent.keyboard(" ");
-      await expectShown(index);
-    }
-  });
+      await button("Show history").click();
 
-  it("starts again at the first message when a new version is loaded", async () => {
-    const messages = [write(JORDAN, "Update"), write(MORGAN, "Update")];
-    const draft = await prepare(messages);
-    await openAs(AVERY, `/approvals/${draft.draft_id}`);
-    await button("Next recipient").click();
-    await expectText(region("Message"), "Message to Morgan Prospect");
-    await revise(draft, [write(JORDAN, "Shorter update")]);
+      await expect
+        .poll(() =>
+          history
+            .getByRole("listitem")
+            .elements()
+            .map(({ textContent }) =>
+              textContent!.replace(/ at \d+:\d\d [AP]M/, " at TIME"),
+            ),
+        )
+        .toEqual([
+          'Version 3 was rejected by Avery Approver at TIME: "Too early"',
+          "Version 2 was approved by Avery Approver at TIME.",
+          'Version 1 was rejected by Avery Approver at TIME: "Shorten the opening."',
+        ]);
+      await expect
+        .element(button("Hide history"))
+        .toHaveAttribute("aria-expanded", "true");
 
-    await button("Approve all 2 recipients").click();
-    await button("Load the new version").click();
+      await button("Hide history").click();
 
-    await expectText(region("Message"), "Message to Jordan Prospect");
-    await expectMessage(write(JORDAN, "Shorter update").body);
-    await expect.element(button("Next recipient")).not.toBeInTheDocument();
-    await expect.element(button("Previous recipient")).not.toBeInTheDocument();
-  });
+      await expect.element(history).not.toBeInTheDocument();
+    });
 
-  it("shows long names and addresses in full with their channel scope", async () => {
-    const longAddress = `${"maximiliana.alexandrina.".repeat(2)}${"x".repeat(12)}@${"northern-region.".repeat(6)}example.invalid`;
-    const { draft_id } = await prepare([
-      write(JORDAN, "Update"),
-      {
-        ...write(MAXIMILIANA, "Update"),
-        recipient_address: longAddress,
-        channel_scope: "shared",
-        company_id: HARBORVIEW_OFFICE,
-      },
-    ]);
+    it("offers no history to open after a single earlier decision", async () => {
+      const first = await prepare([write(JORDAN, "First")]);
+      await decide(first, "rejected", "Shorten the opening.");
+      await revise(first, [write(JORDAN, "Second")]);
 
-    await openAs(AVERY, `/approvals/${draft_id}`);
+      await openAs(AVERY, `/approvals/${first.draft_id}`);
 
-    await expectText(region("Recipients").getByRole("heading"), "2 recipients");
-    const [direct, shared] = [recipientRows().nth(0), recipientRows().nth(1)];
-    await expectText(direct, `prospect-${JORDAN}@example.invalid`);
-    await expect.element(direct.getByText("Direct")).toBeVisible();
-    await expect.element(shared.getByText("Shared office")).toBeVisible();
-    const row = shared.element().getBoundingClientRect();
-    for (const text of [
-      "Maximiliana-Alexandrina Featherstonehaugh-Cholmondeley of the Northern Region",
-      longAddress,
-    ]) {
-      const element = shared.getByText(text, { exact: true }).element();
-      const { overflow, textOverflow } = getComputedStyle(element);
-      expect([overflow, textOverflow]).toEqual(["visible", "clip"]);
-      expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-      expect(element.getBoundingClientRect().right).toBeLessThan(row.right);
-    }
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-  });
-
-  it("names the newest earlier decision and opens all of them, newest first", async () => {
-    const first = await prepare([write(JORDAN, "First")]);
-    await decide(first, "rejected", "Shorten the opening.");
-    const second = await revise(first, [write(JORDAN, "Second")]);
-    await decide(second, "approved");
-    const third = await revise(second, [write(JORDAN, "Third")]);
-    await decide(third, "rejected", "Too early");
-    await revise(third, [write(JORDAN, "Fourth")]);
-    await openAs(AVERY, `/approvals/${first.draft_id}`);
-    await expect
-      .element(
-        page.getByText(
-          /^Version 4, prepared by Taylor Teammate at [^.]+\. Version 3 was rejected at [^.]+: "Too early"$/,
-        ),
-      )
-      .toBeVisible();
-    const history = page.getByRole("list", { name: "Decision history" });
-    await expect.element(history).not.toBeInTheDocument();
-
-    await button("Show history").click();
-
-    await expect
-      .poll(() =>
-        history
-          .getByRole("listitem")
-          .elements()
-          .map(({ textContent }) =>
-            textContent!.replace(/ at \d+:\d\d [AP]M/, " at TIME"),
+      await expect
+        .element(
+          page.getByText(
+            isPhone
+              ? /^Version 2, prepared by Taylor Teammate at [^.]+$/
+              : /Version 1 was rejected at .*"Shorten the/,
           ),
-      )
-      .toEqual([
-        'Version 3 was rejected by Avery Approver at TIME: "Too early"',
-        "Version 2 was approved by Avery Approver at TIME.",
-        'Version 1 was rejected by Avery Approver at TIME: "Shorten the opening."',
-      ]);
-    await expect
-      .element(button("Hide history"))
-      .toHaveAttribute("aria-expanded", "true");
+        )
+        .toBeVisible();
+      await expect.element(button("Show history")).not.toBeInTheDocument();
+    });
 
-    await button("Hide history").click();
+    it("names a text message in the header and shows no subject", async () => {
+      const address = "(555) 010-0151";
+      const body = "Hello Jordan,\n\nThis is a synthetic text.";
+      const { draft_id } = await prepare(
+        [
+          {
+            contact_id: JORDAN,
+            recipient_address: address,
+            subject: null,
+            body,
+          },
+        ],
+        "text",
+      );
 
-    await expect.element(history).not.toBeInTheDocument();
-  });
+      await openAs(AVERY, `/approvals/${draft_id}`);
 
-  it("offers no history to open when one earlier decision is already named", async () => {
-    const first = await prepare([write(JORDAN, "First")]);
-    await decide(first, "rejected", "Shorten the opening.");
-    await revise(first, [write(JORDAN, "Second")]);
-
-    await openAs(AVERY, `/approvals/${first.draft_id}`);
-
-    await expect
-      .element(page.getByText(/Version 1 was rejected at .*"Shorten the/))
-      .toBeVisible();
-    await expect.element(button("Show history")).not.toBeInTheDocument();
-  });
-
-  it("marks a text message with a phone chip and shows no subject", async () => {
-    const address = "(555) 010-0151";
-    const body = "Hello Jordan,\n\nThis is a synthetic text.";
-    const { draft_id } = await prepare(
-      [{ contact_id: JORDAN, recipient_address: address, subject: null, body }],
-      "text",
-    );
-
-    await openAs(AVERY, `/approvals/${draft_id}`);
-
-    await expectText(region("Recipients"), address);
-    await expect
-      .element(page.getByRole("heading", { name: "Text message", level: 2 }))
-      .toBeVisible();
-    const chip = page
-      .getByText("Text message", { exact: true })
-      .elements()
-      .find((element) => element.querySelector("svg"));
-    expect(chip?.querySelector("svg")?.classList).toContain("lucide-phone");
-    await expect
-      .element(page.getByText("Email", { exact: true }))
-      .not.toBeInTheDocument();
-    expect(readMessage()).toMatch(/^Message to Jordan Prospect\s+Hello Jordan/);
-    expect(readMessage().endsWith(body)).toBe(true);
-  });
-});
+      await expectText(recipientPart(surface), address);
+      await expect
+        .element(page.getByRole("heading", { name: "Text message", level: 2 }))
+        .toBeVisible();
+      if (!isPhone) {
+        const chip = page
+          .getByText("Text message", { exact: true })
+          .elements()
+          .find((element) => element.querySelector("svg"));
+        expect(chip?.querySelector("svg")?.classList).toContain("lucide-phone");
+      }
+      await expect
+        .element(page.getByText("Email", { exact: true }))
+        .not.toBeInTheDocument();
+      expect(readMessage()).toMatch(
+        isPhone
+          ? /^Hello Jordan/
+          : /^Message to Jordan Prospect\s+Hello Jordan/,
+      );
+      expect(readMessage().endsWith(body)).toBe(true);
+    });
+  },
+);
 
 describe("Approvals beside the open draft on desktop", () => {
   const pendingRow = (subject: string) =>
@@ -836,23 +887,90 @@ describe("Approvals beside the open draft on desktop", () => {
   });
 });
 
+describe("Draft review on a phone", () => {
+  const boxOf = (target: Locator) => target.element().getBoundingClientRect();
+  const actionBar = () => button("Approve").element().parentElement!;
+  const longMessage = {
+    ...write(JORDAN, "Intro"),
+    body: `${"A synthetic paragraph of the long text.\n\n".repeat(40)}Last line.`,
+  };
+
+  beforeEach(async () => {
+    await page.viewport(390, 844);
+  });
+
+  it("keeps the decision in view and lets the message scroll clear of it", async () => {
+    const { draft_id } = await prepare([longMessage]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeVisible();
+    const top = actionBar().getBoundingClientRect().top;
+    const lastLine = region("Message").getByText("Last line.");
+    expect(boxOf(lastLine).top).toBeGreaterThan(top);
+
+    window.scrollTo(0, document.documentElement.scrollHeight);
+
+    expect(actionBar().getBoundingClientRect().top).toBe(top);
+    expect(boxOf(lastLine).bottom).toBeLessThan(top);
+    expect(boxOf(reasonField()).bottom).toBeLessThan(top);
+    expect(boxOf(reasonField()).top).toBeGreaterThan(
+      boxOf(region("Message")).bottom,
+    );
+  });
+
+  it("scrolls the reason clear of the decision when it takes the focus", async () => {
+    const { draft_id } = await prepare([longMessage]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeVisible();
+
+    (reasonField().element() as HTMLElement).focus();
+
+    await expect
+      .poll(() => boxOf(reasonField()).bottom)
+      .toBeLessThan(actionBar().getBoundingClientRect().top);
+  });
+
+  it("explains a refusal after the message in place of the decision", async () => {
+    const { draft_id } = await prepare([longMessage]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeEnabled();
+    await commands.restrictContact(JORDAN, "legal");
+
+    await button("Approve").click();
+
+    const alert = page.getByRole("alert");
+    await expect.element(alert).toHaveFocus();
+    await expect.element(alert).toBeInViewport();
+    await expect.element(decisionButtons()).not.toBeInTheDocument();
+    expect(boxOf(alert).top).toBeGreaterThan(boxOf(region("Message")).bottom);
+  });
+
+  it("goes back to the queue from a draft opened by its address", async () => {
+    const { draft_id } = await prepare([write(JORDAN, "Intro")]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+
+    await button("Back to approvals").click();
+
+    await expect.element(region("Pending").getByRole("link")).toBeVisible();
+  });
+});
+
 it("opens a draft from the list and goes back on mobile", async () => {
   await page.viewport(390, 844);
   const message = write(JORDAN, "Intro");
   await prepare([message]);
   await openAs(AVERY, "/approvals");
   await expect.element(region("Pending").getByRole("link")).toBeVisible();
-  await expect.element(region("Recipients")).not.toBeInTheDocument();
+  await expect.element(region("Recipient")).not.toBeInTheDocument();
 
   await region("Pending").getByRole("link").click();
 
   await expectMessage(message.body);
   await expect.element(region("Pending")).not.toBeInTheDocument();
 
-  await button("Back").click();
+  await button("Back to approvals").click();
 
   await expect.element(region("Pending").getByRole("link")).toBeVisible();
-  await expect.element(region("Recipients")).not.toBeInTheDocument();
+  await expect.element(region("Recipient")).not.toBeInTheDocument();
 });
 
 it("counts the waiting drafts in the sidebar and updates the count after a decision", async () => {

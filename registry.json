@@ -1043,6 +1043,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useRecipientStepper.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useDecisionBand.ts",
           "type": "registry:component"
         },
@@ -1120,6 +1124,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalFilters.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalDetailMobile.tsx",
           "type": "registry:component"
         },
         {
