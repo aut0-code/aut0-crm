@@ -382,7 +382,7 @@ describe("Today", () => {
       </StoryWrapper>,
     );
 
-  it("puts the card above Hot Contacts", async () => {
+  it("puts the card above Pipeline and Hot Contacts", async () => {
     server.events = [buildEvent(1)];
 
     await renderToday(Dashboard);
@@ -393,9 +393,12 @@ describe("Today", () => {
       .getByRole("heading", { level: 2 })
       .elements()
       .map((element) => element.textContent);
-    expect(headings.indexOf("Interested replies")).toBe(
-      headings.indexOf("Hot Contacts") - 1,
-    );
+    const first = headings.indexOf("Interested replies");
+    expect(headings.slice(first, first + 3)).toEqual([
+      "Interested replies",
+      "Pipeline",
+      "Hot Contacts",
+    ]);
   });
 
   it("keeps the last replies and offers Retry after a failed refresh", async () => {

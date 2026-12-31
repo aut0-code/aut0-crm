@@ -39,6 +39,16 @@ const en = {
     loading: "Loading interested replies",
     load_error: "Interested replies could not be loaded.",
   },
+  pipeline: {
+    title: "Pipeline",
+    open_deals: "Open deals",
+    estimate: "%{deals}, est. %{amount}",
+    estimate_from: "%{deals}, est. %{amount} from %{counted}",
+    empty: "No deals yet.",
+    add_deal: "Add a deal",
+    loading: "Loading the pipeline",
+    load_error: "The pipeline could not be loaded.",
+  },
   replies: {
     title: "Reply review",
     subtitle: "Match shared-inbox replies to the right practice or person.",
@@ -134,6 +144,16 @@ const fr = {
     meeting_accepted: "Rendez-vous accepté",
     loading: "Chargement des réponses intéressées",
     load_error: "Les réponses intéressées n'ont pas pu être chargées.",
+  },
+  pipeline: {
+    title: "Pipeline",
+    open_deals: "Ouvrir les affaires",
+    estimate: "%{deals}, est. %{amount}",
+    estimate_from: "%{deals}, est. %{amount} sur %{counted}",
+    empty: "Aucune affaire pour le moment.",
+    add_deal: "Ajouter une affaire",
+    loading: "Chargement du pipeline",
+    load_error: "Le pipeline n'a pas pu être chargé.",
   },
   replies: {
     title: "Examen des réponses",
