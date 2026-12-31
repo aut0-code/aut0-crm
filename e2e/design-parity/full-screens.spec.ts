@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { PNG } from "pngjs";
 import { compareImages } from "../../docs/design/crm-redesign/compare.mjs";
@@ -156,11 +156,14 @@ const openApprovals = async (options: Options) => {
   return page;
 };
 
-const waitForRestrictionCheckAndTimeline = async (page: Page) => {
-  await expect(page.getByRole("button", { name: "Compose draft" })).toBeEnabled(
-    { timeout: LOAD_TIMEOUT_MS },
-  );
-  await expect(page.getByRole("link", { name: "Call" })).toBeVisible();
+const waitForRestrictionCheckAndTimeline = async (
+  page: Page,
+  actions: Page | Locator,
+) => {
+  await expect(
+    actions.getByRole("button", { name: "Compose draft" }),
+  ).toBeEnabled({ timeout: LOAD_TIMEOUT_MS });
+  await expect(actions.getByRole("link", { name: "Call" })).toBeVisible();
   await expect(regionOf(page, "timeline")).toContainText("Pending approval");
 };
 
@@ -178,7 +181,8 @@ const openLena = async (options: Options) => {
     ["Lena Ortiz", "Priya Nair", "Marcus Webb", "Back to the list"],
     { timeout: LOAD_TIMEOUT_MS },
   );
-  await waitForRestrictionCheckAndTimeline(page);
+  // The Outreach drafts card has a second Compose draft button.
+  await waitForRestrictionCheckAndTimeline(page, regionOf(page, "header"));
   return page;
 };
 
@@ -188,7 +192,7 @@ const openLenaOnPhone = async (options: Options) => {
     .getByRole("main")
     .getByRole("link", { name: /Lena Ortiz/ })
     .press("Enter");
-  await waitForRestrictionCheckAndTimeline(page);
+  await waitForRestrictionCheckAndTimeline(page, page);
   return page;
 };
 
