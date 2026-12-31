@@ -1,217 +1,60 @@
-import { difference, union } from "lodash";
 import {
-  type Identifier,
   RecordContextProvider,
   RecordRepresentation,
   useListContext,
-  useLocaleState,
   useTimeout,
   useTranslate,
 } from "ra-core";
-import { type MouseEvent, useCallback, useRef } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { TextField } from "@/components/admin/text-field";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Mail, Phone, RotateCcw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { RotateCcw } from "lucide-react";
 
 import { Status } from "../misc/Status";
-import { formatRelativeDate } from "../misc/RelativeDate";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
-import { toTelHref } from "./contactModel";
+import { ContactTable } from "./ContactTable";
+import { ProspectOutreachLink } from "./ProspectOutreachLink";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
-import { TagsList } from "./TagsList";
 
 export const ContactListContent = ({
   onClearFilters,
 }: {
   onClearFilters: () => void;
 }) => {
-  const {
-    data: contacts,
-    error,
-    isPending,
-    onToggleItem,
-    onSelect,
-    selectedIds,
-  } = useListContext<Contact>();
-  const lastSelected = useRef<Identifier | null>(null);
-
-  // Handle shift+click to select a range of rows
-  const handleToggleItem = useCallback(
-    (id: Identifier, event: MouseEvent) => {
-      if (!contacts) return;
-
-      const ids = contacts.map((contact) => contact.id);
-      const lastSelectedIndex = lastSelected.current
-        ? ids.indexOf(lastSelected.current)
-        : -1;
-
-      if (event.shiftKey && lastSelectedIndex !== -1) {
-        const index = ids.indexOf(id);
-        const idsBetweenSelections = ids.slice(
-          Math.min(lastSelectedIndex, index),
-          Math.max(lastSelectedIndex, index) + 1,
-        );
-
-        const isClickedItemSelected = selectedIds?.includes(id);
-        const newSelectedIds = isClickedItemSelected
-          ? difference(selectedIds, idsBetweenSelections)
-          : union(selectedIds, idsBetweenSelections);
-
-        onSelect?.(newSelectedIds);
-      } else {
-        onToggleItem(id);
-      }
-
-      lastSelected.current = id;
-    },
-    [contacts, selectedIds, onSelect, onToggleItem],
-  );
+  const { data: contacts, error, isPending } = useListContext<Contact>();
 
   if (isPending) {
     return <Skeleton className="w-full h-9" />;
   }
 
   if (error) {
-    return <ContactListError />;
+    return (
+      <ListStateCard>
+        <ContactListError />
+      </ListStateCard>
+    );
   }
 
-  return (
-    <div className="md:divide-y">
-      {contacts.map((contact) => (
-        <RecordContextProvider key={contact.id} value={contact}>
-          <ContactItemContent
-            contact={contact}
-            handleToggleItem={handleToggleItem}
-          />
-        </RecordContextProvider>
-      ))}
-
-      {contacts.length === 0 && (
+  if (contacts.length === 0) {
+    return (
+      <ListStateCard>
         <ContactListNoResults onClearFilters={onClearFilters} />
-      )}
-    </div>
-  );
+      </ListStateCard>
+    );
+  }
+
+  return <ContactTable contacts={contacts} />;
 };
 
-const ContactItemContent = ({
-  contact,
-  handleToggleItem,
-}: {
-  contact: Contact;
-  handleToggleItem: (id: Identifier, event: MouseEvent) => void;
-}) => {
-  const translate = useTranslate();
-  const [locale = "en"] = useLocaleState();
-  const { selectedIds } = useListContext<Contact>();
-  const lastActivity = contact.last_seen
-    ? formatRelativeDate(contact.last_seen, locale)
-    : null;
-
-  return (
-    <div className="flex flex-row items-center pl-2 pr-4 py-2 hover:bg-muted transition-colors first:rounded-t-xl last:rounded-b-xl">
-      <div
-        className="px-4 py-3 flex items-center cursor-pointer"
-        onClick={(e) => handleToggleItem(contact.id, e)}
-      >
-        <Checkbox
-          className="cursor-pointer"
-          checked={selectedIds.includes(contact.id)}
-        />
-      </div>
-      <Link
-        to={`/contacts/${contact.id}/show`}
-        className="flex-1 flex flex-row gap-4 items-center"
-      >
-        <Avatar />
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 font-medium">
-            <span>{`${contact.first_name} ${contact.last_name ?? ""}`}</span>
-            <ProspectStatusBadge prospect={contact.prospect} />
-          </div>
-          {contact.title || contact.company_id != null || contact.nb_tasks ? (
-            <div className="text-sm text-muted-foreground">
-              {contact.title && contact.company_id != null
-                ? `${translate("resources.contacts.position_at", {
-                    title: contact.title,
-                  })} `
-                : contact.title}
-              {contact.company_id != null && (
-                <ReferenceField
-                  source="company_id"
-                  reference="companies"
-                  link={false}
-                >
-                  <TextField source="name" />
-                </ReferenceField>
-              )}
-              {contact.nb_tasks
-                ? ` - ${translate("crm.common.task_count", {
-                    smart_count: contact.nb_tasks,
-                  })}`
-                : ""}
-              &nbsp;&nbsp;
-              <TagsList />
-            </div>
-          ) : null}
-        </div>
-        {contact.last_seen && (
-          <div className="text-right ml-4">
-            <div
-              className="text-sm text-muted-foreground"
-              title={contact.last_seen}
-            >
-              {translate("crm.common.last_activity_with_date", {
-                date: lastActivity,
-              })}{" "}
-              <Status status={contact.status} />
-            </div>
-          </div>
-        )}
-      </Link>
-      <ProspectOutreachLink prospect={contact.prospect} />
-    </div>
-  );
-};
-
-const OUTREACH_LINKS = {
-  email: { Icon: Mail, toHref: (value: string) => `mailto:${value}` },
-  phone: { Icon: Phone, toHref: toTelHref },
-} as const;
-
-const ProspectOutreachLink = ({
-  prospect,
-}: {
-  prospect: Contact["prospect"];
-}) => {
-  const translate = useTranslate();
-  if (!prospect?.outreach_channel) return null;
-
-  const { kind, value } = prospect.outreach_channel;
-  const { Icon, toHref } = OUTREACH_LINKS[kind];
-  return (
-    <a
-      href={toHref(value)}
-      title={value}
-      className={buttonVariants({
-        variant: "outline",
-        size: "sm",
-        className: "ml-4",
-      })}
-    >
-      <Icon aria-hidden />
-      {translate(
-        kind === "email"
-          ? "resources.contacts.prospects.email"
-          : "resources.contacts.prospects.call",
-      )}
-    </a>
-  );
-};
+const ListStateCard = ({ children }: { children: ReactNode }) => (
+  <div className="rounded-xl border bg-card text-card-foreground">
+    {children}
+  </div>
+);
 
 const ContactListNoResults = ({
   onClearFilters,
@@ -362,7 +205,7 @@ const ContactItemContentMobile = ({
         </div>
       </Link>
       {isOutreachChecked && (
-        <ProspectOutreachLink prospect={contact.prospect} />
+        <ProspectOutreachLink prospect={contact.prospect} className="ml-4" />
       )}
     </div>
   );

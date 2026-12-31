@@ -1,5 +1,7 @@
 import type { Meta } from "@storybook/react-vite";
+import { subDays } from "date-fns";
 import {
+  memoryStore,
   ResourceContextProvider,
   type GetListParams,
   type RaRecord,
@@ -8,6 +10,11 @@ import type { ComponentProps, ReactNode } from "react";
 import { useLocation } from "react-router";
 
 import { SideSectionSlot } from "../layout/side-section";
+import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
+import {
+  defaultConfiguration,
+  defaultNoteStatuses,
+} from "../root/defaultConfiguration";
 import { ContactList, ContactListMobile } from "./ContactList";
 
 import {
@@ -36,6 +43,7 @@ const SideMenuLayout = ({ children }: { children: ReactNode }) => (
       <output aria-label="Address filter">
         {new URLSearchParams(useLocation().search).get("filter")}
       </output>
+      <output aria-label="Address path">{useLocation().pathname}</output>
     </main>
   </div>
 );
@@ -237,6 +245,100 @@ const dataForBulkAddTag = {
 };
 
 export const BulkTagButton = () => <DesktopStory data={dataForBulkAddTag} />;
+
+export const LONG_NAME =
+  "Maximiliana-Alexandrina Featherstonehaugh-Cholmondeley";
+const [LONG_FIRST_NAME, LONG_LAST_NAME] = LONG_NAME.split(" ");
+
+export const TABLE_ROWS_NOW = new Date(2026, 11, 30, 12);
+const contactsForTable = [
+  buildContact({
+    id: 1,
+    last_seen: TABLE_ROWS_NOW.toISOString(),
+    nb_tasks: 2,
+    status: "hot",
+  }),
+  buildContact({
+    first_name: "Grace",
+    id: 2,
+    last_name: "Hopper",
+    last_seen: subDays(TABLE_ROWS_NOW, 1).toISOString(),
+    status: "in-contract",
+  }),
+  {
+    ...buildContact({
+      company_id: 1,
+      first_name: LONG_FIRST_NAME,
+      id: 3,
+      last_name: LONG_LAST_NAME,
+      last_seen: subDays(TABLE_ROWS_NOW, 29).toISOString(),
+      title: "Director of revenue cycle operations and dispute resolution",
+    }),
+    prospect: {
+      channel_status: "shared" as const,
+      outreach_channel: { kind: "phone" as const, value: "+1 555 010 0100" },
+    },
+  },
+];
+
+export const TableRows = () => (
+  <DesktopStory
+    data={{
+      companies: [
+        buildCompany({
+          id: 1,
+          name: "Northeastern Regional Orthopedic Surgery Associates",
+        }),
+      ],
+      contacts: contactsForTable,
+    }}
+  />
+);
+
+export const LONG_STATUS = "Waiting for response";
+
+export const LongStatus = () => (
+  <DesktopStory
+    store={memoryStore({
+      [CONFIGURATION_STORE_KEY]: {
+        ...defaultConfiguration,
+        noteStatuses: defaultNoteStatuses.map((status) =>
+          status.value === "warm" ? { ...status, label: LONG_STATUS } : status,
+        ),
+      },
+    })}
+    data={{
+      contacts: [
+        buildContact({ nb_tasks: 3, status: "warm" }),
+        buildContact({
+          first_name: "Grace",
+          id: 2,
+          last_name: "Hopper",
+          nb_tasks: 1,
+          status: "in-contract",
+        }),
+      ],
+    }}
+  />
+);
+
+const selectableContacts = Array.from({ length: 5 }, (_, index) =>
+  buildContact({
+    first_name: "Contact",
+    id: index + 1,
+    last_name: String(index + 1),
+    last_seen: new Date(2025, 0, 10 - index).toISOString(),
+  }),
+);
+
+export const SelectableContacts = () => (
+  <DesktopStory
+    data={{
+      contacts: selectableContacts,
+      tags: [{ color: "#A5B4FC", id: 1, name: "VIP" }],
+    }}
+  />
+);
 
 const dataForAccountManagerFilter = {
   contacts: [

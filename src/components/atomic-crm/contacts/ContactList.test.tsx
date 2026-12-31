@@ -1,7 +1,9 @@
 import { endOfYesterday, startOfMonth, startOfWeek, subMonths } from "date-fns";
+import { parse } from "papaparse";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 
+import type { Contact } from "../types";
 import {
   AdminAccountManagerFilter,
   AdminAccountManagerFilterMobile,
@@ -15,6 +17,12 @@ import {
   ProspectsWithTwinPractices,
   BulkTagButton,
   NonAdminAccountManagerFilter,
+  LONG_NAME,
+  LONG_STATUS,
+  LongStatus,
+  SelectableContacts,
+  TABLE_ROWS_NOW,
+  TableRows,
 } from "./ContactList.stories";
 import {
   MobileError,
@@ -256,24 +264,215 @@ describe("ContactList", () => {
     await expect.element(screen.getByText("Casey Test")).toBeVisible();
   });
 
-  it("labels direct, shared and blocked prospects", async () => {
+  it("shows the reach and next step of direct, shared and restricted contacts", async () => {
     const screen = await render(<Prospects />);
 
-    for (const [name, status] of [
-      [/Avery Test/, "Direct"],
-      [/Blake Test/, "Shared"],
-      [/Casey Test/, "Blocked"],
-    ] as const) {
-      await expect
-        .element(screen.getByRole("link", { name }).getByText(status))
-        .toBeVisible();
-    }
+    await expect
+      .poll(() => readRow(screen, "Avery Test"))
+      .toMatchObject({ Practice: "Harbor", Reach: "Direct" });
+    await expectOutreachLinks(screen);
+    expect(readRow(screen, "Avery Test")["Next step"]).toBe("Email");
+    expect(readRow(screen, "Blake Test")).toMatchObject({
+      Reach: "Shared office",
+      "Next step": "Call",
+    });
+    expect(readRow(screen, "Casey Test")).toMatchObject({
+      Reach: "Do not contact",
+      "Next step": "Unavailable",
+    });
   });
 
-  it("offers email or call outreach, but none for a blocked prospect", async () => {
+  it("shows the status, open follow-ups and day of the last activity", async () => {
+    vi.setSystemTime(TABLE_ROWS_NOW);
+    const screen = await render(<TableRows />);
+
+    await expect
+      .poll(() => readRow(screen, "Ada Lovelace"))
+      .toMatchObject({
+        Status: "Hot",
+        "Follow-ups": "2",
+        "Last activity": "Today",
+      });
+    expect(readRow(screen, "Grace Hopper")).toMatchObject({
+      Status: "In contract",
+      "Follow-ups": "None",
+      "Last activity": "Yesterday",
+    });
+    expect(readRow(screen, LONG_NAME)["Last activity"]).toBe("Dec 1");
+  });
+
+  it.each([1024, 1280, 1920])(
+    "keeps 64 px rows and never scrolls sideways at %i px",
+    async (width) => {
+      await page.viewport(width, 800);
+      onTestFinished(() => page.viewport(1280, 800));
+      const screen = await render(<TableRows />);
+      await expect.element(rowOf(screen, LONG_NAME)).toBeVisible();
+
+      const table = screen.getByRole("table").element();
+
+      expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth);
+      expect(
+        screen
+          .getByRole("row")
+          .elements()
+          .slice(1)
+          .map((row) => row.getBoundingClientRect().height),
+      ).toEqual([64, 64, 64]);
+    },
+  );
+
+  it.each([1024, 1280, 1920])(
+    "keeps a long status in its column, with its full text, at %i px",
+    async (width) => {
+      await page.viewport(width, 800);
+      onTestFinished(() => page.viewport(1280, 800));
+      const screen = await render(<LongStatus />);
+      const status = rowOf(screen, "Ada Lovelace").getByText(LONG_STATUS);
+      const standardStatus = rowOf(screen, "Grace Hopper").getByText(
+        "In contract",
+      );
+      await expect.element(status).toBeVisible();
+      const row = rowOf(screen, "Ada Lovelace").element();
+      const cell = status.element().closest("td")!;
+
+      expect(textRight(status.element())).toBeLessThanOrEqual(
+        cell.getBoundingClientRect().right,
+      );
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+      expect(row.getBoundingClientRect().height).toBe(64);
+      await expect.element(status).toHaveAttribute("title", LONG_STATUS);
+      expect(isCutOff(standardStatus.element())).toBe(false);
+    },
+  );
+
+  it("opens the record from anywhere in the row", async () => {
     const screen = await render(<Prospects />);
 
-    await expectOutreachLinks(screen);
+    await rowOf(screen, "Casey Test").getByText("Do not contact").click();
+
+    await expect
+      .element(screen.getByLabelText("Address path"))
+      .toHaveTextContent("/contacts/3/show");
+  });
+
+  it.each([
+    { click: "Control-click", options: { modifiers: ["Control"] } },
+    { click: "Meta-click", options: { modifiers: ["Meta"] } },
+    { click: "Shift-click", options: { modifiers: ["Shift"] } },
+    { click: "middle click", options: { button: "middle" } },
+  ] as const)(
+    "opens the record in a new tab on a $click, keeping the list",
+    async ({ options }) => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const screen = await render(<Prospects />);
+      const avery = rowOf(screen, "Avery Test");
+      await screen.getByText("3 prospects").click();
+
+      await avery.getByText("Direct").click(options);
+
+      expect(open.mock.calls.map(([url]) => url)).toEqual(["/contacts/1/show"]);
+      expect(screen.getByLabelText("Address path").element().textContent).toBe(
+        "/",
+      );
+    },
+  );
+
+  it("does not open the record on a right click", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const screen = await render(<Prospects />);
+
+    await rowOf(screen, "Avery Test")
+      .getByText("Direct")
+      .click({ button: "right" });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Address path").element().textContent).toBe(
+      "/",
+    );
+  });
+
+  it("keeps the action of the practice link, the outreach link and the checkbox", async () => {
+    const screen = await render(<Prospects />);
+    const path = screen.getByLabelText("Address path");
+    const avery = rowOf(screen, "Avery Test");
+    const preventMailClient = (event: Event) => {
+      const isMail = (event.target as Element).closest('a[href^="mailto:"]');
+      if (isMail) event.preventDefault();
+    };
+    document.addEventListener("click", preventMailClient);
+    onTestFinished(() =>
+      document.removeEventListener("click", preventMailClient),
+    );
+
+    await avery.getByRole("link", { name: "Email" }).click();
+    await avery.getByRole("checkbox").click();
+
+    await expect.element(avery.getByRole("checkbox")).toBeChecked();
+    expect(path.element().textContent).toBe("/");
+
+    await avery.getByRole("link", { name: "Harbor" }).click();
+
+    await expect.element(path).toHaveTextContent("/companies/1/show");
+  });
+
+  it("exports the contacts between a click and a shift-click", async () => {
+    const readExport = captureExport();
+    const screen = await render(<SelectableContacts />);
+
+    await selectContact(screen, "Contact 2");
+    await selectContact(screen, "Contact 4", { modifiers: ["Shift"] });
+
+    expect(readSelection(screen)).toEqual([
+      "Contact 2",
+      "Contact 3",
+      "Contact 4",
+    ]);
+    await selectionBarButton(screen, "Export").click();
+    await expect
+      .poll(readExport)
+      .toEqual(["Contact 2", "Contact 3", "Contact 4"]);
+
+    await selectContact(screen, "Contact 3", { modifiers: ["Shift"] });
+    expect(readSelection(screen)).toEqual(["Contact 2"]);
+  });
+
+  it("deletes only the one selected contact", async () => {
+    const screen = await render(<SelectableContacts />);
+
+    await selectContact(screen, "Contact 3");
+    await selectionBarButton(screen, "Delete").click();
+
+    await expect
+      .poll(() => readNames(screen))
+      .toEqual(["Contact 1", "Contact 2", "Contact 4", "Contact 5"]);
+  });
+
+  it("selects and clears the page from the header, for the bulk tag action", async () => {
+    const screen = await render(<SelectableContacts />);
+    const header = screen.getByRole("checkbox", {
+      name: "Select all contacts",
+    });
+
+    await selectContact(screen, "Contact 2");
+    await expect.element(header).toBePartiallyChecked();
+    await header.click();
+
+    await expect.element(header).toBeChecked();
+    expect(readSelection(screen)).toHaveLength(5);
+    await screen.getByRole("button", { name: /^tag$/i }).click();
+    await screen.getByRole("button", { name: "VIP" }).click();
+    await expect
+      .element(screen.getByText("Tag added to 5 contacts"))
+      .toBeInTheDocument();
+    await screen.getByRole("button", { name: /close/i }).click();
+
+    await header.click();
+    await header.click();
+    await expect.poll(() => readSelection(screen)).toEqual([]);
+    await expect
+      .element(screen.getByRole("button", { name: /^tag$/i }))
+      .not.toBeInTheDocument();
   });
 
   it("clears a zero-result search typed just before, with every other filter", async () => {
@@ -337,9 +536,7 @@ describe("ContactList", () => {
     await expect
       .element(screen.getByText("Tag added to 1 contact"))
       .toBeInTheDocument();
-    await expect
-      .poll(() => screen.getByText("VIP").all().length)
-      .toBeGreaterThanOrEqual(2);
+    await expectContactsTagged(screen, "VIP", ["Ada Lovelace", "Grace Hopper"]);
     // close the notification
     await screen.getByRole("button", { name: /close/i }).click();
   });
@@ -369,9 +566,7 @@ describe("ContactList", () => {
     await expect
       .element(screen.getByText("Tag removed from 2 contacts"))
       .toBeInTheDocument();
-    await expect
-      .poll(() => screen.getByRole("row").getByText("VIP").all().length)
-      .toBe(0);
+    await expectContactsTagged(screen, "VIP", []);
     await screen.getByRole("button", { name: /close/i }).click();
   });
 
@@ -403,7 +598,10 @@ describe("ContactList", () => {
     await expect
       .element(screen.getByText("Tag added to 2 contacts"))
       .toBeInTheDocument();
-    await expect.element(screen.getByText("Prospect").first()).toBeVisible();
+    await expectContactsTagged(screen, "Prospect", [
+      "Ada Lovelace",
+      "Grace Hopper",
+    ]);
     // close the notification
     await screen.getByRole("button", { name: /close/i }).click();
   });
@@ -649,6 +847,87 @@ const expectOutreachLinks = async (screen: Screen) => {
 };
 
 const getSelectionCheckboxes = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll('[data-slot="checkbox"]')).map(
-    (element) => element as HTMLElement,
+  Array.from(
+    container.querySelectorAll<HTMLElement>('tbody input[type="checkbox"]'),
   );
+
+const rowOf = (screen: Screen, name: string) =>
+  screen.getByRole("row", { name, exact: false });
+
+const textRight = (element: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const clip = element.getBoundingClientRect().right;
+  const isClipped = getComputedStyle(element).overflowX === "hidden";
+  const { right } = range.getBoundingClientRect();
+  return isClipped ? Math.min(right, clip) : right;
+};
+
+const isCutOff = (element: Element) =>
+  element.scrollWidth > element.clientWidth;
+
+const readRow = (screen: Screen, name: string) => {
+  const headers = screen.getByRole("columnheader").elements();
+  const row = rowOf(screen, name).query();
+  return Object.fromEntries(
+    Array.from(row?.children ?? []).map((cell, index) => [
+      headers[index].textContent,
+      cell.textContent,
+    ]),
+  );
+};
+
+const readNames = (screen: Screen) =>
+  screen
+    .getByRole("rowheader")
+    .getByRole("link")
+    .elements()
+    .map((link) => link.querySelector(".font-medium")?.textContent);
+
+const selectContact = (
+  screen: Screen,
+  name: string,
+  options?: { modifiers: ["Shift"] },
+) => screen.getByRole("checkbox", { name: `Select ${name}` }).click(options);
+
+const readSelection = (screen: Screen) =>
+  getSelectionCheckboxes(screen.container)
+    .filter((checkbox) => (checkbox as HTMLInputElement).checked)
+    .map((checkbox) => checkbox.ariaLabel?.replace("Select ", ""));
+
+const selectionBarButton = (screen: Screen, name: string) =>
+  screen.getByRole("button", { name, exact: true }).last();
+
+const captureExport = () => {
+  let file = new Blob();
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    file = blob as Blob;
+    return "#export";
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  return async () => {
+    const { data } = parse<Contact>(await file.text(), { header: true });
+    return data.map(
+      ({ first_name, last_name }) => `${first_name} ${last_name}`,
+    );
+  };
+};
+
+const expectContactsTagged = async (
+  screen: Screen,
+  tag: string,
+  names: string[],
+) => {
+  const filter = screen
+    .getByRole("region", { name: "Contacts tools" })
+    .getByRole("button", { name: tag, exact: true });
+  await filter.click();
+  await expect.element(filter).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() => screen.getByRole("rowheader").elements().length)
+    .toBe(names.length);
+  for (const name of names) {
+    await expect.element(rowOf(screen, name)).toBeVisible();
+  }
+  await filter.click();
+};

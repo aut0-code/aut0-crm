@@ -87,6 +87,13 @@ describe("redesign area messages", () => {
     ["crm.layout.more", "More", "Plus"],
     ["crm.layout.date.yesterday", "Yesterday", "Hier"],
     ["crm.layout.date.yesterday_inline", "yesterday", "hier"],
+    ["crm.contacts.table.next_step", "Next step", "Prochaine étape"],
+    [
+      "crm.contacts.table.channel_status.blocked",
+      "Do not contact",
+      "Ne pas contacter",
+    ],
+    ["crm.contacts.table.no_next_step", "Unavailable", "Indisponible"],
     ["crm.contacts.unnamed", "Contact #7", "Contact n° 7"],
   ])("translates %s in both catalogs", async (key, english, french) => {
     await i18nProvider.changeLocale("en");

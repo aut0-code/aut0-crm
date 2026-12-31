@@ -1267,6 +1267,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ProspectOutreachLink.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ProspectFilters.tsx",
           "type": "registry:component"
         },
@@ -1296,6 +1300,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactTagsInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactTable.tsx",
           "type": "registry:component"
         },
         {
