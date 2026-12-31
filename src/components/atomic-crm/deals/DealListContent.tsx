@@ -19,7 +19,12 @@ import type { Deal } from "../types";
 import { DealColumn } from "./DealColumn";
 import { getDropRule } from "./dealBoard";
 import type { DealsByStage, PositionedDeal } from "./stages";
-import { getColumnPositions, getDealsByStage, getMoveRefusal } from "./stages";
+import {
+  getColumnPositions,
+  getDealsByStage,
+  getMoveRefusal,
+  getShownStages,
+} from "./stages";
 import { useSingleRowKeyboardDrag } from "./useSingleRowKeyboardDrag";
 
 export const DealListContent = () => {
@@ -56,6 +61,10 @@ export const DealListContent = () => {
   if (isPending) return null;
 
   const loadedCount = unorderedDeals?.length ?? 0;
+  const shownStages = getShownStages(
+    Object.values(dealsByStage).flat(),
+    dealStages,
+  );
   const isTruncated = total != null && loadedCount < total;
 
   const onBeforeCapture: OnBeforeCaptureResponder = ({ draggableId }) => {
@@ -140,9 +149,9 @@ export const DealListContent = () => {
           !isSingleRow && "md:flex-wrap",
         )}
       >
-        {dealStages.map((stage) => (
+        {shownStages.map((stage) => (
           <DealColumn
-            stage={stage.value}
+            stage={stage}
             deals={dealsByStage[stage.value]}
             isPartial={isTruncated}
             dropRule={

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 import { ACTIVE_DEALS_FILTER } from "../companies/useCompanyDeals";
 import { formatEstimate, summarizeEstimates } from "../deals/dealBoard";
-import { getDealsByStage } from "../deals/stages";
+import { getDealsByStage, getShownStages } from "../deals/stages";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { useConfigurationContext } from "../root/ConfigurationContext";
@@ -38,7 +38,7 @@ const summarizeStages = (
   const largestCount = Math.max(
     ...Object.values(dealsByStage).map(({ length }) => length),
   );
-  return dealStages.map((stage) => {
+  return getShownStages(deals, dealStages).map((stage) => {
     const { total, counted, size } = summarizeEstimates(
       dealsByStage[stage.value],
     );

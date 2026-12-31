@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { GetListParams } from "ra-core";
+import { memoryStore, type GetListParams } from "ra-core";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -13,7 +13,12 @@ import {
 import { Layout } from "../layout/Layout";
 import { i18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
-import type { Deal } from "../types";
+import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
+import {
+  defaultConfiguration,
+  defaultDealStages,
+} from "../root/defaultConfiguration";
+import type { Deal, DealStage } from "../types";
 import { PipelineSummary } from "./PipelineSummary";
 
 const deal = (id: number, stage: string, amount: number | null) =>
@@ -58,13 +63,19 @@ const WithoutQueryRetries = ({ children }: { children: ReactNode }) => {
 
 const renderCard = (
   { dataProvider } = createServer(SAMPLE_DEALS),
-  layout?: typeof Layout,
+  {
+    layout,
+    dealStages = defaultDealStages,
+  }: { layout?: typeof Layout; dealStages?: DealStage[] } = {},
 ) =>
   render(
     <StoryWrapper
       dataProvider={dataProvider}
       i18nProvider={i18nProvider}
       layout={layout}
+      store={memoryStore({
+        [CONFIGURATION_STORE_KEY]: { ...defaultConfiguration, dealStages },
+      })}
     >
       <WithoutQueryRetries>
         <PipelineSummary />
@@ -124,6 +135,51 @@ describe("PipelineSummary", () => {
     await renderCard(createServer([deal(1, "lost", 50_000)]));
 
     await expectRow("Lost", "1 deal");
+  });
+
+  it("keeps lost deals in Lost, without money, when the settings have no Lost stage", async () => {
+    await renderCard(
+      createServer([deal(1, "lost", 50_000), deal(2, "initial", 64_000)]),
+      { dealStages: defaultDealStages.filter(({ value }) => value !== "lost") },
+    );
+
+    await expect.poll(rows).toEqual([
+      ["Initial", "1 deal, est. $64K"],
+      ["In discussion", "0 deals"],
+      ["Won", "0 deals"],
+      ["Lost", "1 deal"],
+    ]);
+  });
+
+  it("shows the stages of the deals when the settings have no stages", async () => {
+    await renderCard(
+      createServer([
+        deal(1, "older-stage", 5_000),
+        deal(2, "won", 45_000),
+        deal(3, "initial", 64_000),
+      ]),
+      { dealStages: [] },
+    );
+
+    await expect.poll(rows).toEqual([
+      ["Initial", "1 deal, est. $64K"],
+      ["Won", "1 deal, est. $45K"],
+      ["older-stage", "1 deal, est. $5K"],
+    ]);
+  });
+
+  it("keeps the order and labels of the settings", async () => {
+    await renderCard(createServer([deal(1, "initial", 64_000)]), {
+      dealStages: [
+        { value: "won", label: "Signed" },
+        { value: "initial", label: "New" },
+      ],
+    });
+
+    await expect.poll(rows).toEqual([
+      ["Signed", "0 deals"],
+      ["New", "1 deal, est. $64K"],
+    ]);
   });
 
   it("leaves out archived deals", async () => {
@@ -221,7 +277,7 @@ describe("PipelineSummary", () => {
 
   it("keeps the last numbers and offers Retry after a failed refresh", async () => {
     const server = createServer(SAMPLE_DEALS);
-    await renderCard(server, Layout);
+    await renderCard(server, { layout: Layout });
     await expectRow("Lost", "2 deals");
 
     server.readDeals.mockRejectedValue(new Error("offline"));
