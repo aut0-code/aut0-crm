@@ -356,12 +356,6 @@ export const englishCrmMessages = {
         count: "%{smart_count} prospect |||| %{smart_count} prospects",
         email: "Email",
         priority: "Priority",
-        status: {
-          blocked: "Blocked",
-          direct: "Direct",
-          none: "No channel",
-          shared: "Shared",
-        },
       },
     },
     deals: {

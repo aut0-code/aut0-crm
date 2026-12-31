@@ -11,7 +11,7 @@
 
 1. On the isolated lane only, create the first local operator through the sign-up screen with a unique synthetic address at example.invalid. No real invitation. Start from a fresh workspace with default settings.
 2. Create a synthetic practice and a contact named Avery Test. Open Contacts and select that record. Select `Add follow-up` on desktop, or Create then Task on mobile.
-3. Use the assigned criterion's type, the unique description and a future due date. Save and inspect the contact's follow-ups. On desktop the row shows the description and due date: select the description, then `Edit`, to read the type.
+3. Use the assigned criterion's type, the unique description and a future due date. Save and inspect the contact's follow-ups, in the **Follow-ups** tab on mobile. The row shows the description and due date: select the description, then `Edit`, to read the type.
 4. Reload in a fresh session and confirm that the saved type, due date and description still belong to Avery. Verify the task appears once. Confirm an ordinary Call is still available. Retain sanitized evidence and mark anything that could not be exercised.
 5. On desktop, add a synthetic note to Avery: type it in `Add a note` on the contact page and press `Save note`. Until the workspace has a contact and a note, Today shows the `What's next?` setup steps instead of its cards.
 6. Open Today and find the follow-up in the Follow-ups card, under the group of its due date. Note its text and due label.

@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ResearchPanel.tsx`, `useContactOutreach.ts`
+- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactShowMobile.tsx`, `ResearchPanel.tsx`, `useContactOutreach.ts`
 - `src/components/atomic-crm/providers/supabase/provider-profile.ts`
 
 ## How to get to it

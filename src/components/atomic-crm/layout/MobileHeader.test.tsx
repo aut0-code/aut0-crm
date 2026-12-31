@@ -12,7 +12,10 @@ describe("MobileHeader", () => {
 
   it.each([
     { path: "/contacts", names: ["Add filter", "Search"] },
-    { path: "/contacts/1/show", names: ["Back to list", "Edit", "Search"] },
+    {
+      path: "/contacts/1/show",
+      names: ["Back to contacts", "More contact actions"],
+    },
   ])(
     "draws the buttons of $path white and at least 44 px on the navy bar",
     async ({ path, names }) => {

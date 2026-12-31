@@ -26,6 +26,9 @@ const openTaskForm = async (page: Page, isMobile: boolean) => {
   }
 };
 
+const followUpsTab = (page: Page) =>
+  page.getByRole("tab", { name: "Follow-ups 1" });
+
 const replaceCachedTaskTypes = (page: Page, taskTypes: unknown[]) =>
   page.evaluate((staleTaskTypes) => {
     const key = "RaStoreCRM.app.configuration";
@@ -119,11 +122,11 @@ test.describe("user adding a task", () => {
 
     if (isMobile) {
       await expect(page.getByLabel("Description *")).toBeHidden();
-      await expect(page.getByText("1 task")).toBeVisible();
-      await page.getByText("1 task").click();
+      await followUpsTab(page).click();
 
-      await expect(page.getByText("Follow up with Jane")).toBeVisible();
-      await expect(page.getByText("due 4/11/2026, 9:00:00 PM")).toBeVisible();
+      await expect(
+        page.locator('[data-region="follow-ups"]').getByRole("listitem"),
+      ).toHaveText(/^Follow up with JaneApr 11/);
     } else {
       const followUps = page.locator('[data-region="follow-ups"]');
       await expect(followUps.getByRole("listitem")).toContainText(
@@ -198,18 +201,11 @@ test.describe("user adding a task", () => {
 
     if (isMobile) {
       await expect(page.getByLabel("Description *")).toBeHidden();
-      await expect(page.getByText("1 task")).toBeVisible();
-      await page.getByText("1 task").click();
-
-      await expect(
-        page.getByText("Verify practice contact", { exact: true }),
-      ).toBeVisible();
-      await expect(page.getByText("Confirm office line")).toBeVisible();
-    } else {
-      await expect(
-        page.locator('[data-region="follow-ups"]').getByRole("listitem"),
-      ).toHaveText(/^Confirm office lineApr 12/);
+      await followUpsTab(page).click();
     }
+    await expect(
+      page.locator('[data-region="follow-ups"]').getByRole("listitem"),
+    ).toHaveText(/^Confirm office lineApr 12/);
 
     const supabase = createClient(
       process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341",
@@ -278,7 +274,7 @@ test.describe("user adding a task", () => {
     await page.getByRole("option", { name: "Verify practice contact" }).click();
     await page.getByRole("button", { name: "Save" }).click();
     if (isMobile) {
-      await expect(page.getByText("1 task")).toBeVisible();
+      await expect(followUpsTab(page)).toBeVisible();
     } else {
       await dismissToast("Task added");
     }
@@ -293,7 +289,7 @@ test.describe("user adding a task", () => {
       await test.step(`${reload} reload`, async () => {
         await page.reload();
         if (isMobile) {
-          await page.getByText("1 task").click();
+          await followUpsTab(page).click();
         }
         await openTaskForm(page, isMobile);
         await page.getByLabel("Type").click();
@@ -307,11 +303,7 @@ test.describe("user adding a task", () => {
             exact: true,
           }),
         ).toHaveCount(1);
-        await expect(page.getByText("Confirm office line")).toHaveText(
-          isMobile
-            ? "Verify practice contact Confirm office line"
-            : "Confirm office line",
-        );
+        await expect(page.getByText("Confirm office line")).toBeVisible();
       });
     }
 

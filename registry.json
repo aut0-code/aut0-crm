@@ -1319,10 +1319,6 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/contacts/ProspectStatusBadge.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/contacts/ProspectOutreachLink.tsx",
           "type": "registry:component"
         },
@@ -1360,6 +1356,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactTable.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactShowMobile.tsx",
           "type": "registry:component"
         },
         {

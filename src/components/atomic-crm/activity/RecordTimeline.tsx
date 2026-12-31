@@ -37,10 +37,12 @@ const toListFilter = (
 export const RecordTimeline = ({
   contact,
   composer,
+  hasToolbar = true,
 }: {
   contact: Contact;
   /** Rendered in the list context, so that a saved note refreshes the timeline. */
   composer?: ReactNode;
+  hasToolbar?: boolean;
 }) => {
   const translate = useTranslate();
   const [filter, setFilter] = useState<TimelineFilter>("all");
@@ -66,20 +68,22 @@ export const RecordTimeline = ({
         data-region="timeline"
         className="flex min-w-0 flex-col gap-[18px] outline-none"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[18px] leading-[1.45] font-semibold">
-            {translate("crm.contacts.timeline.title")}
-          </h2>
-          <SegmentedControl
-            aria-label={translate("crm.contacts.timeline.filter_label")}
-            options={FILTERS.map((value) => ({
-              value,
-              label: translate(`crm.contacts.timeline.filters.${value}`),
-            }))}
-            value={filter}
-            onChange={setFilter}
-          />
-        </div>
+        {hasToolbar && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[18px] leading-[1.45] font-semibold">
+              {translate("crm.contacts.timeline.title")}
+            </h2>
+            <SegmentedControl
+              aria-label={translate("crm.contacts.timeline.filter_label")}
+              options={FILTERS.map((value) => ({
+                value,
+                label: translate(`crm.contacts.timeline.filters.${value}`),
+              }))}
+              value={filter}
+              onChange={setFilter}
+            />
+          </div>
+        )}
         <TimelineEntries
           contact={contact}
           isFiltered={filter !== "all"}

@@ -206,21 +206,11 @@ const expectSavedOnce = async (
 
       const label = page.getByText(FOLLOW_UP);
       await expect(label).toHaveCount(1);
-      if (viewport === "desktop") {
-        const followUp = page
-          .locator('[data-region="follow-ups"]')
-          .getByRole("listitem");
-        await expect(followUp).toHaveCount(1);
-        await expect(followUp).toContainText(format(dueDate, "MMM d"));
-      } else {
-        await expect(label).toHaveText(`Call ${FOLLOW_UP}`);
-        await expect(label.locator("..")).toContainText(
-          `due ${dueDate.toLocaleString("en-US")}`,
-        );
-        const taskIds = page.locator('[id^="checkbox-list-label-"]');
-        await expect(taskIds).toHaveCount(1);
-        await expect(taskIds).toHaveId(`checkbox-list-label-${row.id}`);
-      }
+      const followUp = page
+        .locator('[data-region="follow-ups"]')
+        .getByRole("listitem");
+      await expect(followUp).toHaveCount(1);
+      await expect(followUp).toContainText(format(dueDate, "MMM d"));
       await page.context().close();
     });
   }

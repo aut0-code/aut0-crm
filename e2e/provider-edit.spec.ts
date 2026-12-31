@@ -161,12 +161,8 @@ const openCreate = async (page: Page) => {
 };
 
 const openEdit = async (page: Page) => {
-  if (isMobile(page)) {
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
-  } else {
-    await page.getByRole("button", { name: "More contact actions" }).click();
-    await page.getByRole("menuitem", { name: "Edit contact" }).click();
-  }
+  await page.getByRole("button", { name: "More contact actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit contact" }).click();
 };
 
 const openDetails = async (page: Page) => {
@@ -199,7 +195,7 @@ const savedChannels = (page: Page) =>
 const channelOnRecord = (page: Page, value: string) =>
   page.getByRole("group", { name: value, exact: true });
 
-/** The desktop record leaves the badge and this line to the channels that Reach lists. */
+/** The desktop record leaves this line to the channels that Reach lists. */
 const expectOnPhoneOnly = (page: Page, text: string) =>
   expect(page.getByText(text, { exact: true })).toHaveCount(
     isMobile(page) ? 1 : 0,
@@ -268,7 +264,9 @@ for (const viewport of VIEWPORTS) {
       await expect(channelOnRecord(page, officeEmail)).toContainText(
         "Shared office",
       );
-      await expectOnPhoneOnly(page, "Shared");
+      await expect(
+        page.getByText("Shared office", { exact: true }),
+      ).toHaveCount(isMobile(page) ? 2 : 1);
       await expectOnPhoneOnly(page, "Contactable");
       const sharedRow = {
         contact_id: null,
