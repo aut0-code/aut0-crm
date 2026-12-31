@@ -61,41 +61,40 @@ describe("DealShow", () => {
 
   it("shows a win with its evidence, and onboarding apart from first use", async () => {
     const screen = await render(<Won />);
+    const steps = screen
+      .getByRole("group", { name: "Agreement progress" })
+      .getByRole("listitem");
 
     await expect
-      .element(
-        screen
-          .getByRole("group", { name: "Signed on" })
-          .getByText("Jan 15, 2026"),
-      )
-      .toBeVisible();
+      .poll(() => steps.elements().map(({ textContent }) => textContent))
+      .toEqual([
+        expect.stringMatching(/^InitialJan 1/),
+        "In discussion",
+        expect.stringMatching(/^WonJan 15/),
+        expect.stringMatching(/^OnboardedFeb 10/),
+        "First use",
+      ]);
+    await expect.element(steps.nth(3)).toHaveAttribute("aria-current", "step");
     await expect
       .element(screen.getByText("Countersigned agreement on file"))
       .toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("group", { name: "Onboarded on" })
-          .getByText("Feb 10, 2026"),
-      )
-      .toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("group", { name: "First used on" })
-          .getByText("Not yet"),
-      )
-      .toBeVisible();
   });
 
-  it("shows why a deal was lost, without adoption dates", async () => {
+  it("replaces the actions with the reason on a lost deal", async () => {
     const screen = await render(<Lost />);
 
     await expect
-      .element(screen.getByText("Chose another vendor"))
+      .element(
+        screen
+          .getByRole("group", { name: "Lost reason" })
+          .getByText("Chose another vendor"),
+      )
       .toBeVisible();
     await expect
-      .element(screen.getByRole("group", { name: "Onboarded on" }))
+      .element(screen.getByRole("button", { name: /^(Mark|Move|Record) / }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText(/A closed deal cannot be reopened/))
       .not.toBeInTheDocument();
   });
 

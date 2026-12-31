@@ -1,3 +1,5 @@
+import { format } from "date-fns";
+import { HttpError } from "ra-core";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
@@ -6,7 +8,10 @@ import {
   buildCompany,
   buildContact,
   buildDeal,
+  createCrmDb,
 } from "@/test/StoryWrapper";
+
+import { createDataProvider } from "../providers/fakerest";
 
 vi.hoisted(() => {
   window._atomicCrmConfig = {
@@ -49,6 +54,9 @@ const renderDeal = (overrides: Parameters<typeof buildDeal>[0] = {}) =>
 
 type Screen = Awaited<ReturnType<typeof renderDeal>>;
 
+const progressOf = (screen: Screen) =>
+  screen.getByRole("group", { name: "Agreement progress" });
+
 const openCloseForm = async (screen: Screen, action: string) => {
   await screen.getByRole("button", { name: action }).click();
   return screen.getByRole("dialog", { name: action });
@@ -88,14 +96,37 @@ describe("deal stage actions", () => {
       overrides: {},
       actions: ["Mark won", "Mark lost"],
     },
-    { name: "a won deal", overrides: { stage: "won" }, actions: [] },
+    {
+      name: "a won deal",
+      overrides: { stage: "won" },
+      actions: ["Mark onboarded"],
+    },
+    {
+      name: "an onboarded deal",
+      overrides: { stage: "won", onboarded_on: "2026-02-10" },
+      actions: ["Record first use"],
+    },
+    {
+      name: "a deal in use",
+      overrides: {
+        stage: "won",
+        onboarded_on: "2026-02-10",
+        first_used_on: "2026-03-05",
+      },
+      actions: [],
+    },
+    {
+      name: "an archived won deal",
+      overrides: { stage: "won", archived_at: "2026-01-01T00:00:00Z" },
+      actions: [],
+    },
     { name: "a lost deal", overrides: { stage: "lost" }, actions: [] },
     {
       name: "an archived deal",
       overrides: { archived_at: "2026-01-01T00:00:00Z" },
       actions: [],
     },
-  ])("offers $name only its next stages", async ({ overrides, actions }) => {
+  ])("offers $name only its next steps", async ({ overrides, actions }) => {
     const screen = await renderDeal(overrides);
 
     await expect
@@ -103,7 +134,7 @@ describe("deal stage actions", () => {
       .toBeVisible();
     expect(
       screen
-        .getByRole("button", { name: /^(Move to|Mark) / })
+        .getByRole("button", { name: /^(Move to|Mark|Record) / })
         .elements()
         .map((button) => button.textContent),
     ).toEqual(actions);
@@ -115,6 +146,7 @@ describe("deal stage actions", () => {
     await screen.getByRole("button", { name: "Move to In discussion" }).click();
 
     await expect.element(screen.getByText("Stage updated")).toBeVisible();
+    await expect.element(progressOf(screen)).toHaveFocus();
     expect(moveRequests).toEqual([
       { p_deal_id: 1, p_expected_stage: "initial", p_stage: "in-discussion" },
     ]);
@@ -126,6 +158,7 @@ describe("deal stage actions", () => {
     const dialog = await submitWin(screen, "2026-01-15");
 
     await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(progressOf(screen)).toHaveFocus();
     expect(moveRequests).toEqual([
       {
         p_deal_id: 1,
@@ -225,5 +258,116 @@ describe("deal stage actions", () => {
     await expect
       .element(dialog.getByLabelText(/signature evidence/i))
       .toHaveValue("Countersigned agreement on file");
+  });
+});
+
+const DATE_LABEL = /(onboarded|first used) on/i;
+
+describe("adoption dates", () => {
+  const renderWonDeal = async (
+    overrides: Parameters<typeof buildDeal>[0] = {},
+  ) => {
+    const dataProvider = createDataProvider({
+      db: createCrmDb({
+        companies: [buildCompany()],
+        deals: [
+          buildDeal({ stage: "won", signed_on: "2026-01-15", ...overrides }),
+        ],
+      }),
+      latency: 0,
+      silent: true,
+    });
+    const update = vi.spyOn(dataProvider, "update");
+    const screen = await render(
+      <StoryWrapper
+        dataProvider={dataProvider}
+        initialEntries={["/deals/1/show"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+    const readDates = async () => {
+      const { data } = await dataProvider.getOne("deals", { id: 1 });
+      return [data.stage, data.onboarded_on, data.first_used_on];
+    };
+    return { screen, update, readDates };
+  };
+
+  const saveDate = async (screen: Screen, action: string, date?: string) => {
+    const dialog = await openCloseForm(screen, action);
+    if (date) await dialog.getByLabelText(DATE_LABEL).fill(date);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    return dialog;
+  };
+
+  it("records onboarding without first use, then offers first use", async () => {
+    const { screen, readDates } = await renderWonDeal();
+    const readSteps = () =>
+      progressOf(screen)
+        .getByRole("listitem")
+        .elements()
+        .map(({ textContent }) => textContent)
+        .slice(-2);
+
+    const dialog = await saveDate(screen, "Mark onboarded", "2026-02-10");
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect
+      .poll(readSteps)
+      .toEqual([expect.stringMatching(/^OnboardedFeb 10/), "First use"]);
+    await expect.element(progressOf(screen)).toHaveFocus();
+    expect(await readDates()).toEqual(["won", "2026-02-10", undefined]);
+
+    await saveDate(screen, "Record first use", "2026-03-05");
+
+    await expect
+      .poll(readSteps)
+      .toEqual([
+        expect.stringMatching(/^OnboardedFeb 10/),
+        expect.stringMatching(/^First useMar 5/),
+      ]);
+    await expect.element(progressOf(screen)).toHaveFocus();
+    expect(await readDates()).toEqual(["won", "2026-02-10", "2026-03-05"]);
+  });
+
+  it("starts from today", async () => {
+    const { screen, readDates } = await renderWonDeal();
+
+    const dialog = await saveDate(screen, "Mark onboarded");
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await readDates()).toEqual([
+      "won",
+      format(new Date(), "yyyy-MM-dd"),
+      undefined,
+    ]);
+  });
+
+  it("refuses an onboarding date in the future", async () => {
+    const { screen, readDates } = await renderWonDeal();
+
+    const dialog = await saveDate(screen, "Mark onboarded", "2900-01-01");
+
+    await expect
+      .element(dialog.getByText("The date cannot be in the future"))
+      .toBeVisible();
+    expect(await readDates()).toEqual(["won", undefined, undefined]);
+  });
+
+  it.each([
+    ["crm_deal_date_invalid", /date was not accepted/],
+    ["unexpected_hint", "The date could not be saved. Try again."],
+  ])("explains the refusal %s and keeps the form", async (hint, message) => {
+    const { screen, update } = await renderWonDeal();
+    update.mockRejectedValueOnce(new HttpError("raw error", 400, { hint }));
+
+    const dialog = await saveDate(screen, "Mark onboarded", "1800-01-01");
+
+    await expect
+      .element(dialog.getByRole("alert").filter({ hasText: message }))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByLabelText(DATE_LABEL))
+      .toHaveValue("1800-01-01");
   });
 });
