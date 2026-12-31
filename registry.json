@@ -243,6 +243,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/routerProvider.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/offlineCache.ts",
           "type": "registry:component"
         },
@@ -935,10 +939,6 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/deals/OnlyMineInput.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
           "type": "registry:component"
         },
@@ -1067,6 +1067,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useRecipientStepper.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useDecisionBand.ts",
           "type": "registry:component"
         },
@@ -1100,6 +1104,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/RecentlyOpened.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/PipelineSummary.tsx",
           "type": "registry:component"
         },
         {
@@ -1152,6 +1160,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalFilters.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalDetailMobile.tsx",
           "type": "registry:component"
         },
         {
@@ -1360,6 +1372,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/vendorFacts.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/useReturnToPlace.ts",
           "type": "registry:component"
         },
         {

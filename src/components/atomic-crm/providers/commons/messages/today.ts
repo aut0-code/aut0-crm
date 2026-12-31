@@ -39,6 +39,16 @@ const en = {
     loading: "Loading interested replies",
     load_error: "Interested replies could not be loaded.",
   },
+  pipeline: {
+    title: "Pipeline",
+    open_deals: "Open deals",
+    estimate: "%{deals}, est. %{amount}",
+    estimate_from: "%{deals}, est. %{amount} from %{counted}",
+    empty: "No deals yet.",
+    add_deal: "Add a deal",
+    loading: "Loading the pipeline",
+    load_error: "The pipeline could not be loaded.",
+  },
   replies: {
     title: "Reply review",
     subtitle: "Match shared-inbox replies to the right practice or person.",
@@ -54,6 +64,14 @@ const en = {
     known: "Replies",
     known_empty: "No replies from known contacts in the last 30 days.",
     logged: "Logged as activity",
+    mark_interested: "Mark interested",
+    mark_meeting: "Meeting accepted",
+    agreement: "Initial agreement",
+    evidence: "Evidence",
+    interest_problems: {
+      conflict: "This reply was logged with other details. Reload the page.",
+      unknown: "The interest could not be confirmed. Try again.",
+    },
     open_email: "Open in Gmail",
     company: "Practice #%{id}",
     match: "Match",
@@ -135,6 +153,16 @@ const fr = {
     loading: "Chargement des réponses intéressées",
     load_error: "Les réponses intéressées n'ont pas pu être chargées.",
   },
+  pipeline: {
+    title: "Pipeline",
+    open_deals: "Ouvrir les affaires",
+    estimate: "%{deals}, est. %{amount}",
+    estimate_from: "%{deals}, est. %{amount} sur %{counted}",
+    empty: "Aucune affaire pour le moment.",
+    add_deal: "Ajouter une affaire",
+    loading: "Chargement du pipeline",
+    load_error: "Le pipeline n'a pas pu être chargé.",
+  },
   replies: {
     title: "Examen des réponses",
     subtitle:
@@ -152,6 +180,15 @@ const fr = {
     known_empty:
       "Aucune réponse de contacts connus au cours des 30 derniers jours.",
     logged: "Enregistrée comme activité",
+    mark_interested: "Marquer comme intéressé",
+    mark_meeting: "Rendez-vous accepté",
+    agreement: "Accord initial",
+    evidence: "Preuve",
+    interest_problems: {
+      conflict:
+        "Cette réponse a été enregistrée avec d'autres détails. Rechargez la page.",
+      unknown: "L'intérêt n'a pas pu être confirmé. Réessayez.",
+    },
     open_email: "Ouvrir dans Gmail",
     company: "Cabinet n° %{id}",
     match: "Associer",

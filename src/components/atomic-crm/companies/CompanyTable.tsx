@@ -12,11 +12,11 @@ import { cn } from "@/lib/utils";
 
 import { CHIP_TONES, type ChipTone } from "../misc/redesign/chipTones";
 import { TableShell } from "../misc/redesign/TableShell";
-import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, CompanyType } from "../types";
 import { CompanyAvatar } from "./CompanyAvatar";
 import {
   companyLocation,
+  useSectorLabel,
   VENDOR_LABELS,
   vendorWording,
 } from "./companyWording";
@@ -37,7 +37,7 @@ const NARROW_COLUMNS = cn(
   "max-lg:[&_:is(th,td):nth-child(7)]:hidden",
 );
 
-const TypePill = ({ type }: { type: CompanyType }) => {
+export const TypePill = ({ type }: { type: CompanyType }) => {
   const translate = useTranslate();
   const { tone, icon: Icon } = TYPE_PILLS[type];
   return (
@@ -53,7 +53,7 @@ const TypePill = ({ type }: { type: CompanyType }) => {
   );
 };
 
-const CurrentVendor = ({ company }: { company: Company }) => {
+export const CurrentVendor = ({ company }: { company: Company }) => {
   const translate = useTranslate();
   const wording = vendorWording(company);
   const label = translate(VENDOR_LABELS[wording]);
@@ -82,10 +82,7 @@ const CountCell = ({ count = 0 }: { count?: number }) => (
 
 const CompanyRow = ({ company }: { company: Company }) => {
   const createPath = useCreatePath();
-  const { companySectors } = useConfigurationContext();
-  const sector =
-    companySectors.find(({ value }) => value === company.sector)?.label ??
-    company.sector;
+  const sector = useSectorLabel(company);
 
   return (
     <tr>

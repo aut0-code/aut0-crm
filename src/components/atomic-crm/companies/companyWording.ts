@@ -1,3 +1,4 @@
+import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company } from "../types";
 
 export const companyLocation = ({ city, state_abbr }: Company) =>
@@ -13,4 +14,9 @@ export const VENDOR_LABELS: Record<ReturnType<typeof vendorWording>, string> = {
   not_known: "resources.companies.vendor_arrangements.not_known",
   in_house: "resources.companies.vendor_arrangements.in_house",
   outside_vendor: "resources.companies.vendor_arrangements.outside_vendor",
+};
+
+export const useSectorLabel = ({ sector }: Company) => {
+  const { companySectors } = useConfigurationContext();
+  return companySectors.find(({ value }) => value === sector)?.label ?? sector;
 };

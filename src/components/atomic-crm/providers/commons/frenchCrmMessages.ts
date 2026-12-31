@@ -282,6 +282,9 @@ export const frenchCrmMessages = {
         load_error:
           "Impossible de charger les restrictions de contact : les liens de contact sont désactivés.",
         practice_channels: "Partagés par le cabinet",
+        reach: "Joindre",
+        main_line: "Ligne principale du cabinet",
+        read_by_several: "Lu par plusieurs personnes",
         reasons: {
           requested:
             "Ne pas contacter : cette personne a demandé à ne pas être contactée.",
@@ -311,6 +314,8 @@ export const frenchCrmMessages = {
           edit: "Modifier le brouillon",
           edit_version: "Modifier le brouillon v%{version}",
           version: "v%{version}",
+          version_label: "Version %{version}",
+          open_in_approvals: "Ouvrir dans les approbations",
           state: {
             pending: "En attente d’approbation",
             approved: "Approuvé",
@@ -410,13 +415,9 @@ export const frenchCrmMessages = {
       action: {
         back_to_deal: "Retour à l'affaire",
         create: "Créer une affaire",
-        new: "Nouvelle affaire",
       },
       field_categories: {
         misc: "Divers",
-      },
-      filters: {
-        only_mine: "Seulement les affaires que je gère",
       },
       archived: {
         action: "Archiver",
@@ -424,7 +425,6 @@ export const frenchCrmMessages = {
         list_title: "Affaires archivées",
         success: "Affaire archivée",
         title: "Affaire archivée",
-        view: "Afficher les affaires archivées",
       },
       inputs: {
         linked_to: "Lié à",
@@ -789,6 +789,7 @@ export const frenchCrmMessages = {
           "Vous pouvez importer des ventes, des entreprises, des contacts, des entreprises, des notes et des tâches.",
         description_2:
           "Les données doivent se trouver dans un fichier JSON correspondant à l'exemple suivant :",
+        csv: "Vous pouvez aussi importer des contacts, des entreprises ou des affaires depuis un fichier CSV.",
       },
       status: {
         all_success: "Tous les enregistrements ont été importés avec succès.",

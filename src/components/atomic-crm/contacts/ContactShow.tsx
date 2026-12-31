@@ -20,6 +20,7 @@ import { Link, useSearchParams } from "react-router";
 
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
+import { TopbarBreadcrumb } from "../layout/Topbar";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
 import { NotesIteratorMobile, NotesList } from "../notes";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
@@ -38,6 +39,7 @@ import { ContactHeader } from "./ContactHeader";
 import { ContactNoteComposer } from "./ContactNoteComposer";
 import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
+import { useContactLabel } from "./useContactLabel";
 import { useContactProspect } from "./useContactProspect";
 import { useTrackRecentContact } from "./useRecentContacts";
 import { MobileBackButton } from "../misc/MobileBackButton";
@@ -294,8 +296,19 @@ const ContactRecord = ({ record }: { record: Contact }) => {
   const {
     status: { prospect, outreach },
   } = useOutreachDraftContext();
+  const translate = useTranslate();
+  const getContactLabel = useContactLabel();
   return (
     <div className="flex flex-col gap-6">
+      <TopbarBreadcrumb
+        links={[
+          {
+            to: "/contacts",
+            label: translate("resources.contacts.name", { smart_count: 2 }),
+          },
+        ]}
+        current={getContactLabel(record)}
+      />
       <ContactRestrictionAlert
         restrictionCodes={outreach?.restrictionCodes ?? []}
       />
@@ -314,7 +327,7 @@ const ContactRecord = ({ record }: { record: Contact }) => {
             <ContactNotesCard prospect={prospect} />
           </InfiniteListBase>
         </div>
-        <ContactAside className="min-w-0 flex-[2_1_330px]" />
+        <ContactAside />
       </div>
     </div>
   );

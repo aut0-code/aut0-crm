@@ -384,7 +384,10 @@ for (const viewport of VIEWPORTS) {
         () =>
           isMobile(page)
             ? page.getByRole("button", { name: "Back to list" }).click()
-            : page.getByRole("link", { name: "Contacts" }).click(),
+            : page
+                .getByRole("navigation", { name: "Main" })
+                .getByRole("link", { name: "Contacts" })
+                .click(),
         () => page.goBack(),
       ];
       await openOwnProspects(page, workspace);

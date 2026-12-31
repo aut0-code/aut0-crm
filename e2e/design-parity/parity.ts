@@ -198,6 +198,12 @@ const isInViewport = (page: Page, clip: ReturnType<typeof toClip>) => {
   );
 };
 
+/** The shell has the same boxes on every desktop screen, but only this one names them. */
+const SHELL_SCREEN = "company";
+
+const boxOfRegion = (screen: string, region: string) =>
+  REGIONS[screen].regions[region] ?? REGIONS[SHELL_SCREEN].regions[region];
+
 const cropToBox = (image: Buffer, box: Box) => {
   const { x, y, width, height } = toClip(box);
   const cropped = new PNG({ width, height });
@@ -211,11 +217,12 @@ const referenceOf = (
   theme: Theme,
 ) => {
   if (!region) return readPack(`reference/${theme}/${screen}.png`);
-  return theme === "light"
+  const isDrawn = region in REGIONS[screen].regions;
+  return theme === "light" && isDrawn
     ? readPack(`reference/regions/${screen}/${region}.png`)
     : cropToBox(
-        readPack(`reference/dark/${screen}.png`),
-        REGIONS[screen].regions[region],
+        readPack(`reference/${theme}/${screen}.png`),
+        boxOfRegion(screen, region),
       );
 };
 

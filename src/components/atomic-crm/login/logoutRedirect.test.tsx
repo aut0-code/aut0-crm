@@ -3,7 +3,12 @@ import { toast } from "sonner";
 import { page } from "vitest/browser";
 import { render, type RenderResult } from "vitest-browser-react";
 
-import { createCrmDb, createTestAuthProvider } from "@/test/StoryWrapper";
+import {
+  buildCompany,
+  buildContact,
+  createCrmDb,
+  createTestAuthProvider,
+} from "@/test/StoryWrapper";
 import { testI18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
 import { CRM } from "../root/CRM";
@@ -36,10 +41,14 @@ const createSessionAuthProvider = ({
 
 const openCrm = (path: string, { isSignedIn = true } = {}) => {
   window.location.hash = path;
+  const db = createCrmDb({
+    companies: [buildCompany()],
+    contacts: [buildContact({ company_id: 1 })],
+  });
   return render(
     <CRM
       authProvider={createSessionAuthProvider({ isSignedIn })}
-      dataProvider={createDataProvider({ db: createCrmDb(), silent: true })}
+      dataProvider={createDataProvider({ db, silent: true })}
       i18nProvider={testI18nProvider}
       dashboard={() => <p>Dashboard page</p>}
       store={memoryStore()}
@@ -93,6 +102,28 @@ describe("page opened by a sign-in retry", () => {
     await expect.element(screen.getByText("Dashboard page")).toBeVisible();
     await expectPath("/");
   });
+
+  it.each([
+    { path: "/contacts", content: "Ada Lovelace" },
+    { path: "/contacts/1/show", content: "Background info" },
+    { path: "/companies/1/show", content: "Activity" },
+  ])(
+    "is the dashboard after logging out from $path on desktop",
+    async ({ path, content }) => {
+      await page.viewport(1280, 800);
+      const screen = await openCrm(path);
+      await expect
+        .element(screen.getByRole("main").getByText(content).first())
+        .toBeVisible();
+
+      await screen.getByRole("button", { name: /^Jane Doe/ }).click();
+      await screen.getByRole("menuitem", { name: "Log out" }).click();
+      await failSignInThenRetry(screen);
+
+      await expectPath("/");
+      await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+    },
+  );
 
   it.each([
     { size: "mobile", width: 390, height: 844 },

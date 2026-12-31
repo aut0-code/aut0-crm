@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { flushSync } from "react-dom";
+import pick from "lodash/pick";
 import { FilterLiveForm, useListContext, useTranslate } from "ra-core";
 import { SearchInput, type SearchInputProps } from "@/components/admin";
 import {
@@ -14,7 +15,7 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Filter } from "lucide-react";
+import { ListFilter } from "lucide-react";
 
 const FlexForm = (props: React.FormHTMLAttributes<HTMLFormElement>) => (
   <form className="flex-1" {...props} />
@@ -23,9 +24,12 @@ const FlexForm = (props: React.FormHTMLAttributes<HTMLFormElement>) => (
 export const ResponsiveFilters = ({
   children,
   searchInput,
+  outsideFilters,
 }: {
   children: React.ReactNode;
   searchInput?: Partial<SearchInputProps>;
+  /** Filters set outside the sheet, which it neither counts nor clears. Defaults to the search. */
+  outsideFilters?: string[];
 }) => {
   const translate = useTranslate();
   const {
@@ -37,19 +41,16 @@ export const ResponsiveFilters = ({
   const { setFilters, filterValues } = useListContext();
   const [clearCount, setClearCount] = useState(0);
 
-  // Count active filters excluding the search filter
-  const activeFiltersCount = Object.entries(filterValues || {}).filter(
-    ([key]) => key !== source,
+  const keptFilters = outsideFilters ?? [source];
+  const activeFiltersCount = Object.keys(filterValues || {}).filter(
+    (key) => !keptFilters.includes(key),
   ).length;
 
   const handleClearFilters = () => {
     // FilterLiveForm applies a pending edit when it unmounts. Remount the filters
     // first, so that the edit cannot land after the clear.
     flushSync(() => setClearCount((count) => count + 1));
-    // Preserve only the search filter
-    const searchValue = filterValues[source];
-    const preservedFilters = searchValue ? { [source]: searchValue } : {};
-    setFilters(preservedFilters, []);
+    setFilters(pick(filterValues, keptFilters), []);
   };
 
   if (isMobile) {
@@ -75,7 +76,7 @@ export const ResponsiveFilters = ({
               />
             }
           >
-            <Filter className="size-5" />
+            <ListFilter className="size-[21px]" strokeWidth={1.75} />
             {activeFiltersCount > 0 && (
               <Badge
                 variant="destructive"
