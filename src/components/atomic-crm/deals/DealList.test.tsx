@@ -130,7 +130,11 @@ describe("DealList", () => {
 
     const fee = screen.getByLabelText("Fee, % of wins");
     await fee.fill("17");
-    await screen.getByRole("button", { name: "Save" }).click();
+    // A DOM click: the message closes by itself, sometimes before the browser confirms a
+    // pointer click.
+    const save = screen.getByRole("button", { name: "Save" });
+    await expect.element(save).toBeEnabled();
+    (save.element() as HTMLButtonElement).click();
 
     await expect
       .element(screen.getByText(/the fee and win rate must be from 0 to 100/))
@@ -643,23 +647,6 @@ describe("above the board", () => {
 
     await expect.element(dialog.getByText("Old deal")).toBeVisible();
   });
-
-  it("keeps New deal and the owner filter on a phone, with nothing scrolling the page sideways", async () => {
-    await page.viewport(320, 844);
-    const screen = await render(<OwnerFilter />);
-
-    await expect
-      .element(screen.getByRole("link", { name: "New deal" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "My deals" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("heading", { name: "Deals", exact: true }))
-      .toBeVisible();
-    const { scrollWidth, clientWidth } = document.documentElement;
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
-  });
 });
 
 describe("the side menu", () => {
@@ -972,28 +959,6 @@ describe("moving a card on the board", () => {
       [2, "initial", 0],
     ]);
     expect(readBoard()).toMatchObject({ initial: [2], "in-discussion": [1] });
-  });
-
-  it("saves a card dropped with the pointer on an empty column at phone width", async () => {
-    const { screen, readStoredDeals } = await renderBoard([
-      buildDeal({ id: 1, stage: "initial", index: 0 }),
-    ]);
-    await page.viewport(390, 844);
-    await expect
-      .element(screen.getByText("Acme", { exact: true }))
-      .toBeVisible();
-
-    await userEvent.dragAndDrop(
-      screen.getByRole("button", { name: /Acme deal/ }),
-      screen.getByRole("region", { name: "In discussion" }),
-      {
-        sourcePosition: { x: 130, y: 20 },
-        targetPosition: { x: 10, y: 100 },
-        steps: 10,
-      },
-    );
-
-    await expect.poll(readStoredDeals).toEqual([[1, "in-discussion", 1]]);
   });
 
   it("shows migrated deals under their own stage when the browser cached the old stages and the settings do not load", async () => {

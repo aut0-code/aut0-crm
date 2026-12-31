@@ -144,10 +144,7 @@ export const DealListContent = () => {
       )}
       <div
         ref={boardRef}
-        className={cn(
-          "flex gap-3.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4",
-          !isSingleRow && "md:flex-wrap",
-        )}
+        className={cn("flex gap-3.5", !isSingleRow && "flex-wrap")}
       >
         {shownStages.map((stage) => (
           <DealColumn

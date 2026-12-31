@@ -169,7 +169,7 @@ describe("deal stage actions", () => {
   it("records a win with its signature date and evidence", async () => {
     const screen = await renderDeal();
 
-    const dialog = await submitWin(screen, "2026-01-15");
+    const dialog = await submitWin(screen, "Jan 15, 2026");
 
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(progressOf(screen)).toHaveFocus();
@@ -202,16 +202,98 @@ describe("deal stage actions", () => {
     ]);
   });
 
-  it("refuses an unsigned win without sending it", async () => {
+  it("starts the signature date at today and saves it as typed text", async () => {
+    const today = new Date();
     const screen = await renderDeal();
 
     const dialog = await openCloseForm(screen, "Mark won");
-    await dialog.getByLabelText(/signature evidence/i).fill("   ");
+    await expect
+      .element(dialog.getByLabelText("Signature date"))
+      .toHaveValue(format(today, "MMM d, yyyy"));
+    await dialog.getByLabelText(/signature evidence/i).fill("On file");
     await dialog.getByRole("button", { name: "Mark won" }).click();
 
-    await expect.poll(() => dialog.getByText("Required").all().length).toBe(2);
-    expect(moveRequests).toEqual([]);
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(moveRequests).toMatchObject([
+      { p_signed_on: format(today, "yyyy-MM-dd") },
+    ]);
   });
+
+  describe("around midnight", () => {
+    const setClock = (day: number, hours: number, minutes: number) =>
+      vi.setSystemTime(new Date(2026, 11, day, hours, minutes));
+
+    beforeEach(() => {
+      setClock(30, 23, 55);
+      return () => vi.useRealTimers();
+    });
+
+    it("dates a win on the day its form opens, not the day its sheet did", async () => {
+      const screen = await renderDeal();
+      await expect
+        .element(screen.getByRole("button", { name: "Mark won" }))
+        .toBeVisible();
+
+      setClock(31, 0, 5);
+      const dialog = await openCloseForm(screen, "Mark won");
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveValue("Dec 31, 2026");
+      await dialog.getByLabelText(/signature evidence/i).fill("On file");
+      await dialog.getByRole("button", { name: "Mark won" }).click();
+
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(moveRequests).toMatchObject([{ p_signed_on: "2026-12-31" }]);
+    });
+
+    it("starts at the new day when the form is opened again", async () => {
+      const screen = await renderDeal();
+      const firstDialog = await fillWin(screen, "Dec 29, 2026");
+      await firstDialog.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(firstDialog).not.toBeInTheDocument();
+
+      setClock(31, 0, 5);
+      const dialog = await openCloseForm(screen, "Mark won");
+
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveValue("Dec 31, 2026");
+    });
+
+    it("keeps what was typed when midnight passes in an open form", async () => {
+      refusal = "unexpected_hint";
+      const dialog = await fillWin(await renderDeal(), "Dec 29, 2026");
+
+      setClock(31, 0, 5);
+      await dialog.getByRole("button", { name: "Mark won" }).click();
+
+      await expect.element(dialog.getByRole("alert")).toBeVisible();
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveValue("Dec 29, 2026");
+      await expect
+        .element(dialog.getByLabelText(/signature evidence/i))
+        .toHaveValue("Countersigned agreement on file");
+      expect(moveRequests).toMatchObject([{ p_signed_on: "2026-12-29" }]);
+    });
+  });
+
+  it.each(["", "   "])(
+    "refuses a win with the evidence %j and keeps the form",
+    async (evidence) => {
+      const screen = await renderDeal();
+
+      const dialog = await openCloseForm(screen, "Mark won");
+      await dialog.getByLabelText(/signature evidence/i).fill(evidence);
+      await dialog.getByRole("button", { name: "Mark won" }).click();
+
+      await expect
+        .element(dialog.getByLabelText(/signature evidence/i))
+        .toHaveAccessibleDescription("Required");
+      await expect.element(dialog.getByLabelText("Signature date")).toBeValid();
+      expect(moveRequests).toEqual([]);
+    },
+  );
 
   it("refuses a loss without a reason", async () => {
     const screen = await renderDeal();
@@ -226,7 +308,7 @@ describe("deal stage actions", () => {
   it("closes the form without sending it on Cancel", async () => {
     const screen = await renderDeal();
 
-    const dialog = await fillWin(screen, "2026-01-15");
+    const dialog = await fillWin(screen, "Jan 15, 2026");
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
     await expect.element(dialog).not.toBeInTheDocument();
@@ -240,36 +322,36 @@ describe("deal stage actions", () => {
     "refuses a win with $name after its signature date is cleared",
     async ({ isEnter }) => {
       const screen = await renderDeal();
-      const dialog = await fillWin(screen, "2026-01-15");
+      const dialog = await fillWin(screen, "");
 
-      await userEvent.keyboard("{Delete}");
-      await expect
-        .element(dialog.getByLabelText("Signature date"))
-        .toHaveValue("");
       if (isEnter) await userEvent.keyboard("{Enter}");
       else await dialog.getByRole("button", { name: "Mark won" }).click();
 
-      await expect.element(dialog.getByText("Required")).toBeVisible();
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveAccessibleDescription("Required");
       expect(moveRequests).toEqual([]);
     },
   );
 
-  it("submits with Enter the date completed after one part was cleared", async () => {
-    const screen = await renderDeal();
-    const dialog = await fillWin(screen, "2026-01-15");
+  it.each(["soon", "Feb 30, 2026", "Jan 15, 26", "J 15, 2026"])(
+    "refuses the signature date %s, which is not a date",
+    async (signedOn) => {
+      const screen = await renderDeal();
 
-    await userEvent.keyboard("{Delete}02{Enter}");
+      const dialog = await submitWin(screen, signedOn);
 
-    await expect.element(dialog).not.toBeInTheDocument();
-    expect(moveRequests).toMatchObject([
-      { p_stage: "won", p_signed_on: "2026-02-15" },
-    ]);
-  });
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveAccessibleDescription("Enter a date like Dec 30, 2026");
+      expect(moveRequests).toEqual([]);
+    },
+  );
 
   it("refuses a signature date in the future", async () => {
     const screen = await renderDeal();
 
-    const dialog = await submitWin(screen, "2900-01-01");
+    const dialog = await submitWin(screen, "Jan 1, 2900");
 
     await expect
       .element(dialog.getByText("The signature date cannot be in the future"))
@@ -286,7 +368,7 @@ describe("deal stage actions", () => {
     refusal = hint;
     const screen = await renderDeal();
 
-    const dialog = await submitWin(screen, "2026-01-15");
+    const dialog = await submitWin(screen, "Jan 15, 2026");
 
     await expect
       .element(dialog.getByRole("alert").filter({ hasText: message }))
@@ -294,6 +376,9 @@ describe("deal stage actions", () => {
     await expect
       .element(dialog.getByLabelText(/signature evidence/i))
       .toHaveValue("Countersigned agreement on file");
+    await expect
+      .element(dialog.getByLabelText("Signature date"))
+      .toHaveValue("Jan 15, 2026");
   });
 });
 

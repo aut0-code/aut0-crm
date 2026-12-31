@@ -62,6 +62,7 @@ Dark theme has full-screen references only. Crop them with the light boxes in `r
 - Times: today shows the time (`9:40 AM`), the day before shows `Yesterday`, the current year or the next 12 months show `Dec 28`. Follow-ups due later this week add the weekday (`Fri, Jan 1`). In running text `yesterday` is lower case.
 - Next step in the contacts table: the contact's first allowed channel, direct before shared and email before phone. `Email` or `Call`, or `Unavailable` when there is none.
 - Hot contacts on Today: the three with the latest activity date (`last_seen`), newest first, as in the contacts table.
+- Recent activity on a company's Overview: the three newest of the notes and activity about its contacts and the company itself, plus `added the company`. Drafts, deals and deal notes are left out there.
 - Money in deal cards and totals rounds to the nearest thousand (`$91K`).
 - Widths: the sidebar grows from 232 px in a wrapping flex row, so it is 233 px wide at 1440. Below 768 px the phone layout applies. Between them, cards wrap below each other as the inline `flex` values in `boards/` state.
 - Long names and subjects wrap in cards and truncate with an ellipsis in table cells. Nothing scrolls sideways.

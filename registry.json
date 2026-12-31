@@ -915,6 +915,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/side-section/SideFiltersInSheet.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/side-section/SideFilterTags.tsx",
           "type": "registry:component"
         },
@@ -1003,6 +1007,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealListMobile.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealListContent.tsx",
           "type": "registry:component"
         },
@@ -1044,6 +1052,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealArchivedList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/CloseDealContent.tsx",
           "type": "registry:component"
         },
         {

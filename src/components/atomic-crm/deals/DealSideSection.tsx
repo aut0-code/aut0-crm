@@ -20,34 +20,49 @@ const useCompanyChoices = () =>
 const formatCategoryFilter = (category: string) =>
   `{"${category.replace(/["\\]/g, "\\$&")}"}`;
 
-const DealFilterGroups = () => {
+export const DealCompanyFilter = () => {
   const translate = useTranslate();
-  const { dealCategories } = useConfigurationContext();
   const companyChoices = useCompanyChoices();
 
   return (
-    <>
-      <SideFilterGroup
-        icon={Building2}
-        label={translate("crm.deals.side.company")}
-      >
-        <SideFilterSelect
-          source="company_id"
-          placeholder={translate("crm.deals.side.any_company")}
-          choices={companyChoices}
-        />
-      </SideFilterGroup>
+    <SideFilterGroup
+      icon={Building2}
+      label={translate("crm.deals.side.company")}
+    >
+      <SideFilterSelect
+        source="company_id"
+        placeholder={translate("crm.deals.side.any_company")}
+        choices={companyChoices}
+      />
+    </SideFilterGroup>
+  );
+};
 
-      <SideFilterGroup icon={Tag} label={translate("crm.deals.side.category")}>
-        <SideFilterSelect
-          source="categories@ov"
-          placeholder={translate("crm.deals.side.any_category")}
-          choices={dealCategories.map(({ value, label }) => ({
-            id: formatCategoryFilter(value),
-            label,
-          }))}
-        />
-      </SideFilterGroup>
+export const DealCategoryFilter = () => {
+  const translate = useTranslate();
+  const { dealCategories } = useConfigurationContext();
+
+  return (
+    <SideFilterGroup icon={Tag} label={translate("crm.deals.side.category")}>
+      <SideFilterSelect
+        source="categories@ov"
+        placeholder={translate("crm.deals.side.any_category")}
+        choices={dealCategories.map(({ value, label }) => ({
+          id: formatCategoryFilter(value),
+          label,
+        }))}
+      />
+    </SideFilterGroup>
+  );
+};
+
+const DealFilterGroups = () => {
+  const translate = useTranslate();
+
+  return (
+    <>
+      <DealCompanyFilter />
+      <DealCategoryFilter />
 
       <SideFilterGroup
         icon={CalendarDays}
