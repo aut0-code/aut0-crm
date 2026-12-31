@@ -322,7 +322,12 @@ for (const viewport of VIEWPORTS) {
 
       const filter = encodeURIComponent(JSON.stringify({ sales_id: salesId }));
       await page.goto(`/#/contacts?filter=${filter}`);
-      await expect(page.getByText("1 prospect", { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(
+          isMobile(page) ? "1 prospect" : /^1 of \d+ (person|people)$/,
+          { exact: true },
+        ),
+      ).toBeVisible();
       await expect(
         page.getByRole(isMobile(page) ? "link" : "row", {
           name: `Avery ${lastName}`,

@@ -10,6 +10,7 @@ import {
   DesktopEmpty,
   DesktopSuccess,
   DesktopLoading,
+  DesktopLoadingFiltered,
   DesktopError,
   Prospects,
   ProspectsMobile,
@@ -83,18 +84,127 @@ describe("ContactList", () => {
     const screen = await render(<Prospects />);
     const priority = screen.getByRole("button", { name: "Priority" });
 
-    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await expect
+      .element(screen.getByText("3 people at 1 company"))
+      .toBeVisible();
     await pickSideFilter(screen, "Specialty", "Dermatology");
-    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect.element(screen.getByText("2 of 3 people")).toBeVisible();
 
     await priority.click();
-    await expect.element(screen.getByText("1 prospect")).toBeVisible();
+    await expect.element(screen.getByText("1 of 3 people")).toBeVisible();
     await expect.element(screen.getByText("Avery Test")).toBeVisible();
     await expect.element(priority).toHaveAttribute("aria-pressed", "true");
 
     await screen.getByRole("button", { name: "All", exact: true }).click();
-    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect.element(screen.getByText("2 of 3 people")).toBeVisible();
     await expect.element(screen.getByText("Casey Test")).toBeVisible();
+  });
+
+  it("shows no count while other filters load", async () => {
+    const screen = await render(<DesktopLoadingFiltered />);
+    await expect
+      .element(screen.getByText("2 people at 0 companies"))
+      .toBeVisible();
+
+    await screen.getByRole("button", { name: "Priority" }).click();
+
+    await expect.element(screen.getByText(/people/)).not.toBeInTheDocument();
+  });
+
+  it("shows neither a count nor a pager when loading contacts fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const screen = await render(<DesktopError />);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Retry" }))
+      .toBeVisible();
+    expect(screen.getByText(/people/).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Next" }).query()).toBeNull();
+  });
+
+  it("sorts by name or last activity, and turns the order around on the same field", async () => {
+    const screen = await render(<SelectableContacts />);
+    const oldestLast = [1, 2, 3, 4, 5].map((id) => `Contact ${id}`);
+    await expect.poll(() => readNames(screen)).toEqual(oldestLast);
+
+    await screen
+      .getByRole("button", { name: "Sort by: Last activity" })
+      .click();
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("menuitem")
+          .elements()
+          .map((item) => item.textContent),
+      )
+      .toEqual([
+        "First name ascending",
+        "Last name ascending",
+        "Last activity ascending",
+      ]);
+    await screen
+      .getByRole("menuitem", { name: "Last activity ascending" })
+      .click();
+    await expect
+      .poll(() => readNames(screen))
+      .toEqual([...oldestLast].reverse());
+    expect(readAddress(screen)).toMatchObject({
+      sort: "last_seen",
+      order: "ASC",
+    });
+
+    for (const [current, choice, sort, order] of [
+      ["Last activity", "Last activity descending", "last_seen", "DESC"],
+      ["Last activity", "First name ascending", "first_name", "ASC"],
+      ["First name", "First name descending", "first_name", "DESC"],
+      ["First name", "Last name ascending", "last_name", "ASC"],
+    ]) {
+      await screen.getByRole("button", { name: `Sort by: ${current}` }).click();
+      await screen.getByRole("menuitem", { name: choice }).click();
+      await expect
+        .poll(() => readAddress(screen))
+        .toMatchObject({ sort, order });
+    }
+  });
+
+  it("moves between pages, keeping the page size", async () => {
+    const screen = await render(<SelectableContacts search="perPage=3" />);
+    const previous = screen.getByRole("button", { name: "Previous" });
+    const next = screen.getByRole("button", { name: "Next" });
+    await expect
+      .element(screen.getByText("1 to 3 of 5 contacts"))
+      .toBeVisible();
+    await expect.element(previous).toHaveAttribute("aria-disabled", "true");
+
+    await next.click();
+
+    await expect
+      .poll(() => readNames(screen))
+      .toEqual(["Contact 4", "Contact 5"]);
+    await expect
+      .element(screen.getByText("4 to 5 of 5 contacts"))
+      .toBeVisible();
+    await expect.element(next).toHaveAttribute("aria-disabled", "true");
+    expect(readAddress(screen)).toMatchObject({ page: "2", perPage: "3" });
+
+    await previous.click();
+
+    await expect
+      .poll(() => readNames(screen))
+      .toEqual(["Contact 1", "Contact 2", "Contact 3"]);
+    expect(readAddress(screen)).toMatchObject({ page: "1", perPage: "3" });
+  });
+
+  it("exports every contact that matches the filters from the title", async () => {
+    const readExport = captureExport();
+    const screen = await render(
+      <Prospects filter={{ prospect_contactable: true }} />,
+    );
+    await expect.element(screen.getByText("2 of 3 people")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Export", exact: true }).click();
+
+    await expect.poll(readExport).toEqual(["Avery Test", "Blake Test"]);
   });
 
   it("filters prospects by practice", async () => {
@@ -102,7 +212,7 @@ describe("ContactList", () => {
 
     await pickSideFilter(screen, "Practice", "Harbor");
 
-    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect.element(screen.getByText("2 of 3 people")).toBeVisible();
     await expect
       .element(screen.getByText("Casey Test"))
       .not.toBeInTheDocument();
@@ -153,7 +263,7 @@ describe("ContactList", () => {
     await expect
       .poll(() => readAddressFilter(screen))
       .toEqual({ company_id: 1, "title@ilike": "Dermatology" });
-    await screen.getByPlaceholder("Search name, company...").fill("avery");
+    await screen.getByPlaceholder("Search contacts").fill("avery");
     await expect
       .poll(() => readAddressFilter(screen))
       .toEqual({ company_id: 1, "title@ilike": "Dermatology", q: "avery" });
@@ -174,7 +284,7 @@ describe("ContactList", () => {
     await expect.poll(() => readAddressFilter(screen)).toEqual(pageFilters);
     await expect.element(clear).not.toBeInTheDocument();
     await expect
-      .element(screen.getByPlaceholder("Search name, company..."))
+      .element(screen.getByPlaceholder("Search contacts"))
       .toHaveValue("test");
   });
 
@@ -216,7 +326,7 @@ describe("ContactList", () => {
     const screen = await render(
       <Prospects filter={{ "title@ilike": "dermat" }} />,
     );
-    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+    await expect.element(screen.getByText("2 of 3 people")).toBeVisible();
 
     await screen.getByRole("button", { name: "Specialty: dermat" }).click();
 
@@ -235,7 +345,7 @@ describe("ContactList", () => {
 
     await pickSideFilter(screen, "Specialty", "Urology");
 
-    await expect.element(screen.getByText("1 prospect")).toBeVisible();
+    await expect.element(screen.getByText("1 of 1001 people")).toBeVisible();
   });
 
   it("offers both practices of the same name on either side of a page boundary", async () => {
@@ -258,7 +368,7 @@ describe("ContactList", () => {
     await screen.getByRole("button", { name: "Priority" }).click();
     await screen.getByRole("button", { name: "Not contactable" }).click();
 
-    await expect.element(screen.getByText("0 prospects")).toBeVisible();
+    await expect.element(screen.getByText("0 of 3 people")).toBeVisible();
     await expect.element(screen.getByText("No contacts found")).toBeVisible();
     await screen.getByRole("button", { name: "All", exact: true }).click();
     await expect.element(screen.getByText("Casey Test")).toBeVisible();
@@ -367,7 +477,7 @@ describe("ContactList", () => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       const screen = await render(<Prospects />);
       const avery = rowOf(screen, "Avery Test");
-      await screen.getByText("3 prospects").click();
+      await screen.getByText("3 people at 1 company").click();
 
       await avery.getByText("Direct").click(options);
 
@@ -477,8 +587,10 @@ describe("ContactList", () => {
 
   it("clears a zero-result search typed just before, with every other filter", async () => {
     const screen = await render(<Prospects />);
-    const search = screen.getByPlaceholder("Search name, company...");
-    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    const search = screen.getByPlaceholder("Search contacts");
+    await expect
+      .element(screen.getByText("3 people at 1 company"))
+      .toBeVisible();
     await screen.getByRole("button", { name: "Priority" }).click();
     await pickSideFilter(screen, "Specialty", "Cardiology");
     await search.fill("nobody");
@@ -490,7 +602,9 @@ describe("ContactList", () => {
       .click();
     await waitForFilterDebounce();
 
-    await expect.element(screen.getByText("3 prospects")).toBeVisible();
+    await expect
+      .element(screen.getByText("3 people at 1 company"))
+      .toBeVisible();
     await expect.element(search).toHaveValue("");
     await expect
       .element(screen.getByText("Any specialty", { exact: true }))
@@ -606,18 +720,24 @@ describe("ContactList", () => {
     await screen.getByRole("button", { name: /close/i }).click();
   });
 
-  it("imports contacts from a dialog with no resource to pick", async () => {
-    const screen = await render(<DesktopEmpty />);
+  it.each([
+    ["the title", "Import", Prospects],
+    ["the empty list", "Import CSV", DesktopEmpty],
+  ])(
+    "imports contacts from %s, in a dialog with no resource to pick",
+    async (_, name, Story) => {
+      const screen = await render(<Story />);
 
-    await screen.getByRole("button", { name: "Import CSV" }).click();
+      await screen.getByRole("button", { name, exact: true }).click();
 
-    await expect
-      .element(screen.getByRole("heading", { name: "Import contacts" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByLabelText("Resource"))
-      .not.toBeInTheDocument();
-  });
+      await expect
+        .element(screen.getByRole("heading", { name: "Import contacts" }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByLabelText("Resource"))
+        .not.toBeInTheDocument();
+    },
+  );
 
   describe("account manager filter", () => {
     beforeAll(() => {
@@ -803,6 +923,13 @@ type Screen = Awaited<ReturnType<typeof render>>;
 const readAddressFilter = (screen: Screen) =>
   JSON.parse(
     screen.getByLabelText("Address filter").element().textContent || "{}",
+  );
+
+const readAddress = (screen: Screen) =>
+  Object.fromEntries(
+    new URLSearchParams(
+      screen.getByLabelText("Address search").element().textContent ?? "",
+    ),
   );
 
 const expectSideOptions = async (
