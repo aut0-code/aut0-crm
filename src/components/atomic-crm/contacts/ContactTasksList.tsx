@@ -2,10 +2,22 @@ import { useState } from "react";
 import { useRecordContext, useTranslate } from "ra-core";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
-import { TasksListByDueDate } from "../tasks/TasksListByDueDate";
+import { useDateLabel } from "../misc/redesign";
+import { CardLoadFailure, CardSkeleton } from "../misc/redesign/CardLoadStates";
+import { SectionCard } from "../misc/redesign/SectionCard";
+import { AddTask } from "../tasks/AddTask";
+import { TaskActionsMenu } from "../tasks/Task";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
-import type { Contact } from "../types";
+import { TasksListByDueDate } from "../tasks/TasksListByDueDate";
+import { isDone, isOverdue } from "../tasks/tasksPredicate";
+import {
+  useMarkTaskDone,
+  usePendingDoneIds,
+  useTasksByDueDate,
+} from "../tasks/useFollowUps";
+import type { Contact, Task } from "../types";
 
 export const ContactTasksList = () => {
   const record = useRecordContext<Contact>();
@@ -42,5 +54,93 @@ export const ContactTasksList = () => {
         </div>
       }
     />
+  );
+};
+
+export const ContactFollowUpsCard = ({ contact }: { contact: Contact }) => {
+  const translate = useTranslate();
+  const {
+    data: tasks,
+    isPending,
+    error,
+    refetch,
+  } = useTasksByDueDate({ filterByContact: contact.id });
+  const markDone = useMarkTaskDone();
+  const pendingDoneIds = usePendingDoneIds();
+  const openTasks = tasks?.filter(
+    (task) => !isDone(task) && !pendingDoneIds.includes(task.id),
+  );
+
+  return (
+    <SectionCard
+      data-region="follow-ups"
+      title={translate("crm.today.follow_ups.title")}
+      action={<AddTask display="icon" />}
+    >
+      {isPending && (
+        <CardSkeleton label={translate("crm.today.follow_ups.loading")} />
+      )}
+      {error && (
+        <CardLoadFailure
+          message={translate("crm.today.follow_ups.load_error")}
+          onRetry={() => refetch()}
+        />
+      )}
+      {openTasks?.length === 0 && (
+        <p className="pt-3 text-muted-foreground">
+          {translate("crm.today.follow_ups.empty")}
+        </p>
+      )}
+      <ul>
+        {openTasks?.map((task) => (
+          <ContactFollowUpRow key={task.id} task={task} onMarkDone={markDone} />
+        ))}
+      </ul>
+    </SectionCard>
+  );
+};
+
+const ContactFollowUpRow = ({
+  task,
+  onMarkDone,
+}: {
+  task: Task;
+  onMarkDone: (task: Task) => void;
+}) => {
+  const translate = useTranslate();
+  const dateLabel = useDateLabel();
+  return (
+    <li className="flex gap-[11px] border-b py-[11px] last:border-b-0">
+      <input
+        type="checkbox"
+        checked={false}
+        onChange={() => onMarkDone(task)}
+        aria-label={translate("crm.today.follow_ups.mark_done", {
+          text: task.text,
+        })}
+        className="size-[17px] shrink-0 cursor-pointer accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:scheme-dark"
+      />
+      <TaskActionsMenu
+        task={task}
+        trigger={
+          <button
+            type="button"
+            className="-mt-0.5 min-w-0 flex-1 cursor-pointer self-start text-left wrap-anywhere hover:underline"
+          >
+            {task.text}
+          </button>
+        }
+      />
+      <span
+        className={cn(
+          "text-[13.5px] whitespace-nowrap",
+          isOverdue(task.due_date)
+            ? "text-chip-orange-fg"
+            : "text-foreground-soft",
+        )}
+      >
+        {dateLabel(task.due_date, { kind: "due" })}
+      </span>
+    </li>
   );
 };

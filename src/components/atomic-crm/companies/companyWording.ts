@@ -1,3 +1,5 @@
+import { useGetOne, useTranslate } from "ra-core";
+
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company } from "../types";
 
@@ -14,6 +16,24 @@ export const VENDOR_LABELS: Record<ReturnType<typeof vendorWording>, string> = {
   not_known: "resources.companies.vendor_arrangements.not_known",
   in_house: "resources.companies.vendor_arrangements.in_house",
   outside_vendor: "resources.companies.vendor_arrangements.outside_vendor",
+};
+
+export const useVendorName = ({
+  vendor_arrangement,
+  vendor_company_id,
+  vendor_name,
+}: Company): string => {
+  const translate = useTranslate();
+  const { data: vendorCompany } = useGetOne<Company>(
+    "companies",
+    { id: vendor_company_id ?? undefined },
+    { enabled: vendor_company_id != null && !vendor_name },
+  );
+  return (
+    vendor_name ||
+    vendorCompany?.name ||
+    translate(`resources.companies.vendor_arrangements.${vendor_arrangement}`)
+  );
 };
 
 export const useSectorLabel = ({ sector }: Company) => {

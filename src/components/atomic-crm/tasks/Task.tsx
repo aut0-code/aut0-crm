@@ -151,7 +151,7 @@ export const Task = ({
   );
 };
 
-const TaskActionsMenu = ({
+export const TaskActionsMenu = ({
   task,
   trigger,
 }: {
