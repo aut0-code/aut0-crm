@@ -9,6 +9,7 @@ import {
   useTranslate,
   type GetListResult,
 } from "ra-core";
+import { useLocation } from "react-router";
 import { Dialog } from "@/components/ui/dialog";
 
 import { getDealSaveErrorKey } from "../providers/supabase/deal-pipeline";
@@ -78,6 +79,9 @@ export const DealCreate = ({ open }: { open: boolean }) => {
     notify(getDealSaveErrorKey(error), { type: "error" });
 
   const { identity } = useGetIdentity();
+  // ra-core applies `state.record` to every form on the page, including the
+  // contact sheet opened from this one, so the company has its own key.
+  const { state } = useLocation();
 
   return (
     <Dialog open={open} onOpenChange={() => handleClose()}>
@@ -87,6 +91,7 @@ export const DealCreate = ({ open }: { open: boolean }) => {
             title={translate("crm.deals.form.new_title")}
             defaultValues={{
               sales_id: identity?.id,
+              company_id: state?.company_id,
               contact_ids: [],
               index: 0,
               ...NEW_DEAL_TERMS,

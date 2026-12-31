@@ -59,9 +59,6 @@ export const frenchCrmMessages = {
       added_on: "Ajoutée le %{date}",
       followed_by: "Suivie par %{name}",
       followed_by_you: "Suivie par vous",
-      no_contacts: "Aucun contact",
-      nb_contacts: "%{smart_count} contact |||| %{smart_count} contacts",
-      nb_deals: "%{smart_count} affaire |||| %{smart_count} affaires",
       sizes: {
         one_employee: "1 employé",
         two_to_nine_employees: "2-9 employés",

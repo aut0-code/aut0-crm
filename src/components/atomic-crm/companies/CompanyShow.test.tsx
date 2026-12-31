@@ -1,5 +1,7 @@
+import { memoryStore } from "ra-core";
 import { useState } from "react";
-import { page } from "vitest/browser";
+import { useLocation } from "react-router";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
   buildCompany,
@@ -12,6 +14,7 @@ import {
 import { createDataProvider } from "../providers/fakerest";
 import { i18nProvider } from "../providers/commons/i18nProvider";
 import { config } from "../root/config";
+import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
 import type { Company, Contact, Deal, ProspectChannelStatus } from "../types";
 import { AccountLinksDialog } from "./AccountLinks";
 import { CompanyContactsTable, CompanyRoster } from "./CompanyRoster";
@@ -142,7 +145,7 @@ describe("CompanyShow on desktop", () => {
       </StoryWrapper>,
     );
     await expect
-      .element(screen.getByRole("tab", { name: "Activity" }))
+      .element(screen.getByRole("button", { name: "Activity" }))
       .toBeVisible();
 
     const headings = screen.getByRole("heading", { level: 1 });
@@ -199,6 +202,8 @@ describe("CompanyShow right column", () => {
     address: "",
     city: "Denver",
     state_abbr: "CO",
+    sector: "Orthopedics",
+    size: 50,
     zipcode: "",
     country: "",
     website: "summitortho.example",
@@ -275,15 +280,11 @@ describe("CompanyShow right column", () => {
       archived_at: "2026-12-01T09:00:00.000Z",
     }));
 
-  // The activity panel links to the deals too, and stays mounted for a moment
-  // after the switch to the deals tab.
-  const dealsPanel = (
+  const listedDeals = (
     screen: Awaited<ReturnType<typeof renderCompany>>,
-    count: number,
-  ) => screen.getByRole("tabpanel", { name: `${count} deals`, exact: true });
-
-  const listedDeals = (panel: ReturnType<typeof dealsPanel>, prefix: string) =>
-    panel.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
+    prefix: string,
+  ) =>
+    screen.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
 
   const expectText = (region: string) =>
     expect.poll(
@@ -340,7 +341,7 @@ describe("CompanyShow right column", () => {
       );
       await expectText("deals").toContain(expected);
 
-      await screen.getByRole("tab", { name: "1 deal" }).click();
+      await screen.getByRole("button", { name: "Deals 1" }).click();
 
       const link = screen.getByRole("link", { name: /^Only deal/ });
       await expect
@@ -422,7 +423,7 @@ describe("CompanyShow right column", () => {
     await screen.getByRole("link", { name: "View all deals (6)" }).click();
 
     await expect
-      .element(dealsPanel(screen, 6).getByRole("link", { name: /^Deal 6/ }))
+      .element(screen.getByRole("link", { name: /^Deal 6/ }))
       .toBeVisible();
   });
 
@@ -434,11 +435,10 @@ describe("CompanyShow right column", () => {
 
     await screen.getByRole("link", { name: "View all deals (6)" }).click();
 
-    const panel = dealsPanel(screen, 6);
-    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(6);
-    expect(listedDeals(panel, "Archived")).toHaveLength(0);
+    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(6);
+    expect(listedDeals(screen, "Archived")).toHaveLength(0);
     await expect
-      .element(screen.getByRole("tab", { name: "6 deals" }))
+      .element(screen.getByRole("button", { name: "Deals 6" }))
       .toBeVisible();
     await expect
       .element(screen.getByRole("link", { name: "Go to next page" }))
@@ -451,15 +451,14 @@ describe("CompanyShow right column", () => {
       { deals: buildDeals("Deal", 26) },
     );
     await screen.getByRole("link", { name: "View all deals (26)" }).click();
-    const panel = dealsPanel(screen, 26);
-    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(25);
+    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(25);
 
     await screen.getByRole("link", { name: "Go to next page" }).click();
 
     await expect
-      .element(panel.getByRole("link", { name: /^Deal 26/ }))
+      .element(screen.getByRole("link", { name: /^Deal 26/ }))
       .toBeVisible();
-    expect(listedDeals(panel, "Deal")).toHaveLength(1);
+    expect(listedDeals(screen, "Deal")).toHaveLength(1);
   });
 
   it("says that a company with only archived deals has none on the deals tab", async () => {
@@ -470,8 +469,8 @@ describe("CompanyShow right column", () => {
 
     await expect.element(screen.getByText("No deals yet.")).toBeVisible();
     await expect
-      .element(screen.getByRole("tab", { name: /deal/ }))
-      .not.toBeInTheDocument();
+      .element(screen.getByRole("button", { name: "Deals 0" }))
+      .toBeVisible();
   });
 
   it("says that a company has no deals", async () => {
@@ -596,12 +595,22 @@ describe("CompanyShow right column", () => {
 
   it("speaks French", async () => {
     await i18nProvider.changeLocale("fr");
-    await renderCompany(summit, { deals: [pilot], i18nProvider });
+    const screen = await renderCompany(summit, {
+      deals: [pilot],
+      i18nProvider,
+    });
 
     await expectText("deals").toMatch(
       /15 % des dossiers gagnés.*prévue le 29 janv\.\. Est\. 91\sk\s\$ par an/,
     );
     await expectText("current-vendor").toContain("Prestataire actuel");
+    await expectText("header").toContain(
+      "Orthopedics à Denver, CO, 10 à 49 employés",
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Affaires 1" }))
+      .toBeVisible();
+    await expectText("tabs").toBe("Vue d'ensembleContacts 0Affaires 1Activité");
   });
 
   it.each([768, 1024, 1440, 1920])(
@@ -723,8 +732,20 @@ describe("CompanyShow account roster and billing links", () => {
   const rosterLoading = (screen: Screen) =>
     screen.getByRole("status", { name: "Loading...", exact: true });
 
+  const linksDialog = (screen: Screen) =>
+    screen.getByRole("dialog", { name: "Billing relationships" });
+
+  const openBillingLinks = async (screen: Screen) => {
+    await screen.getByRole("button", { name: "More company actions" }).click();
+    await screen
+      .getByRole("menuitem", { name: "Billing relationships" })
+      .click();
+    await expect.element(linksDialog(screen)).toBeVisible();
+  };
+
   // Waits for the new page, or the next click could land on the previous one.
   const openLinkedAccount = async (screen: Screen, name: string) => {
+    await openBillingLinks(screen);
     await screen.getByRole("region").getByRole("link", { name }).click();
     await expect
       .element(screen.getByRole("heading", { name, exact: true }))
@@ -779,18 +800,16 @@ describe("CompanyShow account roster and billing links", () => {
     { device: "mobile", isMobile: true, width: 390, height: 844 },
   ])("on $device", ({ isMobile, width, height }) => {
     const showPath = `/companies/${GROUP}/show`;
-    const rosterPath = isMobile ? showPath : `${showPath}/contacts`;
+    const rosterPath = `${showPath}/contacts`;
 
     beforeEach(async () => {
       mockIsMobile.mockReturnValue(isMobile);
       await page.viewport(width, height);
     });
 
-    // A company opened from a link starts on the desktop Activity tab.
-    const openRoster = async (screen: Screen) => {
-      if (!isMobile)
-        await screen.getByRole("tab", { name: /contact/i }).click();
-    };
+    // A company opened from a link starts on the Overview tab.
+    const openRoster = (screen: Screen) =>
+      screen.getByRole("button", { name: /^Contacts \d/ }).click();
 
     it("lists each contact once with a readable role", async () => {
       const screen = await renderPage(rosterPath);
@@ -954,8 +973,9 @@ describe("CompanyShow account roster and billing links", () => {
       },
     );
 
-    it("links and unlinks a billing firm without touching other records", async () => {
+    it("opens the billing links from the header menu and links and unlinks a firm without touching other records", async () => {
       const screen = await renderPage(showPath);
+      await openBillingLinks(screen);
       await expect
         .element(screen.getByText("No client practice is linked yet."))
         .toBeVisible();
@@ -971,6 +991,13 @@ describe("CompanyShow account roster and billing links", () => {
         "POST rcm_practice_links",
         "DELETE rcm_practice_links",
       ]);
+
+      await userEvent.keyboard("{Escape}");
+
+      await expect.element(linksDialog(screen)).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("button", { name: "More company actions" }))
+        .toHaveFocus();
     });
 
     it("shows the practice on the page of its billing firm", async () => {
@@ -979,7 +1006,8 @@ describe("CompanyShow account roster and billing links", () => {
       ];
       const screen = await renderPage(showPath);
 
-      await billingFirms(screen).getByRole("link").click();
+      await openLinkedAccount(screen, "Test Firm");
+      await openBillingLinks(screen);
 
       await expect
         .element(
@@ -990,7 +1018,7 @@ describe("CompanyShow account roster and billing links", () => {
         .toBeVisible();
     });
 
-    it("keeps the demo data provider away from Supabase", async () => {
+    it("keeps the demo away from Supabase and hides the company actions menu", async () => {
       config.isDemo = true;
       const requests = vi.fn(fakePostgrest);
       vi.stubGlobal("fetch", requests);
@@ -1001,10 +1029,220 @@ describe("CompanyShow account roster and billing links", () => {
         .element(screen.getByRole("link", { name: /Avery Test/ }))
         .toBeVisible();
       await expect
-        .element(screen.getByRole("heading", { name: "Billing relationships" }))
+        .element(screen.getByRole("button", { name: "More company actions" }))
         .not.toBeInTheDocument();
       expect(requests).not.toHaveBeenCalled();
     });
+  });
+
+  describe("header and tabs", () => {
+    const SUMMIT = 3;
+    const showPath = `/companies/${SUMMIT}/show`;
+    const summit = buildCompany({
+      id: SUMMIT,
+      name: "Summit Ortho",
+      sector: "orthopedics",
+      city: "Denver",
+      state_abbr: "CO",
+      size: 50,
+    });
+    const people = ["Lena", "Tomas", "Ravi", "Omar"].map((first_name, index) =>
+      buildContact({ id: 31 + index, company_id: SUMMIT, first_name }),
+    );
+    const deals = ["Summit Ortho pilot", "Hand surgery add-on"].map(
+      (name, index) => buildDeal({ id: index + 1, company_id: SUMMIT, name }),
+    );
+
+    const renderSummit = (company: Partial<Company> = {}) =>
+      renderPage(showPath, {
+        data: {
+          companies: [{ ...summit, ...company }],
+          contacts: people,
+          deals,
+        },
+        store: memoryStore({
+          [CONFIGURATION_STORE_KEY]: {
+            companySectors: [{ value: "orthopedics", label: "Orthopedics" }],
+          },
+        }),
+      });
+
+    const region = (name: string) =>
+      document.querySelector<HTMLElement>(`[data-region="${name}"]`)!;
+    const boxOf = (element: Element) => element.getBoundingClientRect();
+
+    beforeEach(async () => {
+      tables.contacts_summary = people;
+      mockIsMobile.mockReturnValue(false);
+      await page.viewport(1440, 1270);
+    });
+
+    it("renders the header with type, subtitle and actions", async () => {
+      const screen = await renderSummit();
+      await expect
+        .poll(() => region("header")?.innerText)
+        .toContain("Orthopedics in Denver, CO, 10 to 49 employees");
+      const header = page.elementLocator(region("header"));
+
+      const headings = screen.getByRole("heading", { level: 1 });
+      expect(headings.elements()).toHaveLength(1);
+      await expect.element(headings).toHaveTextContent("Summit Ortho");
+      await expect
+        .element(header.getByText("Provider", { exact: true }))
+        .toBeVisible();
+      const tile = boxOf(
+        header.getByText("SO", { exact: true }).element().parentElement!,
+      );
+      expect([tile.width, tile.height]).toEqual([68, 68]);
+      await expect
+        .element(header.getByRole("link", { name: "Add contact" }))
+        .toHaveAttribute("href", "/contacts/create");
+      await expect
+        .element(header.getByRole("link", { name: "New deal" }))
+        .toHaveAttribute("href", "/deals/create");
+      expect(region("header").outerHTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+
+      await openBillingLinks(screen);
+    });
+
+    it.each<[string, Partial<Company>, string]>([
+      ["no sector", { sector: "" }, "Denver, CO, 10 to 49 employees"],
+      [
+        "no place",
+        { city: "", state_abbr: "" },
+        "Orthopedics, 10 to 49 employees",
+      ],
+      ["no size", { size: undefined }, "Orthopedics in Denver, CO"],
+    ])(
+      "leaves out of the subtitle what is missing: %s",
+      async (_, company, subtitle) => {
+        const screen = await renderSummit(company);
+
+        await expect
+          .element(screen.getByText(subtitle, { exact: true }))
+          .toBeVisible();
+      },
+    );
+
+    it("labels the four tabs with counts and opens each", async () => {
+      const Location = () => <output>{useLocation().pathname}</output>;
+      const screen = await renderPage(showPath, {
+        data: { companies: [summit], contacts: people, deals },
+        layout: ({ children }) => (
+          <>
+            {children}
+            <Location />
+          </>
+        ),
+      });
+      const tabs = () => [...region("tabs").querySelectorAll("button")];
+      const currentTab = () =>
+        tabs()
+          .filter((tab) => tab.ariaCurrent === "true")
+          .map(({ innerText }) => innerText);
+      const openTab = async (name: string, path: string) => {
+        await screen.getByRole("button", { name, exact: true }).click();
+        await expect
+          .element(screen.getByText(path, { exact: true }))
+          .toBeInTheDocument();
+        expect(currentTab()).toEqual([name]);
+      };
+
+      await expect
+        .poll(() => region("tabs") && tabs().map(({ innerText }) => innerText))
+        .toEqual(["Overview", "Contacts 4", "Deals 2", "Activity"]);
+      expect(currentTab()).toEqual(["Overview"]);
+      expect(region("header").nextElementSibling).toBe(region("tabs"));
+      expect(region("details")).not.toBeNull();
+
+      await openTab("Contacts 4", `${showPath}/contacts`);
+      await expect
+        .element(
+          screen.getByRole("table", { name: "Contacts at Summit Ortho" }),
+        )
+        .toBeVisible();
+
+      await openTab("Deals 2", `${showPath}/deals`);
+      await expect
+        .element(screen.getByRole("link", { name: /^Hand surgery add-on/ }))
+        .toBeVisible();
+
+      await openTab("Activity", `${showPath}/activity`);
+      await expect
+        .element(screen.getByRole("link", { name: "Lena Lovelace" }).first())
+        .toBeVisible();
+      expect(region("details")).toBeNull();
+
+      await openTab("Overview", showPath);
+      await expect.poll(() => region("details")).not.toBeNull();
+    });
+
+    it("stacks the header and tabs in one column on a phone without sideways scroll", async () => {
+      mockIsMobile.mockReturnValue(true);
+      await page.viewport(390, 844);
+
+      const screen = await renderSummit();
+      await expect
+        .element(screen.getByRole("button", { name: "Contacts 4" }))
+        .toBeVisible();
+
+      const [title, actions] = [...region("header").children].map(boxOf);
+      expect(actions.top).toBeGreaterThanOrEqual(title.bottom);
+      expect(boxOf(region("tabs")).top).toBeGreaterThanOrEqual(
+        boxOf(region("header")).bottom,
+      );
+      const tabTops = [...region("tabs").children].map((tab) => boxOf(tab).top);
+      expect(new Set(tabTops).size).toBe(1);
+      expect(screen.getByRole("heading", { level: 1 }).elements()).toHaveLength(
+        1,
+      );
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    });
+
+    it.each([320, 390, 768, 1280, 1920])(
+      "keeps a long name and its actions inside the page at %i px",
+      async (width) => {
+        mockIsMobile.mockReturnValue(width < 768);
+        await page.viewport(width, 900);
+
+        await renderSummit({ name: "Unbroken".repeat(12) });
+        await expect.poll(() => region("header")).not.toBeNull();
+
+        const overflowing = [
+          ...document.querySelectorAll(
+            '[data-region="header"] *, [data-region="tabs"] *',
+          ),
+        ].filter((element) => boxOf(element).right > width);
+        expect(overflowing).toEqual([]);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      },
+    );
+
+    it.each([
+      { device: "desktop", isMobile: false, width: 1280 },
+      { device: "mobile", isMobile: true, width: 390 },
+    ])(
+      "starts a contact and a deal for this company on $device",
+      async ({ isMobile, width }) => {
+        mockIsMobile.mockReturnValue(isMobile);
+        await page.viewport(width, 844);
+        const companyField = (screen: Screen) =>
+          screen.getByRole("combobox", { name: /^(Practice|Company)/ });
+        const contactScreen = await renderSummit();
+        await contactScreen.getByText("Add contact").click();
+        await expect
+          .element(companyField(contactScreen))
+          .toHaveTextContent("Summit Ortho");
+        await contactScreen.unmount();
+
+        const dealScreen = await renderSummit();
+        await dealScreen.getByRole("link", { name: "New deal" }).click();
+
+        await expect
+          .element(companyField(dealScreen))
+          .toHaveTextContent("Summit Ortho");
+      },
+    );
   });
 
   describe("contacts table", () => {
@@ -1308,9 +1546,6 @@ describe("CompanyShow account roster and billing links", () => {
       );
     };
 
-    const linksDialog = (screen: Screen) =>
-      screen.getByRole("dialog", { name: "Billing relationships" });
-
     const openDialog = async () => {
       const screen = await renderPage("/", { children: <LinksDialog /> });
       await screen.getByRole("button", { name: "Open links" }).click();
@@ -1372,13 +1607,13 @@ describe("CompanyShow account roster and billing links", () => {
     });
   });
 
-  it("counts the roster members in the desktop contacts tab", async () => {
+  it("counts the roster members in the contacts tab", async () => {
     mockIsMobile.mockReturnValue(false);
 
     const screen = await renderPage(`/companies/${GROUP}/show`);
 
     await expect
-      .element(screen.getByRole("tab", { name: "2 contacts" }))
+      .element(screen.getByRole("button", { name: "Contacts 2" }))
       .toBeVisible();
   });
 
