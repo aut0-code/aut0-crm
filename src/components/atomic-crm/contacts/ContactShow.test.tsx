@@ -561,16 +561,18 @@ describe("contact header", () => {
     const PHONE = "(263) 963-6427";
     let restrictions: { reason_code: string }[];
     let savedRecipients: Record<string, unknown>[];
+    let servedViews: Record<string, unknown[]>;
 
     beforeEach(() => {
       restrictions = [];
+      servedViews = {};
       savedRecipients = [];
       serve.mockImplementation((path, body) => {
         if (path === "rpc/create_outreach_draft") {
           savedRecipients = JSON.parse(body).p_draft.recipients;
           return Response.json([{ revision_number: 1 }]);
         }
-        return Response.json(readView(path));
+        return Response.json(servedViews[path] ?? readView(path));
       });
       config.supabaseUrl = "http://crm.invalid";
       return () => {
@@ -611,8 +613,22 @@ describe("contact header", () => {
       return views[view] ?? [];
     };
 
-    const renderReachable = async () => {
-      const contact = buildReachableContact("direct");
+    const eligibleEmail = {
+      contact_id: 1,
+      scope: "direct",
+      company_id: null,
+      kind: "email",
+      value: EMAIL,
+      is_eligible: true,
+      denial: null,
+    };
+    const eligiblePhone = { ...eligibleEmail, kind: "phone", value: PHONE };
+    const contactDenial = { is_eligible: false, denial: "contact_restricted" };
+
+    const renderReachable = async (
+      channelStatus: "blocked" | "direct" = "direct",
+    ) => {
+      const contact = buildReachableContact(channelStatus);
       const screen = await render(
         <StoryWrapper data={{ contacts: [contact] }}>
           <ContactShow resource="contacts" id={1} />
@@ -673,8 +689,90 @@ describe("contact header", () => {
         .toBeDisabled();
       expect(getOutreachHrefs(screen.container)).toEqual([]);
     });
+
+    // The page reads these separately, so one can be older than the others.
+    it.each<{
+      source: string;
+      views: Record<string, unknown[]>;
+      channelStatus?: "blocked";
+    }>([
+      {
+        source: "restriction list",
+        views: {
+          contact_restrictions: [{ reason_code: "requested" }],
+          contact_outreach_eligibility: [eligibleEmail, eligiblePhone],
+        },
+      },
+      {
+        source: "channels",
+        views: {
+          contact_outreach_eligibility: [
+            { ...eligibleEmail, ...contactDenial },
+            { ...eligiblePhone, ...contactDenial },
+          ],
+        },
+      },
+      {
+        source: "email channel",
+        views: {
+          contact_outreach_eligibility: [
+            { ...eligibleEmail, ...contactDenial },
+            eligiblePhone,
+          ],
+        },
+      },
+      {
+        source: "prospect status",
+        channelStatus: "blocked",
+        views: {},
+      },
+    ])(
+      "makes Compose draft and Call unavailable when only the $source shows a contact restriction",
+      async ({ views, channelStatus }) => {
+        servedViews = views;
+
+        const { screen, header, compose } =
+          await renderReachable(channelStatus);
+
+        await waitForOutreachCheck(screen);
+        await expect.element(compose).toBeDisabled();
+        await expect
+          .element(screen.getByRole("button", { name: "Call" }))
+          .toBeDisabled();
+        expect(header.querySelector('a[href^="tel:"]')).toBeNull();
+      },
+    );
+
+    it("keeps Compose draft and Call available when only the email address is restricted", async () => {
+      servedViews = {
+        contact_outreach_eligibility: [
+          {
+            ...eligibleEmail,
+            is_eligible: false,
+            denial: "channel_restricted",
+          },
+          eligiblePhone,
+        ],
+      };
+
+      const { screen, compose } = await renderReachable();
+
+      await expect.element(compose).toBeEnabled();
+      await expect
+        .element(screen.getByRole("link", { name: "Call" }))
+        .toHaveAttribute("href", "tel:2639636427");
+    });
   });
 });
+
+/** Compose draft and Call are also unavailable while the check runs. */
+const waitForOutreachCheck = async (
+  screen: Awaited<ReturnType<typeof render>>,
+) => {
+  await expect
+    .element(screen.getByText("Checking contact restrictions"))
+    .not.toBeInTheDocument();
+};
 
 const LocationDisplay = () => (
   <output data-testid="location">{useLocation().pathname}</output>

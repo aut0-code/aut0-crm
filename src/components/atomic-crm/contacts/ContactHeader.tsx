@@ -134,18 +134,21 @@ const ContactStatusChip = ({ record }: { record: Contact }) => {
   );
 };
 
-const canCompose = ({
-  prospect,
-  outreach,
-  isChecking,
-  isError,
-}: OutreachStatus) =>
-  !isChecking &&
-  !isError &&
-  outreach != null &&
-  outreach.channels.length > 0 &&
-  outreach.restrictionCodes.length === 0 &&
-  prospect?.channel_status !== "blocked";
+/** The page reads these separately, so they can disagree: any one is enough. */
+const isContactRestricted = ({ prospect, outreach }: OutreachStatus) =>
+  prospect?.channel_status === "blocked" ||
+  (outreach != null &&
+    (outreach.restrictionCodes.length > 0 ||
+      outreach.channels.some(({ restrictions }) =>
+        restrictions.includes("contact_restricted"),
+      )));
+
+const canCompose = (status: OutreachStatus) =>
+  !status.isChecking &&
+  !status.isError &&
+  status.outreach != null &&
+  status.outreach.channels.length > 0 &&
+  !isContactRestricted(status);
 
 const ComposeDraftButton = () => {
   const translate = useTranslate();
@@ -186,9 +189,10 @@ const getDirectNumber = (
 const CallButton = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   const { status } = useOutreachDraftContext();
-  const number = status.isAllowed
-    ? getDirectNumber(record, status.outreach)
-    : undefined;
+  const number =
+    status.isAllowed && !isContactRestricted(status)
+      ? getDirectNumber(record, status.outreach)
+      : undefined;
   const content = (
     <>
       <Phone />
