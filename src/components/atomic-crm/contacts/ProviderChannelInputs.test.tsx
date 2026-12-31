@@ -47,6 +47,7 @@ const HARBOR = 10;
 const LAKESIDE = 11;
 const OFFICE_EMAIL = "office@example.invalid";
 const DIRECT_PHONE = "202-555-0101";
+const SAVE = /^Save( contact)?$/;
 const NO_CHANNEL = "No email or phone number yet. You can save without one.";
 
 const VIEWPORTS = [
@@ -172,7 +173,7 @@ const addChannel = async (
 };
 
 const save = (screen: Screen) =>
-  screen.getByRole("button", { name: "Save", exact: true }).click();
+  screen.getByRole("button", { name: SAVE }).click();
 
 describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
   const { width } = viewport;
@@ -220,7 +221,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     await expect
       .element(screen.getByRole("alert"))
       .toMatchTextContent("Error loading contact");
-    const saveButton = screen.getByRole("button", { name: "Save" });
+    const saveButton = screen.getByRole("button", { name: SAVE });
     expect(saveButton.query()).toBeNull();
 
     answer.mockImplementation(serve);
@@ -264,7 +265,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const { saves, saveElsewhere } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const alert = screen.getByRole("alert");
-    const title = screen.getByLabelText("Title");
+    const title = screen.getByLabelText("Title or specialty");
     await openEdit(screen, width);
     await title.fill("My title");
     await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
@@ -290,10 +291,10 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       .element(screen.getByLabelText("Email or phone number"))
       .toHaveValue(OFFICE_EMAIL);
     await expect
-      .element(screen.getByLabelText(/^Background info/))
+      .element(screen.getByLabelText("Background"))
       .toHaveValue("Their background");
     await expect
-      .element(screen.getByRole("combobox", { name: "Company" }))
+      .element(screen.getByRole("combobox", { name: "Practice" }))
       .toHaveTextContent("Lakeside");
     await expect
       .element(
@@ -323,7 +324,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const conflicts = screen.getByRole("alert").getByRole("listitem");
     await openEdit(screen, width);
-    await screen.getByLabelText("Title").fill("My title");
+    await screen.getByLabelText("Title or specialty").fill("My title");
     await saveElsewhere(screen, { title: "Their title", background: "First" });
     await save(screen);
     await expect.element(conflicts).toHaveTextContent("Title: Their title");
@@ -332,11 +333,11 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     await save(screen);
 
     await expect
-      .element(screen.getByLabelText(/^Background info/))
+      .element(screen.getByLabelText("Background"))
       .toHaveValue("Second");
     await expect.element(conflicts).toHaveTextContent("Title: Their title");
     await expect
-      .element(screen.getByLabelText("Title"))
+      .element(screen.getByLabelText("Title or specialty"))
       .toHaveValue("My title");
     await save(screen);
     await expect.poll(() => saves.length).toBe(1);
@@ -354,7 +355,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const alert = screen.getByRole("alert");
     await openEdit(screen, width);
-    await screen.getByLabelText("Title").fill("My title");
+    await screen.getByLabelText("Title or specialty").fill("My title");
     await addChannel(screen, "Direct", "Phone", DIRECT_PHONE);
     await saveElsewhere(screen, { background: "Their background" });
     answer.mockImplementation((path, body) =>
@@ -366,7 +367,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       .element(alert)
       .toMatchTextContent("The latest values could not be loaded.");
     await expect
-      .element(screen.getByLabelText("Title"))
+      .element(screen.getByLabelText("Title or specialty"))
       .toHaveValue("My title");
     await expect
       .element(screen.getByLabelText("Email or phone number"))
@@ -375,7 +376,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     answer.mockImplementation(serve);
     await alert.getByRole("button", { name: "Retry" }).click();
     await expect
-      .element(screen.getByLabelText(/^Background info/))
+      .element(screen.getByLabelText("Background"))
       .toHaveValue("Their background");
     await expect.element(alert).toHaveFocus();
     await save(screen);
