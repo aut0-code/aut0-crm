@@ -1,5 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { subDays } from "date-fns";
 import { CoreAdminContext } from "ra-core";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -103,6 +105,16 @@ const renderBand = (
       </CoreAdminContext>
     </MemoryRouter>,
   );
+
+const WithoutQueryRetries = ({ children }: { children: ReactNode }) => {
+  const queryClient = useQueryClient();
+  const { queries, ...defaults } = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({
+    ...defaults,
+    queries: { ...queries, retry: false },
+  });
+  return children;
+};
 
 const heading = (name: string) => page.getByRole("heading", { name });
 const link = (name: string) => page.getByRole("link", { name, exact: true });
@@ -475,24 +487,28 @@ describe("Today", () => {
     "keeps the drafts when %s cannot be read and the other total is %i on %s",
     async (failing, otherTotal, _, Page, width) => {
       await page.viewport(width, 844);
-      const failure = Promise.withResolvers<never>();
-      const getList = vi.fn(async (resource: string) =>
+      let failRead = () => {};
+      const failedRead = new Promise<never>((_resolve, reject) => {
+        failRead = () => reject(new Error("offline"));
+      });
+      const getList = async (resource: string) =>
         resource === failing
-          ? failure.promise
+          ? failedRead
           : {
               data: otherTotal && resource === "contacts" ? data.contacts : [],
               total: otherTotal,
-            },
-      );
+            };
       await render(
         <StoryWrapper data={data} dataProvider={{ getList: getList as never }}>
-          <Page />
+          <WithoutQueryRetries>
+            <Page />
+          </WithoutQueryRetries>
         </StoryWrapper>,
       );
       const band = heading("3 drafts are waiting for an approver");
       await expect.element(band).toBeVisible();
 
-      failure.reject(new Error("offline"));
+      failRead();
 
       await expect.element(heading("Latest Activity")).toBeVisible();
       await expect.element(band).toBeVisible();

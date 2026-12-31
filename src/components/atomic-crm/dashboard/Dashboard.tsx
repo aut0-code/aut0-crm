@@ -37,12 +37,26 @@ export const Dashboard = () => {
 
   const isPending = isPendingContact || isPendingContactNotes || isPendingDeal;
 
+  const setupTitle = (
+    <h1 className="sr-only">{translate("crm.layout.nav.today")}</h1>
+  );
+
   if (!isPending && totalContact === 0) {
-    return <DashboardStepper step={1} />;
+    return (
+      <>
+        {setupTitle}
+        <DashboardStepper step={1} />
+      </>
+    );
   }
 
   if (!isPending && totalContact && totalContactNotes === 0) {
-    return <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />;
+    return (
+      <>
+        {setupTitle}
+        <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
+      </>
+    );
   }
 
   return (
