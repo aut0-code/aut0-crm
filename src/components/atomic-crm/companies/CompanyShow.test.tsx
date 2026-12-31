@@ -715,8 +715,13 @@ describe("CompanyShow account roster and billing links", () => {
   const rosterLoading = (screen: Screen) =>
     screen.getByRole("status", { name: "Loading...", exact: true });
 
-  const openLinkedAccount = (screen: Screen, name: string) =>
-    screen.getByRole("region").getByRole("link", { name }).click();
+  // Waits for the new page, or the next click could land on the previous one.
+  const openLinkedAccount = async (screen: Screen, name: string) => {
+    await screen.getByRole("region").getByRole("link", { name }).click();
+    await expect
+      .element(screen.getByRole("heading", { name, exact: true }))
+      .toBeVisible();
+  };
 
   const billingFirms = (screen: Screen) =>
     screen.getByRole("region", { name: "Billing / RCM firms" });
