@@ -219,11 +219,18 @@ const openUncheckedContact = async ({
     </StoryWrapper>,
   );
   const dialog = screen.getByRole("dialog");
+  const card = (version: number) =>
+    screen.getByRole("article", { name: `v${version}` });
   return {
     screen,
     dialog,
-    card: (version: number) =>
-      screen.getByRole("article", { name: `v${version}` }),
+    card,
+    openCard: async (version: number) => {
+      await expect.element(card(version)).toBeVisible();
+      const closed = card(version).getByRole("button", { expanded: false });
+      if (width >= 768 && closed.query()) await closed.click();
+      return card(version);
+    },
     // On desktop the first one is in the contact header.
     compose: screen
       .getByRole("button", { name: "Compose draft" })
@@ -297,7 +304,8 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     expect(revisions).toEqual([[buildRecipient()]]);
 
     await first.screen.unmount();
-    const { card } = await openContact(viewport);
+    const { card, openCard } = await openContact(viewport);
+    await openCard(1);
 
     await expect.element(card(1)).toMatchTextContent(EMAIL);
     await expect.element(card(1)).toMatchTextContent(SUBJECT);
@@ -310,7 +318,7 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
   it.each(["Spring visit", "Spring  visit"])(
     "shows the subject %j exactly as it is saved",
     async (subject) => {
-      const { compose, dialog, review, save, card } =
+      const { compose, dialog, review, save, openCard } =
         await openContact(viewport);
       const readText = (text: Element) => (text as HTMLElement).innerText;
       await compose.click();
@@ -324,14 +332,10 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
         subject,
       );
       await save.click();
-      await expect.element(card(1)).toBeVisible();
-      expect(
-        readText(
-          card(1)
-            .getByText(/^Spring\s+visit$/)
-            .element(),
-        ),
-      ).toBe(subject);
+      const texts = (await openCard(1)).getByText(/^Spring\s+visit$/);
+      expect(new Set(texts.elements().map(readText))).toEqual(
+        new Set([subject]),
+      );
       expect(revisions).toEqual([[buildRecipient({ subject })]]);
     },
   );
@@ -339,10 +343,10 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
   it("names the suppression reason on the draft and while composing", async () => {
     restrictAvery();
     revisions = [[buildRecipient()]];
-    const { card, compose, dialog, review } = await openContact(viewport);
+    const { openCard, compose, dialog, review } = await openContact(viewport);
     const reason = /this person asked not to be contacted/;
 
-    await expect.element(card(1)).toMatchTextContent(reason);
+    await expect.element(await openCard(1)).toMatchTextContent(reason);
 
     await compose.click();
 
@@ -365,7 +369,8 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
         }),
       ],
     ];
-    const { card, compose, dialog } = await openContact(viewport);
+    const { card, openCard, compose, dialog } = await openContact(viewport);
+    await openCard(1);
 
     await expect
       .element(card(1))
@@ -383,6 +388,7 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     revisions = [[buildRecipient()]];
     decisions = [{ revision_id: 1, decision: "approved" }];
     const first = await openContact(viewport);
+    await first.openCard(1);
     await expect.element(first.card(1)).toMatchTextContent("Approved");
     await expect
       .element(first.card(1))
@@ -400,7 +406,8 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     await first.save.click();
     await expect.element(first.card(2)).toBeVisible();
     await first.screen.unmount();
-    const { card } = await openContact(viewport);
+    const { card, openCard } = await openContact(viewport);
+    await openCard(2);
 
     await expect.element(card(2)).toMatchTextContent("Edited text");
     await expect.element(card(2)).toMatchTextContent(/Pending approval: a/);
@@ -413,12 +420,12 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
   it("lets an agent session prepare a draft, but not send or approve one", async () => {
     signIn({ actor_type: "agent", crm_role: "agent" });
     revisions = [[buildRecipient()]];
-    const { screen, card, review, save } = await openContact(viewport);
+    const { screen, openCard, review, save } = await openContact(viewport);
 
     await expect
       .element(screen.getByText(/cannot approve or send them/))
       .toBeVisible();
-    await expect.element(card(1)).toBeVisible();
+    await openCard(1);
     await expectNoSendOrApprove();
 
     await screen.getByRole("button", { name: "Edit draft v1" }).click();
@@ -489,10 +496,10 @@ describe("OutreachDraft", () => {
         : servePostgrest(path, body),
     );
 
-    const { card, compose } = await openUncheckedContact(desktop);
+    const { openCard, compose } = await openUncheckedContact(desktop);
 
     await expect
-      .element(card(1))
+      .element(await openCard(1))
       .toMatchTextContent(/restrictions are not confirmed/);
     await expect.element(compose).toBeDisabled();
   });
@@ -506,7 +513,9 @@ describe("OutreachDraft", () => {
     async (hint, message) => {
       refusalHint = hint;
       revisions = [[buildRecipient()]];
-      const { screen, dialog, review, save } = await openContact(desktop);
+      const { screen, openCard, dialog, review, save } =
+        await openContact(desktop);
+      await openCard(1);
       await screen.getByRole("button", { name: "Edit draft v1" }).click();
       await dialog.getByLabelText(/Message/).fill("Refused text");
       await review.click();
@@ -539,7 +548,8 @@ describe("OutreachDraft", () => {
 
   it("composes a text message without a subject from the keyboard", async () => {
     views = { ...views, contact_outreach_eligibility: [directPhone] };
-    const { compose, dialog, review, save, card } = await openContact(desktop);
+    const { compose, dialog, review, save, openCard } =
+      await openContact(desktop);
     await expect.element(compose).toBeEnabled();
     (compose.element() as HTMLElement).focus();
 
@@ -554,7 +564,11 @@ describe("OutreachDraft", () => {
     (save.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
 
-    await expect.element(card(1)).toMatchTextContent(PHONE);
+    const draft = await openCard(1);
+    await expect
+      .element(draft.getByRole("button", { name: "Text message Version 1" }))
+      .toBeVisible();
+    await expect.element(draft).toMatchTextContent(PHONE);
     expect(revisions).toEqual([
       [
         buildRecipient({
@@ -573,9 +587,10 @@ describe("OutreachDraft", () => {
       body: "Text for Blake",
     });
     revisions = [[buildRecipient(), blake]];
-    const { screen, dialog, review, save, card } = await openContact(desktop);
+    const { screen, dialog, review, save, card, openCard } =
+      await openContact(desktop);
     await expect
-      .element(card(1))
+      .element(await openCard(1))
       .toMatchTextContent("1 other person is on this draft.");
 
     await screen.getByRole("button", { name: "Edit draft v1" }).click();
@@ -606,7 +621,9 @@ describe("OutreachDraft", () => {
 
     releaseFirstSave();
 
-    await expect.element(screen.getByText("First message")).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("article", { includeHidden: true }))
+      .toBeInTheDocument();
     await expect.element(dialog.getByText("Compose draft")).toBeVisible();
     await expect
       .element(dialog.getByLabelText(/Message/))
@@ -720,7 +737,8 @@ describe("OutreachDraft", () => {
         [buildRecipient({ recipient_address: PHONE, subject: null })],
       ];
 
-      const { screen, card, dialog } = await openContact(desktop);
+      const { screen, card, openCard, dialog } = await openContact(desktop);
+      await openCard(1);
 
       const retired = "Retired or not usable for outreach.";
       await expect.element(card(1)).toMatchTextContent(/Pending approval: a/);
@@ -733,6 +751,21 @@ describe("OutreachDraft", () => {
       expect(dialog.getByText(retired).elements()).toHaveLength(warnings);
     },
   );
+});
+
+it("opens a draft in Approvals from its expanded card", async () => {
+  revisions = [[buildRecipient()]];
+  const { card, openCard } = await openContact(VIEWPORTS[0]);
+  const row = card(1).getByRole("button", { name: `${SUBJECT} Version 1` });
+  await expect.element(row).toHaveAccessibleDescription("Pending approval");
+  await expect.element(card(1)).not.toMatchTextContent(BODY.split("\n")[0]);
+
+  await openCard(1);
+
+  await expect.element(row).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(card(1).getByRole("link", { name: "Open in Approvals" }))
+    .toHaveAttribute("href", "/approvals/5");
 });
 
 it("counts a new draft in the sidebar as soon as it is saved", async () => {

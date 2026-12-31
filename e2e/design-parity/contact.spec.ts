@@ -10,7 +10,13 @@ import { regionOf } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
 const SCREEN = "contact";
-const OWNED_REGIONS = ["header", "note-composer"];
+const OWNED_REGIONS = [
+  "header",
+  "note-composer",
+  "reach",
+  "outreach-drafts",
+  "topbar",
+];
 const THEMES: Theme[] = ["light", "dark"];
 const HOT_CONTACTS = `/contacts?perPage=9&filter=${encodeURIComponent(
   JSON.stringify({ status: "hot" }),
@@ -48,7 +54,16 @@ const openLena = async (browser: Browser, testInfo: TestInfo, theme: Theme) => {
   await expect(
     composer.getByRole("button", { name: "Status: Hot" }),
   ).toBeVisible();
-  return { page, header, composer };
+  const reach = regionOf(page, "reach");
+  await expect(reach).toContainText("Read by several people");
+  const drafts = regionOf(page, "outreach-drafts");
+  await expect(
+    drafts.getByRole("button", { name: "Following up on our call" }),
+  ).toBeVisible();
+  await expect(
+    regionOf(page, "topbar").locator('[aria-current="page"]'),
+  ).toHaveText("Lena Ortiz");
+  return { page, header, composer, reach, drafts };
 };
 
 test("contact names Lena Ortiz and offers her actions and a note", async ({
@@ -69,6 +84,27 @@ test("contact names Lena Ortiz and offers her actions and a note", async ({
   await expect(
     composer.getByRole("button", { name: "Save note" }),
   ).toBeVisible();
+  await page.context().close();
+});
+
+test("contact labels Lena Ortiz's channels and opens her draft", async ({
+  browser,
+}, testInfo) => {
+  const { page, reach, drafts } = await openLena(browser, testInfo, "light");
+
+  await expect(reach.getByRole("group")).toHaveText([
+    "lena.ortiz@example.comDirectWork",
+    "(555) 010-0142DirectWork",
+    "frontdesk@example.comShared officeRead by several people",
+  ]);
+  await expect(
+    reach.getByRole("link", { name: "frontdesk@example.com" }),
+  ).toHaveCount(0);
+  await drafts
+    .getByRole("button", { name: "Following up on our call" })
+    .click();
+  await drafts.getByRole("link", { name: "Open in Approvals" }).click();
+  await expect(page).toHaveURL(/#\/approvals\/\d+$/);
   await page.context().close();
 });
 

@@ -158,10 +158,14 @@ const openCreate = async (page: Page) => {
   }
 };
 
-const openEdit = (page: Page) =>
-  isMobile(page)
-    ? page.getByRole("button", { name: "Edit", exact: true }).click()
-    : page.getByRole("link", { name: "Edit contact" }).click();
+const openEdit = async (page: Page) => {
+  if (isMobile(page)) {
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "More contact actions" }).click();
+    await page.getByRole("menuitem", { name: "Edit contact" }).click();
+  }
+};
 
 const openDetails = async (page: Page) => {
   if (isMobile(page)) await page.getByRole("tab", { name: "Details" }).click();
@@ -184,6 +188,12 @@ const savedChannels = (page: Page) =>
 
 const channelOnRecord = (page: Page, value: string) =>
   page.getByRole("group", { name: value, exact: true });
+
+/** The desktop record leaves this line to the channels that Reach lists. */
+const expectContactability = (page: Page, text: string) =>
+  expect(page.getByText(text, { exact: true })).toHaveCount(
+    isMobile(page) ? 1 : 0,
+  );
 
 const saveButton = (page: Page) =>
   page.getByRole("button", { name: /^Save( contact)?$/ });
@@ -231,9 +241,7 @@ for (const viewport of VIEWPORTS) {
 
       await expect(page.getByText(NO_CHANNEL_ON_RECORD)).toBeVisible();
       await expect(page.getByText("No channel", { exact: true })).toBeVisible();
-      await expect(
-        page.getByText("Not contactable", { exact: true }),
-      ).toBeVisible();
+      await expectContactability(page, "Not contactable");
       const created = await readSaved(lastName);
       expect(created.company_id).not.toBeNull();
       expect(created.channels).toEqual([]);
@@ -251,9 +259,7 @@ for (const viewport of VIEWPORTS) {
         "Shared office",
       );
       await expect(page.getByText("Shared", { exact: true })).toBeVisible();
-      await expect(
-        page.getByText("Contactable", { exact: true }),
-      ).toBeVisible();
+      await expectContactability(page, "Contactable");
       const sharedRow = {
         contact_id: null,
         company_id: created.company_id,
@@ -289,9 +295,7 @@ for (const viewport of VIEWPORTS) {
         "Shared office",
       );
       await expect(channelOnRecord(page, DIRECT_PHONE)).toContainText("Direct");
-      await expect(
-        page.getByText("Contactable", { exact: true }),
-      ).toBeVisible();
+      await expectContactability(page, "Contactable");
       expect(saved).toEqual({
         ...created,
         channels: [
@@ -443,9 +447,7 @@ for (const viewport of VIEWPORTS) {
       await page.unroute(CHANNEL_READ);
       await retry.click();
       await expect(page.getByText(NO_CHANNEL_ON_RECORD)).toBeVisible();
-      await expect(
-        page.getByText("Not contactable", { exact: true }),
-      ).toBeVisible();
+      await expectContactability(page, "Not contactable");
       await expect(retry).toBeHidden();
     });
   });

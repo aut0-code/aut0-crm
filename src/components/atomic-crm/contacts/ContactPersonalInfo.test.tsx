@@ -180,9 +180,16 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
 
     await expect.element(screen.getByText(OFFICE)).toBeVisible();
     await expect
-      .element(screen.getByText(/unresolved shared address/i))
+      .element(
+        screen.getByText(
+          viewport.width < 768
+            ? /unresolved shared address/i
+            : "Read by several people",
+        ),
+      )
       .toBeVisible();
     expect(outreachHrefs()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Copy" }).query()).toBeNull();
   });
 
   it("lists a practice inbox once when the record also has it", async () => {
@@ -256,9 +263,6 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     await expect
       .element(screen.getByRole("group", { name: OFFICE }))
       .toMatchTextContent(`${OFFICE}Shared office`);
-    await expect
-      .element(screen.getByText("Contactable", { exact: true }))
-      .toBeVisible();
     await expect.poll(outreachHrefs).toEqual(["tel:+15550100177"]);
   });
 
@@ -272,9 +276,6 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
 
     await expect
       .element(screen.getByText("No email or phone number on file."))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("Not contactable", { exact: true }))
       .toBeVisible();
   });
 
@@ -340,4 +341,83 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     },
     20000,
   );
+});
+
+it("says on a phone whether the contact can be contacted", async () => {
+  serveViews();
+  signIn({});
+  const { screen } = await renderContact(VIEWPORTS[1]);
+
+  await expect
+    .element(screen.getByText("Contactable", { exact: true }))
+    .toBeVisible();
+});
+
+describe("Reach", () => {
+  const desktop = VIEWPORTS[0];
+  const reach = () => document.querySelector('[data-region="reach"]')!;
+
+  beforeEach(() => {
+    serveViews();
+    signIn({});
+    return () => vi.restoreAllMocks();
+  });
+
+  it("copies an allowed email from Reach", async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    const { screen } = await renderContact(desktop);
+
+    await screen.getByRole("button", { name: "Copy" }).click();
+
+    expect(writeText).toHaveBeenCalledWith(EMAIL);
+  });
+
+  it("lists emails, phones, then the shared channels, with who each reaches", async () => {
+    serveViews({
+      contact_outreach_eligibility: [officeChannel, ...directChannels],
+    });
+    const { screen } = await renderContact(desktop);
+
+    await expect.element(screen.getByText(OFFICE)).toBeVisible();
+
+    const rows = Array.from(
+      reach().querySelectorAll('[role="group"]'),
+      (row) => row.textContent,
+    );
+    expect(rows).toEqual([
+      `${EMAIL}DirectWork`,
+      `${PHONE}DirectWork`,
+      `${OFFICE}Shared officeRead by several people`,
+    ]);
+  });
+
+  it("names every restriction of a shared address that is also restricted", async () => {
+    serveViews({
+      contact_outreach_eligibility: [
+        { ...officeChannel, is_eligible: false, denial: "channel_restricted" },
+      ],
+    });
+    const { screen, outreachHrefs } = await renderContact(desktop, {
+      email_jsonb: [],
+      phone_jsonb: [],
+    });
+
+    const office = screen.getByRole("group", { name: OFFICE });
+    await expect.element(office).toMatchTextContent(/also reaches someone/);
+    await expect
+      .element(office)
+      .toMatchTextContent(/Unresolved shared address/);
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("links the LinkedIn profile", async () => {
+    const profile = "https://www.linkedin.com/in/avery-test";
+    const { screen } = await renderContact(desktop, { linkedin_url: profile });
+
+    await expect
+      .element(screen.getByRole("link", { name: "LinkedIn" }))
+      .toHaveAttribute("href", profile);
+  });
 });

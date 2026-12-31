@@ -280,6 +280,8 @@ export const englishCrmMessages = {
         load_error:
           "Contact restrictions could not be loaded, so the contact links are off.",
         practice_channels: "Shared by the practice",
+        reach: "Reach",
+        read_by_several: "Read by several people",
         reasons: {
           requested: "Do not contact: this person asked not to be contacted.",
           dispute: "Do not contact: there is a dispute with this person.",
@@ -306,6 +308,8 @@ export const englishCrmMessages = {
           edit: "Edit draft",
           edit_version: "Edit draft v%{version}",
           version: "v%{version}",
+          version_label: "Version %{version}",
+          open_in_approvals: "Open in Approvals",
           state: {
             pending: "Pending approval",
             approved: "Approved",

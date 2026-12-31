@@ -147,7 +147,8 @@ test.describe("on the running app", () => {
         ...{ browser, testInfo, screen: SCREEN, theme },
         route: `${route}/show`,
       });
-      await page.getByRole("link", { name: "Edit contact" }).click();
+      await page.getByRole("button", { name: "More contact actions" }).click();
+      await page.getByRole("menuitem", { name: "Edit contact" }).click();
 
       await expectSections(page);
       const heading = page.getByRole("heading", { level: 2, name: "Person" });
