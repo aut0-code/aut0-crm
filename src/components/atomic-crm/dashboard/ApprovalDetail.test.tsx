@@ -471,6 +471,7 @@ describe("Sidebar count after another session changes the drafts", () => {
   it("drops a draft that turns out to be decided when it opens", async () => {
     const draft = await prepare([write(JORDAN, "Intro")]);
     await openAs(AVERY, "/approvals");
+    await expect.element(pendingDrafts()).toBeVisible();
     await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
     await approve(draft);
 
