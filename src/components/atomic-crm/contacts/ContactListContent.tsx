@@ -1,16 +1,8 @@
-import {
-  ListFilter,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Stethoscope,
-  User,
-} from "lucide-react";
+import { ListFilter, Plus, RefreshCw, Stethoscope, User } from "lucide-react";
 import { RecordContextProvider, useListContext, useTranslate } from "ra-core";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 
 import { InfinitePagination } from "../misc/InfinitePagination";
@@ -23,14 +15,19 @@ import {
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactCreateSheet } from "./ContactCreateSheet";
+import { ContactListLoadError, ContactListNoMatch } from "./ContactListStates";
 import {
   ContactReachChip,
   ContactStatusChip,
   ContactTable,
 } from "./ContactTable";
 import { useContactLabel } from "./useContactLabel";
+import { useSpaceAboveTabBar } from "./useSpaceAboveTabBar";
 
 const AVATAR_SIZE = 42;
+
+/** The rows above the tab bar on the phone board. */
+const FIRST_SCREEN_ROWS = 6;
 
 export const ContactListContent = ({
   onClearFilters,
@@ -39,73 +36,13 @@ export const ContactListContent = ({
 }) => {
   const { data: contacts, error, isPending } = useListContext<Contact>();
 
-  if (isPending) {
-    return <Skeleton className="w-full h-9" />;
-  }
-
-  if (error) {
-    return (
-      <ListStateCard>
-        <ContactListError />
-      </ListStateCard>
-    );
-  }
-
+  if (isPending) return <ListSkeleton />;
+  if (error) return <ContactListLoadError />;
   if (contacts.length === 0) {
-    return (
-      <ListStateCard>
-        <ContactListNoResults onClearFilters={onClearFilters} />
-      </ListStateCard>
-    );
+    return <ContactListNoMatch onClear={onClearFilters} />;
   }
 
   return <ContactTable contacts={contacts} />;
-};
-
-const ListStateCard = ({ children }: { children: ReactNode }) => (
-  <div className="rounded-xl border bg-card text-card-foreground">
-    {children}
-  </div>
-);
-
-const ContactListNoResults = ({
-  onClearFilters,
-}: {
-  onClearFilters: () => void;
-}) => {
-  const translate = useTranslate();
-  return (
-    <div className="flex flex-col items-start gap-3 p-4">
-      <div className="text-muted-foreground">
-        {translate("resources.contacts.empty.title")}
-      </div>
-      <Button variant="outline" size="sm" onClick={onClearFilters}>
-        {translate("resources.contacts.prospects.clear_filters")}
-      </Button>
-    </div>
-  );
-};
-
-const ContactListError = () => {
-  const translate = useTranslate();
-  const { refetch } = useListContext<Contact>();
-  return (
-    <div role="alert" className="p-4">
-      <div className="text-center text-muted-foreground mb-4">
-        {translate("resources.contacts.list.error_loading")}
-      </div>
-      <div className="text-center mt-2">
-        <Button
-          onClick={() => {
-            refetch();
-          }}
-        >
-          <RotateCcw />
-          {translate("crm.common.retry")}
-        </Button>
-      </div>
-    </div>
-  );
 };
 
 export const ContactListContentMobile = ({
@@ -162,16 +99,30 @@ export const ContactListContentMobile = ({
 
   return (
     <div>
-      <ul data-region="list" className="-mx-4 border-t">
-        {contacts.map((contact) => (
-          <RecordContextProvider key={contact.id} value={contact}>
-            <li className="border-b">
-              <ContactItemContentMobile contact={contact} />
-            </li>
-          </RecordContextProvider>
-        ))}
-      </ul>
+      <ContactRowsMobile contacts={contacts} />
       {!error && <InfinitePagination />}
+    </div>
+  );
+};
+
+const ContactRowsMobile = ({ contacts }: { contacts: Contact[] }) => {
+  const { firstRowsRef, space } = useSpaceAboveTabBar();
+  const renderRow = (contact: Contact) => (
+    <RecordContextProvider key={contact.id} value={contact}>
+      <div role="listitem" className="border-b">
+        <ContactItemContentMobile contact={contact} />
+      </div>
+    </RecordContextProvider>
+  );
+
+  return (
+    <div role="list" className="-mx-4">
+      <div ref={firstRowsRef} data-region="list" className="border-t">
+        {contacts.slice(0, FIRST_SCREEN_ROWS).map(renderRow)}
+      </div>
+      <div style={space ? { transform: `translateY(${space}px)` } : undefined}>
+        {contacts.slice(FIRST_SCREEN_ROWS).map(renderRow)}
+      </div>
     </div>
   );
 };

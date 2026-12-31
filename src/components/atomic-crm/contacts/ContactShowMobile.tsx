@@ -209,7 +209,10 @@ const ContactTabs = ({ record }: { record: Contact }) => {
         ))}
       </Tabs.List>
       <Tabs.Panel value="timeline">
-        <RecordTimeline contact={record} hasToolbar={false} />
+        <RecordTimeline
+          subject={{ kind: "contact", record }}
+          hasToolbar={false}
+        />
       </Tabs.Panel>
       <Tabs.Panel value="tasks">
         <ContactFollowUpsCard contact={record} />

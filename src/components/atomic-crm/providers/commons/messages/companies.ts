@@ -141,6 +141,27 @@ const en = {
       500: "250 or more",
     },
   },
+  timeline: {
+    title: "Activity",
+    filter_label: "Filter the activity",
+    actions: {
+      sent_email_about: "sent an email to %{contact}",
+      sent_text_about: "sent a text to %{contact}",
+      called_about: "called %{contact}",
+      met_about: "had a meeting with %{contact}",
+      added_note_about: "added a note about %{contact}",
+      prepared_draft_about: "prepared a draft for %{contact}",
+      added_deal_note: "added a note about the deal %{deal}",
+      added_company: "added the company",
+    },
+    shared_inbox: "Shared inbox",
+    incoming_text: "Incoming text",
+    loading: "Loading the activity",
+    load_error: "The activity could not be loaded.",
+    empty: "No activity yet",
+    empty_description:
+      "Notes, emails, calls, drafts and deals with this company appear here.",
+  },
 } as const;
 
 const fr = {
@@ -287,6 +308,27 @@ const fr = {
       250: "50 à 249",
       500: "250 ou plus",
     },
+  },
+  timeline: {
+    title: "Activité",
+    filter_label: "Filtrer l'activité",
+    actions: {
+      sent_email_about: "a envoyé un e-mail à %{contact}",
+      sent_text_about: "a envoyé un SMS à %{contact}",
+      called_about: "a appelé %{contact}",
+      met_about: "a eu un rendez-vous avec %{contact}",
+      added_note_about: "a ajouté une note sur %{contact}",
+      prepared_draft_about: "a préparé un brouillon pour %{contact}",
+      added_deal_note: "a ajouté une note sur l'affaire %{deal}",
+      added_company: "a ajouté l'entreprise",
+    },
+    shared_inbox: "Boîte partagée",
+    incoming_text: "SMS reçu",
+    loading: "Chargement de l'activité",
+    load_error: "L'activité n'a pas pu être chargée.",
+    empty: "Aucune activité pour le moment",
+    empty_description:
+      "Les notes, e-mails, appels, brouillons et affaires de cette entreprise apparaissent ici.",
   },
 } satisfies MessageSchema<typeof en>;
 

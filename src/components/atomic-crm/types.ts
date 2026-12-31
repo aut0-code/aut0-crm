@@ -297,6 +297,8 @@ export interface CompanyTimelineEntry extends Omit<
   inbox_address: string | null;
 }
 
+export type TimelineEntryRecord = ContactTimelineEntry | CompanyTimelineEntry;
+
 export interface RAFile {
   src: string;
   title: string;

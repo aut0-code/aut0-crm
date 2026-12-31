@@ -13,9 +13,11 @@ import { Button } from "@/components/ui/button";
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
 import type {
+  Company,
+  CompanyTimelineFilter,
   Contact,
-  ContactTimelineEntry,
   ContactTimelineFilter,
+  TimelineEntryRecord,
 } from "../types";
 import { TimelineEntry } from "./TimelineEntry";
 import { useDraftDecisions } from "./useDraftDecisions";
@@ -25,33 +27,43 @@ const FILTERS = ["all", "note", "outreach"] as const;
 
 type TimelineFilter = (typeof FILTERS)[number];
 
+export type TimelineSubject =
+  { kind: "contact"; record: Contact } | { kind: "company"; record: Company };
+
+const COPY: Record<TimelineSubject["kind"], string> = {
+  contact: "crm.contacts.timeline",
+  company: "crm.companies.timeline",
+};
+
 const toListFilter = (
-  contact: Contact,
+  { kind, record }: TimelineSubject,
   filter: TimelineFilter,
-): ContactTimelineFilter => ({
-  contact_id: contact.id,
-  "entry_kind@neq": "contact_added",
+): ContactTimelineFilter | CompanyTimelineFilter => ({
+  ...(kind === "contact"
+    ? { contact_id: record.id, "entry_kind@neq": "contact_added" }
+    : { company_id: record.id }),
   ...(filter !== "all" && { entry_group: filter }),
 });
 
 export const RecordTimeline = ({
-  contact,
+  subject,
   composer,
   hasToolbar = true,
 }: {
-  contact: Contact;
+  subject: TimelineSubject;
   /** Rendered in the list context, so that a saved note refreshes the timeline. */
   composer?: ReactNode;
   hasToolbar?: boolean;
 }) => {
   const translate = useTranslate();
+  const copy = COPY[subject.kind];
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const regionRef = useRef<HTMLDivElement>(null);
 
   return (
     <InfiniteListBase
-      resource="contact_timeline"
-      filter={toListFilter(contact, filter)}
+      resource={`${subject.kind}_timeline`}
+      filter={toListFilter(subject, filter)}
       perPage={PAGE_SIZE}
       disableSyncWithLocation
       storeKey={false}
@@ -71,10 +83,10 @@ export const RecordTimeline = ({
         {hasToolbar && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[18px] leading-[1.45] font-semibold">
-              {translate("crm.contacts.timeline.title")}
+              {translate(`${copy}.title`)}
             </h2>
             <SegmentedControl
-              aria-label={translate("crm.contacts.timeline.filter_label")}
+              aria-label={translate(`${copy}.filter_label`)}
               options={FILTERS.map((value) => ({
                 value,
                 label: translate(`crm.contacts.timeline.filters.${value}`),
@@ -85,7 +97,7 @@ export const RecordTimeline = ({
           </div>
         )}
         <TimelineEntries
-          contact={contact}
+          subject={subject}
           isFiltered={filter !== "all"}
           onShowAll={() => {
             setFilter("all");
@@ -99,24 +111,25 @@ export const RecordTimeline = ({
 };
 
 const TimelineEntries = ({
-  contact,
+  subject,
   isFiltered,
   onShowAll,
   regionRef,
 }: {
-  contact: Contact;
+  subject: TimelineSubject;
   isFiltered: boolean;
   onShowAll: () => void;
   regionRef: RefObject<HTMLDivElement | null>;
 }) => {
   const translate = useTranslate();
+  const copy = COPY[subject.kind];
   const { data, error, isPending, refetch } =
-    useListContext<ContactTimelineEntry>();
+    useListContext<TimelineEntryRecord>();
   const { fetchNextPage, hasNextPage } = useInfinitePaginationContext();
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   // An entry added while the pages are read moves the last one of a page to the next page.
   const entries = uniqBy(data ?? [], "id");
-  const draftDecisions = useDraftDecisions(contact.id, entries);
+  const draftDecisions = useDraftDecisions(entries);
 
   // Pages count from the newest entry. One deleted since they were read moves the first entry
   // of the next page into a page that is already loaded, so those are read again first.
@@ -128,9 +141,7 @@ const TimelineEntries = ({
   };
 
   if (isPending) {
-    return (
-      <ListSkeleton aria-label={translate("crm.contacts.timeline.loading")} />
-    );
+    return <ListSkeleton aria-label={translate(`${copy}.loading`)} />;
   }
   return (
     <>
@@ -151,11 +162,15 @@ const TimelineEntries = ({
             </Button>
           }
         >
-          {translate("crm.contacts.timeline.load_error")}
+          {translate(`${copy}.load_error`)}
         </AlertBanner>
       )}
       {!error && entries.length === 0 && (
-        <TimelineEmpty isFiltered={isFiltered} onShowAll={onShowAll} />
+        <TimelineEmpty
+          copy={copy}
+          isFiltered={isFiltered}
+          onShowAll={onShowAll}
+        />
       )}
       {entries.length > 0 && (
         <ol className="m-0 list-none p-0 wrap-anywhere">
@@ -163,7 +178,7 @@ const TimelineEntries = ({
             <TimelineEntry
               key={entry.id}
               entry={entry}
-              contact={contact}
+              contact={subject.kind === "contact" ? subject.record : undefined}
               draftDecision={
                 entry.draft_id === null
                   ? undefined
@@ -190,9 +205,11 @@ const TimelineEntries = ({
 };
 
 const TimelineEmpty = ({
+  copy,
   isFiltered,
   onShowAll,
 }: {
+  copy: string;
   isFiltered: boolean;
   onShowAll: () => void;
 }) => {
@@ -201,8 +218,8 @@ const TimelineEmpty = ({
     return (
       <EmptyState
         icon={History}
-        title={translate("crm.contacts.timeline.empty")}
-        description={translate("crm.contacts.timeline.empty_description")}
+        title={translate(`${copy}.empty`)}
+        description={translate(`${copy}.empty_description`)}
       />
     );
   }
