@@ -283,7 +283,9 @@ describe("CompanyListMobile", () => {
         .getByRole("link", { name: /Company 27/ })
         .element()
         .scrollIntoView();
-      const row = screen.getByRole("link", { name: /Company 30/ });
+      const row = screen
+        .getByRole("listitem")
+        .getByRole("link", { name: /Company 30/ });
       await expect.element(row).toBeInTheDocument();
       const scrolled = new Promise((resolve) =>
         window.addEventListener("scroll", resolve, { once: true }),
@@ -309,6 +311,10 @@ describe("CompanyListMobile", () => {
 
       await expect.element(row).toBeInViewport();
       expect(Math.abs(window.scrollY - scrollY)).toBeLessThanOrEqual(1);
+      // ra-core saves again only once the page has been still for 250 ms.
+      await expect.poll(savedByRaCore).toBe(scrollY);
+      expect(Math.abs(window.scrollY - scrollY)).toBeLessThanOrEqual(1);
+      await expect.element(row).toBeInViewport();
       await expect
         .element(typeButton(screen, "RCM companies", true))
         .toBeInTheDocument();
