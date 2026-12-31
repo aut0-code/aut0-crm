@@ -14,11 +14,14 @@ import "./sideSection.css";
 export const SideSection = ({
   title,
   label = title,
+  actions,
   children,
 }: {
   title: string;
   /** Accessible name of the region, when it differs from the title. */
   label?: string;
+  /** Shown beside the title. */
+  actions?: ReactNode;
   children: ReactNode;
 }) => {
   const slot = useSideSectionSlot();
@@ -63,6 +66,7 @@ export const SideSection = ({
             {translate("crm.sideSection.clear", { smart_count: appliedCount })}
           </button>
         )}
+        {actions}
       </div>
       <SideFilterRegistryContext.Provider value={register}>
         {children}
