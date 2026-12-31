@@ -94,16 +94,20 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
 
   await page.waitForLoadState("networkidle");
 
-  await expect(page.getByText("Latest Activity")).toBeVisible();
+  const latestActivity = page.locator('[data-region="latest-activity"]');
   await expect(
-    page.getByText("Latest Activity").locator("xpath=../.."),
-  ).toHaveText(/You added company Smith Corp today at/);
+    latestActivity.getByRole("heading", { name: "Latest activity" }),
+  ).toBeVisible();
+  await expect(latestActivity.getByRole("listitem")).toHaveText([
+    /John Doe added a note about Jane Smith.*This is a note about Jane\./,
+    /John Doe added the contact Jane Smith/,
+  ]);
 
-  await expect(
-    page.getByText("Latest Activity").locator("xpath=../.."),
-  ).toHaveText(/You added Jane Smith to Smith Corp today at/);
+  await latestActivity.getByRole("button", { name: "Show more" }).click();
 
-  await expect(
-    page.getByText("Latest Activity").locator("xpath=../.."),
-  ).toHaveText(/You added a note about Jane Smith today at/);
+  await expect(latestActivity.getByRole("listitem")).toHaveText([
+    /John Doe added a note about Jane Smith/,
+    /John Doe added the contact Jane Smith/,
+    /John Doe added the company Smith Corp/,
+  ]);
 });

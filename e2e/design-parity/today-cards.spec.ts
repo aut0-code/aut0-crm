@@ -7,7 +7,8 @@ import {
 } from "./parity";
 import { regionOf } from "./storybook";
 
-const REGION = "pipeline";
+const REGIONS = ["pipeline", "hot-contacts", "latest-activity"];
+const DESKTOP_ONLY_REGIONS = ["pipeline", "hot-contacts"];
 const THEMES: Theme[] = ["light", "dark"];
 const SEED_TIMEOUT_MS = 120_000;
 
@@ -17,20 +18,24 @@ test.beforeAll(() => {
 });
 
 for (const theme of THEMES) {
-  test(`${theme} today/${REGION} matches its reference`, async ({
-    browser,
-  }, testInfo) => {
-    await expectRegionMatches({
+  for (const region of REGIONS) {
+    test(`${theme} today/${region} matches its reference`, async ({
       browser,
-      testInfo,
-      screen: "today",
-      region: REGION,
-      theme,
+    }, testInfo) => {
+      await expectRegionMatches({
+        browser,
+        testInfo,
+        screen: "today",
+        region,
+        theme,
+      });
     });
-  });
+  }
 }
 
-test(`phone-today shows no ${REGION}`, async ({ browser }, testInfo) => {
+test(`phone-today shows no ${DESKTOP_ONLY_REGIONS.join(" or ")}`, async ({
+  browser,
+}, testInfo) => {
   const page = await openScreen({
     browser,
     testInfo,
@@ -39,6 +44,7 @@ test(`phone-today shows no ${REGION}`, async ({ browser }, testInfo) => {
   });
 
   await expect(regionOf(page, "decision-band")).toBeVisible();
-  await expect(regionOf(page, REGION)).toHaveCount(0);
+  for (const region of DESKTOP_ONLY_REGIONS)
+    await expect(regionOf(page, region)).toHaveCount(0);
   await page.context().close();
 });
