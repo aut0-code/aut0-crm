@@ -1,15 +1,6 @@
-import { CircleX, Edit, Save, Trash2 } from "lucide-react";
-import {
-  Form,
-  useDelete,
-  useGetIdentity,
-  useNotify,
-  useResourceContext,
-  useTranslate,
-  useUpdate,
-} from "ra-core";
+import { Edit, Trash2 } from "lucide-react";
+import { useGetIdentity, useTranslate } from "ra-core";
 import { useEffect, useRef, useState } from "react";
-import type { FieldValues, SubmitHandler } from "react-hook-form";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -26,7 +17,8 @@ import { RelativeDate } from "../misc/RelativeDate";
 import { Status } from "../misc/Status";
 import type { ContactNote, DealNote } from "../types";
 import { NoteAttachments } from "./NoteAttachments";
-import { NoteInputs } from "./NoteInputs";
+import { NoteEditForm } from "./NoteEditForm";
+import { useDeleteNote } from "./useDeleteNote";
 import { useGetSalesName } from "../sales/useGetSalesName";
 
 export const Note = ({
@@ -43,8 +35,6 @@ export const Note = ({
   const [isExpanded, setExpanded] = useState(false);
   const [isTruncated, setTruncated] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const resource = useResourceContext();
-  const notify = useNotify();
   const translate = useTranslate();
   const { identity } = useGetIdentity();
   const isCurrentUser = note.sales_id === identity?.id;
@@ -61,45 +51,15 @@ export const Note = ({
     }
   }, [note.text, isCompact, isExpanded]);
 
-  const [update, { isPending }] = useUpdate();
-
-  const [deleteNote] = useDelete(resource, undefined, {
-    mutationMode: "undoable",
-    onSuccess: () => {
-      notify("resources.notes.deleted", {
-        type: "info",
-        undoable: true,
-        messageArgs: {
-          _: "Note deleted",
-        },
-      });
-    },
-  });
-
-  const handleDelete = () => {
-    deleteNote(resource, { id: note.id, previousData: note });
-  };
+  const handleDelete = useDeleteNote(note);
 
   const handleEnterEditMode = () => {
     setEditing(!isEditing);
   };
 
-  const handleCancelEdit = () => {
+  const handleCloseEdit = () => {
     setEditing(false);
     setHover(false);
-  };
-
-  const handleNoteUpdate: SubmitHandler<FieldValues> = (values) => {
-    update(
-      resource,
-      { id: note.id, data: values, previousData: note },
-      {
-        onSuccess: () => {
-          setEditing(false);
-          setHover(false);
-        },
-      },
-    );
   };
 
   const content = (
@@ -171,28 +131,11 @@ export const Note = ({
         </span>
       </div>
       {isEditing ? (
-        <Form onSubmit={handleNoteUpdate} record={note} className="mt-1">
-          <NoteInputs showStatus={showStatus} />
-          <div className="flex justify-end mt-2 space-x-4">
-            <Button
-              variant="ghost"
-              onClick={handleCancelEdit}
-              type="button"
-              className="cursor-pointer"
-            >
-              <CircleX className="w-4 h-4" />
-              {translate("ra.action.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              disabled={isPending}
-              className="flex items-center gap-2 cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              {translate("resources.notes.action.update")}
-            </Button>
-          </div>
-        </Form>
+        <NoteEditForm
+          note={note}
+          showStatus={showStatus}
+          onClose={handleCloseEdit}
+        />
       ) : (
         <div className="pt-2 text-sm max-w-150">
           {note.text &&

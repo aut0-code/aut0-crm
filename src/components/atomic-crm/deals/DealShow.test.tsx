@@ -1,6 +1,36 @@
+import { format } from "date-fns";
 import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
 
-import { ClosingDate, Lost, WithDeletedContact, Won } from "./DealShow.stories";
+import {
+  ClosingDate,
+  LINKED_VENDOR_ID,
+  Lost,
+  RcmCompany,
+  Terms,
+  VendorKnown,
+  WithDeletedContact,
+  WithNotes,
+  Won,
+} from "./DealShow.stories";
+
+const readDetails = () =>
+  [...document.querySelectorAll('[data-region="details"] dl > div')].map(
+    (row) => [
+      row.querySelector("dt")!.textContent,
+      row.querySelector("dd")!.textContent,
+    ],
+  );
+
+const valueOf = (label: string) =>
+  readDetails().find(([name]) => name === label)?.[1];
+
+const readNotes = () =>
+  [...document.querySelectorAll('[data-region="notes"] ol > li')].map((item) =>
+    item.textContent!.trim(),
+  );
+
+const EARLIER_NOTE = "Jane Doe added a noteJan 10, 2025Earlier note";
 
 describe("DealShow", () => {
   it("flags a past closing date", async () => {
@@ -9,7 +39,7 @@ describe("DealShow", () => {
     );
 
     await expect.element(screen.getByText("Acme deal")).toBeVisible();
-    await expect.element(screen.getByText("Jan 15, 2020")).toBeVisible();
+    await expect.element(screen.getByText("Wed, Jan 15, 2020")).toBeVisible();
     await expect.element(screen.getByText("Past")).toBeVisible();
   });
 
@@ -82,5 +112,245 @@ describe("DealShow", () => {
     await expect
       .element(links.filter({ hasText: "Blake Doctor" }))
       .toHaveAttribute("href", "/contacts/2/show");
+  });
+
+  it("lists Fee, Term, Expected closing, Up against, Categories and Account manager in the board's order", async () => {
+    await render(
+      <Terms deal={{ categories: [], expected_closing_date: null }} />,
+    );
+
+    await expect.poll(readDetails).toEqual([
+      ["Fee", "15% of the cases we win"],
+      ["Term", "1 year, from signature"],
+      ["Expected closing", "No closing date"],
+      ["Up against", "Not known"],
+      ["Categories", "None"],
+      ["Account manager", "Jane Doe"],
+    ]);
+  });
+
+  it("ends the details with the description", async () => {
+    await render(<Terms deal={{ description: "Four surgeons." }} />);
+
+    await expect
+      .poll(() => readDetails().at(-1))
+      .toEqual(["Description", "Four surgeons."]);
+  });
+
+  it.each([
+    {
+      deal: { term_months: 24 },
+      label: "Term",
+      text: "2 years, from signature",
+    },
+    {
+      deal: { term_months: 6 },
+      label: "Term",
+      text: "6 months, from signature",
+    },
+    { deal: { term_months: null }, label: "Term", text: "Term not set" },
+    { deal: { fee_percent: null }, label: "Fee", text: "Fee not set" },
+    {
+      deal: { fee_percent: 17.25 },
+      label: "Fee",
+      text: "17.25% of the cases we win",
+    },
+  ])("reads $deal as $text", async ({ deal, label, text }) => {
+    await render(<Terms deal={deal} />);
+
+    await expect.poll(() => valueOf(label)).toBe(text);
+  });
+
+  it.each([
+    { company: {}, text: "Example Claims Law, NSA disputes" },
+    { company: { vendor_handles: null }, text: "Example Claims Law" },
+    {
+      company: {
+        vendor_arrangement: "in_house" as const,
+        vendor_name: null,
+        vendor_handles: null,
+      },
+      text: "In house",
+    },
+    {
+      company: {
+        vendor_arrangement: "in_house" as const,
+        vendor_name: null,
+        vendor_handles: "Appeals",
+      },
+      text: "In house, Appeals",
+    },
+    {
+      company: { vendor_name: null, vendor_company_id: LINKED_VENDOR_ID },
+      text: "Example RCM, NSA disputes",
+    },
+    {
+      company: {
+        vendor_name: null,
+        vendor_company_id: LINKED_VENDOR_ID,
+        vendor_handles: null,
+      },
+      text: "Example RCM",
+    },
+    {
+      company: { vendor_company_id: LINKED_VENDOR_ID },
+      text: "Example Claims Law, NSA disputes",
+    },
+    {
+      company: { vendor_name: null },
+      text: "Not known, NSA disputes",
+    },
+    {
+      company: {
+        vendor_arrangement: "not_known" as const,
+        vendor_name: null,
+        vendor_handles: "Billing",
+      },
+      text: "Not known, Billing",
+    },
+    {
+      company: {
+        vendor_arrangement: "outside_vendor" as const,
+        vendor_name: null,
+        vendor_handles: null,
+      },
+      text: "Not known",
+    },
+  ])(
+    "shows $text as what the deal is up against",
+    async ({ company, text }) => {
+      await render(<VendorKnown company={company} />);
+
+      await expect.poll(() => valueOf("Up against")).toBe(text);
+    },
+  );
+
+  it("never says Not known while the linked vendor loads", async () => {
+    const shown = new Set<string | null | undefined>();
+    const observer = new MutationObserver(() =>
+      shown.add(valueOf("Up against")),
+    );
+    observer.observe(document.body, { childList: true, subtree: true });
+    onTestFinished(() => observer.disconnect());
+
+    await render(
+      <VendorKnown
+        company={{ vendor_name: null, vendor_company_id: LINKED_VENDOR_ID }}
+      />,
+    );
+
+    await expect
+      .poll(() => valueOf("Up against"))
+      .toBe("Example RCM, NSA disputes");
+    expect([...shown].filter(Boolean)).toEqual(["Example RCM, NSA disputes"]);
+  });
+
+  it("leaves Up against out for an RCM company", async () => {
+    const screen = await render(<RcmCompany />);
+
+    await expect
+      .element(screen.getByRole("link", { name: /Acme/ }))
+      .toBeVisible();
+    await expect.poll(() => valueOf("Account manager")).toBe("Jane Doe");
+    expect(valueOf("Up against")).toBeUndefined();
+  });
+
+  it("adds a note at the top with the operator's name and today's time", async () => {
+    const screen = await render(<WithNotes />);
+    await expect.poll(readNotes).toEqual([EARLIER_NOTE]);
+
+    await screen.getByRole("button", { name: "Add note" }).click();
+    const composer = screen.getByPlaceholder("Add a note");
+    await expect.element(composer).toHaveFocus();
+    const before = format(new Date(), "h:mm a");
+    await composer.fill("Synthetic note");
+    await screen.getByRole("button", { name: "Add this note" }).click();
+
+    await expect.poll(readNotes).toHaveLength(2);
+    const [added, earlier] = readNotes();
+    const after = format(new Date(), "h:mm a");
+    expect(
+      [before, after].map(
+        (time) => `Jane Doe added a note${time}Synthetic note`,
+      ),
+    ).toContain(added);
+    expect(earlier).toBe(EARLIER_NOTE);
+    await expect.element(composer).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Add note" }))
+      .toHaveFocus();
+  });
+
+  it("closes the note form without saving on Cancel", async () => {
+    const screen = await render(<WithNotes notes={[]} />);
+    await expect.element(screen.getByText("No notes yet")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Add note" }).click();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+
+    await expect
+      .element(screen.getByPlaceholder("Add a note"))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("No notes yet")).toBeVisible();
+  });
+
+  it("edits a note from its menu", async () => {
+    const screen = await render(<WithNotes />);
+    await screen.getByRole("button", { name: "More note actions" }).click();
+    await screen.getByRole("menuitem", { name: "Edit note" }).click();
+
+    await screen.getByPlaceholder("Add a note").fill("Corrected note");
+    await screen.getByRole("button", { name: "Update note" }).click();
+
+    await expect
+      .poll(readNotes)
+      .toEqual(["Jane Doe added a noteJan 10, 2025Corrected note"]);
+    await expect
+      .element(screen.getByPlaceholder("Add a note"))
+      .not.toBeInTheDocument();
+  });
+
+  it("deletes a note from its menu by keyboard and keeps the focus in the sheet", async () => {
+    const screen = await render(<WithNotes />);
+    const menu = screen.getByRole("button", { name: "More note actions" });
+    await expect.element(menu).toBeInTheDocument();
+    (menu.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Delete note" }))
+      .toBeVisible();
+
+    await screen.getByRole("menuitem", { name: "Delete note" }).click();
+
+    await expect.element(screen.getByText("No notes yet")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add note" }))
+      .toHaveFocus();
+  });
+
+  it("keeps links and attachments of a note usable", async () => {
+    const screen = await render(
+      <WithNotes
+        notes={[
+          {
+            text: "See https://example.com/terms",
+            attachments: [
+              {
+                src: "https://example.com/agreement.pdf",
+                title: "agreement.pdf",
+                type: "application/pdf",
+              } as never,
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await expect
+      .element(screen.getByRole("link", { name: "https://example.com/terms" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "agreement.pdf" }))
+      .toBeVisible();
   });
 });

@@ -109,6 +109,16 @@ describe("formatDateLabel", () => {
     expect(label(value, { kind: "due" })).toBe(expected);
   });
 
+  it.each([
+    ["2026-12-30", "Wed, Dec 30"],
+    ["2027-01-29", "Fri, Jan 29"],
+    ["2027-12-29", "Wed, Dec 29"],
+    ["2027-12-30", "Thu, Dec 30, 2027"],
+    ["2020-01-15", "Wed, Jan 15, 2020"],
+  ])("labels the calendar day %s with its weekday as %s", (value, expected) => {
+    expect(label(value, { kind: "weekday" })).toBe(expected);
+  });
+
   it("uses French order, 24-hour times and a week that ends on Sunday", () => {
     const french = { locale: "fr", yesterday: "Hier" };
 
@@ -117,6 +127,12 @@ describe("formatDateLabel", () => {
     expect(label("2026-12-28T09:40:00-05:00", french)).toBe("28 déc.");
     expect(label("2028-01-14", { ...french, kind: "day" })).toBe(
       "14 janv. 2028",
+    );
+    expect(label("2027-01-29", { ...french, kind: "weekday" })).toBe(
+      "ven. 29 janv.",
+    );
+    expect(label("2028-01-14", { ...french, kind: "weekday" })).toBe(
+      "ven. 14 janv. 2028",
     );
     expect(label("2027-01-03T10:00:00-05:00", { ...french, kind: "due" })).toBe(
       "dim. 3 janv.",
