@@ -40,7 +40,6 @@ const openSignedOut = (
 const originOf = (testInfo: TestInfo) =>
   new URL(testInfo.project.use.baseURL!).origin;
 
-/** The lane has no Google provider, so the button is turned on for this page only. */
 const openWithGoogle = async (
   browser: Browser,
   testInfo: TestInfo,
@@ -71,8 +70,7 @@ const openWithGoogle = async (
 const googleButton = (page: Page) =>
   page.getByRole("button", { name: "Sign in with Google" });
 
-/** Presses the Google button and keeps the browser on the page. */
-const startGoogle = async (page: Page) => {
+const clickGoogleWithoutLeaving = async (page: Page) => {
   await page.route("**/auth/v1/authorize?**", (route) =>
     route.abort("aborted"),
   );
@@ -88,11 +86,8 @@ const expectNoSidewaysScroll = async (page: Page, width: number) => {
   expect(overflow, `overflow at ${width} px`).toBeLessThanOrEqual(0);
 };
 
-/**
- * Lists what a sign-in form shows below its heading. The specimens sit in a
- * card with a smaller heading, which the product does not have.
- */
-const readForm = (form: Locator) =>
+/** The specimens sit in a card with a smaller heading, which the product does not have. */
+const readFormBelowHeading = (form: Locator) =>
   form.evaluate((root) => {
     const elements = [
       ...root.querySelectorAll("p, [role=alert], svg, button, a, label, input"),
@@ -130,6 +125,11 @@ const readForm = (form: Locator) =>
     });
   });
 
+const clearHoverAndFocus = async (page: Page) => {
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+};
+
 const expectSpecimen = async ({
   browser,
   page,
@@ -149,14 +149,14 @@ const expectSpecimen = async ({
     screen: "sign-in-states",
     theme,
   });
-  const expected = await readForm(board.locator(`[data-region="${specimen}"]`));
+  const expected = await readFormBelowHeading(
+    board.locator(`[data-region="${specimen}"]`),
+  );
   await board.context().close();
   const form = page.locator('[data-region="form"]');
-  // A hovered or focused control has its own colors, which the specimens do not show.
-  await page.mouse.move(0, 0);
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await clearHoverAndFocus(page);
 
-  await expect.poll(() => readForm(form)).toEqual(expected);
+  await expect.poll(() => readFormBelowHeading(form)).toEqual(expected);
   await testInfo.attach(`${specimen}-${theme}`, {
     body: await form.screenshot({ animations: "disabled" }),
     contentType: "image/png",
@@ -243,7 +243,7 @@ for (const theme of THEMES) {
     });
     await page.emulateMedia({ reducedMotion: "reduce" });
 
-    const searchParams = await startGoogle(page);
+    const searchParams = await clickGoogleWithoutLeaving(page);
 
     expect(Object.fromEntries(searchParams)).toEqual({
       provider: "google",
@@ -315,7 +315,7 @@ test("the Google button recovers when the browser stays on the page", async ({
     theme: "light",
   });
 
-  await startGoogle(page);
+  await clickGoogleWithoutLeaving(page);
 
   await expect(
     page.getByRole("button", { name: "Opening Google" }),
