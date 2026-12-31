@@ -1,3 +1,4 @@
+import isEqual from "lodash/isEqual";
 import { HttpError, type Identifier } from "ra-core";
 
 import { englishCrmMessages } from "../providers/commons/englishCrmMessages";
@@ -134,10 +135,20 @@ export const toVendorDialogPayload = (
     : { ...facts, vendor_arrangement: "outside_vendor" };
 };
 
-export const hasVendorChanges = (facts: VendorFacts, company: Company) =>
-  (Object.keys(NO_VENDOR_FACTS) as (keyof VendorFacts)[]).some(
+/**
+ * An untouched draft is never a change, even when its payload differs: the
+ * company form can record facts that this dialog hides and would clear.
+ */
+export const hasVendorChanges = (
+  draft: VendorDialogDraft,
+  company: Company,
+) => {
+  if (isEqual(draft, toVendorDialogDraft(company))) return false;
+  const facts = toVendorDialogPayload(draft, company);
+  return (Object.keys(NO_VENDOR_FACTS) as (keyof VendorFacts)[]).some(
     (source) => facts[source] !== (company[source] ?? null),
   );
+};
 
 export const getCompanyVendorSaveErrorKey = (error: unknown): string => {
   const hint = error instanceof HttpError ? error.body?.hint : undefined;

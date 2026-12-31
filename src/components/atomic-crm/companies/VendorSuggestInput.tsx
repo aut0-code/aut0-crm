@@ -1,5 +1,4 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import { keepPreviousData } from "@tanstack/react-query";
 import { useGetList, useTranslate } from "ra-core";
 import { useState } from "react";
 
@@ -26,7 +25,7 @@ const useSuggestions = (query: string, isOpen: boolean) => {
       sort: { field: "name", order: "ASC" },
       meta: { columns: ["id", "name"] },
     },
-    { enabled: isOpen, placeholderData: keepPreviousData },
+    { enabled: isOpen },
   );
 
   const fixed = FIXED_KINDS.map((kind): Suggestion => ({

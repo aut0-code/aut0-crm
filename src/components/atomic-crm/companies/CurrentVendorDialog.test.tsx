@@ -33,6 +33,7 @@ const NOT_KNOWN = "We do not know who handles their billing or NSA disputes.";
 const openCompany = async (
   company: Partial<Company>,
   overrides: Partial<DataProvider> = {},
+  searchGate?: Promise<void>,
 ) => {
   const dataProvider = createDataProvider({
     db: createCrmDb({
@@ -49,7 +50,14 @@ const openCompany = async (
   });
   const screen = await render(
     <StoryWrapper
-      dataProvider={{ ...dataProvider, ...overrides }}
+      dataProvider={{
+        ...dataProvider,
+        getList: async (resource, params) => {
+          if (params.filter?.["name@ilike"]) await searchGate;
+          return dataProvider.getList(resource, params);
+        },
+        ...overrides,
+      }}
       initialEntries={["/companies/1/show"]}
     >
       {null}
@@ -78,6 +86,11 @@ const openCompany = async (
       await page.getByRole("option", { name, exact: true }).click();
     },
     save: () => dialog.getByRole("button", { name: "Save" }).click(),
+    recordElsewhere: async (data: Partial<Company>) => {
+      const previousData = buildCompany({ id: 1 });
+      await dataProvider.update("companies", { id: 1, data, previousData });
+      window.dispatchEvent(new Event("visibilitychange"));
+    },
     readCompany: async () =>
       (await dataProvider.getOne<Company>("companies", { id: 1 })).data,
   };
@@ -264,9 +277,59 @@ describe("current vendor dialog", () => {
     },
   );
 
-  it("writes nothing when nothing changed", async () => {
+  it("offers no company from an earlier search while the next one loads", async () => {
+    let finishSearch = () => {};
+    const searchGate = new Promise<void>((resolve) => {
+      finishSearch = resolve;
+    });
+    const { dialog, vendor, openEditor, save, readCompany } = await openCompany(
+      {},
+      {},
+      searchGate,
+    );
+    await openEditor();
+    await vendor.click();
+    await expect.poll(optionNames).toContain("Clearpath RCM");
+
+    await userEvent.keyboard("Pine");
+    await expect.element(vendor).toHaveValue("Pine");
+    expect(optionNames()).toEqual([]);
+    await userEvent.keyboard("{ArrowDown}");
+    finishSearch();
+    await expect.poll(optionNames).toEqual(["Pinecrest Billing"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(vendor).toHaveValue("Pinecrest Billing");
+    await save();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await readCompany()).toMatchObject({ vendor_company_id: 9 });
+  });
+
+  it.each<{ name: string; recorded: Partial<Company> }>([
+    { name: "an outside vendor", recorded: MERIDIAN },
+    {
+      name: "an outside vendor with no details",
+      recorded: { vendor_arrangement: "outside_vendor" },
+    },
+    {
+      name: "In house with notes",
+      recorded: {
+        vendor_arrangement: "in_house",
+        vendor_handles: "Appeals",
+        vendor_source: "Learned on a call",
+      },
+    },
+    {
+      name: "Not known with notes",
+      recorded: {
+        vendor_arrangement: "not_known",
+        vendor_handles: "Appeals",
+        vendor_source: "Learned on a call",
+      },
+    },
+  ])("writes nothing when nothing changed on $name", async ({ recorded }) => {
     const update = vi.fn(() => Promise.reject(new Error("must not save")));
-    const { dialog, openEditor, save } = await openCompany(MERIDIAN, {
+    const { dialog, openEditor, save } = await openCompany(recorded, {
       update,
     });
     await openEditor();
@@ -275,6 +338,22 @@ describe("current vendor dialog", () => {
 
     await expect.element(dialog).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("leaves facts recorded elsewhere while an untouched dialog was open", async () => {
+    const { screen, dialog, openEditor, recordElsewhere, save, readCompany } =
+      await openCompany(MERIDIAN);
+    await openEditor();
+    await recordElsewhere({ vendor_name: "Northline" });
+    await expect.element(screen.getByText("Northline")).toBeInTheDocument();
+
+    await save();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await readCompany()).toMatchObject({
+      ...MERIDIAN,
+      vendor_name: "Northline",
+    });
   });
 
   it.each([

@@ -84,13 +84,16 @@ export const CurrentVendorDialog = ({
     onOpenChange(open);
   };
 
-  const handleSave = (draft: VendorDialogDraft) => {
-    const data = toVendorDialogPayload(draft, company);
-    if (!hasVendorChanges(data, company)) {
+  const handleSave = (draft: VendorDialogDraft, recorded: Company) => {
+    if (!hasVendorChanges(draft, recorded)) {
       handleOpenChange(false);
       return;
     }
-    update("companies", { id: company.id, data, previousData: company });
+    update("companies", {
+      id: recorded.id,
+      data: toVendorDialogPayload(draft, recorded),
+      previousData: recorded,
+    });
   };
 
   return (
@@ -126,15 +129,17 @@ export const CurrentVendorDialogPanel = ({
   errorKey?: string;
   isSaving?: boolean;
   onCancel: () => void;
-  onSave: (draft: VendorDialogDraft) => void;
+  onSave: (draft: VendorDialogDraft, recorded: Company) => void;
 }) => {
   const translate = useTranslate();
-  const recordedName = useRecordedVendorName(company);
-  const [draft, setDraft] = useState(() => toVendorDialogDraft(company));
+  // The company can be refetched while the dialog is open, but the draft cannot.
+  const [recorded] = useState(company);
+  const recordedName = useRecordedVendorName(recorded);
+  const [draft, setDraft] = useState(() => toVendorDialogDraft(recorded));
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!isSaving) onSave(draft);
+    if (!isSaving) onSave(draft, recorded);
   };
 
   return (
@@ -159,7 +164,7 @@ export const CurrentVendorDialogPanel = ({
       </Field>
       {draft.choice.kind === "outside_vendor" && (
         <OutsideVendorFields
-          company={company}
+          company={recorded}
           draft={draft}
           isReadOnly={isSaving}
           onChange={(changes) => setDraft({ ...draft, ...changes })}

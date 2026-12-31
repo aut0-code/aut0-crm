@@ -9,6 +9,7 @@ import {
   toVendorDialogDraft,
   toVendorDialogPayload,
   type VendorChoice,
+  type VendorDialogDraft,
 } from "./vendorFacts";
 
 const meridian: Partial<Company> = {
@@ -23,7 +24,7 @@ const meridian: Partial<Company> = {
 
 const save = (
   recorded: Partial<Company>,
-  changes: Partial<ReturnType<typeof toVendorDialogDraft>> = {},
+  changes: Partial<VendorDialogDraft> = {},
 ) => {
   const company = buildCompany({
     ...recorded,
@@ -118,14 +119,35 @@ describe("vendor dialog facts", () => {
     ).toEqual(NO_VENDOR_FACTS);
   });
 
-  it("tells a changed vendor from an untouched one", () => {
-    const company = buildCompany(meridian);
+  it.each<Partial<Company>>([
+    {},
+    meridian,
+    { vendor_arrangement: "outside_vendor" },
+    { vendor_arrangement: "in_house", vendor_known: "Asked twice." },
+    { vendor_arrangement: "not_known", vendor_known: "Asked twice." },
+  ])("sees no change in an untouched draft of %o", (recorded) => {
+    const company = buildCompany(recorded);
 
-    expect(hasVendorChanges(save(meridian), company)).toBe(false);
-    expect(hasVendorChanges(NO_VENDOR_FACTS, buildCompany())).toBe(false);
-    expect(hasVendorChanges(save(meridian, { type: "other" }), company)).toBe(
-      true,
-    );
+    expect(hasVendorChanges(toVendorDialogDraft(company), company)).toBe(false);
+  });
+
+  it.each<[string, Partial<Company>, Partial<VendorDialogDraft>]>([
+    ["another type", meridian, { type: "other" }],
+    [
+      "Not known in place of In house",
+      { vendor_arrangement: "in_house", vendor_known: "Asked twice." },
+      { choice: { kind: "not_known" } },
+    ],
+    [
+      "Not known chosen again over its notes",
+      { vendor_arrangement: "not_known", vendor_known: "Asked twice." },
+      { choice: { kind: "not_known" } },
+    ],
+  ])("sees a change in %s", (_name, recorded, changes) => {
+    const company = buildCompany(recorded);
+    const draft = { ...toVendorDialogDraft(company), ...changes };
+
+    expect(hasVendorChanges(draft, company)).toBe(true);
   });
 
   it("names refused text, and hides every other failure behind one message", () => {
