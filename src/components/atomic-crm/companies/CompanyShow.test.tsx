@@ -813,6 +813,24 @@ describe("CompanyShow account roster and billing links", () => {
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     });
 
+    it("lists a contact without any activity after the recent ones", async () => {
+      tables.contacts_summary = [
+        { ...doctor, last_seen: null },
+        { ...manager, last_seen: "2026-12-09T14:00:00+00:00" },
+      ];
+
+      const screen = await renderPage(rosterPath);
+
+      await expect
+        .poll(() =>
+          screen
+            .getByRole("link", { name: /Avery Test|Casey Sample/ })
+            .elements()
+            .map(({ textContent }) => textContent?.match(/Avery|Casey/)?.[0]),
+        )
+        .toEqual(["Casey", "Avery"]);
+    });
+
     it("explains that the roster is empty", async () => {
       tables.contacts_summary = [];
       tables.contact_company_memberships = [];
@@ -1097,6 +1115,25 @@ describe("CompanyShow account roster and billing links", () => {
           .map(({ textContent }) => textContent),
       ).toEqual(["Name", "Reach", "Status", "Last activity"]);
       expect(table.element().outerHTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    });
+
+    it("keeps a missing date last when the activity sort is reversed", async () => {
+      tables.contacts_summary = [
+        people[0],
+        { ...people[1], last_seen: null },
+        people[2],
+      ];
+      const screen = await renderPage(contactsPath, {
+        data: { companies: [summit], contacts: people },
+      });
+      const activityDates = () =>
+        cellsOf(findTable()).map(([, , , lastActivity]) => lastActivity);
+      await expect.poll(activityDates).toEqual(["Dec 17", "Dec 4", ""]);
+
+      await screen.getByRole("button", { name: /Sort by/ }).click();
+      await screen.getByRole("menuitem", { name: /Last seen/ }).click();
+
+      await expect.poll(activityDates).toEqual(["Dec 4", "Dec 17", ""]);
     });
 
     it("tells people who must not be contacted from people without a channel", async () => {

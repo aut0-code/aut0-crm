@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import chunk from "lodash/chunk";
+import sortBy from "lodash/sortBy";
 import { RefreshCw, Stethoscope } from "lucide-react";
 import {
   ListContextProvider,
@@ -10,6 +11,7 @@ import {
   useListContext,
   useTranslate,
   type Identifier,
+  type ListControllerResult,
   type SortPayload,
 } from "ra-core";
 import { useRef, type ReactNode } from "react";
@@ -64,6 +66,14 @@ export const CompanyRoster = ({
     </ReferenceManyField>
   );
 
+// useList ranks a missing date above every real one, in either order.
+const putMissingDatesLast = (
+  list: ListControllerResult<RosterContact>,
+): ListControllerResult<RosterContact> =>
+  list.data && list.sort.field === "last_seen"
+    ? { ...list, data: sortBy(list.data, ({ last_seen }) => !last_seen) }
+    : list;
+
 const AccountRoster = ({
   companyId,
   children,
@@ -81,7 +91,7 @@ const AccountRoster = ({
   });
   return (
     <ResourceContextProvider value="contacts">
-      <ListContextProvider value={{ ...list, refetch }}>
+      <ListContextProvider value={{ ...putMissingDatesLast(list), refetch }}>
         {children}
       </ListContextProvider>
     </ResourceContextProvider>
