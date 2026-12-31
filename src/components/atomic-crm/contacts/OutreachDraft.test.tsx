@@ -168,7 +168,19 @@ const holdFirstSave = () => {
   return () => release();
 };
 
-const openContact = async ({
+/** Once the check is done, no warning leaves the dialog and moves its buttons. */
+const openContact = async (viewport: { width: number; height: number }) => {
+  const opened = await openUncheckedContact(viewport);
+  await expect
+    .element(opened.screen.getByText("Outreach drafts", { exact: true }))
+    .toBeInTheDocument();
+  await expect
+    .element(opened.screen.getByText("Checking contact restrictions"))
+    .not.toBeInTheDocument();
+  return opened;
+};
+
+const openUncheckedContact = async ({
   width,
   height,
 }: {
@@ -414,7 +426,7 @@ describe("OutreachDraft", () => {
         : servePostgrest(path, body),
     );
 
-    const { screen, compose } = await openContact(desktop);
+    const { screen, compose } = await openUncheckedContact(desktop);
 
     await expect
       .element(screen.getByRole("status", { name: "Loading outreach drafts" }))
@@ -441,7 +453,7 @@ describe("OutreachDraft", () => {
         ? Response.json({ message: "synthetic failure" }, { status: 400 })
         : servePostgrest(path, body),
     );
-    const { screen, card } = await openContact(desktop);
+    const { screen, card } = await openUncheckedContact(desktop);
     await expect
       .element(screen.getByText(/drafts could not be loaded/), {
         timeout: 12000,
@@ -463,7 +475,7 @@ describe("OutreachDraft", () => {
         : servePostgrest(path, body),
     );
 
-    const { card, compose } = await openContact(desktop);
+    const { card, compose } = await openUncheckedContact(desktop);
 
     await expect
       .element(card(1))
