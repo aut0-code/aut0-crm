@@ -43,24 +43,21 @@ const contact = buildContact({
   phone_jsonb: [{ number: PHONE, type: "Work" }],
 });
 
-const serveViews = ({ isRestricted = false } = {}) =>
-  readView.mockImplementation(async (view) =>
-    Response.json(
-      view === "contact_restrictions"
-        ? isRestricted
-          ? [{ contact_id: 1 }]
-          : []
-        : [
-            {
-              contact_id: 1,
-              scope: "direct",
-              kind: "phone",
-              value: PHONE,
-              is_eligible: !isRestricted,
-            },
-          ],
-    ),
-  );
+const serveViews = ({ isRestricted = false } = {}) => {
+  const rows: Record<string, object[]> = {
+    contact_restrictions: isRestricted ? [{ contact_id: 1 }] : [],
+    contact_outreach_eligibility: [
+      {
+        contact_id: 1,
+        scope: "direct",
+        kind: "phone",
+        value: PHONE,
+        is_eligible: !isRestricted,
+      },
+    ],
+  };
+  readView.mockImplementation(async (view) => Response.json(rows[view] ?? []));
+};
 
 const failView = (failingView: string) => {
   serveViews({ isRestricted: true });

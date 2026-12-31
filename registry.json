@@ -295,6 +295,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/provider-profile.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/provider-edit.ts",
           "type": "registry:component"
         },
@@ -1280,6 +1284,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/TagsList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ResearchPanel.tsx",
           "type": "registry:component"
         },
         {
