@@ -1,3 +1,5 @@
+import { HttpError, type Identifier } from "ra-core";
+
 import { englishCrmMessages } from "../providers/commons/englishCrmMessages";
 import type {
   Company,
@@ -70,3 +72,74 @@ export const toVendorPayload = ({
   ...company,
   ...clearedFacts(company),
 });
+
+// Keep in sync with crm_private.is_sales_summary in supabase/schemas/01_tables.sql
+export const MAX_VENDOR_TEXT_LENGTH = 500;
+
+export type VendorChoice =
+  | { kind: "in_house" | "not_known" }
+  | { kind: "outside_vendor"; name: string; companyId: Identifier | null };
+
+export type VendorDialogDraft = {
+  choice: VendorChoice;
+  type: VendorType | "";
+  handles: string;
+  known: string;
+  source: string;
+};
+
+const toVendorChoice = (company: Company): VendorChoice =>
+  company.vendor_arrangement === "in_house"
+    ? { kind: "in_house" }
+    : {
+        kind: "outside_vendor",
+        name: company.vendor_name ?? "",
+        companyId: company.vendor_company_id ?? null,
+      };
+
+export const toVendorDialogDraft = (company: Company): VendorDialogDraft => ({
+  choice: toVendorChoice(company),
+  type: company.vendor_type ?? "",
+  handles: company.vendor_handles ?? "",
+  known: company.vendor_known ?? "",
+  source: company.vendor_source ?? "",
+});
+
+type VendorFacts = Pick<Company, keyof typeof NO_VENDOR_FACTS>;
+
+const toText = (value: string) => value.trim() || null;
+
+export const toVendorDialogPayload = (
+  { choice, type, handles, known, source }: VendorDialogDraft,
+  company: Company,
+): VendorFacts => {
+  if (choice.kind !== "outside_vendor") {
+    return { ...NO_VENDOR_FACTS, vendor_arrangement: choice.kind };
+  }
+
+  const { name, companyId } = choice;
+  const linkedName =
+    companyId === company.vendor_company_id ? company.vendor_name : null;
+  const facts = {
+    vendor_name: companyId === null ? toText(name) : (linkedName ?? null),
+    vendor_type: type || null,
+    vendor_company_id: companyId,
+    vendor_handles: toText(handles),
+    vendor_known: toText(known),
+    vendor_source: toText(source),
+  };
+  const isBlank = Object.values(facts).every((value) => value === null);
+  return isBlank
+    ? NO_VENDOR_FACTS
+    : { ...facts, vendor_arrangement: "outside_vendor" };
+};
+
+export const hasVendorChanges = (facts: VendorFacts, company: Company) =>
+  (Object.keys(NO_VENDOR_FACTS) as (keyof VendorFacts)[]).some(
+    (source) => facts[source] !== (company[source] ?? null),
+  );
+
+export const getCompanyVendorSaveErrorKey = (error: unknown): string => {
+  const hint = error instanceof HttpError ? error.body?.hint : undefined;
+  return `crm.companies.vendor.dialog.${hint === "crm_company_vendor_text" ? "text_refused" : "save_error"}`;
+};

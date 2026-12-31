@@ -18,21 +18,26 @@ export const VENDOR_LABELS: Record<ReturnType<typeof vendorWording>, string> = {
   outside_vendor: "resources.companies.vendor_arrangements.outside_vendor",
 };
 
-export const useVendorName = ({
-  vendor_arrangement,
+export const useRecordedVendorName = ({
   vendor_company_id,
   vendor_name,
 }: Company): string => {
-  const translate = useTranslate();
   const { data: vendorCompany } = useGetOne<Company>(
     "companies",
     { id: vendor_company_id ?? undefined },
     { enabled: vendor_company_id != null && !vendor_name },
   );
+  return vendor_name || vendorCompany?.name || "";
+};
+
+export const useVendorName = (company: Company): string => {
+  const translate = useTranslate();
+  const recordedName = useRecordedVendorName(company);
   return (
-    vendor_name ||
-    vendorCompany?.name ||
-    translate(`resources.companies.vendor_arrangements.${vendor_arrangement}`)
+    recordedName ||
+    translate(
+      `resources.companies.vendor_arrangements.${company.vendor_arrangement}`,
+    )
   );
 };
 

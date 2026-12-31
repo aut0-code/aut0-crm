@@ -160,11 +160,8 @@ test.describe("the Overview of a provider", () => {
       "We do not know who handles their billing or NSA disputes.",
     );
     await expect(
-      card.getByRole("link", { name: "Add what you know" }),
-    ).toHaveAttribute(
-      "href",
-      `#${routes["Alder Spine Center"].replace(/\/show$/, "")}`,
-    );
+      card.getByRole("button", { name: "Add what you know" }),
+    ).toBeVisible();
     await expect(regionOf(page, "current-vendor")).toHaveCount(0);
   });
 
