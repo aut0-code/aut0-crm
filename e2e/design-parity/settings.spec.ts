@@ -156,11 +156,16 @@ const CONTROL: Property[] = [
   "height",
 ];
 
-const CONTROL_WITH_ICON = CONTROL.filter((property) => property !== "padding");
-
 const FIELD: Measurement = {
   ...find(COMPONENTS, "error", "input"),
   border: find(COMPONENTS, "default", "button").border,
+};
+// Users has its search icon on the right, unlike the drawn list search: 16 px and a 4 px gap join that inset.
+const ICON_ROOM_PX = 20;
+const [FIELD_INSET_Y, FIELD_INSET_X] = FIELD.padding!.split(" ");
+const FIELD_WITH_ICON: Measurement = {
+  ...FIELD,
+  padding: `${FIELD_INSET_Y} ${parseFloat(FIELD_INSET_X) + ICON_ROOM_PX}px ${FIELD_INSET_Y} ${FIELD_INSET_X}`,
 };
 const CARD = find(COMPONENTS, "not-known-yet", "div");
 const CARD_HEADING = find(COMPONENTS, "not-known-yet", "h2");
@@ -401,14 +406,26 @@ const DESKTOP_USERS: Element[] = [
   {
     name: "search field",
     locate: (page) => page.getByRole("main").getByPlaceholder("Search"),
-    measured: FIELD,
-    properties: CONTROL_WITH_ICON,
+    measured: FIELD_WITH_ICON,
+    properties: CONTROL,
   },
   {
     name: "table",
     locate: (page) => page.getByRole("table", { name: "Users" }),
     measured: find(CONTACTS, "table", "table"),
     properties: BOX,
+  },
+];
+
+const USER_FORM: Element[] = [
+  PAGE_TITLE,
+  ...FORM_CARD,
+  FIRST_NAME_FIELD,
+  {
+    name: "Save button",
+    locate: locateButton("Save"),
+    measured: PRIMARY_BUTTON,
+    properties: CONTROL,
   },
 ];
 
@@ -420,8 +437,17 @@ const editProfile = async (page: Page) => {
   await stopHovering(page);
 };
 
+const openSeededUser = async (page: Page) => {
+  await page.getByRole("link", { name: "Sam Patel", exact: true }).click();
+  await expect(PAGE_TITLE.locate(page)).toHaveText("Edit Sam Patel");
+  await expect(FIRST_NAME_FIELD.locate(page)).toHaveValue("Sam");
+  await stopHovering(page);
+};
+
 const PAGES: (typeof DESKTOP & {
   route: string;
+  /** Names the page that `prepare` opens from the route. */
+  name?: string;
   prepare?: (page: Page) => Promise<void>;
   elements: Element[];
 })[] = [
@@ -466,20 +492,13 @@ const PAGES: (typeof DESKTOP & {
     ],
   },
   { ...DESKTOP, route: "/sales", elements: DESKTOP_USERS },
+  { ...DESKTOP, route: "/sales/create", elements: USER_FORM },
   {
     ...DESKTOP,
-    route: "/sales/create",
-    elements: [
-      PAGE_TITLE,
-      ...FORM_CARD,
-      FIRST_NAME_FIELD,
-      {
-        name: "Save button",
-        locate: locateButton("Save"),
-        measured: PRIMARY_BUTTON,
-        properties: CONTROL,
-      },
-    ],
+    route: "/sales",
+    name: "/sales/<Sam Patel>",
+    prepare: openSeededUser,
+    elements: USER_FORM,
   },
   {
     ...DESKTOP,
@@ -518,8 +537,16 @@ test.describe("computed styles", () => {
     seedParityData();
   });
 
-  for (const { screen, viewport, widths, route, prepare, elements } of PAGES) {
-    test.describe(`on #${route} at ${viewport.width} px`, () => {
+  for (const {
+    screen,
+    viewport,
+    widths,
+    route,
+    name: pageName = route,
+    prepare,
+    elements,
+  } of PAGES) {
+    test.describe(`on #${pageName} at ${viewport.width} px`, () => {
       let page: Page;
 
       test.beforeAll(async ({ browser }, testInfo) => {

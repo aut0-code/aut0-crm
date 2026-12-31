@@ -406,7 +406,7 @@ const AboutSection = () => {
   return (
     <SettingsCard title={translate("crm.settings.about")}>
       <SettingsFieldRows>
-        <SettingsFieldRow className="px-0">
+        <SettingsFieldRow className="p-1">
           <Link to={ChangelogPage.path} className={ROW_CONTENT}>
             {translate("crm.changelog.title")}
             <ChevronRight className="size-[18px] shrink-0 stroke-[1.75] text-muted-foreground" />

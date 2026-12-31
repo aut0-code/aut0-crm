@@ -8,6 +8,7 @@ vi.hoisted(() => {
   window._atomicCrmConfig = {
     supabaseUrl: "http://localhost:54321",
     supabasePublishableKey: "test-key",
+    inboundEmail: "inbound@example.invalid",
   };
 });
 
@@ -43,6 +44,38 @@ const renderSettings = async ({
       {null}
     </StoryWrapper>,
   );
+};
+
+const MAX_TABS = 40;
+
+const tabTo = async (element: Element) => {
+  for (let tabs = 0; tabs < MAX_TABS; tabs++) {
+    if (document.activeElement === element) return;
+    await userEvent.keyboard("{Tab}");
+  }
+  throw new Error(`Tab never reaches ${element.textContent}`);
+};
+
+/** Lists the sides on which an ancestor cuts off the focus outline. */
+const readClippedOutline = (element: Element) => {
+  const { outlineStyle, outlineWidth, outlineOffset } =
+    getComputedStyle(element);
+  if (outlineStyle === "none") return ["no outline"];
+  const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+  const inner = element.getBoundingClientRect();
+  let clip = element.parentElement!;
+  while (getComputedStyle(clip).overflowX === "visible")
+    clip = clip.parentElement!;
+  const outer = clip.getBoundingClientRect();
+  const room = {
+    top: inner.top - outer.top - clip.clientTop,
+    left: inner.left - outer.left - clip.clientLeft,
+    bottom: outer.bottom - clip.clientTop - inner.bottom,
+    right: outer.right - clip.clientLeft - inner.right,
+  };
+  return Object.entries(room)
+    .filter(([, space]) => space < reach)
+    .map(([side]) => side);
 };
 
 describe("SettingsPageMobile", () => {
@@ -96,5 +129,25 @@ describe("SettingsPageMobile", () => {
       .element(profile.getByRole("button", { name: /^Last name\s*Doe$/ }))
       .toBeVisible();
     expect(salesUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the whole focus outline of every row inside its list", async () => {
+    const screen = await renderSettings();
+    const rows = [
+      screen.getByRole("button", { name: /^First name/ }),
+      screen.getByRole("button", { name: /^Last name/ }),
+      screen.getByRole("button", { name: /^Email/ }),
+      screen.getByRole("button", { name: "Add an email" }),
+      screen.getByRole("button", { name: "inbound@example.invalid" }),
+      screen.getByRole("button", { name: /functions\/v1\/mcp$/ }),
+      screen.getByRole("link", { name: "Changelog" }),
+    ];
+
+    for (const row of rows) {
+      await expect.element(row).toBeVisible();
+      await tabTo(row.element());
+
+      expect(readClippedOutline(row.element())).toEqual([]);
+    }
   });
 });

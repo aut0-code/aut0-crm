@@ -13,8 +13,9 @@ import { cn } from "@/lib/utils";
 
 import { SettingsFieldRow } from "./SettingsCard";
 
+/** Goes in a row with `p-1`, which leaves room for the focus ring: the list clips what sticks out. */
 export const ROW_CONTENT =
-  "flex min-h-16 w-full items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2 text-left";
+  "flex min-h-14 w-full items-center justify-between gap-x-4 gap-y-2 rounded-lg px-2.5 py-1 text-left";
 
 export const InlineEditRow = ({
   label,
@@ -70,7 +71,7 @@ export const InlineEditRow = ({
 
   if (isEditing) {
     return (
-      <SettingsFieldRow className="px-0">
+      <SettingsFieldRow className="p-1">
         <label className={cn(ROW_CONTENT, "flex-wrap")}>
           <span className="text-muted-foreground">{label}</span>
           <Input
@@ -88,7 +89,7 @@ export const InlineEditRow = ({
   }
 
   return (
-    <SettingsFieldRow className="px-0">
+    <SettingsFieldRow className="p-1">
       <button
         type="button"
         className={ROW_CONTENT}
@@ -116,7 +117,7 @@ export const CopyPasteRow = ({ value }: { value: string }) => {
   const Icon = copied ? Check : Copy;
 
   return (
-    <SettingsFieldRow className="px-0">
+    <SettingsFieldRow className="p-1">
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger
