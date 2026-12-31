@@ -14,18 +14,23 @@ const reply = (status: number, body: unknown) =>
 const encode = (value: object) =>
   btoa(JSON.stringify(value)).replace(/=+$/, "");
 
-const createAccessToken = (userId: string) =>
+const TOKEN_LIFETIME_SECONDS = 3600;
+
+const createAccessToken = (userId: string, lifetime = TOKEN_LIFETIME_SECONDS) =>
   [
     { alg: "HS256" },
     {
       sub: userId,
       session_id: crypto.randomUUID(),
-      exp: Math.floor(Date.now() / 1000) + 3600,
+      exp: Math.floor(Date.now() / 1000) + lifetime,
     },
     { signature: "synthetic" },
   ]
     .map(encode)
     .join(".");
+
+const createLink = (type: "invite" | "recovery", accessToken: string) =>
+  `/set-password?access_token=${accessToken}&refresh_token=synthetic-refresh-token&type=${type}`;
 
 /**
  * Answers the Auth and membership requests of the real Supabase client. Replace
@@ -35,6 +40,8 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   const sales = members.map((member) => buildSale(member));
   const passThrough = window.fetch.bind(window);
   const revokedUserIds = new Set<string>();
+  let areTokensRevoked = false;
+  let passwordRefusal: string | undefined;
   let isReachable = true;
   let logoutStatus = 204;
   let initState = { is_initialized: 1, has_fixture_sales: false };
@@ -56,8 +63,15 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
 
   const getUser = (init?: RequestInit) => {
     const token = new Headers(init?.headers).get("Authorization") ?? "";
-    const { sub } = JSON.parse(atob(token.split(".")[1]));
-    return reply(200, { id: sub, app_metadata: {} });
+    const { sub, exp } = JSON.parse(atob(token.split(".")[1]));
+    if (areTokensRevoked || exp * 1000 <= Date.now()) {
+      return reply(403, { code: "bad_jwt" });
+    }
+    if (init?.method === "PUT" && passwordRefusal) {
+      return reply(422, { code: "weak_password", message: passwordRefusal });
+    }
+    const email = sales.find((sale) => sale.user_id === sub)?.email;
+    return reply(200, { id: sub, email, app_metadata: {} });
   };
 
   const respond = async (url: URL, init?: RequestInit) => {
@@ -106,7 +120,17 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
       return respond(url, init);
     },
     createInvitationLink: ({ user_id }: Pick<Sale, "user_id">) =>
-      `/set-password?access_token=${createAccessToken(user_id)}&refresh_token=synthetic-refresh-token&type=invite`,
+      createLink("invite", createAccessToken(user_id)),
+    createExpiredInvitationLink: ({ user_id }: Pick<Sale, "user_id">) =>
+      createLink("invite", createAccessToken(user_id, -1)),
+    createRecoveryLink: ({ user_id }: Pick<Sale, "user_id">) =>
+      createLink("recovery", createAccessToken(user_id)),
+    revokeTokens: () => {
+      areTokensRevoked = true;
+    },
+    refusePasswords: (reason?: string) => {
+      passwordRefusal = reason;
+    },
     revoke: ({ user_id }: Pick<Sale, "user_id">) => {
       revokedUserIds.add(user_id);
     },
@@ -118,6 +142,9 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
     },
     goOffline: () => {
       isReachable = false;
+    },
+    goOnline: () => {
+      isReachable = true;
     },
     /** Keeps every reply waiting until the returned function is called. */
     holdReplies: () => {
