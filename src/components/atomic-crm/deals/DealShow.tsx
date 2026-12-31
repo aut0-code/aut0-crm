@@ -78,7 +78,7 @@ const DealShowContent = () => {
     <>
       <DealSheetHeader deal={deal} />
       <div className="min-h-1/2 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 wrap-break-word md:px-7">
-        {deal ? <DealBody record={deal} /> : <DealUnavailable />}
+        {deal ? <DealBody key={deal.id} record={deal} /> : <DealUnavailable />}
       </div>
     </>
   );
@@ -150,7 +150,7 @@ const DealBody = ({ record }: { record: Deal }) => {
       </div>
       <DealOutcome deal={record} />
       <DealDetails deal={record} />
-      <DealParticipants key={record.id} deal={record} />
+      <DealParticipants deal={record} />
       <DealNotes deal={record} />
     </div>
   );

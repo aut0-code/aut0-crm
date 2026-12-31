@@ -315,6 +315,20 @@ describe("deal sheet", () => {
       .toBeVisible();
   });
 
+  it("does not carry an unsaved note over to another deal", async () => {
+    const { screen, sheet } = await openAt("/deals/1/show");
+    await sheet.getByRole("button", { name: "Add note" }).click();
+    await sheet.getByRole("textbox").first().fill("Only for Summit");
+
+    window.location.hash = "/deals/2/show";
+
+    const other = screen.getByRole("dialog", { name: "Other agreement" });
+    await expect
+      .element(other.getByRole("button", { name: "Add note" }))
+      .toBeVisible();
+    await expect.element(other.getByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("offers Retry when the notes do not load", async () => {
     const dataProvider = createProvider();
     let isFailing = true;
