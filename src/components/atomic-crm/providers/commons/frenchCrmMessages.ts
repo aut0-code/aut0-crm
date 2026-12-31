@@ -191,7 +191,7 @@ export const frenchCrmMessages = {
         error_loading: "Erreur lors du chargement du contact",
       },
       bulk_tag: {
-        action: "Étiqueter",
+        action: "Ajouter une étiquette",
         back: "Retour aux étiquettes",
         create_description:
           "Créez une nouvelle étiquette et appliquez-la aux contacts sélectionnés.",

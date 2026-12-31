@@ -1,0 +1,76 @@
+import { Trash2, X } from "lucide-react";
+import { useGetList, useListContext, useTranslate } from "ra-core";
+
+import { BulkDeleteButton } from "@/components/admin/bulk-delete-button";
+import { BulkExportButton } from "@/components/admin/bulk-export-button";
+import { SelectAllButton } from "@/components/admin/select-all-button";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+import type { Contact } from "../types";
+import { BulkTagButton } from "./BulkTagButton";
+
+const SELECTION_BUTTON =
+  "h-9 gap-[7px] border-white/35 bg-transparent px-3.5 text-white hover:bg-white/10 focus-visible:outline-white aria-expanded:bg-white/10";
+
+const useCanSelectMore = () => {
+  const {
+    data = [],
+    filterValues,
+    isPlaceholderData,
+    selectedIds,
+    total = 0,
+  } = useListContext<Contact>();
+  const isSelected = ({ id }: Contact) => selectedIds.includes(id);
+  const isPageSelected =
+    !isPlaceholderData && data.length < total && data.every(isSelected);
+  // The selection can include contacts that the filters hide, so a count this high does not prove that every match is selected.
+  const isCountEnough = selectedIds.length >= total;
+  const { data: matches, error } = useGetList<Contact>(
+    "contacts",
+    { filter: filterValues, pagination: { page: 1, perPage: total } },
+    { enabled: isPageSelected && isCountEnough },
+  );
+
+  if (!isPageSelected) return false;
+  if (!isCountEnough || error) return true;
+  return matches !== undefined && !matches.every(isSelected);
+};
+
+export const ContactSelectionBar = () => {
+  const translate = useTranslate();
+  const { onUnselectItems, selectedIds } = useListContext<Contact>();
+  const canSelectMore = useCanSelectMore();
+
+  if (!selectedIds.length) return null;
+
+  return (
+    <div
+      role="toolbar"
+      aria-label={translate("crm.contacts.selection.label", {
+        smart_count: selectedIds.length,
+      })}
+      data-region="contacts-selected-floats-at-the-bottom-of-the-li"
+      className="sticky bottom-6 z-10 mx-auto flex w-fit max-w-full min-w-[min(100%,552px)] flex-wrap items-center gap-2 rounded-xl bg-sidebar-gradient py-2.5 pr-3 pl-[18px] text-[15px] leading-[1.45] text-white shadow-lifted"
+    >
+      <span className="pr-2 font-medium">
+        {translate("crm.contacts.selection.count", {
+          smart_count: selectedIds.length,
+        })}
+      </span>
+      {canSelectMore && <SelectAllButton className={SELECTION_BUTTON} />}
+      <BulkTagButton className={SELECTION_BUTTON} />
+      <BulkExportButton className={SELECTION_BUTTON} />
+      <BulkDeleteButton className={SELECTION_BUTTON} icon={<Trash2 />} />
+      <Button
+        variant="outline"
+        size="icon"
+        className={cn(SELECTION_BUTTON, "px-0")}
+        aria-label={translate("crm.contacts.selection.clear")}
+        onClick={() => onUnselectItems()}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+};

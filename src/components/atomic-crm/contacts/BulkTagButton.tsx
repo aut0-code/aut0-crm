@@ -26,7 +26,7 @@ import type { Contact, Tag } from "../types";
 
 type BulkTagDialogMode = "select" | "create";
 
-export function BulkTagButton() {
+export function BulkTagButton({ className }: { className?: string }) {
   const translate = useTranslate();
   const notify = useNotify();
   const refresh = useRefresh();
@@ -125,8 +125,7 @@ export function BulkTagButton() {
       <Button
         type="button"
         variant="outline"
-        size="sm"
-        className="h-9"
+        className={className}
         onClick={() => setOpen(true)}
       >
         <TagIcon />

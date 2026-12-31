@@ -45,15 +45,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const NO_MATCH = "No contacts match these filters";
+
 describe("ContactList", () => {
   it("renders an invite to create the first contact when the app is empty", async () => {
     const screen = await render(<DesktopEmpty />);
     await expect
-      .element(screen.getByRole("heading", { name: "No contacts found" }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByText("It seems your contact list is empty."))
+      .element(screen.getByRole("heading", { name: "No contacts yet" }))
       .toBeVisible();
+    await expect
+      .element(
+        screen.getByText("Import a list or add the first person by hand."),
+      )
+      .toBeVisible();
+
+    await screen.getByRole("link", { name: "New contact" }).last().click();
+
+    await expect
+      .element(screen.getByLabelText("Address path"))
+      .toHaveTextContent("/contacts/create");
   });
 
   it("renders contacts in a list", async () => {
@@ -62,7 +72,7 @@ describe("ContactList", () => {
     await expect.element(screen.getByText("Ada Lovelace")).toBeVisible();
     await expect.element(screen.getByText("Grace Hopper")).toBeVisible();
     await expect
-      .element(screen.getByRole("heading", { name: "No contacts found" }))
+      .element(screen.getByRole("heading", { name: "No contacts yet" }))
       .not.toBeInTheDocument();
   });
 
@@ -70,23 +80,28 @@ describe("ContactList", () => {
     const screen = await render(<DesktopLoading />);
 
     await expect
-      .poll(() => screen.container.querySelector('[data-slot="skeleton"]'))
-      .not.toBeNull();
+      .element(screen.getByRole("main").getByRole("status").first())
+      .toHaveAttribute("aria-busy", "true");
   });
 
   it("offers a retry instead of an empty list when loading contacts fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const screen = await render(<DesktopError />);
-
+    let isDown = true;
+    const screen = await render(<DesktopError isDown={() => isDown} />);
     await expect
-      .element(screen.getByText("Error loading contacts"))
+      .element(
+        screen.getByRole("alert").getByText("Contacts could not be loaded."),
+      )
       .toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Retry" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("heading", { name: "No contacts found" }))
+      .element(screen.getByRole("heading", { name: "No contacts yet" }))
       .not.toBeInTheDocument();
+
+    isDown = false;
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(screen.getByText("Ada Lovelace")).toBeVisible();
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("switches between all prospects and the priority cohort, keeping filters", async () => {
@@ -378,7 +393,7 @@ describe("ContactList", () => {
     await screen.getByRole("button", { name: "Not contactable" }).click();
 
     await expect.element(screen.getByText("0 of 3 people")).toBeVisible();
-    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+    await expect.element(screen.getByText(NO_MATCH)).toBeVisible();
     await screen.getByRole("button", { name: "All", exact: true }).click();
     await expect.element(screen.getByText("Casey Test")).toBeVisible();
   });
@@ -567,6 +582,80 @@ describe("ContactList", () => {
       .toEqual(["Contact 1", "Contact 2", "Contact 4", "Contact 5"]);
   });
 
+  it("counts the selection in a bar that goes away once it is cleared", async () => {
+    const screen = await render(<SelectableContacts />);
+    for (const id of [1, 2, 3]) await selectContact(screen, `Contact ${id}`);
+    const bar = screen.getByRole("toolbar", {
+      name: "Actions for 3 selected contacts",
+    });
+    await expect.element(bar.getByText("3 selected")).toBeVisible();
+
+    await bar.getByRole("button", { name: "Clear selection" }).click();
+
+    await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+    expect(readSelection(screen)).toEqual([]);
+  });
+
+  it("keeps the selection bar inside a screen shorter than the list", async () => {
+    await page.viewport(1280, 400);
+    onTestFinished(() => page.viewport(1280, 800));
+    const screen = await render(<SelectableContacts />);
+    await selectContact(screen, "Contact 1");
+    const bar = screen.getByRole("toolbar").element();
+
+    window.scrollTo(0, 0);
+
+    expect(document.documentElement.scrollHeight).toBeGreaterThan(400);
+    expect(bar.getBoundingClientRect().bottom).toBeLessThanOrEqual(400);
+  });
+
+  it("offers every page once the whole page is selected", async () => {
+    const screen = await render(<ProspectsOverTwoPages />);
+    const selectAll = screen.getByRole("button", { name: "Select all" });
+    await screen
+      .getByRole("checkbox", { name: /^Select Ada/ })
+      .first()
+      .click();
+    await expect.element(screen.getByText("1 selected")).toBeVisible();
+    await expect.element(selectAll).not.toBeInTheDocument();
+
+    await screen.getByRole("checkbox", { name: "Select all contacts" }).click();
+    await expect.element(screen.getByText("25 selected")).toBeVisible();
+    await selectAll.click();
+
+    await expect.element(screen.getByText("1001 selected")).toBeVisible();
+    await expect.element(selectAll).not.toBeInTheDocument();
+  });
+
+  it("offers every page while a filter hides a selected contact", async () => {
+    const readExport = captureExport();
+    const { screen, selectAll } = await selectPageAfterHidingContact1();
+    await expect.element(screen.getByText("26 selected")).toBeVisible();
+
+    await selectAll.click();
+
+    await expect.element(selectAll).not.toBeInTheDocument();
+    await selectionBarButton(screen, "Export").click();
+    await expect
+      .poll(readExport)
+      .toEqual(
+        Array.from({ length: 26 }, (_, index) => `Contact ${index + 2}`),
+      );
+  });
+
+  it("stops offering every page once each match is selected by hand", async () => {
+    const { screen, selectAll } = await selectPageAfterHidingContact1();
+    await expect.element(selectAll).toBeVisible();
+
+    await screen.getByRole("button", { name: "Next" }).click();
+    await selectContact(screen, "Contact 27");
+    await expect.element(screen.getByText("27 selected")).toBeVisible();
+    await screen.getByRole("button", { name: "Previous" }).click();
+
+    await expect.element(rowOf(screen, "Contact 2")).toBeVisible();
+    await expect.element(selectAll).not.toBeInTheDocument();
+  });
+
   it("selects and clears the page from the header, for the bulk tag action", async () => {
     const screen = await render(<SelectableContacts />);
     const header = screen.getByRole("checkbox", {
@@ -579,7 +668,7 @@ describe("ContactList", () => {
 
     await expect.element(header).toBeChecked();
     expect(readSelection(screen)).toHaveLength(5);
-    await screen.getByRole("button", { name: /^tag$/i }).click();
+    await screen.getByRole("button", { name: "Add tag" }).click();
     await screen.getByRole("button", { name: "VIP" }).click();
     await expect
       .element(screen.getByText("Tag added to 5 contacts"))
@@ -590,7 +679,7 @@ describe("ContactList", () => {
     await header.click();
     await expect.poll(() => readSelection(screen)).toEqual([]);
     await expect
-      .element(screen.getByRole("button", { name: /^tag$/i }))
+      .element(screen.getByRole("button", { name: "Add tag" }))
       .not.toBeInTheDocument();
   });
 
@@ -603,12 +692,10 @@ describe("ContactList", () => {
     await screen.getByRole("button", { name: "Priority" }).click();
     await pickSideFilter(screen, "Specialty", "Cardiology");
     await search.fill("nobody");
-    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+    await expect.element(screen.getByText(NO_MATCH)).toBeVisible();
 
     await search.fill("nobody else");
-    await screen
-      .getByRole("button", { name: "Clear search and filters" })
-      .click();
+    await screen.getByRole("button", { name: "Clear filters" }).click();
     await waitForFilterDebounce();
 
     await expect
@@ -627,7 +714,7 @@ describe("ContactList", () => {
     const screen = await render(<BulkTagButton />);
 
     await expect
-      .element(screen.getByRole("button", { name: /^tag$/i }))
+      .element(screen.getByRole("button", { name: "Add tag" }))
       .not.toBeInTheDocument();
 
     await expect
@@ -638,7 +725,7 @@ describe("ContactList", () => {
     await selectionCheckbox.click();
 
     await expect
-      .element(screen.getByRole("button", { name: /^tag$/i }))
+      .element(screen.getByRole("button", { name: "Add tag" }))
       .toBeVisible();
   });
 
@@ -653,7 +740,7 @@ describe("ContactList", () => {
     await checkboxes[0].click();
     await checkboxes[1].click();
 
-    await screen.getByRole("button", { name: /^tag$/i }).click();
+    await screen.getByRole("button", { name: "Add tag" }).click();
     await screen.getByRole("button", { name: "VIP" }).click();
 
     await expect
@@ -674,7 +761,7 @@ describe("ContactList", () => {
     const checkboxes = getSelectionCheckboxes(screen.container);
     await checkboxes[0].click();
     await checkboxes[1].click();
-    await screen.getByRole("button", { name: /^tag$/i }).click();
+    await screen.getByRole("button", { name: "Add tag" }).click();
     await screen.getByRole("button", { name: "VIP" }).click();
     await expect
       .element(screen.getByText("Tag added to 1 contact"))
@@ -683,7 +770,7 @@ describe("ContactList", () => {
 
     await checkboxes[0].click();
     await checkboxes[1].click();
-    await screen.getByRole("button", { name: /^tag$/i }).click();
+    await screen.getByRole("button", { name: "Add tag" }).click();
     await screen.getByRole("button", { name: "VIP" }).click();
 
     await expect
@@ -704,7 +791,7 @@ describe("ContactList", () => {
     await checkboxes[0].click();
     await checkboxes[1].click();
 
-    await screen.getByRole("button", { name: /^Tag$/ }).click();
+    await screen.getByRole("button", { name: "Add tag" }).click();
     await screen.getByRole("button", { name: /Create new tag/ }).click();
 
     await expect
@@ -731,7 +818,7 @@ describe("ContactList", () => {
 
   it.each([
     ["the title", "Import", Prospects],
-    ["the empty list", "Import CSV", DesktopEmpty],
+    ["the empty list", "Import contacts", DesktopEmpty],
   ])(
     "imports contacts from %s, in a dialog with no resource to pick",
     async (_, name, Story) => {
@@ -1306,6 +1393,26 @@ const selectContact = (
   name: string,
   options?: { modifiers: ["Shift"] },
 ) => screen.getByRole("checkbox", { name: `Select ${name}` }).click(options);
+
+const selectPageAfterHidingContact1 = async () => {
+  const screen = await render(
+    <SelectableContacts
+      titles={["Cardiology", ...Array(26).fill("Dermatology")]}
+    />,
+  );
+  await screen
+    .getByRole("checkbox", { name: "Select Contact 1", exact: true })
+    .click();
+  await pickSideFilter(screen, "Specialty", "Dermatology");
+  await expect
+    .element(screen.getByText("1 to 25 of 26 contacts"))
+    .toBeVisible();
+  await screen.getByRole("checkbox", { name: "Select all contacts" }).click();
+  return {
+    screen,
+    selectAll: screen.getByRole("button", { name: "Select all" }),
+  };
+};
 
 const readSelection = (screen: Screen) =>
   getSelectionCheckboxes(screen.container)

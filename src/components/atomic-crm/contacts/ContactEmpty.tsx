@@ -1,17 +1,13 @@
-import { CreateButton } from "@/components/admin/create-button";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useTranslate } from "ra-core";
 
 import useAppBarHeight from "../misc/useAppBarHeight";
-import { DataImportButton } from "../dataImport/DataImportButton";
 import { ContactCreateSheet } from "./ContactCreateSheet";
-import { useIsMobile } from "@/hooks/use-mobile";
 
 export const ContactEmpty = () => {
   const appbarHeight = useAppBarHeight();
-  const isMobile = useIsMobile();
   const translate = useTranslate();
   const [createOpen, setCreateOpen] = useState(false);
   return (
@@ -35,23 +31,14 @@ export const ContactEmpty = () => {
             {translate("resources.contacts.empty.description")}
           </p>
         </div>
-        <div className="flex flex-row gap-2">
-          {isMobile ? (
-            <Button
-              onClick={() => setCreateOpen(true)}
-              variant="outline"
-              className="gap-2"
-            >
-              <Plus className="h-4 w-4" />
-              {translate("resources.contacts.action.new")}
-            </Button>
-          ) : (
-            <>
-              <CreateButton label="resources.contacts.action.new" />
-              <DataImportButton resource="contacts" />
-            </>
-          )}
-        </div>
+        <Button
+          onClick={() => setCreateOpen(true)}
+          variant="outline"
+          className="gap-2"
+        >
+          <Plus className="h-4 w-4" />
+          {translate("resources.contacts.action.new")}
+        </Button>
       </div>
     </>
   );
