@@ -81,7 +81,9 @@ const test = base.extend<{ practice: Practice }>({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Contacts", exact: true }),
+    ).toBeVisible();
 
     await cb({ marker, harbor, harborId, salesId, doctors });
   },

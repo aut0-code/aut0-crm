@@ -364,12 +364,6 @@ export const englishCrmMessages = {
           shared: "Shared",
         },
       },
-      hot: {
-        empty_change_status:
-          'Change the status of a contact by adding a note to that contact and clicking on "show options".',
-        empty_hint: 'Contacts with a "hot" status will appear here.',
-        title: "Hot Contacts",
-      },
     },
     deals: {
       name: "Deal |||| Deals",
@@ -691,7 +685,6 @@ export const englishCrmMessages = {
     },
     dashboard: {
       deals_pipeline: "Deals Pipeline",
-      latest_activity: "Latest Activity",
       latest_activity_error: "Error loading latest activity",
       latest_notes: "My Latest Notes",
       latest_notes_added_ago: "added %{timeAgo}",

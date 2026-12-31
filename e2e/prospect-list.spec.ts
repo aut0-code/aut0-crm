@@ -116,7 +116,9 @@ const test = base.extend<{ workspace: Workspace }>({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Contacts", exact: true }),
+    ).toBeVisible();
 
     await cb({ salesId: sales.id, marker, harbor: harborName });
   },
@@ -129,6 +131,9 @@ const openOwnProspects = async (page: Page, { salesId }: Workspace) => {
 
 const prospectRow = (page: Page, name: ProspectName, { marker }: Workspace) =>
   page.getByRole("link", { name: `${name} Prospect-${marker}` });
+
+const tableRow = (page: Page, name: ProspectName, { marker }: Workspace) =>
+  page.getByRole("row", { name: `${name} Prospect-${marker}` });
 
 const expectProspects = async (
   page: Page,
@@ -289,27 +294,80 @@ test("keeps the filters in the side menu, where Clear counts and removes them", 
   );
 });
 
-test("shows direct, shared and blocked status distinctly", async ({
+test("shows direct, shared and blocked status distinctly on a phone", async ({
   page,
   workspace,
 }) => {
-  const statuses = [
+  await page.setViewportSize(VIEWPORTS[1]);
+  await openOwnProspects(page, workspace);
+
+  for (const [name, status] of [
     ["Avery", "Direct"],
     ["Blake", "Shared"],
     ["Casey", "Blocked"],
-  ] as const;
-
-  for (const viewport of VIEWPORTS) {
-    await page.setViewportSize(viewport);
-    await openOwnProspects(page, workspace);
-
-    for (const [name, status] of statuses) {
-      const row = prospectRow(page, name, workspace);
-      await expect(row.getByText(/^(Direct|Shared|Blocked)$/)).toHaveText(
-        status,
-      );
-    }
+  ] as const) {
+    const row = prospectRow(page, name, workspace);
+    await expect(row.getByText(/^(Direct|Shared|Blocked)$/)).toHaveText(status);
   }
+});
+
+test("shows the reach and next step of each contact in the table", async ({
+  page,
+  workspace,
+}) => {
+  await page.setViewportSize(VIEWPORTS[0]);
+  await openOwnProspects(page, workspace);
+
+  for (const [name, reach, nextStep, href] of [
+    [
+      "Avery",
+      "Direct",
+      "Email",
+      `mailto:avery-${workspace.marker}@example.invalid`,
+    ],
+    ["Blake", "Shared office", "Call", "tel:+15550100100"],
+  ] as const) {
+    const row = tableRow(page, name, workspace);
+    await expect(row.getByRole("cell", { name: reach })).toBeVisible();
+    await expect(
+      row.getByRole("link", { name: nextStep, exact: true }),
+    ).toHaveAttribute("href", href);
+  }
+  const casey = tableRow(page, "Casey", workspace);
+  await expect(
+    casey.getByRole("cell", { name: "Do not contact" }),
+  ).toBeVisible();
+  await expect(casey.getByRole("cell", { name: "Unavailable" })).toBeVisible();
+  await expect(
+    casey.locator('a[href^="mailto:"], a[href^="tel:"]'),
+  ).toHaveCount(0);
+});
+
+test("opens a contact from its whole row, in 64 px rows that fit the page", async ({
+  page,
+  workspace,
+}) => {
+  await page.setViewportSize(VIEWPORTS[0]);
+  await openOwnProspects(page, workspace);
+  await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+
+  for (const name of ["Avery", "Blake", "Casey"] as const) {
+    const box = await tableRow(page, name, workspace).boundingBox();
+    expect(box?.height).toBe(64);
+  }
+  const { scrollWidth, clientWidth } = await page
+    .getByRole("table", { name: "Contacts" })
+    .evaluate(({ scrollWidth, clientWidth }) => ({ scrollWidth, clientWidth }));
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+
+  await tableRow(page, "Casey", workspace)
+    .getByRole("cell", { name: "Do not contact" })
+    .click();
+
+  await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
+  await expect(
+    page.getByRole("heading", { name: `Prospect-${workspace.marker}` }).first(),
+  ).toBeVisible();
 });
 
 for (const viewport of VIEWPORTS) {

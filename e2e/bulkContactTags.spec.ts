@@ -37,14 +37,15 @@ test("user adds a tag to several contacts", async ({
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveTitle(/aut0 CRM/);
-  await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Contacts", exact: true }),
+  ).toBeVisible();
 
   await menu.goToContacts();
   await expect(page.getByText("Ada Lovelace")).toBeVisible();
   await expect(page.getByText("Grace Hopper")).toBeVisible();
 
-  const checkboxes = page.getByRole("checkbox");
-  await checkboxes.nth(1).click();
+  await page.getByRole("checkbox", { name: "Select Grace Hopper" }).click();
   await page.getByRole("button", { name: /select all/i }).click();
 
   await page.getByRole("button", { name: /^Tag$/ }).click();
@@ -54,10 +55,12 @@ test("user adds a tag to several contacts", async ({
 
   await dismissToast("Tag added to 2 contacts");
 
-  await expect(
-    page.getByText("Grace Hopper").locator("xpath=ancestor::a[1]"),
-  ).toContainText("Prospect");
-  await expect(
-    page.getByText("Ada Lovelace").locator("xpath=ancestor::a[1]"),
-  ).toContainText("Prospect");
+  const tagFilter = page
+    .getByRole("region", { name: "Contacts tools" })
+    .getByRole("button", { name: "Prospect", exact: true });
+  await tagFilter.click();
+  await expect(tagFilter).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("2 prospects", { exact: true })).toBeVisible();
+  await expect(page.getByRole("row", { name: "Ada Lovelace" })).toBeVisible();
+  await expect(page.getByRole("row", { name: "Grace Hopper" })).toBeVisible();
 });

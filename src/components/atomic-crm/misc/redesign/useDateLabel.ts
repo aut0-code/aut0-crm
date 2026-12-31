@@ -18,6 +18,7 @@ export const useDateLabel = () => {
       now: new Date(),
       kind,
       locale,
+      today: translate("crm.layout.date.today"),
       yesterday: translate(
         inline
           ? "crm.layout.date.yesterday_inline"

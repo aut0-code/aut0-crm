@@ -1,102 +1,125 @@
-import { Plus, Users } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useGetIdentity, useGetList, useTranslate } from "ra-core";
+import { useRef } from "react";
 import { Link } from "react-router";
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { Card } from "@/components/ui/card";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 
-import { SimpleList } from "../simple-list/SimpleList";
+import { Button } from "@/components/ui/button";
+
 import { Avatar } from "../contacts/Avatar";
+import { useContactLabel } from "../contacts/useContactLabel";
+import { AlertBanner, ListSkeleton } from "../misc/redesign";
+import { SectionCard } from "../misc/redesign/SectionCard";
 import type { Contact } from "../types";
 
+const SHOWN_HOT_CONTACTS = 3;
+const AVATAR_SIZE = 34;
+const LINK_CLASS = "font-medium text-link no-underline hover:text-brand";
+const HOT_CONTACTS_PATH = `/contacts?filter=${encodeURIComponent(
+  JSON.stringify({ status: "hot" }),
+)}`;
+
 export const HotContacts = () => {
-  const { identity } = useGetIdentity();
   const translate = useTranslate();
+  const { identity } = useGetIdentity();
+  const cardRef = useRef<HTMLDivElement>(null);
   const {
-    data: contactData,
-    total: contactTotal,
-    isPending: contactsLoading,
+    data: contacts,
+    isPending,
+    error,
+    refetch,
   } = useGetList<Contact>(
     "contacts",
     {
-      pagination: { page: 1, perPage: 10 },
+      pagination: { page: 1, perPage: SHOWN_HOT_CONTACTS },
       sort: { field: "last_seen", order: "DESC" },
       filter: { status: "hot", sales_id: identity?.id },
     },
     { enabled: Number.isInteger(identity?.id) },
   );
 
+  const retryKeepingFocus = () => {
+    cardRef.current?.focus();
+    void refetch();
+  };
+
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center">
-        <div className="mr-3 flex">
-          <Users className="text-muted-foreground w-6 h-6" />
-        </div>
-        <h2 className="text-xl font-semibold text-muted-foreground">
-          {translate("resources.contacts.hot.title")}
-        </h2>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Link
-                  to="/contacts/create"
-                  aria-label={translate("resources.contacts.action.create")}
-                  className={cn(
-                    buttonVariants({ variant: "ghost", size: "sm" }),
-                    "ml-auto text-muted-foreground",
-                  )}
-                />
-              }
-            >
-              <Plus className="w-4 h-4 text-primary" />
-            </TooltipTrigger>
-            <TooltipContent>
-              {translate("resources.contacts.action.create")}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      </div>
-      <Card className="py-0">
-        <SimpleList<Contact>
-          linkType="show"
-          data={contactData}
-          total={contactTotal}
-          isPending={contactsLoading}
-          resource="contacts"
-          className="[&>li:first-child>a]:rounded-t-xl [&>li:last-child>a]:rounded-b-xl"
-          primaryText={(contact) =>
-            `${contact.first_name} ${contact.last_name}`
-          }
-          secondaryText={(contact) => (
-            <>
-              {contact.title && contact.company_name
-                ? translate("resources.contacts.position_at_company", {
-                    title: contact.title,
-                    company: contact.company_name,
-                  })
-                : contact.title || contact.company_name}
-            </>
-          )}
-          leftAvatar={(contact) => <Avatar record={contact} />}
-          empty={
-            <div className="p-4">
-              <p className="text-sm mb-4">
-                {translate("resources.contacts.hot.empty_hint")}
-              </p>
-              <p className="text-sm">
-                {translate("resources.contacts.hot.empty_change_status")}
-              </p>
-            </div>
-          }
+    <SectionCard
+      ref={cardRef}
+      tabIndex={-1}
+      data-region="hot-contacts"
+      title={translate("crm.today.hot_contacts.title")}
+      action={
+        <Link to={HOT_CONTACTS_PATH} className={LINK_CLASS}>
+          {translate("crm.today.hot_contacts.see_all")}
+        </Link>
+      }
+      className="outline-none"
+    >
+      {isPending && (
+        <ListSkeleton
+          rows={SHOWN_HOT_CONTACTS}
+          aria-label={translate("crm.today.hot_contacts.loading")}
+          className="border-0 p-0"
         />
-      </Card>
-    </div>
+      )}
+      {error && (
+        <AlertBanner
+          tone="error"
+          className="mt-3"
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={retryKeepingFocus}
+            >
+              <RefreshCw aria-hidden />
+              {translate("crm.common.retry")}
+            </Button>
+          }
+        >
+          {translate("crm.today.hot_contacts.load_error")}
+        </AlertBanner>
+      )}
+      {contacts?.length === 0 && (
+        <p className="pt-2.5 text-[15px] text-muted-foreground">
+          {translate("crm.today.hot_contacts.empty")}{" "}
+          <Link to="/contacts" className={LINK_CLASS}>
+            {translate("crm.today.hot_contacts.open_contacts")}
+          </Link>
+        </p>
+      )}
+      {contacts?.map((contact) => (
+        <HotContactRow key={contact.id} contact={contact} />
+      ))}
+    </SectionCard>
+  );
+};
+
+const HotContactRow = ({ contact }: { contact: Contact }) => {
+  const translate = useTranslate();
+  const getContactLabel = useContactLabel();
+  const { id, title, company_name } = contact;
+  return (
+    <Link
+      to={`/contacts/${id}/show`}
+      className="flex items-center gap-3 border-b py-2.5 no-underline last:border-b-0 hover:bg-panel"
+    >
+      <span aria-hidden className="inline-flex size-[34px] shrink-0">
+        <Avatar record={contact} width={AVATAR_SIZE} height={AVATAR_SIZE} />
+      </span>
+      <span className="flex min-w-0 flex-col wrap-anywhere">
+        <span className="text-[15px] font-medium">
+          {getContactLabel(contact)}
+        </span>
+        <span className="text-[13.5px] text-muted-foreground">
+          {title && company_name
+            ? translate("resources.contacts.position_at_company", {
+                title,
+                company: company_name,
+              })
+            : title || company_name}
+        </span>
+      </span>
+    </Link>
   );
 };

@@ -13,6 +13,7 @@ import { TextField } from "@/components/admin/text-field";
 import { UrlField } from "@/components/admin/url-field";
 import { SelectField } from "@/components/admin/select-field";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import {
   formatEstimate,
@@ -260,8 +261,16 @@ export const AdditionalInfo = ({ record }: { record: Company }) => {
   );
 };
 
-export const CompanyRightColumn = ({ record }: { record: Company }) => (
-  <div className="flex min-w-0 flex-[2_1_330px] flex-col gap-6">
+export const CompanyRightColumn = ({
+  record,
+  className,
+}: {
+  record: Company;
+  className?: string;
+}) => (
+  <div
+    className={cn("flex min-w-0 flex-[2_1_330px] flex-col gap-6", className)}
+  >
     <CompanyDealsCard record={record} />
     <CurrentVendorCard company={record} />
     <CompanyDetailsCard record={record} />

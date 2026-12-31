@@ -382,13 +382,13 @@ describe("Today", () => {
       </StoryWrapper>,
     );
 
-  it("puts the card above Pipeline and Hot Contacts", async () => {
+  it("puts the card above Pipeline and Hot contacts", async () => {
     server.events = [buildEvent(1)];
 
     await renderToday(Dashboard);
 
     await expect.element(title()).toBeVisible();
-    await expect.element(level2("Hot Contacts")).toBeVisible();
+    await expect.element(level2("Hot contacts")).toBeVisible();
     const headings = page
       .getByRole("heading", { level: 2 })
       .elements()
@@ -397,7 +397,7 @@ describe("Today", () => {
     expect(headings.slice(first, first + 3)).toEqual([
       "Interested replies",
       "Pipeline",
-      "Hot Contacts",
+      "Hot contacts",
     ]);
   });
 
@@ -425,7 +425,7 @@ describe("Today", () => {
     await renderToday(MobileDashboard);
 
     await expect
-      .element(page.getByRole("heading", { name: "Latest Activity" }))
+      .element(page.getByRole("heading", { name: "Latest activity" }))
       .toBeVisible();
     await expect.element(title()).not.toBeInTheDocument();
     expect(server.readEvents).not.toHaveBeenCalled();

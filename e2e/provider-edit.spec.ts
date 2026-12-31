@@ -42,7 +42,9 @@ const test = base.extend<{ operator: Operator }>({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Contacts", exact: true }),
+    ).toBeVisible();
 
     await cb({ salesId, marker });
   },
@@ -322,7 +324,9 @@ for (const viewport of VIEWPORTS) {
       await page.goto(`/#/contacts?filter=${filter}`);
       await expect(page.getByText("1 prospect", { exact: true })).toBeVisible();
       await expect(
-        page.getByRole("link", { name: `Avery ${lastName}` }),
+        page.getByRole(isMobile(page) ? "link" : "row", {
+          name: `Avery ${lastName}`,
+        }),
       ).toContainText("Direct");
     });
 

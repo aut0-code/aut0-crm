@@ -131,7 +131,9 @@ const signInAfresh = async (
   await page.getByLabel("Email").fill(OPERATOR.email);
   await page.getByLabel("Password").fill(OPERATOR.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Contacts", exact: true }),
+  ).toBeVisible();
   return page;
 };
 
