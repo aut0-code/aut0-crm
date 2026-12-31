@@ -43,7 +43,7 @@ console.log({ marker, contacts: { avery: avery.id, blake: blake.id, casey: casey
 SEED
 ```
 
-Run every step at 1280×800 and 390×844. On mobile, the navigation has no Deals link, so open the address. The board scrolls sideways.
+Run every step at 1280×800 and 390×844. On mobile, open the board from **Deals** on the More page. The board scrolls sideways.
 
 1. Open `http://127.0.0.1:<app_port>/#/deals`. Initial reads `2 deals`, and each card is named `Harbor <marker>`. In discussion, Won and Lost read `0 deals`.
 2. Open Avery's deal at `/#/deals/<averyDeal>/show`. It reads `Participants (1)`. Under **Add someone from this practice**, select Blake and press **Add participant**. It now reads `Participants (2)`, with a link for Avery and one for Blake.

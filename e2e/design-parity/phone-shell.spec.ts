@@ -56,6 +56,7 @@ test("More opens from the tab bar with the board's app bar and rows", async ({
   await expect(appBar.getByRole("button")).toHaveCount(0);
   for (const subtitle of [
     "2 overdue, 2 today",
+    "54 providers, 7 RCM companies",
     "6 open",
     "Riley Chen",
     "Theme and preferences",
@@ -67,11 +68,6 @@ test("More opens from the tab bar with the board's app bar and rows", async ({
 });
 
 test.describe("phone-more", () => {
-  test.fixme(
-    true,
-    "Waits on #482 (company types, for the Companies count) and #503 (phone company list): More leaves the Companies row out until then",
-  );
-
   for (const theme of THEMES) {
     test(`the More page matches the reference in ${theme}`, async ({
       browser,

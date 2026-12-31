@@ -1,4 +1,5 @@
 import {
+  Building2,
   ChevronRight,
   Handshake,
   ListTodo,
@@ -16,7 +17,7 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import { ProfilePage } from "../settings/ProfilePage";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { isDone, isDueToday, isOverdue } from "../tasks/tasksPredicate";
-import type { Deal, Task } from "../types";
+import type { Company, CompanyType, Deal, Task } from "../types";
 import MobileHeader from "./MobileHeader";
 
 const EMPTY_LINE = "";
@@ -53,6 +54,30 @@ const useFollowUpCounts = (): Subtitle => {
   });
 };
 
+const useCompanyTypeTotal = (type: CompanyType) =>
+  useGetList<Company>("companies", {
+    pagination: { page: 1, perPage: 1 },
+    filter: { "company_type@eq": type },
+  });
+
+const useCompanyCounts = (): Subtitle => {
+  const translate = useTranslate();
+  const providers = useCompanyTypeTotal("provider");
+  const rcmCompanies = useCompanyTypeTotal("rcm");
+
+  if (providers.isError || rcmCompanies.isError) return NO_LINE;
+  if (providers.total === undefined || rcmCompanies.total === undefined)
+    return EMPTY_LINE;
+  return [
+    translate("crm.layout.more_page.providers_count", {
+      smart_count: providers.total,
+    }),
+    translate("crm.layout.more_page.rcm_companies_count", {
+      smart_count: rcmCompanies.total,
+    }),
+  ].join(", ");
+};
+
 const useOpenDealCount = (): Subtitle => {
   const translate = useTranslate();
   const { dealStages } = useConfigurationContext();
@@ -81,6 +106,7 @@ export const MorePage = () => {
   const translate = useTranslate();
   const logout = useLogout();
   const followUpCounts = useFollowUpCounts();
+  const companyCounts = useCompanyCounts();
   const openDealCount = useOpenDealCount();
   const fullName = useFullName();
 
@@ -101,6 +127,12 @@ export const MorePage = () => {
             Icon={ListTodo}
             label={translate("crm.layout.more_page.follow_ups")}
             subtitle={followUpCounts}
+          />
+          <LinkRow
+            to="/companies"
+            Icon={Building2}
+            label={translate("resources.companies.name", { smart_count: 2 })}
+            subtitle={companyCounts}
           />
           <LinkRow
             to="/deals"
