@@ -22,6 +22,7 @@ describe("redesign area messages", () => {
     ["crm.companies.title", "Companies", "Entreprises"],
     ["crm.deals.title", "Deals", "Affaires"],
     ["crm.forms.edit_contact", "Edit contact", "Modifier le contact"],
+    ["crm.forms.new_contact", "New contact", "Nouveau contact"],
     ["crm.access.sign_in_title", "Welcome back", "Bon retour parmi nous"],
     ["crm.layout.more", "More", "Plus"],
     ["crm.layout.date.yesterday", "Yesterday", "Hier"],
