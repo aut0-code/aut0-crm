@@ -400,7 +400,11 @@ test("shows a recorded current vendor on the card, the companies list and the pr
   for (const doctor of doctors) {
     await openAccount(page, group);
     await openRoster(page);
-    await rosterRow(page, doctor).click();
+    // The Overview links its people from recent activity too, outside this table.
+    await page
+      .getByRole("table", { name: `Contacts at ${group.name}` })
+      .getByRole("link", { name: new RegExp(doctor) })
+      .click();
     await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
     await page.reload();
     await expect(page.locator('[data-region="details"]')).toContainText(
