@@ -43,6 +43,7 @@ const EMAIL = "avery@example.invalid";
 const PHONE = "+1 555 010 0100";
 const OFFICE = "office@example.invalid";
 const HARBOR = 10;
+const MAIN_LINE = "(555) 010-0140";
 const READS_BEFORE_ERROR = 4;
 
 const VIEWPORTS = [
@@ -66,6 +67,7 @@ const officeChannel = {
   company_id: HARBOR,
   value: OFFICE,
 };
+const mainLine = { ...officeChannel, kind: "phone", value: MAIN_LINE };
 
 const serveViews = (views: Record<string, object[]> = {}) => {
   const rows: Record<string, object[]> = {
@@ -104,7 +106,13 @@ const renderContact = async (
   const crm = createDataProvider({
     db: createCrmDb({
       contacts: [contact],
-      companies: [buildCompany({ id: HARBOR, name: "Harbor" })],
+      companies: [
+        buildCompany({
+          id: HARBOR,
+          name: "Harbor",
+          phone_number: MAIN_LINE,
+        }),
+      ],
     }),
     silent: true,
   });
@@ -392,6 +400,53 @@ describe("Reach", () => {
       `${OFFICE}Shared officeRead by several people`,
     ]);
   });
+
+  it("leaves the practice's main line to its company for a contact with a number", async () => {
+    const otherLine = { ...mainLine, value: "(555) 010-0141" };
+    serveViews({
+      contact_outreach_eligibility: [...directChannels, mainLine, otherLine],
+    });
+    const { screen } = await renderContact(desktop);
+
+    await expect
+      .element(screen.getByRole("group", { name: otherLine.value }))
+      .toMatchTextContent("Shared officeRead by several people");
+    await expect
+      .element(screen.getByRole("group", { name: MAIN_LINE }))
+      .not.toBeInTheDocument();
+  });
+
+  it("links the practice's main line for a contact without a number", async () => {
+    serveViews({ contact_outreach_eligibility: [directChannels[0], mainLine] });
+    const { outreachHrefs } = await renderContact(desktop, { phone_jsonb: [] });
+
+    await expect
+      .poll(outreachHrefs)
+      .toEqual([`mailto:${EMAIL}`, "tel:5550100140"]);
+  });
+
+  it.each([
+    { restricted: PHONE, hrefs: [`mailto:${EMAIL}`, "tel:5550100140"] },
+    { restricted: MAIN_LINE, hrefs: [`mailto:${EMAIL}`, "tel:+15550100100"] },
+  ])(
+    "keeps the practice's main line when $restricted is restricted",
+    async ({ restricted, hrefs }) => {
+      serveViews({
+        contact_outreach_eligibility: [...directChannels, mainLine].map(
+          (channel) =>
+            channel.value === restricted
+              ? { ...channel, is_eligible: false, denial: "channel_restricted" }
+              : channel,
+        ),
+      });
+      const { screen, outreachHrefs } = await renderContact(desktop);
+
+      await expect.poll(outreachHrefs).toEqual(hrefs);
+      await expect
+        .element(screen.getByRole("group", { name: MAIN_LINE }))
+        .toBeVisible();
+    },
+  );
 
   it("names every restriction of a shared address that is also restricted", async () => {
     serveViews({

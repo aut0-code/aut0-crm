@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   RecordContextProvider,
   useRecordContext,
+  useReference,
   useTranslate,
   WithRecord,
 } from "ra-core";
@@ -29,7 +30,7 @@ import {
 } from "../providers/supabase/compose-draft";
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { StatusChip } from "../misc/redesign/StatusChip";
-import type { Contact } from "../types";
+import type { Company, Contact } from "../types";
 import { ChannelScopeBadge } from "./ChannelScopeBadge";
 import {
   ChannelRestrictions,
@@ -206,6 +207,28 @@ const getReachChannels = (
     }));
 };
 
+/**
+ * A practice's main line reaches no one in particular, so it stays on the company
+ * record unless the contact has no other number to call or it is restricted.
+ */
+const withoutSpareMainLine = (
+  channels: ReachChannel[],
+  mainLine: string | undefined,
+): ReachChannel[] => {
+  const isCallable = ({ kind, restrictions }: ReachChannel) =>
+    kind === "phone" && restrictions.length === 0;
+  const hasOwnNumber = channels.some(
+    (channel) => isCallable(channel) && channel.scopes.includes("direct"),
+  );
+  if (!mainLine || !hasOwnNumber) return channels;
+  return channels.filter(
+    (channel) =>
+      channel.scopes.includes("direct") ||
+      !isCallable(channel) ||
+      !isSameChannel(channel, { kind: "phone", value: mainLine }),
+  );
+};
+
 /** "Read by several people" already says why a shared address has no owner. */
 const getNamedRestrictions = ({
   scopes,
@@ -220,8 +243,17 @@ export const ContactReach = () => {
   const record = useRecordContext<Contact>();
   const translate = useTranslate();
   const { status } = useOutreachDraftContext();
+  const { referenceRecord: company } = useReference<Company>({
+    reference: "companies",
+    id: record?.company_id as Company["id"],
+    options: { enabled: record?.company_id != null },
+  });
   if (!record) return null;
 
+  const channels = withoutSpareMainLine(
+    getReachChannels(record, status.outreach),
+    company?.phone_number,
+  );
   return (
     <SectionCard
       data-region="reach"
@@ -229,7 +261,7 @@ export const ContactReach = () => {
     >
       <ContactRestrictionStatus record={record} status={status} isInReach />
       <div>
-        {getReachChannels(record, status.outreach).map((channel, index) => (
+        {channels.map((channel, index) => (
           <ReachChannelRow
             key={`${index}:${channel.kind}:${channel.value}`}
             channel={channel}
