@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { ListTodo, Plus } from "lucide-react";
 import {
   CreateBase,
   Form,
@@ -34,7 +34,7 @@ export const AddTask = ({
   display = "chip",
 }: {
   selectContact?: boolean;
-  display?: "chip" | "icon";
+  display?: "chip" | "icon" | "button";
 }) => {
   const { identity } = useGetIdentity();
   const dataProvider = useDataProvider();
@@ -93,6 +93,11 @@ export const AddTask = ({
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
+      ) : display === "button" ? (
+        <Button type="button" variant="outline" onClick={handleOpen}>
+          <ListTodo />
+          {translate("crm.contacts.header.add_follow_up")}
+        </Button>
       ) : (
         <div className="my-2">
           <Button

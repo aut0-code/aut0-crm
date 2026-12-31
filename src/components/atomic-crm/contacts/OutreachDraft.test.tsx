@@ -224,7 +224,10 @@ const openUncheckedContact = async ({
     dialog,
     card: (version: number) =>
       screen.getByRole("article", { name: `v${version}` }),
-    compose: screen.getByRole("button", { name: "Compose draft" }),
+    // On desktop the first one is in the contact header.
+    compose: screen
+      .getByRole("button", { name: "Compose draft" })
+      .nth(width < 768 ? 0 : 1),
     review: dialog.getByRole("button", { name: "Review draft" }),
     save: dialog.getByRole("button", { name: /^save/i }),
   };

@@ -57,7 +57,10 @@ interface ContactMergeDialogProps {
   onClose: () => void;
 }
 
-const ContactMergeDialog = ({ open, onClose }: ContactMergeDialogProps) => {
+export const ContactMergeDialog = ({
+  open,
+  onClose,
+}: ContactMergeDialogProps) => {
   const loserContact = useRecordContext<Contact>();
   const notify = useNotify();
   const redirect = useRedirect();

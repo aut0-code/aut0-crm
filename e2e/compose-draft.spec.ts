@@ -157,14 +157,29 @@ const signInClient = async (email: string): Promise<SupabaseClient> => {
   return client;
 };
 
+const isPhone = (page: Page) => page.viewportSize()!.width < 768;
+
 const showDrafts = async (page: Page) => {
-  if (page.viewportSize()!.width < 768) {
+  if (isPhone(page)) {
     await page.getByRole("tab", { name: "Details" }).click();
   }
   await expect(
     page.getByRole("heading", { name: "Outreach drafts" }),
   ).toBeVisible();
 };
+
+/** On desktop the first one is in the contact header. */
+const composeInDrafts = (page: Page) =>
+  page
+    .getByRole("button", { name: "Compose draft" })
+    .nth(isPhone(page) ? 0 : 1);
+
+const composeButton = (page: Page) =>
+  isPhone(page)
+    ? composeInDrafts(page)
+    : page
+        .locator('[data-region="header"]')
+        .getByRole("button", { name: "Compose draft" });
 
 const reloadDrafts = async (page: Page) => {
   await page.reload();
@@ -295,7 +310,7 @@ for (const viewport of VIEWPORTS) {
       for (const { provider, text } of drafts) {
         await openProvider(page, provider);
         await expect(page.getByText("No outreach draft yet.")).toBeVisible();
-        await page.getByRole("button", { name: "Compose draft" }).click();
+        await composeButton(page).click();
         await writeText(page, text);
         await expectExactDraft(page.getByRole("dialog"), provider, text);
         await page.getByRole("button", { name: "Save draft" }).click();
@@ -330,7 +345,7 @@ for (const viewport of VIEWPORTS) {
         { provider: workspace.avery, restriction: UNRESOLVED },
       ]) {
         await openProvider(page, provider);
-        await page.getByRole("button", { name: "Compose draft" }).click();
+        await composeInDrafts(page).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(restriction)).toBeVisible();
         await writeText(page, writeFor("the practice"));

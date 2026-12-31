@@ -3,7 +3,11 @@ import { useTranslate } from "ra-core";
 import { useRef } from "react";
 
 import { LoadError } from "../companies/AccountLinks";
-import type { ChannelRestriction } from "../providers/supabase/compose-draft";
+import { AlertBanner } from "../misc/redesign";
+import type {
+  ChannelRestriction,
+  ContactRestrictionCode,
+} from "../providers/supabase/compose-draft";
 import type { Contact } from "../types";
 import type { useContactOutreach } from "./useContactOutreach";
 
@@ -69,6 +73,24 @@ export const ContactRestrictionStatus = ({
         </p>
       )}
     </div>
+  );
+};
+
+export const ContactRestrictionAlert = ({
+  restrictionCodes,
+}: {
+  restrictionCodes: ContactRestrictionCode[];
+}) => {
+  const translate = useTranslate();
+  if (restrictionCodes.length === 0) return null;
+  return (
+    <AlertBanner tone="error">
+      {restrictionCodes.map((code) => (
+        <span key={code} className="block">
+          {translate(`resources.contacts.outreach.reasons.${code}`)}
+        </span>
+      ))}
+    </AlertBanner>
   );
 };
 
