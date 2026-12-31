@@ -128,10 +128,7 @@ export const frenchCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Informations complémentaires",
-        identity: "Identité",
-        misc: "Divers",
         personal_info: "Informations personnelles",
-        position: "Poste",
       },
       fields: {
         first_name: "Prénom",

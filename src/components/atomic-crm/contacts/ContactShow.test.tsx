@@ -272,7 +272,9 @@ describe("ContactShow", () => {
       </StoryWrapper>,
     );
 
-    await expect.element(screen.getByText("ada@example.com")).toBeVisible();
+    await expect
+      .element(screen.getByPlaceholder("Email"))
+      .toHaveValue("ada@example.com");
     expect(getOutreachHrefs(screen.container)).toEqual([]);
   });
 

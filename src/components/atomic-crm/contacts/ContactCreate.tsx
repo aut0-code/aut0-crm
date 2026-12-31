@@ -5,10 +5,12 @@ import {
   useTranslate,
   type MutationMode,
 } from "ra-core";
-import { Card, CardContent } from "@/components/ui/card";
+import { CancelButton } from "@/components/admin/cancel-button";
+import { SaveButton } from "@/components/admin/form";
 
 import { ContactInputs } from "./ContactInputs";
-import { FormToolbar } from "../layout/FormToolbar";
+import { FormSaveBar } from "../layout/FormToolbar";
+import { FormCard } from "../misc/redesign/FormSection";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import {
   cleanupContactForCreate,
@@ -38,24 +40,29 @@ export const ContactCreate = ({
           data-region="title"
           title={translate("crm.forms.new_contact")}
         />
-        <div className="flex lg:mr-72">
-          <div className="flex-1">
-            <Form
-              defaultValues={{
-                sales_id: identity?.id,
-                email_jsonb: defaultEmailJsonb,
-                phone_jsonb: defaultPhoneJsonb,
-              }}
-            >
-              <Card>
-                <CardContent>
-                  <ContactInputs />
-                  <FormToolbar />
-                </CardContent>
-              </Card>
-            </Form>
-          </div>
-        </div>
+        <Form
+          defaultValues={{
+            sales_id: identity?.id,
+            email_jsonb: defaultEmailJsonb,
+            phone_jsonb: defaultPhoneJsonb,
+          }}
+        >
+          <FormCard
+            data-region="form"
+            footer={
+              <FormSaveBar>
+                <CancelButton icon={null} variant="secondary" size="lg" />
+                <SaveButton
+                  icon={null}
+                  label="crm.forms.contact.save"
+                  size="lg"
+                />
+              </FormSaveBar>
+            }
+          >
+            <ContactInputs />
+          </FormCard>
+        </Form>
       </div>
     </CreateBase>
   );

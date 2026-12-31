@@ -127,10 +127,7 @@ export const englishCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Background info",
-        identity: "Identity",
-        misc: "Misc",
         personal_info: "Personal info",
-        position: "Position",
       },
       fields: {
         first_name: "First name",

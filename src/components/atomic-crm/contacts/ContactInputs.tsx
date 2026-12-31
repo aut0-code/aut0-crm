@@ -5,21 +5,20 @@ import {
   useTranslate,
   useUpdate,
   useNotify,
+  type Validator,
 } from "ra-core";
 import type { FocusEvent, ClipboardEventHandler } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
-import { Separator } from "@/components/ui/separator";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { BooleanInput } from "@/components/admin/boolean-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { TextInput } from "@/components/admin/text-input";
-import { RadioButtonGroupInput } from "@/components/admin/radio-button-group-input";
 import { SelectInput } from "@/components/admin/select-input";
 import { ArrayInput } from "@/components/admin/array-input";
 import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
+import { FormRow, FormSection } from "../misc/redesign/FormSection";
 import { isSupabaseBackend } from "../companies/useAccountLinks";
 import { StatusSelector } from "../notes";
 import type { Sale, Contact } from "../types";
@@ -32,112 +31,125 @@ import {
 import { ProviderChannelInputs } from "./ProviderChannelInputs";
 import { ProviderConflictAlert } from "./ProviderConflictAlert";
 
-export const ContactInputs = () => {
-  const isMobile = useIsMobile();
+const FIELD_CLASS = "min-w-0 flex-[1_1_220px]";
 
-  return (
-    <>
-      {isSupabaseBackend() && <ProviderConflictAlert />}
-      <div className="flex flex-col gap-2 p-1 relative md:static">
-        <div className="absolute top-0 right-1 md:static md:w-fit">
-          <ContactAvatarInput />
-        </div>
-        <div className="flex gap-10 lg:gap-6 flex-col lg:flex-row">
-          <div className="flex flex-col gap-10 flex-1">
-            <ContactIdentityInputs />
-            <ContactPositionInputs />
-          </div>
-          {isMobile ? null : (
-            <Separator
-              orientation="vertical"
-              className="flex-shrink-0 max-lg:hidden"
-            />
-          )}
-          <div className="flex flex-col gap-10 flex-1">
-            <ContactPersonalInformationInputs />
-            <ContactMiscInputs />
-          </div>
-        </div>
+// Without the isRequired flag of required(), a label gets no asterisk next to its drawn text.
+const checkRequired = required();
+const validateRequired: Validator = (value, values) =>
+  checkRequired(value, values);
+
+export const ContactInputs = () => (
+  <div>
+    {isSupabaseBackend() && (
+      <div className="empty:hidden md:pt-7">
+        <ProviderConflictAlert />
       </div>
-    </>
+    )}
+    <ContactPersonInputs />
+    <ContactReachInputs />
+    <ContactContextInputs />
+  </div>
+);
+
+const ContactPersonInputs = () => {
+  const translate = useTranslate();
+  return (
+    <FormSection
+      title={translate("crm.forms.contact.person")}
+      note={translate("crm.forms.contact.person_note")}
+    >
+      <FormRow className="items-start">
+        <TextInput
+          source="first_name"
+          label="crm.forms.contact.first_name"
+          className={FIELD_CLASS}
+          validate={validateRequired}
+          helperText={false}
+        />
+        <TextInput
+          source="last_name"
+          label="crm.forms.contact.last_name"
+          className={FIELD_CLASS}
+          validate={validateRequired}
+          helperText={false}
+        />
+      </FormRow>
+      <FormRow className="items-start">
+        <TextInput
+          source="title"
+          label="crm.forms.contact.title"
+          className={FIELD_CLASS}
+          helperText={false}
+        />
+        <div className={FIELD_CLASS}>
+          <ReferenceInput
+            source="company_id"
+            reference="companies"
+            perPage={10}
+          >
+            <AutocompleteCompanyInput label="crm.forms.contact.practice" />
+          </ReferenceInput>
+        </div>
+      </FormRow>
+      <FormRow className="items-start">
+        <SelectInput
+          source="gender"
+          label="crm.forms.contact.gender"
+          className={FIELD_CLASS}
+          choices={contactGender}
+          optionText={(choice) =>
+            translateContactGenderLabel(choice, translate)
+          }
+          optionValue="value"
+          translateChoice={false}
+          emptyText="crm.forms.contact.gender_placeholder"
+          helperText={false}
+        />
+        <TextInput
+          source="linkedin_url"
+          label="crm.forms.contact.linkedin"
+          className={FIELD_CLASS}
+          placeholder="https://www.linkedin.com/in/"
+          validate={isLinkedinUrl}
+          helperText={false}
+        />
+      </FormRow>
+      <ContactAvatarInput />
+    </FormSection>
   );
 };
 
 const ContactAvatarInput = () => {
-  const isMobile = useIsMobile();
   const [firstName, lastName] = useWatch({ name: ["first_name", "last_name"] });
   const initials =
     `${firstName?.charAt(0) ?? ""}${lastName?.charAt(0) ?? ""}`.toUpperCase();
   return (
-    <ImageEditorField
-      source="avatar"
-      type="avatar"
-      width={40}
-      height={40}
-      emptyText={initials}
-      // On mobile the picture sits in the corner, with no room for the link
-      linkPosition={isMobile ? "none" : "bottom"}
-    />
-  );
-};
-
-const ContactIdentityInputs = () => {
-  const translate = useTranslate();
-  return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.contacts.field_categories.identity")}
-      </h6>
-      <RadioButtonGroupInput
-        label={false}
-        row
-        source="gender"
-        choices={contactGender}
-        helperText={false}
-        optionText={(choice) => translateContactGenderLabel(choice, translate)}
-        translateChoice={false}
-        optionValue="value"
-        defaultValue={contactGender[0].value}
+    <div className="w-fit">
+      <ImageEditorField
+        source="avatar"
+        type="avatar"
+        width={44}
+        height={44}
+        emptyText={initials}
+        linkPosition="right"
       />
-      <TextInput source="first_name" validate={required()} helperText={false} />
-      <TextInput source="last_name" validate={required()} helperText={false} />
     </div>
   );
 };
 
-const ContactPositionInputs = () => {
+const ContactReachInputs = () => {
   const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.contacts.field_categories.position")}
-      </h6>
-      <TextInput source="title" helperText={false} />
-      <ReferenceInput source="company_id" reference="companies" perPage={10}>
-        <AutocompleteCompanyInput label="resources.contacts.fields.company_id" />
-      </ReferenceInput>
-    </div>
-  );
-};
-
-const ContactPersonalInformationInputs = () => {
-  const translate = useTranslate();
-  return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.contacts.field_categories.personal_info")}
-      </h6>
+    <FormSection
+      title={translate("crm.forms.contact.reach")}
+      note={translate("crm.forms.contact.reach_note")}
+    >
       {isSupabaseBackend() ? (
         <ProviderChannelInputs />
       ) : (
         <ContactEmailAndPhoneInputs />
       )}
-      <TextInput
-        source="linkedin_url"
-        helperText={false}
-        validate={isLinkedinUrl}
-      />
-    </div>
+    </FormSection>
   );
 };
 
@@ -187,7 +199,11 @@ const ContactEmailAndPhoneInputs = () => {
 
   return (
     <>
-      <ArrayInput source="email_jsonb" helperText={false}>
+      <ArrayInput
+        source="email_jsonb"
+        label="crm.forms.contact.email"
+        helperText={false}
+      >
         <SimpleFormIterator
           inline
           disableReordering
@@ -215,7 +231,11 @@ const ContactEmailAndPhoneInputs = () => {
           />
         </SimpleFormIterator>
       </ArrayInput>
-      <ArrayInput source="phone_jsonb" helperText={false}>
+      <ArrayInput
+        source="phone_jsonb"
+        label="crm.forms.contact.phone"
+        helperText={false}
+      >
         <SimpleFormIterator
           inline
           disableReordering
@@ -244,15 +264,20 @@ const ContactEmailAndPhoneInputs = () => {
   );
 };
 
-const ContactMiscInputs = () => {
+const ContactContextInputs = () => {
   const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.contacts.field_categories.misc")}
-      </h6>
-      <TextInput source="background" multiline helperText={false} />
-      <BooleanInput source="has_newsletter" helperText={false} />
+    <FormSection
+      title={translate("crm.forms.contact.context")}
+      note={translate("crm.forms.contact.context_note")}
+    >
+      <TextInput
+        source="background"
+        label="crm.forms.contact.background"
+        inputClassName="h-20 resize-y"
+        multiline
+        helperText={false}
+      />
       <ReferenceInput
         reference="sales"
         source="sales_id"
@@ -262,12 +287,15 @@ const ContactMiscInputs = () => {
         }}
       >
         <SelectInput
+          label="crm.forms.contact.account_manager"
+          className="xl:w-[calc(50%-8px)]"
           helperText={false}
           optionText={saleOptionRenderer}
-          validate={required()}
+          validate={validateRequired}
         />
       </ReferenceInput>
-    </div>
+      <BooleanInput source="has_newsletter" helperText={false} />
+    </FormSection>
   );
 };
 
