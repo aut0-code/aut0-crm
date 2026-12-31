@@ -8,6 +8,7 @@ import {
 
 const SEED_TIMEOUT_MS = 120_000;
 const SCREENS = ["contacts", "contacts-filtered"];
+const REGIONS = ["side-section", "table"];
 const THEMES: Theme[] = ["light", "dark"];
 
 test.beforeAll(() => {
@@ -37,17 +38,13 @@ test("contacts opens as Riley Chen with the records of the reference images", as
 });
 
 for (const screen of SCREENS) {
-  for (const theme of THEMES) {
-    test(`${theme} ${screen}/side-section matches its reference`, async ({
-      browser,
-    }, testInfo) => {
-      await expectRegionMatches({
+  for (const region of REGIONS) {
+    for (const theme of THEMES) {
+      test(`${theme} ${screen}/${region} matches its reference`, async ({
         browser,
-        testInfo,
-        screen,
-        region: "side-section",
-        theme,
+      }, testInfo) => {
+        await expectRegionMatches({ browser, testInfo, screen, region, theme });
       });
-    });
+    }
   }
 }

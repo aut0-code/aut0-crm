@@ -19,7 +19,7 @@ import { List } from "@/components/admin/list";
 import { SearchInput } from "@/components/admin/search-input";
 import { SelectAllButton } from "@/components/admin/select-all-button";
 import { SortButton } from "@/components/admin/sort-button";
-import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 import type { Company, Contact, Sale, Tag } from "../types";
 import { BulkTagButton } from "./BulkTagButton";
@@ -99,7 +99,7 @@ const ContactListLayoutDesktop = () => {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <ContactSideFilters />
       <div className="flex flex-wrap items-center gap-4">
         <div className="w-72">
@@ -114,9 +114,7 @@ const ContactListLayoutDesktop = () => {
           <ProspectCohortSwitch />
         </div>
       </div>
-      <Card className="py-0">
-        <ContactListContent onClearFilters={clearAllFilters} />
-      </Card>
+      <ContactListContent onClearFilters={clearAllFilters} />
       <BulkActionsToolbar>
         <ContactBulkActionButtons />
       </BulkActionsToolbar>
@@ -133,8 +131,10 @@ const ContactBulkActionButtons = () => (
   </>
 );
 
+const BOARD_TITLE_ROW_HEIGHT = "min-h-[60.25px]";
+
 const ContactListActions = () => (
-  <TopToolbar>
+  <TopToolbar className={cn(BOARD_TITLE_ROW_HEIGHT, "items-start")}>
     <SortButton fields={["first_name", "last_name", "last_seen"]} />
     <DataImportButton resource="contacts" />
     <ExportButton exporter={exporter} />

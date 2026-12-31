@@ -16,6 +16,7 @@ const label = (
   formatDateLabel(value, {
     kind: "event",
     locale: "en",
+    today: "Today",
     yesterday: "Yesterday",
     now: new Date(now),
     ...options,
@@ -79,6 +80,16 @@ describe("formatDateLabel", () => {
     ["2028-01-14", "Jan 14, 2028"],
   ])("labels the calendar day %s as %s", (value, expected) => {
     expect(label(value, { kind: "day" })).toBe(expected);
+  });
+
+  it.each([
+    ["2026-12-30T00:00:00-05:00", "Today"],
+    ["2026-12-30T09:40:00-05:00", "Today"],
+    ["2026-12-29T23:59:00-05:00", "Yesterday"],
+    ["2026-12-28T23:59:00-05:00", "Dec 28"],
+    ["2025-12-31T10:00:00-05:00", "Dec 31, 2025"],
+  ])("labels the day of the activity %s as %s", (value, expected) => {
+    expect(label(value, { kind: "relative-day" })).toBe(expected);
   });
 
   it.each([

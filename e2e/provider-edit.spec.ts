@@ -310,7 +310,9 @@ for (const viewport of VIEWPORTS) {
       await page.goto(`/#/contacts?filter=${filter}`);
       await expect(page.getByText("1 prospect", { exact: true })).toBeVisible();
       await expect(
-        page.getByRole("link", { name: `Avery ${lastName}` }),
+        page.getByRole(isMobile(page) ? "link" : "row", {
+          name: `Avery ${lastName}`,
+        }),
       ).toContainText("Direct");
     });
 
