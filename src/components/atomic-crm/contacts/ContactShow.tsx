@@ -320,7 +320,7 @@ const ContactRecord = ({ record }: { record: Contact }) => {
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
           <RecordTimeline
-            contact={record}
+            subject={{ kind: "contact", record }}
             composer={<ContactNoteComposer record={record} />}
           />
         </div>

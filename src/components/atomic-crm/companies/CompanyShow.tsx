@@ -24,6 +24,7 @@ import { UnderlineTabs } from "../misc/redesign/UnderlineTabs";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
+import { CompanyActivity } from "./CompanyActivity";
 import {
   CompanyAside,
   CompanyRightColumn,
@@ -195,9 +196,7 @@ const CompanyTabPanel = ({
   <div>
     {currentTab === "contacts" && <CompanyContactsPanel record={record} />}
     {currentTab === "deals" && <CompanyDealsPanel record={record} />}
-    {currentTab === "activity" && (
-      <ActivityLog companyId={record.id} context="company" />
-    )}
+    {currentTab === "activity" && <CompanyActivity company={record} />}
   </div>
 );
 
