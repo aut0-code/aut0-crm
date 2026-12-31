@@ -175,8 +175,10 @@ const holdFirstSave = () => {
 };
 
 /** Once the check is done, no warning leaves the dialog and moves its buttons. */
-const openContact = async (viewport: { width: number; height: number }) => {
-  const opened = await openUncheckedContact(viewport);
+const openContact = async (
+  options: Parameters<typeof openUncheckedContact>[0],
+) => {
+  const opened = await openUncheckedContact(options);
   await expect
     .element(opened.screen.getByText("Outreach drafts", { exact: true }))
     .toBeInTheDocument();
