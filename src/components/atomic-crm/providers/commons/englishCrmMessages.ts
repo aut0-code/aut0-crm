@@ -54,7 +54,6 @@ export const englishCrmMessages = {
       action: {
         create: "Create Company",
         edit: "Edit company",
-        new: "New Company",
         show: "Show company",
       },
       added_on: "Added on %{date}",
@@ -609,7 +608,6 @@ export const englishCrmMessages = {
         edit_for: "Edit task for %{name}",
       },
       empty: "No tasks yet",
-      empty_list_hint: "Tasks added to your contacts will appear here.",
       filters: {
         later: "Later",
         overdue: "Overdue",

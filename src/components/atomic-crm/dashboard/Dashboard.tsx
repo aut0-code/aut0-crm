@@ -8,6 +8,7 @@ import { DashboardStepper } from "./DashboardStepper";
 import { DealsChart } from "./DealsChart";
 import { DecisionBand } from "./DecisionBand";
 import { HotContacts } from "./HotContacts";
+import { InterestedReplies } from "./InterestedReplies";
 import { RecentlyOpened } from "./RecentlyOpened";
 import { TasksList } from "./TasksList";
 import { useTodayLabel } from "./useTodayLabel";
@@ -82,6 +83,7 @@ const DashboardContent = () => {
             <DashboardActivityLog />
           </div>
           <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-6">
+            <InterestedReplies />
             {config.isDemo ? <Welcome /> : null}
             {totalDeal ? <DealsChart /> : null}
             <HotContacts />

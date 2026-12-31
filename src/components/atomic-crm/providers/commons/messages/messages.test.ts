@@ -24,6 +24,27 @@ describe("redesign area messages", () => {
       "No drafts are waiting for approval.",
       "Aucun brouillon n'attend d'approbation.",
     ],
+    [
+      "crm.today.interested_replies.title",
+      "Interested replies",
+      "Réponses intéressées",
+    ],
+    ["crm.today.interested_replies.interested", "Interested", "Intéressé"],
+    [
+      "crm.today.interested_replies.meeting_accepted",
+      "Meeting accepted",
+      "Rendez-vous accepté",
+    ],
+    [
+      "crm.today.interested_replies.loading",
+      "Loading interested replies",
+      "Chargement des réponses intéressées",
+    ],
+    [
+      "crm.today.interested_replies.load_error",
+      "Interested replies could not be loaded.",
+      "Les réponses intéressées n'ont pas pu être chargées.",
+    ],
     ["crm.approvals.title", "Approvals", "Approbations"],
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.companies.title", "Companies", "Entreprises"],
