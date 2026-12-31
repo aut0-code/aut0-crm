@@ -1012,6 +1012,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useApprovalSentences.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useApprovalQueue.ts",
           "type": "registry:component"
         },
@@ -1069,6 +1073,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalsSplit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalReviewSections.tsx",
           "type": "registry:component"
         },
         {

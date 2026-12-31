@@ -26,6 +26,8 @@ const CHIPS = [
   { meaning: "warm", label: "Warm", tone: "blue", icon: "dot" },
   { meaning: "cold", label: "Cold", tone: "grey", icon: "dot" },
   { meaning: "in-contract", label: "In contract", tone: "green", icon: "dot" },
+  { meaning: "email", label: "Email", tone: "grey", icon: "mail" },
+  { meaning: "text", label: "Text message", tone: "grey", icon: "phone" },
   { meaning: "tag", label: "Colorado", tone: "grey", icon: null },
 ] as const;
 

@@ -4,6 +4,8 @@ import {
   Check,
   CircleDashed,
   Clock,
+  Mail,
+  Phone,
   type LucideIcon,
   Reply,
   User,
@@ -29,6 +31,8 @@ const CHIP_MEANINGS = {
   warm: { tone: "blue", marker: "dot" },
   cold: { tone: "grey", marker: "dot" },
   "in-contract": { tone: "green", marker: "dot" },
+  email: { tone: "grey", marker: Mail },
+  text: { tone: "grey", marker: Phone },
   tag: { tone: "grey", marker: null },
 } satisfies Record<
   string,
