@@ -68,8 +68,9 @@ const buildAccessToken = (sessionId: string, issuedAt = 0) =>
 const signInAs = (
   userId: string,
   accessToken = buildAccessToken(`session-of-${userId}`),
+  appMetadata = {},
 ) => {
-  const user = { id: userId };
+  const user = { id: userId, app_metadata: appMetadata };
   getSession.mockResolvedValue({
     data: { session: { user, access_token: accessToken } },
     error: null,
@@ -676,6 +677,74 @@ describe("Supabase errors after a logout", () => {
     getSession.mockResolvedValue({ data: { session: null }, error: null });
 
     await expect(authProvider.checkError(unauthorized)).rejects.toBeUndefined();
+  });
+});
+
+describe("Supabase identity", () => {
+  it("carries what the person card needs to name the role", async () => {
+    signInAs("user-a", undefined, {
+      crm_role: "approver",
+      actor_type: "agent",
+    });
+    respondWithSale(buildSale({ administrator: true }));
+
+    const identity = await getAuthProvider().getIdentity!();
+
+    expect(identity).toMatchObject({
+      fullName: "Avery Test",
+      administrator: true,
+      crmRole: "approver",
+      actorType: "agent",
+    });
+  });
+
+  describe("when another account signs in during the read", () => {
+    const member = buildSale({ id: 2, first_name: "Blake", user_id: "user-b" });
+    const memberIdentity = {
+      id: 2,
+      fullName: "Blake Test",
+      avatar: undefined,
+      administrator: false,
+      crmRole: undefined,
+      actorType: undefined,
+    };
+
+    beforeEach(() => {
+      signInAs("user-a", undefined, { crm_role: "approver" });
+    });
+
+    it("names the new account and its own role after a late sale reply", async () => {
+      const reply = deferSaleReply();
+      const pending = getAuthProvider().getIdentity!();
+      await vi.waitFor(() => expect(fetchSale).toHaveBeenCalledOnce());
+
+      signInAs("user-b");
+      respondWithSale(member);
+      reply(activeMemberReply);
+
+      await expect(pending).resolves.toEqual(memberIdentity);
+    });
+
+    it("names the new account and its own role after a late user reply", async () => {
+      let replyUser = (_response: object) => {};
+      getUser.mockReturnValueOnce(
+        new Promise<object>((resolve) => {
+          replyUser = resolve;
+        }),
+      );
+      const pending = getAuthProvider().getIdentity!();
+
+      signInAs("user-b");
+      cacheSale(member);
+      replyUser({
+        data: {
+          user: { id: "user-a", app_metadata: { crm_role: "approver" } },
+        },
+        error: null,
+      });
+
+      await expect(pending).resolves.toEqual(memberIdentity);
+    });
   });
 });
 

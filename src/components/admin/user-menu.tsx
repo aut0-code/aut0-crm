@@ -21,7 +21,9 @@ import { Button } from "@/components/ui/button";
 
 export type UserMenuProps = {
   children?: React.ReactNode;
-};
+  /** Replaces the avatar button. It has to show the user's name itself. */
+  trigger?: React.ReactElement;
+} & Pick<React.ComponentProps<typeof DropdownMenuContent>, "side" | "align">;
 
 /**
  * A user menu component displayed in the top right corner of the admin layout.
@@ -33,7 +35,12 @@ export type UserMenuProps = {
  *
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/usermenu UserMenu documentation}
  */
-export function UserMenu({ children }: UserMenuProps) {
+export function UserMenu({
+  children,
+  trigger,
+  side,
+  align = "end",
+}: UserMenuProps) {
   const authProvider = useAuthProvider();
   const { data: identity } = useGetIdentity();
   const logout = useLogout();
@@ -48,33 +55,40 @@ export function UserMenu({ children }: UserMenuProps) {
 
   return (
     <UserMenuContext.Provider value={{ onClose: handleClose }}>
-      <span
-        className="ml-2 hidden max-w-80 truncate text-sm font-medium xl:block"
-        title={identity?.fullName}
-      >
-        {identity?.fullName}
-      </span>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              className="relative h-8 w-8 ml-2 rounded-full"
-            />
-          }
+      {!trigger && (
+        <span
+          className="ml-2 hidden max-w-80 truncate text-sm font-medium xl:block"
+          title={identity?.fullName}
         >
-          <Avatar className="h-8 w-8">
-            <AvatarImage src={identity?.avatar} role="presentation" />
-            <AvatarFallback>{identity?.fullName?.charAt(0)}</AvatarFallback>
-          </Avatar>
-        </DropdownMenuTrigger>
+          {identity?.fullName}
+        </span>
+      )}
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        {trigger ? (
+          <DropdownMenuTrigger render={trigger} />
+        ) : (
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                className="relative h-8 w-8 ml-2 rounded-full"
+              />
+            }
+          >
+            <Avatar className="h-8 w-8">
+              <AvatarImage src={identity?.avatar} role="presentation" />
+              <AvatarFallback>{identity?.fullName?.charAt(0)}</AvatarFallback>
+            </Avatar>
+          </DropdownMenuTrigger>
+        )}
         <DropdownMenuContent
           className="w-58"
-          align="end"
+          side={side}
+          align={align}
           data-region="user-menu-opens-above-the-sidebar-card"
         >
           <DropdownMenuGroup>
-            <DropdownMenuLabel className="xl:sr-only">
+            <DropdownMenuLabel className={trigger ? "sr-only" : "xl:sr-only"}>
               {identity?.fullName}
             </DropdownMenuLabel>
           </DropdownMenuGroup>

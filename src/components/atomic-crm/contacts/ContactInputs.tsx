@@ -42,13 +42,16 @@ export const ContactInputs = () => {
         <div className="absolute top-0 right-1 md:static md:w-fit">
           <ContactAvatarInput />
         </div>
-        <div className="flex gap-10 md:gap-6 flex-col md:flex-row">
+        <div className="flex gap-10 lg:gap-6 flex-col lg:flex-row">
           <div className="flex flex-col gap-10 flex-1">
             <ContactIdentityInputs />
             <ContactPositionInputs />
           </div>
           {isMobile ? null : (
-            <Separator orientation="vertical" className="flex-shrink-0" />
+            <Separator
+              orientation="vertical"
+              className="flex-shrink-0 max-lg:hidden"
+            />
           )}
           <div className="flex flex-col gap-10 flex-1">
             <ContactPersonalInformationInputs />

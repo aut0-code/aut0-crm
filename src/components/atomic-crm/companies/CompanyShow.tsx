@@ -130,8 +130,8 @@ const CompanyShowContent = () => {
   const contactCount = roster?.length ?? record.nb_contacts ?? 0;
 
   return (
-    <div className="mt-2 flex pb-2 gap-8">
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
+    <div className="mt-2 flex flex-wrap pb-2 gap-8">
+      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
         <Card>
           <CardContent>
             <div className="flex mb-3">

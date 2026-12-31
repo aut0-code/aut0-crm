@@ -82,6 +82,13 @@
   --color-avatar-4-fg: var(--avatar-4-fg);
   --shadow-resting: var(--shadow-resting);
   --shadow-lifted: var(--shadow-lifted);
+  --color-sidebar-nav-foreground: var(--sidebar-nav-foreground);
+  --color-sidebar-nav-icon: var(--sidebar-nav-icon);
+  --color-sidebar-nav-highlight: var(--sidebar-nav-highlight);
+  --color-sidebar-nav-active: var(--sidebar-nav-active);
+  --color-sidebar-card: var(--sidebar-card);
+  --color-sidebar-card-border: var(--sidebar-card-border);
+  --color-sidebar-card-muted: var(--sidebar-card-muted);
   --background-image-sidebar-gradient: var(--sidebar-gradient);
   --background-image-band-gradient: var(--band-gradient);
 }
@@ -157,6 +164,14 @@
   --avatar-3-fg: #9a3412;
   --avatar-4-bg: #dfe5ec;
   --avatar-4-fg: #334155;
+  /* The sidebar is navy in both themes, so these have no dark values. */
+  --sidebar-nav-foreground: #c9d4e2;
+  --sidebar-nav-icon: #9fb1c7;
+  --sidebar-nav-highlight: #8eb4f5;
+  --sidebar-nav-active: rgba(142, 180, 245, 0.18);
+  --sidebar-card: rgba(255, 255, 255, 0.05);
+  --sidebar-card-border: rgba(255, 255, 255, 0.14);
+  --sidebar-card-muted: #b4c2d4;
   /* The design keeps this halo cobalt in both themes, so it cannot derive from --ring. */
   --field-halo: rgba(45, 106, 227, 0.2);
   --chart-1: oklch(0.646 0.222 41.116);

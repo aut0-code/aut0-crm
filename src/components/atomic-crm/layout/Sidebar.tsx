@@ -1,0 +1,115 @@
+import {
+  Building2,
+  Handshake,
+  Inbox,
+  type LucideIcon,
+  Stethoscope,
+  Sun,
+} from "lucide-react";
+import { useTranslate } from "ra-core";
+import { Link, matchPath, useLocation } from "react-router";
+import { cn } from "@/lib/utils";
+
+import { ApprovalQueue } from "../dashboard/ApprovalQueue";
+import { useConfigurationContext } from "../root/ConfigurationContext";
+import { defaultTitle } from "../root/defaultConfiguration";
+import { PersonCard } from "./PersonCard";
+
+type Section = {
+  to: string;
+  pattern: string;
+  label: string;
+  Icon: LucideIcon;
+};
+
+const SECTIONS: Section[] = [
+  { to: "/", pattern: "/", label: "crm.layout.nav.today", Icon: Sun },
+  {
+    to: ApprovalQueue.path,
+    pattern: `${ApprovalQueue.path}/*`,
+    label: "crm.layout.nav.approvals",
+    Icon: Inbox,
+  },
+  {
+    to: "/contacts",
+    pattern: "/contacts/*",
+    label: "resources.contacts.name",
+    Icon: Stethoscope,
+  },
+  {
+    to: "/companies",
+    pattern: "/companies/*",
+    label: "resources.companies.name",
+    Icon: Building2,
+  },
+  {
+    to: "/deals",
+    pattern: "/deals/*",
+    label: "resources.deals.name",
+    Icon: Handshake,
+  },
+];
+
+export const Sidebar = () => {
+  const translate = useTranslate();
+  const { darkModeLogo, title } = useConfigurationContext();
+
+  return (
+    <aside
+      data-region="sidebar"
+      className="sticky top-0 flex h-dvh flex-[1_0_232px] flex-col gap-[26px] overflow-y-auto bg-sidebar-gradient px-3.5 pt-[22px] pb-3.5 leading-[1.45] text-white"
+    >
+      <Link
+        to="/"
+        aria-label={title}
+        className="flex items-end gap-[9px] px-2.5 no-underline"
+      >
+        <img
+          src={darkModeLogo}
+          alt={title}
+          className="h-7 w-18 shrink-0 object-contain"
+        />
+        <span className="min-w-0 pb-px text-[15px] leading-none font-medium wrap-anywhere text-sidebar-nav-highlight">
+          {title === defaultTitle ? "CRM" : title}
+        </span>
+      </Link>
+      <nav
+        aria-label={translate("crm.layout.nav.label")}
+        className="flex flex-col gap-[3px]"
+      >
+        {SECTIONS.map((section) => (
+          <SectionLink key={section.to} {...section} />
+        ))}
+      </nav>
+      <div className="flex-1" />
+      <PersonCard />
+    </aside>
+  );
+};
+
+const SectionLink = ({ to, pattern, label, Icon }: Section) => {
+  const translate = useTranslate();
+  const isActive = matchPath(pattern, useLocation().pathname) !== null;
+
+  return (
+    <Link
+      to={to}
+      aria-current={isActive ? "page" : undefined}
+      className={cn(
+        "flex h-11 items-center gap-[11px] rounded-lg px-3 text-[15px] no-underline",
+        isActive
+          ? "bg-sidebar-nav-active font-semibold"
+          : "text-sidebar-nav-foreground",
+      )}
+    >
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-[19px] shrink-0 stroke-[1.75]",
+          isActive ? "text-sidebar-nav-highlight" : "text-sidebar-nav-icon",
+        )}
+      />
+      {translate(label, { smart_count: 2 })}
+    </Link>
+  );
+};

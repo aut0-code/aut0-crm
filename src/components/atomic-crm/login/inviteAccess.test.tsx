@@ -207,7 +207,7 @@ const openIdentity = async (
     return screen.getByRole("main");
   }
   await screen
-    .getByRole("button", { name: first_name[0], exact: true })
+    .getByRole("button", { name: new RegExp(`^${first_name} `) })
     .click();
   return screen.getByRole("menu");
 };

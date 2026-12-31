@@ -84,7 +84,7 @@ describe("return from a refused Google sign-in", () => {
 
     await expect.poll(() => window.location.hash).toBe("#/");
     await expect
-      .element(screen.getByRole("button", { name: "M", exact: true }))
+      .element(screen.getByRole("button", { name: /^Mira / }))
       .toBeVisible();
   });
 });
