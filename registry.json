@@ -923,6 +923,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
           "type": "registry:component"
         },

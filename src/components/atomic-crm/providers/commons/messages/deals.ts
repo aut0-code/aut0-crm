@@ -41,6 +41,18 @@ const en = {
       no_categories: "None",
       no_account_manager: "Not assigned",
     },
+    estimate: {
+      title: "Estimated fees",
+      yearly: "About %{amount} a year",
+      forecast: "Our forecast, not a contract value.",
+      cases: "cases a month",
+      win_rate: "expected win rate",
+      average_award: "average award",
+      fee: "our fee",
+      missing:
+        "Add cases a month, win rate and average award to see a yearly estimate.",
+      add: "Add estimate",
+    },
     notes: {
       empty_description: "Add the first note about this deal.",
       more_actions: "More note actions",
@@ -122,6 +134,18 @@ const fr = {
       up_against: "Face à",
       no_categories: "Aucune",
       no_account_manager: "Non attribué",
+    },
+    estimate: {
+      title: "Honoraires estimés",
+      yearly: "Environ %{amount} par an",
+      forecast: "Notre prévision, pas une valeur contractuelle.",
+      cases: "dossiers par mois",
+      win_rate: "taux de réussite attendu",
+      average_award: "indemnité moyenne",
+      fee: "nos honoraires",
+      missing:
+        "Ajoutez les dossiers par mois, le taux de réussite et l'indemnité moyenne pour voir une estimation annuelle.",
+      add: "Ajouter une estimation",
     },
     notes: {
       empty_description: "Ajoutez la première note sur cette affaire.",
