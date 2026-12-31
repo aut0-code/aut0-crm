@@ -14,6 +14,7 @@ type Row = Record<string, unknown>;
 const AVERY = 1;
 const HARBOR = 10;
 const FIRM = 20;
+const NORTHSIDE = 30;
 const CAPTURED_AT = "2026-12-01T12:00:00+00:00";
 
 const researchRow = {
@@ -34,6 +35,15 @@ const NO_TABLES: Record<string, Row[]> = {
   companies: [],
 };
 
+const BILLED_MEMBERSHIP: Record<string, Row[]> = {
+  ...NO_TABLES,
+  contact_company_memberships: [
+    { role: "doctor", companies: { id: HARBOR, name: "Harbor" } },
+  ],
+  rcm_practice_links: [{ rcm_company_id: FIRM, practice_company_id: HARBOR }],
+  companies: [{ id: FIRM, name: "Ledger RCM" }],
+};
+
 const CONTACT_TABLES = [
   "contact_research",
   "contact_identifiers",
@@ -48,11 +58,14 @@ const serve = async (input: RequestInfo | URL) => {
   const isScoped =
     !CONTACT_TABLES.includes(table) ||
     searchParams.get("contact_id") === `eq.${AVERY}`;
-  const isFirmLink = table === "rcm_practice_links";
-  const isBillingSide =
-    searchParams.get("practice_company_id") === `eq.${HARBOR}`;
-  if (!isScoped || (isFirmLink && !isBillingSide)) return Response.json([]);
-  return Response.json(tables[table]);
+  if (!isScoped) return Response.json([]);
+  if (table !== "rcm_practice_links") return Response.json(tables[table]);
+  const practiceIds = searchParams.get("practice_company_id")?.match(/\d+/g);
+  return Response.json(
+    tables[table].filter(({ practice_company_id }) =>
+      practiceIds?.includes(String(practice_company_id)),
+    ),
+  );
 };
 
 describe("fetchProviderProfile", () => {
@@ -98,13 +111,8 @@ describe("fetchProviderProfile", () => {
 
   it("returns NPI and firms when there is no research row", async () => {
     tables = {
-      ...NO_TABLES,
+      ...BILLED_MEMBERSHIP,
       contact_identifiers: [{ value: "1234567893" }],
-      contact_company_memberships: [
-        { role: "doctor", companies: { id: HARBOR, name: "Harbor" } },
-      ],
-      rcm_practice_links: [{ rcm_company_id: FIRM }],
-      companies: [{ id: FIRM, name: "Ledger RCM" }],
     };
 
     const profile = await fetchProviderProfile(AVERY, HARBOR);
@@ -127,6 +135,45 @@ describe("fetchProviderProfile", () => {
         },
       ],
     });
+  });
+
+  it.each([
+    { change: "changed", companyId: NORTHSIDE },
+    { change: "cleared", companyId: null },
+  ])(
+    "keeps the firm of a membership when the primary practice is $change",
+    async ({ companyId }) => {
+      tables = BILLED_MEMBERSHIP;
+
+      const { accounts } = await fetchProviderProfile(AVERY, companyId);
+
+      expect(accounts).toEqual([
+        { id: HARBOR, name: "Harbor", role: "doctor" },
+        { id: FIRM, name: "Ledger RCM", role: null },
+      ]);
+    },
+  );
+
+  it("returns the firm of a primary practice without a membership", async () => {
+    tables = { ...BILLED_MEMBERSHIP, contact_company_memberships: [] };
+
+    const { accounts } = await fetchProviderProfile(AVERY, HARBOR);
+
+    expect(accounts).toEqual([{ id: FIRM, name: "Ledger RCM", role: null }]);
+  });
+
+  it("lists a firm once when it bills for two of the practices", async () => {
+    tables = {
+      ...BILLED_MEMBERSHIP,
+      rcm_practice_links: [HARBOR, NORTHSIDE].map((practice_company_id) => ({
+        rcm_company_id: FIRM,
+        practice_company_id,
+      })),
+    };
+
+    const { accounts } = await fetchProviderProfile(AVERY, NORTHSIDE);
+
+    expect(accounts.map(({ name }) => name)).toEqual(["Harbor", "Ledger RCM"]);
   });
 
   it("keeps sources separate", async () => {
@@ -167,9 +214,10 @@ describe("fetchProviderProfile", () => {
     },
   );
 
-  it.each([...CONTACT_TABLES, "rcm_practice_links"])(
+  it.each([...CONTACT_TABLES, "rcm_practice_links", "companies"])(
     "throws the HTTP status when reading %s fails",
     async (failing) => {
+      tables = BILLED_MEMBERSHIP;
       vi.stubGlobal("fetch", (input: RequestInfo | URL) =>
         new URL(String(input)).pathname.endsWith(`/${failing}`)
           ? Promise.resolve(

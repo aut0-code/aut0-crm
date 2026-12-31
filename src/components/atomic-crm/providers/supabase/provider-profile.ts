@@ -1,10 +1,6 @@
 import type { Identifier } from "ra-core";
 
-import {
-  fetchAccountLinks,
-  readRows,
-  type LinkedCompany,
-} from "./account-roster";
+import { readRows, type LinkedCompany } from "./account-roster";
 import { getSupabaseClient } from "./supabase";
 
 export type YesNoOrUnknown = boolean | null;
@@ -21,7 +17,9 @@ export type ResearchSource = {
   editedFields: EditableResearchField[];
 };
 
-export type ProviderAccount = Pick<LinkedCompany, "id" | "name"> & {
+type AccountName = Pick<LinkedCompany, "id" | "name">;
+
+export type ProviderAccount = AccountName & {
   /** Null for a firm that bills for the provider's practice. */
   role: string | null;
 };
@@ -45,7 +43,7 @@ type ResearchRow = {
 
 type MembershipRow = {
   role: string;
-  companies: Pick<LinkedCompany, "id" | "name">;
+  companies: AccountName;
 };
 
 const NO_FLAGS: ResearchSource["relationshipFlags"] = { known: null };
@@ -78,12 +76,65 @@ const getPriorityInAnySource = (rows: ResearchRow[]): YesNoOrUnknown => {
   return answers.includes(false) ? false : null;
 };
 
+const fetchBillingFirms = async (
+  practiceIds: Identifier[],
+): Promise<ProviderAccount[]> => {
+  if (practiceIds.length === 0) return [];
+  const supabase = getSupabaseClient();
+  const links = await readRows<{ rcm_company_id: Identifier }>(
+    supabase
+      .from("rcm_practice_links")
+      .select("rcm_company_id")
+      .in("practice_company_id", practiceIds),
+  );
+  if (links.length === 0) return [];
+  const firms = await readRows<AccountName>(
+    supabase
+      .from("companies")
+      .select("id, name")
+      .in(
+        "id",
+        links.map(({ rcm_company_id }) => rcm_company_id),
+      )
+      .order("name"),
+  );
+  return firms.map(({ id, name }) => ({ id, name, role: null }));
+};
+
+const fetchAccounts = async (
+  contactId: Identifier,
+  primaryPracticeId: Identifier | null | undefined,
+): Promise<ProviderAccount[]> => {
+  const memberships = await readRows<MembershipRow>(
+    getSupabaseClient()
+      .from("contact_company_memberships")
+      .select("role, companies!inner(id, name)")
+      .eq("contact_id", contactId)
+      .order("company_id"),
+  );
+  // A changed primary practice leaves the earlier membership in place.
+  const practiceIds = memberships.map(({ companies }) => companies.id);
+  const billingFirms = await fetchBillingFirms(
+    primaryPracticeId == null
+      ? practiceIds
+      : [...practiceIds, primaryPracticeId],
+  );
+  return [
+    ...memberships.map(({ role, companies: { id, name } }) => ({
+      id,
+      name,
+      role,
+    })),
+    ...billingFirms,
+  ];
+};
+
 export const fetchProviderProfile = async (
   contactId: Identifier,
   companyId: Identifier | null | undefined,
 ): Promise<ProviderProfile> => {
   const supabase = getSupabaseClient();
-  const [research, identifiers, memberships, links] = await Promise.all([
+  const [research, identifiers, accounts] = await Promise.all([
     readRows<ResearchRow>(
       supabase
         .from("contact_research")
@@ -102,30 +153,12 @@ export const fetchProviderProfile = async (
         .eq("type", "npi")
         .order("value"),
     ),
-    readRows<MembershipRow>(
-      supabase
-        .from("contact_company_memberships")
-        .select("role, companies!inner(id, name)")
-        .eq("contact_id", contactId)
-        .order("company_id"),
-    ),
-    companyId == null ? null : fetchAccountLinks(companyId),
+    fetchAccounts(contactId, companyId),
   ]);
   return {
     isPriority: getPriorityInAnySource(research),
     npis: identifiers.map(({ value }) => value),
-    accounts: [
-      ...memberships.map(({ role, companies: { id, name } }) => ({
-        id,
-        name,
-        role,
-      })),
-      ...(links?.billingFirms ?? []).map(({ id, name }) => ({
-        id,
-        name,
-        role: null,
-      })),
-    ],
+    accounts,
     research: research.length ? research.map(toResearchSource) : [NO_RESEARCH],
   };
 };
