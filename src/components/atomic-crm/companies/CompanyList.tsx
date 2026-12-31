@@ -1,8 +1,14 @@
-import { useGetIdentity, useListContext, useTranslate } from "ra-core";
+import {
+  FilterLiveForm,
+  useGetIdentity,
+  useListContext,
+  useTranslate,
+} from "ra-core";
 import { CreateButton } from "@/components/admin/create-button";
 import { ExportButton } from "@/components/admin/export-button";
 import { List } from "@/components/admin/list";
 import { ListPagination } from "@/components/admin/list-pagination";
+import { SearchInput } from "@/components/admin/search-input";
 import { SortButton } from "@/components/admin/sort-button";
 
 import { DataImportButton } from "../dataImport/DataImportButton";
@@ -22,6 +28,7 @@ export const CompanyList = () => {
       actions={<CompanyListActions />}
       pagination={<ListPagination rowsPerPageOptions={[10, 25, 50, 100]} />}
     >
+      <CompanyListFilter />
       <CompanyListLayout />
     </List>
   );
@@ -35,11 +42,13 @@ const CompanyListLayout = () => {
   if (!data?.length && !hasFilters) return <CompanyEmpty />;
 
   return (
-    <div className="w-full flex flex-row gap-8">
-      <CompanyListFilter />
-      <div className="flex flex-col flex-1 gap-4">
-        <ImageList />
+    <div className="flex w-full flex-col gap-4">
+      <div className="max-w-xs">
+        <FilterLiveForm>
+          <SearchInput source="q" />
+        </FilterLiveForm>
       </div>
+      <ImageList />
     </div>
   );
 };

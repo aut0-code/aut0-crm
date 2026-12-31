@@ -31,11 +31,13 @@ export const SideFilterSelect = ({
   source,
   placeholder,
   choices,
+  clearKeys = [],
 }: {
   source: string;
   placeholder: string;
   /** Leave undefined while the list is loading or after it failed. */
   choices?: readonly SideFilterChoice[];
+  clearKeys?: readonly string[];
 }) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListContext();
@@ -51,7 +53,7 @@ export const SideFilterSelect = ({
   useRegisterSideFilter({ keys: [source], applied });
 
   const handleSelect = (id: SideFilterChoice["id"]) => {
-    setFilters({ ...filterValues, [source]: id });
+    setFilters({ ...removeFilterKeys(filterValues, clearKeys), [source]: id });
     setIsOpen(false);
   };
 

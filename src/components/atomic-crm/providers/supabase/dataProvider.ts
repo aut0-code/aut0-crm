@@ -414,14 +414,16 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
   {
     resource: "companies",
     beforeGetList: async (params) => {
-      return applyFullTextSearch([
-        "name",
-        "phone_number",
-        "website",
-        "zipcode",
-        "city",
-        "state_abbr",
-      ])(params);
+      return applyNotKnownVendor(
+        applyFullTextSearch([
+          "name",
+          "phone_number",
+          "website",
+          "zipcode",
+          "city",
+          "state_abbr",
+        ])(params),
+      );
     },
     beforeCreate: async (params) => {
       const createParams = await processCompanyLogo(params);
@@ -504,6 +506,20 @@ const applyFullTextSearch = (columns: string[]) => (params: GetListParams) => {
             [`${column}@ilike`]: q,
           };
       }, {}),
+    },
+  };
+};
+
+const applyNotKnownVendor = (params: GetListParams): GetListParams => {
+  if (params.filter?.vendor_arrangement !== "not_known") return params;
+  const { vendor_arrangement, ...filter } = params.filter;
+  return {
+    ...params,
+    filter: {
+      ...filter,
+      // ra-data-postgrest turns an "@or" nested in an "@and" into invalid syntax,
+      // and sends a value whose key has a blank operator as it is.
+      "and@": `(company_type.eq.provider,or(vendor_arrangement.is.null,vendor_arrangement.eq.${vendor_arrangement}))`,
     },
   };
 };

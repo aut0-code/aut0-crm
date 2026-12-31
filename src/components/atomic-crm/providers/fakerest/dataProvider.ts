@@ -211,6 +211,20 @@ export const createDataProvider = ({
         const start = (page - 1) * perPage;
         return { data: all.slice(start, start + perPage), total: all.length };
       }
+      if (
+        resource === "companies" &&
+        params.filter?.vendor_arrangement === "not_known"
+      ) {
+        const { vendor_arrangement, ...filter } = params.filter;
+        return baseDataProvider.getList(resource, {
+          ...params,
+          filter: {
+            ...filter,
+            company_type_neq: "rcm",
+            vendor_arrangement_eq_any: [null, vendor_arrangement],
+          },
+        });
+      }
       return baseDataProvider.getList(resource, params);
     },
     unarchiveDeal: async (deal: Deal) => {

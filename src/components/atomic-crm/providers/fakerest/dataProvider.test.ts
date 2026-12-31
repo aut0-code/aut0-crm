@@ -209,6 +209,69 @@ describe("fakerest dataProvider", () => {
     ]);
   });
 
+  describe("companies whose vendor is not known", () => {
+    const dataProvider = createDataProvider({
+      db: {
+        companies: [
+          { id: 1, name: "Aspen Spine", company_type: "provider" },
+          {
+            id: 2,
+            name: "Boulder Spine",
+            company_type: "provider",
+            vendor_arrangement: "not_known",
+          },
+          {
+            id: 3,
+            name: "Cedar Spine",
+            company_type: "provider",
+            vendor_arrangement: "in_house",
+          },
+          {
+            id: 4,
+            name: "Denver Dental",
+            company_type: "provider",
+            vendor_arrangement: null,
+          },
+          { id: 5, name: "Spine Billing", company_type: "rcm" },
+        ],
+      } as unknown as Db,
+      latency: 0,
+      silent: true,
+    });
+    const listCompanies = async (
+      filter: Record<string, unknown>,
+      perPage = 25,
+    ) => {
+      const { data, total } = await dataProvider.getList("companies", {
+        filter: { vendor_arrangement: "not_known", ...filter },
+        pagination: { page: 1, perPage },
+        sort: { field: "name", order: "ASC" },
+      });
+      return { names: data.map(({ name }) => name), total };
+    };
+
+    it("combines the search with Not known, so only matching providers return", async () => {
+      expect(await listCompanies({ q: "spine" })).toEqual({
+        names: ["Aspen Spine", "Boulder Spine"],
+        total: 2,
+      });
+    });
+
+    it("counts every match across pages", async () => {
+      expect(await listCompanies({}, 2)).toEqual({
+        names: ["Aspen Spine", "Boulder Spine"],
+        total: 3,
+      });
+    });
+
+    it("never matches an RCM company", async () => {
+      expect(await listCompanies({ company_type: "rcm" })).toEqual({
+        names: [],
+        total: 0,
+      });
+    });
+  });
+
   describe("company logo", () => {
     const createProvider = () =>
       createDataProvider({

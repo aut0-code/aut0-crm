@@ -24,6 +24,7 @@ import {
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { defaultTitle } from "../root/defaultConfiguration";
 import { PersonCard } from "./PersonCard";
+import { SideSectionSlot } from "./side-section";
 
 type Section = {
   to: string;
@@ -108,7 +109,7 @@ export const Sidebar = () => {
           />
         ))}
       </nav>
-      <div className="flex-1" />
+      <SideSectionSlot className="-my-2" />
       <PersonCard />
     </aside>
   );

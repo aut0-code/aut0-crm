@@ -309,3 +309,71 @@ describe("contact timeline", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("companies whose vendor is not known", () => {
+  const fetchMock = vi.fn();
+  const NOT_KNOWN =
+    "(company_type.eq.provider,or(vendor_arrangement.is.null,vendor_arrangement.eq.not_known))";
+
+  beforeEach(() => {
+    fetchMock.mockReset().mockImplementation(
+      async () =>
+        new Response("[]", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Range": "*/0",
+          },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  const requestedFilters = async (filter: Record<string, unknown>) => {
+    await getDataProvider().getList("companies", {
+      filter,
+      pagination: { page: 1, perPage: 25 },
+      sort: { field: "name", order: "ASC" },
+    });
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe("/rest/v1/companies_summary");
+    const {
+      order: _order,
+      offset: _offset,
+      limit: _limit,
+      ...filters
+    } = Object.fromEntries(url.searchParams);
+    return filters;
+  };
+
+  it("asks for providers without an answer", async () => {
+    expect(
+      await requestedFilters({ vendor_arrangement: "not_known", size: 50 }),
+    ).toEqual({ and: NOT_KNOWN, size: "eq.50" });
+  });
+
+  it("combines the search with Not known, so only matching providers return", async () => {
+    expect(
+      await requestedFilters({ vendor_arrangement: "not_known", q: "spine" }),
+    ).toEqual({
+      and: NOT_KNOWN,
+      or: "(name.ilike.*spine*,phone_number.ilike.*spine*,website.ilike.*spine*,zipcode.ilike.*spine*,city.ilike.*spine*,state_abbr.ilike.*spine*)",
+    });
+  });
+
+  it("keeps the company type, so RCM companies never match", async () => {
+    expect(
+      await requestedFilters({
+        vendor_arrangement: "not_known",
+        company_type: "rcm",
+      }),
+    ).toEqual({ and: NOT_KNOWN, company_type: "eq.rcm" });
+  });
+
+  it("asks for In house as it is", async () => {
+    expect(await requestedFilters({ vendor_arrangement: "in_house" })).toEqual({
+      vendor_arrangement: "eq.in_house",
+    });
+  });
+});
