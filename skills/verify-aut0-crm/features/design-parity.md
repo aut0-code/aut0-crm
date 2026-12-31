@@ -5,6 +5,7 @@
 - `docs/design/crm-redesign/**`: the reference images, `parity-data.json`, `regions.json` and `compare.mjs`
 - `scripts/fixtures/seedDesignParity.ts`, `scripts/fixtures/designParityRows.ts`
 - `src/components/atomic-crm/contacts/ContactList.tsx`
+- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyAside.tsx`, `CompanyRoster.tsx`, `CurrentVendorCard.tsx`
 
 ## How to get to it
 
@@ -44,6 +45,8 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
        await page.getByLabel("Password").fill(DESIGN_PARITY_PASSWORD);
        await page.getByRole("button", { name: "Sign in", exact: true }).click();
        await page.getByRole("button", { name: "Sign in", exact: true }).waitFor({ state: "detached" });
+       // The click leaves the pointer where the next screen may show a hover style.
+       await page.mouse.move(0, 0);
      }
      await page.waitForLoadState("networkidle");
      await page.waitForFunction(() => !document.querySelector('[data-slot="skeleton"]'));

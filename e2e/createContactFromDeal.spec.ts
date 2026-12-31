@@ -40,16 +40,18 @@ test.describe("user creating a contact from the deal form", () => {
 
     await page.getByRole("link", { name: "Create deal" }).click();
 
-    // "Linked to" keeps this scoped to the deal form once the contact sheet opens
-    const dealForm = page.getByRole("dialog").filter({ hasText: "Linked to" });
+    const dealForm = page.getByRole("dialog", { name: "New deal" });
     await dealForm
       .getByRole("textbox", { name: "Name" })
       .fill("Big opportunity");
     await dealForm.getByRole("combobox", { name: "Company" }).click();
     await page.getByRole("option", { name: "Smith Corp" }).click();
 
-    // Grace is not in the contact list yet; contacts is the form's first autocomplete
-    const contactInput = dealForm.getByPlaceholder("Search").first();
+    // Grace is not in the contact list yet
+    const contactInput = dealForm
+      .getByRole("group")
+      .filter({ has: page.getByText("Contacts", { exact: true }) })
+      .getByPlaceholder("Search");
     await contactInput.click();
     await contactInput.fill("Grace Hopper");
     await expect(

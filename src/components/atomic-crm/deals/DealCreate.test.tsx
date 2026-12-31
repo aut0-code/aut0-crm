@@ -91,7 +91,10 @@ const saveDealWithNewContact = async (
 ) => {
   const dealForm = screen.getByRole("dialog", { name: /deal/i });
   await dealForm.getByRole("textbox", { name: /^Name/ }).fill("New agreement");
-  const contacts = dealForm.getByPlaceholder("Search").first();
+  const contacts = dealForm
+    .getByRole("group")
+    .filter({ has: page.getByText("Contacts", { exact: true }) })
+    .getByPlaceholder("Search");
   await contacts.click();
   await userEvent.type(contacts, "Grace Hopper");
   await screen.getByRole("option", { name: /Create Grace Hopper/ }).click();

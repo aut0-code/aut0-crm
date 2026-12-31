@@ -1,10 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Check } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import {
   Form,
   maxLength,
-  required,
   useNotify,
   useRefresh,
   useTranslate,
@@ -21,15 +20,7 @@ import type { FieldValues } from "react-hook-form";
 import { DateInput } from "@/components/admin/date-input";
 import { TextInput } from "@/components/admin/text-input";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 import {
   isSupabaseBackend,
@@ -41,8 +32,10 @@ import {
   moveDealStage,
   type DealStageMove,
 } from "../providers/supabase/deal-pipeline";
+import { validateRequired } from "../misc/validateRequired";
 import type { Deal } from "../types";
 import { getAfterSigning } from "./dealBoard";
+import { DealDialogActions, DealDialogContent } from "./DealDialog";
 import { getNextStages } from "./stages";
 
 const MAX_EVIDENCE_LENGTH = 500;
@@ -56,15 +49,15 @@ const validateNotFuture = (message: string) => (value: string) =>
   value > getToday() ? message : undefined;
 
 const validateSignedOn = [
-  required(),
+  validateRequired,
   validateNotFuture("resources.deals.stage_actions.future_date"),
 ];
 const validateAdoptionDate = [
-  required(),
+  validateRequired,
   validateNotFuture("crm.deals.sheet.progress.future_date"),
 ];
 const validateEvidence = [
-  required(),
+  validateRequired,
   validateNotBlank,
   maxLength(MAX_EVIDENCE_LENGTH),
 ];
@@ -123,13 +116,17 @@ const StageMoves = ({
           <CloseDealButton deal={deal} progressRef={progressRef} stage="won">
             <DateInput
               source="signed_on"
+              label="resources.deals.stage_actions.signature_date"
               validate={validateSignedOn}
               helperText={false}
             />
             <TextInput
               source="signature_evidence"
+              placeholder={translate(
+                "resources.deals.stage_actions.evidence_placeholder",
+              )}
               multiline
-              rows={3}
+              inputClassName="h-20 resize-y"
               validate={validateEvidence}
               helperText={false}
             />
@@ -139,8 +136,11 @@ const StageMoves = ({
           <CloseDealButton deal={deal} progressRef={progressRef} stage="lost">
             <TextInput
               source="lost_reason"
+              placeholder={translate(
+                "resources.deals.stage_actions.reason_placeholder",
+              )}
               multiline
-              rows={3}
+              inputClassName="h-[122px] resize-y"
               validate={validateEvidence}
               helperText={false}
             />
@@ -192,7 +192,8 @@ const StartDiscussionButton = ({
 
 type ActionDialogProps = {
   title: string;
-  description?: string;
+  submitLabel?: string;
+  region?: string;
   trigger: ReactElement;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -207,7 +208,8 @@ type ActionDialogProps = {
 
 const ActionDialog = ({
   title,
-  description,
+  submitLabel,
+  region,
   trigger,
   isOpen,
   onOpenChange,
@@ -223,8 +225,8 @@ const ActionDialog = ({
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogTrigger render={trigger} />
-      <DialogContent
-        className="shadow-lg"
+      <DealDialogContent
+        data-region={region}
         finalFocus={() => (isSuccess ? progressRef.current : true)}
       >
         <Form
@@ -234,21 +236,25 @@ const ActionDialog = ({
           disableInvalidFormNotification
           className="flex flex-col gap-4"
         >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {description && (
-              <DialogDescription>{description}</DialogDescription>
-            )}
-          </DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
           {children}
           <ActionError message={errorKey} />
-          <DialogFooter>
-            <Button type="submit" disabled={isPending} focusableWhenDisabled>
-              {translate("ra.action.save")}
+          <DealDialogActions>
+            <Button
+              type="submit"
+              size="lg"
+              disabled={isPending}
+              focusableWhenDisabled
+              aria-busy={isPending || undefined}
+            >
+              {isPending && (
+                <RefreshCw className="animate-spin motion-reduce:animate-none" />
+              )}
+              {submitLabel ?? translate("ra.action.save")}
             </Button>
-          </DialogFooter>
+          </DealDialogActions>
         </Form>
-      </DialogContent>
+      </DealDialogContent>
     </Dialog>
   );
 };
@@ -275,7 +281,8 @@ const CloseDealButton = ({
   return (
     <ActionDialog
       title={title}
-      description={translate("resources.deals.stage_actions.final")}
+      submitLabel={title}
+      region={`mark-${stage}`}
       trigger={
         <Button
           type="button"

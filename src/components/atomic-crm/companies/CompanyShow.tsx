@@ -9,6 +9,7 @@ import {
   useShowContext,
   useTranslate,
 } from "ra-core";
+import { useRef } from "react";
 import { Link, useMatch, useNavigate } from "react-router";
 
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -18,38 +19,35 @@ import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopbarBreadcrumb } from "../layout/Topbar";
 import { MobileBackButton } from "../misc/MobileBackButton";
+import { ListSkeleton } from "../misc/redesign/ListSkeleton";
 import { UnderlineTabs } from "../misc/redesign/UnderlineTabs";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
 import {
-  AdditionalInfo,
-  AddressInfo,
   CompanyAside,
-  CompanyInfo,
   CompanyRightColumn,
-  ContextInfo,
   DealEstimate,
   DealFee,
 } from "./CompanyAside";
-import { CompanyContactsMobile } from "./CompanyContactsMobile";
 import { CompanyHeader } from "./CompanyHeader";
 import {
   CompanyContactsTable,
   CompanyRoster,
   CompanyRosterStatus,
+  RetryBanner,
 } from "./CompanyRoster";
-import { isSupabaseBackend } from "./useAccountLinks";
 import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
 import { useCompanyRoster } from "./useCompanyRoster";
 
 const DEALS_PER_PAGE = 25;
+const MAX_OVERVIEW_CONTACTS = 5;
 
 export const CompanyShow = (props: ShowBaseProps = {}) => {
   const isMobile = useIsMobile();
 
   return (
-    <ShowBase {...props}>
+    <ShowBase queryOptions={{ onError: () => {} }} {...props}>
       {isMobile ? <CompanyShowContentMobile /> : <CompanyShowContent />}
     </ShowBase>
   );
@@ -57,9 +55,8 @@ export const CompanyShow = (props: ShowBaseProps = {}) => {
 
 const CompanyShowContentMobile = () => {
   const translate = useTranslate();
-  const { record, isPending } = useShowContext<Company>();
+  const { record } = useShowContext<Company>();
   const currentTab = useCurrentTab();
-  if (isPending || !record) return null;
 
   return (
     <>
@@ -73,30 +70,19 @@ const CompanyShowContentMobile = () => {
       </MobileHeader>
 
       <MobileContent>
-        <div className="flex flex-col gap-6">
-          <CompanyHeader record={record} />
-          <CompanyTabs record={record} currentTab={currentTab} />
-          <div>
-            {currentTab === "overview" && (
-              <>
-                <CompanyInfo record={record} />
-                {(isSupabaseBackend() || Boolean(record.nb_contacts)) && (
-                  <CompanyContactsMobile record={record} />
-                )}
-                <AddressInfo record={record} />
-                <ContextInfo record={record} />
-                <AdditionalInfo record={record} />
-              </>
-            )}
-            {currentTab === "contacts" && (
-              <CompanyContactsMobile record={record} />
-            )}
-            {currentTab === "deals" && <CompanyDealsPanel record={record} />}
-            {currentTab === "activity" && (
-              <ActivityLog companyId={record.id} context="company" />
+        {record ? (
+          <div className="flex flex-col gap-6">
+            <CompanyHeader record={record} />
+            <CompanyTabs record={record} currentTab={currentTab} />
+            {currentTab === "overview" ? (
+              <CompanyOverviewMobile record={record} />
+            ) : (
+              <CompanyTabPanel record={record} currentTab={currentTab} />
             )}
           </div>
-        </div>
+        ) : (
+          <CompanyUnavailable />
+        )}
       </MobileContent>
     </>
   );
@@ -104,9 +90,9 @@ const CompanyShowContentMobile = () => {
 
 const CompanyShowContent = () => {
   const translate = useTranslate();
-  const { record, isPending } = useShowContext<Company>();
+  const { record } = useShowContext<Company>();
   const currentTab = useCurrentTab();
-  if (isPending || !record) return null;
+  if (!record) return <CompanyUnavailable />;
 
   return (
     <div className="flex flex-col gap-6 pb-2">
@@ -122,14 +108,15 @@ const CompanyShowContent = () => {
       <CompanyHeader record={record} />
       <CompanyTabs record={record} currentTab={currentTab} />
       <div className="flex flex-wrap items-start gap-6">
-        <div className="min-w-0 flex-[3_1_520px]">
-          {(currentTab === "overview" || currentTab === "activity") && (
-            <ActivityLog companyId={record.id} context="company" />
+        <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
+          {currentTab === "overview" ? (
+            <>
+              <OverviewContacts record={record} />
+              <OverviewActivity record={record} />
+            </>
+          ) : (
+            <CompanyTabPanel record={record} currentTab={currentTab} />
           )}
-          {currentTab === "contacts" && (
-            <CompanyContactsPanel record={record} />
-          )}
-          {currentTab === "deals" && <CompanyDealsPanel record={record} />}
         </div>
         {currentTab === "overview" ? (
           <CompanyRightColumn record={record} />
@@ -141,6 +128,55 @@ const CompanyShowContent = () => {
   );
 };
 
+const CompanyUnavailable = () => {
+  const translate = useTranslate();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { error, refetch } = useShowContext<Company>();
+
+  return (
+    <div ref={containerRef} tabIndex={-1}>
+      {error ? (
+        <RetryBanner
+          message={translate("crm.companies.show.load_error")}
+          onRetry={() => {
+            containerRef.current?.focus();
+            refetch();
+          }}
+        />
+      ) : (
+        <ListSkeleton aria-label={translate("crm.common.loading")} />
+      )}
+    </div>
+  );
+};
+
+const CompanyOverviewMobile = ({ record }: { record: Company }) => (
+  <>
+    <OverviewContacts record={record} />
+    <CompanyRightColumn record={record} className="flex-none" />
+    <OverviewActivity record={record} />
+  </>
+);
+
+const OverviewContacts = ({ record }: { record: Company }) => (
+  <CompanyRoster companyId={record.id}>
+    <div>
+      <CompanyRosterStatus />
+      <CompanyContactsTable
+        companyName={record.name}
+        limit={MAX_OVERVIEW_CONTACTS}
+        viewAllTo={`/companies/${record.id}/show/contacts`}
+      />
+    </div>
+  </CompanyRoster>
+);
+
+const OverviewActivity = ({ record }: { record: Company }) => (
+  <div data-region="activity">
+    <ActivityLog companyId={record.id} context="company" />
+  </div>
+);
+
 const COMPANY_TABS = ["overview", "contacts", "deals", "activity"] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number];
 
@@ -148,6 +184,22 @@ const useCurrentTab = (): CompanyTab => {
   const requestedTab = useMatch("/companies/:id/show/:tab")?.params.tab;
   return COMPANY_TABS.find((tab) => tab === requestedTab) ?? "overview";
 };
+
+const CompanyTabPanel = ({
+  record,
+  currentTab,
+}: {
+  record: Company;
+  currentTab: Exclude<CompanyTab, "overview">;
+}) => (
+  <div>
+    {currentTab === "contacts" && <CompanyContactsPanel record={record} />}
+    {currentTab === "deals" && <CompanyDealsPanel record={record} />}
+    {currentTab === "activity" && (
+      <ActivityLog companyId={record.id} context="company" />
+    )}
+  </div>
+);
 
 const useContactCount = (record: Company) => {
   const { data: roster } = useCompanyRoster(record.id);

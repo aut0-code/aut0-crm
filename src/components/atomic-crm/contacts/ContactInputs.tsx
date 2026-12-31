@@ -1,10 +1,4 @@
-import {
-  email,
-  required,
-  useRecordContext,
-  useTranslate,
-  type Validator,
-} from "ra-core";
+import { email, useRecordContext, useTranslate } from "ra-core";
 import type { FocusEvent, ClipboardEventHandler } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
 import { BooleanInput } from "@/components/admin/boolean-input";
@@ -16,6 +10,7 @@ import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
+import { validateRequired } from "../misc/validateRequired";
 import { FormRow, FormSection } from "../misc/redesign/FormSection";
 import { isUploadedImageSrc } from "../misc/redesign/avatarUtils";
 import { isSupabaseBackend } from "../companies/useAccountLinks";
@@ -34,11 +29,6 @@ import { ProviderConflictAlert } from "./ProviderConflictAlert";
 import { useContactStatusUpdate } from "./useContactStatusUpdate";
 
 const FIELD_CLASS = "min-w-0 flex-[1_1_220px]";
-
-// Without the isRequired flag of required(), a label gets no asterisk next to its drawn text.
-const checkRequired = required();
-const validateRequired: Validator = (value, values) =>
-  checkRequired(value, values);
 
 export const ContactInputs = () => (
   <div>

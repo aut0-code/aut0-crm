@@ -607,6 +607,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/validateRequired.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/usePapaParse.tsx",
           "type": "registry:component"
         },
@@ -1015,6 +1019,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealDialog.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealDetails.tsx",
           "type": "registry:component"
         },
@@ -1267,6 +1275,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ProspectOutreachLink.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ProspectFilters.tsx",
           "type": "registry:component"
         },
@@ -1296,6 +1308,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactTagsInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactTable.tsx",
           "type": "registry:component"
         },
         {
@@ -1484,10 +1500,6 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyCreate.tsx",
-          "type": "registry:component"
-        },
-        {
-          "path": "src/components/atomic-crm/companies/CompanyContactsMobile.tsx",
           "type": "registry:component"
         },
         {

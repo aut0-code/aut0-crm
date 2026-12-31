@@ -98,7 +98,7 @@ const AccountRoster = ({
   );
 };
 
-const RetryBanner = ({
+export const RetryBanner = ({
   message,
   onRetry,
 }: {
@@ -252,7 +252,7 @@ export const CompanyContactsTable = ({
             width: "18%",
           },
         ]}
-        className={FIT_CHIPS_WHEN_NARROW}
+        className={cn(FIT_CHIPS_WHEN_NARROW, NARROW_COLUMNS)}
         data-region="contacts"
       >
         {contacts.map((contact) => (
@@ -273,6 +273,11 @@ export const CompanyContactsTable = ({
 };
 
 const FIT_CHIPS_WHEN_NARROW = "@max-2xl:table-auto";
+const NARROW_COLUMNS = cn(
+  "@max-md:[&_:is(th,td):is(:nth-child(2),:nth-child(4))]:hidden",
+  "@max-md:[&_thead_th:first-child]:w-auto!",
+  "@max-md:[&_thead_th:nth-child(3)]:w-32!",
+);
 const NAME_LINE = "truncate @max-2xl:whitespace-normal @max-2xl:wrap-anywhere";
 
 const ContactRow = ({
