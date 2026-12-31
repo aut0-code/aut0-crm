@@ -1,4 +1,9 @@
-import type { Identifier } from "ra-core";
+import {
+  HttpError,
+  type DataProvider,
+  type Identifier,
+  type UpdateParams,
+} from "ra-core";
 
 import { readRows, type LinkedCompany } from "./account-roster";
 import { getSupabaseClient } from "./supabase";
@@ -160,5 +165,72 @@ export const fetchProviderProfile = async (
     npis: identifiers.map(({ value }) => value),
     accounts,
     research: research.length ? research.map(toResearchSource) : [NO_RESEARCH],
+  };
+};
+
+const CLOSED_TASK_MESSAGE_KEY = "crm.today.follow_ups.closed_error";
+
+type TaskCommand =
+  | { operation: "reschedule_task"; payload: { due_date: string | null } }
+  | { operation: "complete_task"; payload?: undefined };
+
+const runTaskCommand = async (
+  taskId: Identifier,
+  { operation, payload }: TaskCommand,
+) => {
+  const { error, status } = await getSupabaseClient().rpc(
+    "execute_crm_command",
+    {
+      p_request_key: crypto.randomUUID(),
+      p_operation: operation,
+      p_payload: { task_id: Number(taskId), ...payload },
+    },
+  );
+  if (!error) return;
+  throw new HttpError(
+    error.hint === "crm_followup_not_open"
+      ? CLOSED_TASK_MESSAGE_KEY
+      : error.message,
+    status,
+    error,
+  );
+};
+
+export const isClosedTaskError = (error: unknown) =>
+  error instanceof Error && error.message === CLOSED_TASK_MESSAGE_KEY;
+
+export const updateTask = async (
+  { data, previousData, ...params }: UpdateParams,
+  updateRow: DataProvider["update"],
+): Promise<any> => {
+  const { due_date, done_date, ...fields } = data;
+  const isRescheduled =
+    due_date !== undefined && due_date !== previousData.due_date;
+  const isCompleted = done_date != null && previousData.done_date == null;
+  if (done_date === null && previousData.done_date != null) {
+    throw new HttpError(CLOSED_TASK_MESSAGE_KEY, 400);
+  }
+
+  // First, so that a refusal leaves the other fields unsaved too.
+  if (isRescheduled) {
+    await runTaskCommand(params.id, {
+      operation: "reschedule_task",
+      payload: { due_date },
+    });
+  }
+  if (isCompleted) {
+    await runTaskCommand(params.id, { operation: "complete_task" });
+  }
+  const saved = await updateRow("tasks", {
+    ...params,
+    data: fields,
+    previousData,
+  });
+  return {
+    data: {
+      ...saved.data,
+      ...(isRescheduled && { due_date }),
+      ...(isCompleted && { done_date }),
+    },
   };
 };

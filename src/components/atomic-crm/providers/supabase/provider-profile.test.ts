@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fetchProviderProfile } from "./provider-profile";
+import type { Task } from "../../types";
+import { getDataProvider } from "./dataProvider";
+import { fetchProviderProfile, isClosedTaskError } from "./provider-profile";
 
 vi.hoisted(() => {
   window._atomicCrmConfig = {
@@ -231,4 +233,146 @@ describe("fetchProviderProfile", () => {
       });
     },
   );
+});
+
+describe("updating a follow-up", () => {
+  const OPEN_TASK: Task = {
+    id: 7,
+    contact_id: AVERY,
+    sales_id: 3,
+    type: "call",
+    text: "Call back",
+    due_date: "2026-12-01T15:00:00+00:00",
+    done_date: null,
+  };
+  const LATER = "2027-01-08T15:00:00.000Z";
+  const DONE_AT = "2026-12-31T10:00:00.000Z";
+  const CLOSED = {
+    code: "22023",
+    message: "open follow-up not found",
+    hint: "crm_followup_not_open",
+  };
+
+  type SentRequest = { method: string; path: string; body: Row };
+
+  let sent: SentRequest[];
+  let refusal: Row | null;
+
+  beforeEach(() => {
+    sent = [];
+    refusal = null;
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const path = new URL(String(input)).pathname.replace("/rest/v1/", "");
+        sent = [...sent, { method: String(init?.method), path, body }];
+        if (path !== "rpc/execute_crm_command") {
+          return Response.json({ ...OPEN_TASK, ...body });
+        }
+        return refusal
+          ? Response.json(refusal, { status: 400 })
+          : Response.json([{ result_entity_type: "tasks" }]);
+      },
+    );
+    return () => vi.unstubAllGlobals();
+  });
+
+  const updateTask = (data: Partial<Task>, previousData: Task = OPEN_TASK) =>
+    getDataProvider().update("tasks", {
+      id: previousData.id,
+      data,
+      previousData,
+    });
+
+  const command = (p_operation: string, p_payload: Row) => ({
+    method: "POST",
+    path: "rpc/execute_crm_command",
+    body: { p_request_key: expect.any(String), p_operation, p_payload },
+  });
+
+  it("completes through the server command and never writes the row", async () => {
+    const { data } = await updateTask({ done_date: DONE_AT });
+
+    expect(sent).toEqual([command("complete_task", { task_id: 7 })]);
+    expect(data).toEqual({ ...OPEN_TASK, done_date: DONE_AT });
+  });
+
+  it("reschedules through the server command and never writes the row", async () => {
+    const { data } = await updateTask({ due_date: LATER });
+
+    expect(sent).toEqual([
+      command("reschedule_task", { task_id: 7, due_date: LATER }),
+    ]);
+    expect(data).toEqual({ ...OPEN_TASK, due_date: LATER });
+  });
+
+  it("reschedules before it saves the other edited fields", async () => {
+    const { data } = await updateTask({
+      ...OPEN_TASK,
+      text: "Send the brief",
+      due_date: LATER,
+    });
+
+    expect(sent).toEqual([
+      command("reschedule_task", { task_id: 7, due_date: LATER }),
+      { method: "PATCH", path: "tasks", body: { text: "Send the brief" } },
+    ]);
+    expect(data).toMatchObject({ text: "Send the brief", due_date: LATER });
+  });
+
+  it("sends no command when only the text changes", async () => {
+    await updateTask({ ...OPEN_TASK, text: "Send the brief" });
+
+    expect(sent).toEqual([
+      { method: "PATCH", path: "tasks", body: { text: "Send the brief" } },
+    ]);
+  });
+
+  it("uses a new request key for each command", async () => {
+    await updateTask({ due_date: LATER });
+    await updateTask({ due_date: LATER });
+
+    const [first, second] = sent.map(({ body }) => body.p_request_key);
+    expect(first).not.toBe(second);
+  });
+
+  it.each([
+    { change: "reschedule", data: { due_date: LATER, text: "Late edit" } },
+    { change: "complete", data: { done_date: DONE_AT, text: "Late edit" } },
+  ])(
+    "saves nothing when the server refuses to $change a closed follow-up",
+    async ({ data }) => {
+      refusal = CLOSED;
+
+      const error = await updateTask(data).catch((reason) => reason);
+
+      expect(isClosedTaskError(error)).toBe(true);
+      expect(error).toMatchObject({ status: 400 });
+      expect(sent.map(({ method }) => method)).toEqual(["POST"]);
+    },
+  );
+
+  it("refuses to reopen a completed follow-up without a request", async () => {
+    const error = await updateTask(
+      { done_date: null },
+      { ...OPEN_TASK, done_date: DONE_AT },
+    ).catch((reason) => reason);
+
+    expect(isClosedTaskError(error)).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps the status of another failure, so an expired session signs out", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ message: "JWT expired" }, { status: 401 }),
+    );
+
+    const error = await updateTask({ due_date: LATER }).catch(
+      (reason) => reason,
+    );
+
+    expect(error).toMatchObject({ status: 401, message: "JWT expired" });
+    expect(isClosedTaskError(error)).toBe(false);
+  });
 });

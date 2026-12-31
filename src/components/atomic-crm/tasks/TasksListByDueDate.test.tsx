@@ -1,15 +1,20 @@
-import { addDays, format, set } from "date-fns";
+import { addDays, format, set, subMinutes } from "date-fns";
 import { RecordContextProvider } from "ra-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import { buildContact, buildSale, StoryWrapper } from "@/test/StoryWrapper";
 import { ContactTasksList } from "../contacts/ContactTasksList";
+import type { Task } from "../types";
 
 const SATURDAY = new Date(2026, 11, 26, 10);
 const WEEK = Array.from({ length: 7 }, (_, day) => addDays(SATURDAY, day));
 
-const renderTaskDueIn = async (days: number, now: Date) => {
+const renderTaskDueIn = async (
+  days: number,
+  now: Date,
+  overrides: Partial<Task> = {},
+) => {
   vi.setSystemTime(now);
   await page.viewport(375, 667);
   const contact = buildContact({ first_name: "Avery", last_name: "Test" });
@@ -18,6 +23,10 @@ const renderTaskDueIn = async (days: number, now: Date) => {
     <StoryWrapper
       data={{
         contacts: [contact],
+        sales: [
+          buildSale({ id: 0, first_name: "Riley", last_name: "Chen" }),
+          buildSale({ id: 2, first_name: "Jordan", last_name: "Reyes" }),
+        ],
         tasks: [
           {
             id: 1,
@@ -26,6 +35,7 @@ const renderTaskDueIn = async (days: number, now: Date) => {
             type: "call",
             text: "Synthetic follow-up",
             due_date: dueDate.toISOString(),
+            ...overrides,
           },
         ],
       }}
@@ -61,5 +71,52 @@ describe("TasksListByDueDate", () => {
     await expect.element(screen.getByText("Later")).toBeVisible();
     expect(screen.getByRole("checkbox").all()).toHaveLength(1);
     expect(screen.getByText("Tomorrow").query()).toBeNull();
+  });
+
+  it("names the one person a task is assigned to", async () => {
+    const screen = await renderTaskDueIn(1, SATURDAY, { sales_id: 2 });
+
+    await expect
+      .element(screen.getByText("Assigned to Jordan Reyes"))
+      .toBeVisible();
+    expect(screen.getByText(/Assigned to/).all()).toHaveLength(1);
+  });
+
+  it("lists a task completed a minute ago under Completed, not Overdue", async () => {
+    const screen = await renderTaskDueIn(-3, SATURDAY, {
+      done_date: subMinutes(SATURDAY, 1).toISOString(),
+    });
+
+    await expect.element(screen.getByText("Completed")).toBeVisible();
+    expect(screen.getByText("Overdue").query()).toBeNull();
+    await expect.element(screen.getByRole("checkbox")).toBeChecked();
+  });
+
+  it("offers no way to reopen, reschedule or edit a completed task", async () => {
+    const screen = await renderTaskDueIn(-3, SATURDAY, {
+      done_date: subMinutes(SATURDAY, 1).toISOString(),
+    });
+
+    await expect
+      .element(screen.getByRole("checkbox"))
+      .toHaveAttribute("aria-disabled", "true");
+    await screen.getByRole("button", { name: "task actions" }).click();
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Delete" }))
+      .toBeVisible();
+    expect(screen.getByRole("menuitem").all()).toHaveLength(1);
+  });
+
+  it("moves an overdue task to Completed when checked, and back with Undo", async () => {
+    const screen = await renderTaskDueIn(-3, SATURDAY);
+    await expect.element(screen.getByText("Overdue")).toBeVisible();
+
+    await screen.getByRole("checkbox").click();
+
+    await expect.element(screen.getByText("Completed")).toBeVisible();
+    await expect.element(screen.getByText("Overdue")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Undo" }).click();
+    await expect.element(screen.getByText("Overdue")).toBeVisible();
+    await expect.element(screen.getByRole("checkbox")).not.toBeChecked();
   });
 });

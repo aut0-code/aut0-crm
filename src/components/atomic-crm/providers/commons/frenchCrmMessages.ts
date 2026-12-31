@@ -606,6 +606,7 @@ export const frenchCrmMessages = {
       },
       empty: "Aucune tâche pour l'instant",
       filters: {
+        completed: "Terminées",
         later: "Plus tard",
         overdue: "En retard",
         this_week: "Cette semaine",

@@ -589,6 +589,7 @@ export const englishCrmMessages = {
       },
       empty: "No tasks yet",
       filters: {
+        completed: "Completed",
         later: "Later",
         overdue: "Overdue",
         this_week: "This week",

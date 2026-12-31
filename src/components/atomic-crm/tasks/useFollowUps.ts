@@ -9,7 +9,9 @@ import {
 } from "ra-core";
 import { useSyncExternalStore } from "react";
 
+import { isClosedTaskError } from "../providers/supabase/provider-profile";
 import type { Task } from "../types";
+import { isDone } from "./tasksPredicate";
 
 export const useTasksByDueDate = ({
   filterByContact,
@@ -53,6 +55,11 @@ const settle = (taskId?: Identifier) =>
 export const usePendingDoneIds = () =>
   useSyncExternalStore(subscribe, () => pendingDoneIds);
 
+export const useIsTaskDone = (task: Task) => {
+  const isPendingDone = usePendingDoneIds().includes(task.id);
+  return isDone(task) || isPendingDone;
+};
+
 // Not ra-core's undoable `useUpdate`: it rolls back a snapshot of the whole tasks
 // cache, so saving or undoing one task overwrites the pending state of the others.
 export const useMarkTaskDone = () => {
@@ -72,14 +79,22 @@ export const useMarkTaskDone = () => {
           fetchStatus: "fetching",
         });
       },
-      onError: (_error, { id }) => {
+      onError: (error, { id }) => {
         settle(id);
-        notify("crm.today.follow_ups.save_error", { type: "error" });
+        notify(
+          isClosedTaskError(error)
+            ? error.message
+            : "crm.today.follow_ups.save_error",
+          { type: "error" },
+        );
+        queryClient.invalidateQueries({ queryKey: ["tasks", "getList"] });
       },
     },
   );
 
   return (task: Task) => {
+    // On phones, a tap on the checkbox also reaches the row around it.
+    if (isDone(task) || pendingDoneIds.includes(task.id)) return;
     const doneDate = new Date().toISOString();
     setPendingDoneIds([...pendingDoneIds, task.id]);
     addUndoableMutation(({ isUndo }) => {
@@ -100,25 +115,31 @@ export const useMarkTaskDone = () => {
   };
 };
 
-export const useReopenTask = () => {
+export const useRescheduleTask = () => {
   const notify = useNotify();
   const queryClient = useQueryClient();
-  const [update, { isPending: isReopening }] = useUpdate<Task>(
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ["tasks", "getList"] });
+  const [update] = useUpdate<Task>(
     "tasks",
     {},
     {
-      onSuccess: () =>
-        queryClient.invalidateQueries({ queryKey: ["tasks", "getList"] }),
-      onError: () =>
-        notify("crm.today.follow_ups.reopen_error", { type: "error" }),
+      onSuccess: refresh,
+      onError: (error) => {
+        notify(
+          isClosedTaskError(error)
+            ? error.message
+            : "crm.today.follow_ups.reschedule_error",
+          { type: "error" },
+        );
+        refresh();
+      },
     },
   );
-  const reopen = (task: Task) =>
+  return (task: Task, dueDate: string) =>
     update("tasks", {
       id: task.id,
-      data: { done_date: null },
+      data: { due_date: dueDate },
       previousData: task,
     });
-
-  return { reopen, isReopening };
 };

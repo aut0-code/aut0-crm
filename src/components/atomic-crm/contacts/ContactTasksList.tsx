@@ -13,9 +13,8 @@ import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
 import { TasksListByDueDate } from "../tasks/TasksListByDueDate";
 import { isDone, isOverdue, isRecentlyDone } from "../tasks/tasksPredicate";
 import {
+  useIsTaskDone,
   useMarkTaskDone,
-  usePendingDoneIds,
-  useReopenTask,
   useTasksByDueDate,
 } from "../tasks/useFollowUps";
 import type { Contact, Task } from "../types";
@@ -109,16 +108,14 @@ const ContactFollowUpRow = ({
 }) => {
   const translate = useTranslate();
   const dateLabel = useDateLabel();
-  const { reopen, isReopening } = useReopenTask();
-  const isPendingDone = usePendingDoneIds().includes(task.id);
-  const isChecked = isDone(task) || isPendingDone;
+  const isChecked = useIsTaskDone(task);
   return (
     <li className="flex gap-[11px] border-b py-[11px] last:border-b-0">
       <input
         type="checkbox"
         checked={isChecked}
-        disabled={isPendingDone || isReopening}
-        onChange={() => (isChecked ? reopen(task) : onMarkDone(task))}
+        disabled={isChecked}
+        onChange={() => onMarkDone(task)}
         aria-label={translate("crm.today.follow_ups.mark_done", {
           text: task.text,
         })}
@@ -142,7 +139,7 @@ const ContactFollowUpRow = ({
         <span
           className={cn(
             "text-[13.5px] whitespace-nowrap",
-            isOverdue(task.due_date)
+            !isChecked && isOverdue(task.due_date)
               ? "text-chip-orange-fg"
               : "text-foreground-soft",
           )}
