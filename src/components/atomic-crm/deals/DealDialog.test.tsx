@@ -8,7 +8,7 @@ import {
   buildSale,
 } from "@/test/StoryWrapper";
 
-const WIDTHS = [320, 390, 768, 1024, 1280, 1920];
+const WIDTHS = [320, 390, 463, 465, 600, 639, 640, 768, 1024, 1280, 1920];
 const DIALOG_WIDTH = 432;
 const LONG_NAME =
   "Greater Northwestern Anesthesiology and Orthopedics Associates of Minneapolis";

@@ -17,7 +17,7 @@ export const DealDialogContent = ({
 }: ComponentProps<typeof DialogContent>) => (
   <DialogContent
     showCloseButton={false}
-    className={cn("sm:max-w-[432px]", className)}
+    className={cn("max-w-[min(100%-2rem,432px)] sm:max-w-[432px]", className)}
     {...props}
   />
 );

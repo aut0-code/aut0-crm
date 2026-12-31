@@ -13,7 +13,7 @@ const STORY_ID = "redesign-deal-dialogs--new-deal";
 const REGION = "new-deal";
 const FIELDS = ["Name", "Company", "Fee, % of wins", "Term"];
 const PHONE_WIDTHS = [320, 390];
-const WIDTHS = [...PHONE_WIDTHS, 768, 1024, 1280, 1920];
+const WIDTHS = [...PHONE_WIDTHS, 600, 768, 1024, 1280, 1920];
 const DIALOG_WIDTH = 432;
 
 const { openStory } = setUpStorybook();

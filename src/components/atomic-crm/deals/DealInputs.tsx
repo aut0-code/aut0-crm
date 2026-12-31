@@ -1,5 +1,11 @@
 import { ChevronDown } from "lucide-react";
-import { maxValue, minValue, useRecordContext, useTranslate } from "ra-core";
+import {
+  maxValue,
+  minValue,
+  required,
+  useRecordContext,
+  useTranslate,
+} from "ra-core";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
@@ -12,7 +18,7 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { AutocompleteContactInput } from "../contacts/AutocompleteContactInput.tsx";
 import { validateRequired } from "../misc/validateRequired";
-import { getSaleName } from "../sales/useOtherAccountManagers";
+import { AccountManagerInput } from "../sales/AccountManagerInput";
 import type { Deal } from "../types";
 import {
   findDealLabel,
@@ -23,7 +29,10 @@ import {
 import { CLOSED_STAGES } from "./stages";
 
 const validateFee = [minValue(0), maxValue(100), validateTwoDecimals];
+const validateCompany = required();
 const TERM_MONTHS = [6, 12, 24, 36];
+
+const dropdownIcon = <ChevronDown className="text-muted-foreground" />;
 
 export const DealInputs = () => (
   <>
@@ -40,18 +49,11 @@ export const DealInputs = () => (
       source="expected_closing_date"
       helperText={false}
     />
-    <ReferenceInput
-      source="sales_id"
-      reference="sales"
-      sort={{ field: "last_name", order: "ASC" }}
-      filter={{ "disabled@neq": true }}
-    >
-      <SelectInput
-        label="resources.deals.fields.sales_id"
-        optionText={getSaleName}
-        helperText={false}
-      />
-    </ReferenceInput>
+    <AccountManagerInput
+      label="resources.deals.fields.sales_id"
+      icon={dropdownIcon}
+      modal
+    />
     <TextInput source="description" multiline rows={3} helperText={false} />
   </>
 );
@@ -65,12 +67,13 @@ export const DealCompanyInput = () => {
   return (
     <ReferenceInput source="company_id" reference="companies">
       <AutocompleteCompanyInput
-        label="resources.deals.fields.company_id"
+        // An element label gets no asterisk from required(), which the input needs to refuse a deselection.
+        label={<>{translate("resources.deals.fields.company_id")}</>}
         placeholder={translate(
           "resources.companies.billing_links.select_company",
         )}
-        icon={<ChevronDown className="text-muted-foreground" />}
-        validate={validateRequired}
+        icon={dropdownIcon}
+        validate={validateCompany}
         modal
       />
     </ReferenceInput>

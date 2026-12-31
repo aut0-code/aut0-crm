@@ -1,7 +1,7 @@
 import { format } from "date-fns";
 import { HttpError } from "ra-core";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import {
   StoryWrapper,
@@ -85,6 +85,20 @@ beforeEach(() => {
 });
 
 describe("deal stage actions", () => {
+  it.each(["Mark won", "Mark lost"])(
+    "keeps the drawn width of %s on a small tablet",
+    async (action) => {
+      await page.viewport(600, 800);
+
+      const dialog = await openCloseForm(await renderDeal(), action);
+
+      await expect
+        .poll(() => dialog.element().getBoundingClientRect().width)
+        .toBe(432);
+      await page.viewport(1280, 800);
+    },
+  );
+
   it.each([
     {
       name: "an initial deal",

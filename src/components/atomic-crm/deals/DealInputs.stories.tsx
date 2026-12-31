@@ -69,10 +69,12 @@ export const EditForm = ({
   stage = "won",
   onSave,
   deal,
+  data,
 }: {
   stage?: string;
   onSave?: (deal: Deal) => void;
   deal?: Partial<Deal>;
+  data?: any;
 }) => (
   <StoryWrapper
     data={{
@@ -88,6 +90,7 @@ export const EditForm = ({
           ...deal,
         }),
       ],
+      ...data,
     }}
   >
     <EditBase

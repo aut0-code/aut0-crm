@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
+import { buildSale } from "@/test/StoryWrapper";
+
 import { CreateForm, EditForm } from "./DealInputs.stories";
 
 type Screen = Awaited<ReturnType<typeof render>>;
@@ -199,6 +201,71 @@ describe("DealInputs", () => {
     await expect
       .poll(() => saved.mock.lastCall?.[0])
       .toMatchObject({ name: "Renamed", term_months: 18 });
+  });
+
+  it("keeps the company when it is picked again", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({ onSave: saved });
+    const company = screen.getByRole("combobox", {
+      name: "Company",
+      exact: true,
+    });
+    await expect.element(company).toHaveTextContent("Acme");
+
+    await company.click();
+    await screen.getByRole("option", { name: "Acme", exact: true }).click();
+    await screen.getByRole("textbox", { name: /^name/i }).fill("Renamed");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ name: "Renamed", company_id: 1 });
+    await expect.element(company).toHaveTextContent("Acme");
+  });
+
+  it("finds and assigns a manager beyond the first page of a large team", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({
+      onSave: saved,
+      deal: { sales_id: 1 },
+      data: {
+        sales: Array.from({ length: 60 }, (_, index) =>
+          buildSale({
+            id: index + 1,
+            first_name: "Pat",
+            last_name: `Manager${String(index + 1).padStart(2, "0")}`,
+          }),
+        ),
+      },
+    });
+    const manager = screen.getByRole("combobox", { name: "Account manager" });
+    await expect.element(manager).toHaveTextContent("Pat Manager01");
+
+    await manager.click();
+    await screen.getByPlaceholder("Search...").fill("Manager60");
+    await screen.getByRole("option", { name: "Pat Manager60" }).click();
+    await expect.element(manager).toHaveTextContent("Pat Manager60");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ sales_id: 60 });
+  });
+
+  it("clears the account manager", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({
+      onSave: saved,
+      deal: { sales_id: 1 },
+      data: { sales: [buildSale({ id: 1 })] },
+    });
+
+    await screen.getByRole("button", { name: "Clear value" }).click();
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ sales_id: null });
   });
 
   it("changes the account manager", async () => {
