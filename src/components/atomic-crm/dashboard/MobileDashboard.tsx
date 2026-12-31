@@ -1,9 +1,11 @@
-import { useGetList, useTimeout } from "ra-core";
+import { useGetList, useTimeout, useTranslate } from "ra-core";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import type { Contact, ContactNote } from "../types";
 import { DashboardActivityLog } from "./DashboardActivityLog";
 import { DashboardStepper } from "./DashboardStepper";
+import { DecisionBand } from "./DecisionBand";
+import { useTodayLabel } from "./useTodayLabel";
 import { Welcome } from "./Welcome";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
@@ -34,17 +36,19 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => {
   );
 };
 
-const Loading = () => (
-  <Wrapper>
+const LoadingCards = () => (
+  <div>
     <Skeleton className="h-4 w-3/4 mb-4" />
     <Skeleton className="h-4 w-full mb-2" />
     <Skeleton className="h-4 w-full mb-2" />
     <Skeleton className="h-4 w-full mb-2" />
     <Skeleton className="h-4 w-full mb-2" />
-  </Wrapper>
+  </div>
 );
 
 export const MobileDashboard = () => {
+  const translate = useTranslate();
+  const todayLabel = useTodayLabel();
   const {
     data: dataContact,
     total: totalContact,
@@ -60,11 +64,7 @@ export const MobileDashboard = () => {
 
   const isPending = isPendingContact || isPendingContactNotes;
 
-  if (isPending) {
-    return oneSecondHasPassed ? <Loading /> : null;
-  }
-
-  if (!totalContact) {
+  if (!isPending && totalContact === 0) {
     return (
       <Wrapper>
         <DashboardStepper step={1} />
@@ -72,7 +72,7 @@ export const MobileDashboard = () => {
     );
   }
 
-  if (!totalContactNotes) {
+  if (!isPending && totalContact && totalContactNotes === 0) {
     return (
       <Wrapper>
         <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
@@ -82,9 +82,24 @@ export const MobileDashboard = () => {
 
   return (
     <Wrapper>
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 mt-1">
-        {config.isDemo ? <Welcome /> : null}
-        <DashboardActivityLog />
+      <div className="flex flex-col gap-4 pt-2">
+        <div className="leading-[1.45]">
+          <h1 className="text-[27px] leading-[1.15] font-semibold tracking-[-0.02em]">
+            {translate("crm.today.title")}
+          </h1>
+          <p className="mt-[3px] text-[15px] text-foreground-soft">
+            {todayLabel}
+          </p>
+        </div>
+        <DecisionBand variant="phone" />
+        {isPending ? (
+          oneSecondHasPassed && <LoadingCards />
+        ) : (
+          <>
+            {config.isDemo ? <Welcome /> : null}
+            <DashboardActivityLog />
+          </>
+        )}
       </div>
     </Wrapper>
   );
