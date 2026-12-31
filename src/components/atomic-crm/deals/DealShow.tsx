@@ -27,9 +27,7 @@ import type { Deal } from "../types";
 import { DealOutcome } from "./DealOutcome";
 import { DealParticipants } from "./DealParticipants";
 import { DealSheetHeader } from "./DealSheetHeader";
-import { DealStageActions } from "./DealStageActions";
 import {
-  findDealLabel,
   formatDealCategories,
   formatISODateString,
   getDealEstimate,
@@ -149,7 +147,7 @@ const DealNotFound = () => {
 
 const DealBody = ({ record }: { record: Deal }) => {
   const translate = useTranslate();
-  const { dealStages, dealCategories, currency } = useConfigurationContext();
+  const { dealCategories, currency } = useConfigurationContext();
   const closingDate = record.expected_closing_date;
   const estimate = getDealEstimate(record);
 
@@ -157,8 +155,10 @@ const DealBody = ({ record }: { record: Deal }) => {
     <>
       {record.archived_at ? <ArchivedBanner record={record} /> : null}
 
+      <DealOutcome deal={record} />
+
       {/* The margin puts the participants at the design's subpixel offset until later parts of #496 replace this block. */}
-      <div className="mx-4 mt-4 mb-[16.825px] flex flex-wrap gap-8">
+      <div className="mx-4 mt-4 mb-[17.1px] flex flex-wrap gap-8">
         <div className="flex flex-col">
           <span className="text-xs text-muted-foreground tracking-wide">
             {translate("resources.deals.fields.expected_closing_date")}
@@ -205,19 +205,7 @@ const DealBody = ({ record }: { record: Deal }) => {
             </span>
           </div>
         )}
-
-        <div className="flex flex-col">
-          <span className="text-xs text-muted-foreground tracking-wide">
-            {translate("resources.deals.fields.stage")}
-          </span>
-          <DealStageActions
-            deal={record}
-            stageLabel={findDealLabel(dealStages, record.stage)}
-          />
-        </div>
       </div>
-
-      <DealOutcome deal={record} />
 
       <DealParticipants key={record.id} deal={record} />
 

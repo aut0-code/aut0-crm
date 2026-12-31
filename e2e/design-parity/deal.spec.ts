@@ -9,7 +9,7 @@ import {
 const SEED_TIMEOUT_MS = 120_000;
 const SCREEN = "deal";
 const THEMES: Theme[] = ["light", "dark"];
-const OWNED_REGIONS = ["sheet-header", "participants"];
+const OWNED_REGIONS = ["sheet-header", "agreement-progress", "participants"];
 const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
 const PHONE_BREAKPOINT = 768;
 const SHEET_WIDTH = 600;
@@ -36,6 +36,9 @@ const openSheet = async (options: Parameters<typeof openScreen>[0]) => {
   const sheet = sheetOf(page);
   await expect(sheet.getByText("Orthopedics")).toBeVisible();
   await expect(sheet.getByText("15% of wins")).toBeVisible();
+  await expect(
+    sheet.getByText("Won needs a signature date and evidence."),
+  ).toBeVisible();
   await expect(sheet.getByText("Lena Ortiz")).toBeVisible();
   await expect(sheet.getByText("Tomas Berg")).toBeVisible();
   await expect(sheet.locator('[data-slot="skeleton"]')).toHaveCount(0);

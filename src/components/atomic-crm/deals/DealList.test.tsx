@@ -107,7 +107,7 @@ describe("DealList", () => {
 
     const deal = screen.getByRole("dialog");
     await expect
-      .element(deal.getByText("Stage", { exact: true }))
+      .element(deal.getByRole("group", { name: "Agreement progress" }))
       .toBeVisible();
     await expect
       .element(deal.getByText("Yearly estimate"))

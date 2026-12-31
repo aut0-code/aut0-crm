@@ -13,6 +13,18 @@ const en = {
     not_found_title: "Deal not found",
     not_found_description: "It may have been deleted or merged.",
     add_participant: "Add",
+    progress: {
+      label: "Agreement progress",
+      now: "Now",
+      rule: "Won needs a signature date and evidence. Lost needs a reason. A closed deal cannot be reopened.",
+      mark_onboarded: "Mark onboarded",
+      record_first_use: "Record first use",
+      date_saved: "Date saved",
+      future_date: "The date cannot be in the future",
+      date_invalid:
+        "Not saved: the date was not accepted. Use a date between 1900 and today.",
+      date_error: "The date could not be saved. Try again.",
+    },
   },
   card: {
     fee: "%{fee}% of wins",
@@ -52,6 +64,18 @@ const fr = {
     not_found_title: "Affaire introuvable",
     not_found_description: "Elle a peut-être été supprimée ou fusionnée.",
     add_participant: "Ajouter",
+    progress: {
+      label: "Progression de l'accord",
+      now: "En cours",
+      rule: "Une affaire gagnée exige une date et une preuve de signature. Une affaire perdue exige un motif. Une affaire clôturée ne peut pas être rouverte.",
+      mark_onboarded: "Marquer comme intégrée",
+      record_first_use: "Enregistrer la première utilisation",
+      date_saved: "Date enregistrée",
+      future_date: "La date ne peut pas être dans le futur",
+      date_invalid:
+        "Non enregistré : la date n'a pas été acceptée. Indiquez une date entre 1900 et aujourd'hui.",
+      date_error: "La date n'a pas pu être enregistrée. Réessayez.",
+    },
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",
