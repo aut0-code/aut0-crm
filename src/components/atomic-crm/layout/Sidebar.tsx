@@ -81,12 +81,12 @@ export const Sidebar = () => {
   return (
     <aside
       data-region="sidebar"
-      className="sticky top-0 flex h-dvh flex-[1_0_232px] flex-col gap-[26px] overflow-y-auto bg-sidebar-gradient px-3.5 pt-[22px] pb-3.5 leading-[1.45] text-white"
+      className="sticky top-0 flex h-dvh flex-[1_0_232px] flex-col gap-[18px] overflow-y-auto bg-sidebar-gradient px-3.5 pt-[22px] pb-3.5 leading-[1.45] text-white"
     >
       <Link
         to="/"
         aria-label={title}
-        className="flex items-end gap-[9px] px-2.5 no-underline"
+        className="flex shrink-0 items-end gap-[9px] px-2.5 pb-2 no-underline"
       >
         <img
           src={darkModeLogo}
@@ -99,7 +99,7 @@ export const Sidebar = () => {
       </Link>
       <nav
         aria-label={translate("crm.layout.nav.label")}
-        className="flex flex-col gap-[3px]"
+        className="flex shrink-0 flex-col gap-[3px]"
       >
         {SECTIONS.map((section) => (
           <SectionLink
@@ -109,7 +109,7 @@ export const Sidebar = () => {
           />
         ))}
       </nav>
-      <SideSectionSlot className="-my-2" />
+      <SideSectionSlot />
       <PersonCard />
     </aside>
   );

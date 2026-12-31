@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   downloadCSV,
+  FilterLiveForm,
   InfiniteListBase,
   useGetIdentity,
   useListContext,
@@ -15,6 +16,7 @@ import { BulkExportButton } from "@/components/admin/bulk-export-button";
 import { CreateButton } from "@/components/admin/create-button";
 import { ExportButton } from "@/components/admin/export-button";
 import { List } from "@/components/admin/list";
+import { SearchInput } from "@/components/admin/search-input";
 import { SelectAllButton } from "@/components/admin/select-all-button";
 import { SortButton } from "@/components/admin/sort-button";
 import { Card } from "@/components/ui/card";
@@ -31,6 +33,7 @@ import {
 import {
   ContactListFilterSummary,
   ContactListFilter,
+  ContactSideFilters,
 } from "./ContactListFilter";
 import { ProspectCohortSwitch } from "./ProspectCohortSwitch";
 import { TopToolbar } from "../layout/TopToolbar";
@@ -78,6 +81,7 @@ const useClearAllFilters = () => {
 };
 
 const ContactListLayoutDesktop = () => {
+  const translate = useTranslate();
   const { data, error, isPending, isPlaceholderData, filterValues } =
     useListContext();
   const { clearCount, clearAllFilters } = useClearAllFilters();
@@ -95,14 +99,24 @@ const ContactListLayoutDesktop = () => {
   }
 
   return (
-    <div className="flex flex-wrap gap-8">
-      <ContactListFilter key={clearCount} />
-      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
-        <ProspectCohortSwitch />
-        <Card className="py-0">
-          <ContactListContent onClearFilters={clearAllFilters} />
-        </Card>
+    <div className="flex flex-col gap-4">
+      <ContactSideFilters />
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="w-72">
+          <FilterLiveForm key={clearCount}>
+            <SearchInput
+              source="q"
+              placeholder={translate("resources.contacts.filters.search")}
+            />
+          </FilterLiveForm>
+        </div>
+        <div className="flex-1">
+          <ProspectCohortSwitch />
+        </div>
       </div>
+      <Card className="py-0">
+        <ContactListContent onClearFilters={clearAllFilters} />
+      </Card>
       <BulkActionsToolbar>
         <ContactBulkActionButtons />
       </BulkActionsToolbar>

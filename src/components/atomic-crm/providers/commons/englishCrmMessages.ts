@@ -482,7 +482,6 @@ export const englishCrmMessages = {
       },
       participants: {
         title: "Participants",
-        count: "%{smart_count} participant |||| %{smart_count} participants",
         empty: "No participants yet.",
         load_error: "Participants could not be loaded.",
         select_label: "Add someone from this practice",
