@@ -123,6 +123,24 @@ describe("the design parity seed", () => {
     ]);
   });
 
+  it("credits each entry of Lena Ortiz's timeline to the person the reference shows", async () => {
+    const entries = await rowsAsRiley(`
+      select entry.entry_kind as kind, entry.actor_kind, member.first_name as actor
+      from public.contact_timeline entry
+      join public.contacts contact on contact.id = entry.contact_id
+      left join public.sales member on member.id = entry.actor_sales_id
+      where contact.last_name = 'Ortiz' and entry.entry_kind <> 'contact_added'
+      order by entry.occurred_at desc, entry.id desc`);
+
+    expect(entries).toEqual([
+      { kind: "email", actor_kind: null, actor: null },
+      { kind: "note", actor_kind: "person", actor: "Sam" },
+      { kind: "draft", actor_kind: "person", actor: "Sam" },
+      { kind: "call", actor_kind: "person", actor: "Riley" },
+      { kind: "deal_added", actor_kind: "person", actor: "Riley" },
+    ]);
+  });
+
   it("gives the three members the shared password and the invited person none", async () => {
     const accounts = await rowsOf(`
       select email, encrypted_password <> ''

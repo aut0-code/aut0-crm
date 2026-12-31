@@ -9,10 +9,12 @@ import { NoteInputs } from "./NoteInputs";
 export const NoteEditForm = ({
   note,
   showStatus,
+  onSaved,
   onClose,
 }: {
   note: ContactNote | DealNote;
   showStatus?: boolean;
+  onSaved?: () => void;
   onClose: () => void;
 }) => {
   const resource = useResourceContext();
@@ -23,7 +25,12 @@ export const NoteEditForm = ({
     update(
       resource,
       { id: note.id, data: values, previousData: note },
-      { onSuccess: onClose },
+      {
+        onSuccess: () => {
+          onSaved?.();
+          onClose();
+        },
+      },
     );
   };
 

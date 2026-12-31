@@ -114,10 +114,18 @@ begin
         else v_ids -> (v_ref.value #>> '{}')
       end);
     end loop;
+    -- The audit log credits an insert to a person only when that person is signed in.
+    if v_item ->> 'table' = 'deals' then
+      perform set_config('request.jwt.claims', jsonb_build_object(
+          'sub', v_users -> replace(v_item #>> '{refs,sales_id}', 'sales/', '') -> 'id', 'role', 'authenticated'
+        )::text, true),
+        set_config('role', 'authenticated', true);
+    end if;
     execute format(
       'insert into public.%1$I (%2$s) select %2$s from jsonb_populate_record(null::public.%1$I, $1) returning id',
       v_item ->> 'table', (select string_agg(quote_ident(name), ', ') from jsonb_object_keys(v_values) as name)
     ) into v_id using v_values;
+    perform set_config('role', 'none', true), set_config('request.jwt.claims', '', true);
     v_ids := v_ids || jsonb_build_object(concat_ws('/', v_item ->> 'table', v_item ->> 'key'), v_id);
   end loop;
 
