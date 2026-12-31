@@ -207,6 +207,16 @@ describe("Follow-ups on phones", () => {
       ]);
   });
 
+  it("lists a follow-up without a due date under Later, with no date", async () => {
+    await renderPhone([buildTask(1, 0, { due_date: null })], {
+      screen: <MobileTasksList />,
+    });
+
+    await expect
+      .poll(readHeadingsAndRows)
+      .toEqual(["Later 1", ["Follow-up 1", "Call with Marcus Webb"]]);
+  });
+
   it("lists all five groups in order on the follow-ups page", async () => {
     await renderPhone(
       [

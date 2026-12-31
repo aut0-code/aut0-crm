@@ -11,10 +11,11 @@ import { AddTask } from "../tasks/AddTask";
 import { TaskActionsMenu } from "../tasks/Task";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
 import { TasksListByDueDate } from "../tasks/TasksListByDueDate";
-import { isDone, isOverdue } from "../tasks/tasksPredicate";
+import { isDone, isOverdue, isRecentlyDone } from "../tasks/tasksPredicate";
 import {
   useMarkTaskDone,
   usePendingDoneIds,
+  useReopenTask,
   useTasksByDueDate,
 } from "../tasks/useFollowUps";
 import type { Contact, Task } from "../types";
@@ -66,9 +67,8 @@ export const ContactFollowUpsCard = ({ contact }: { contact: Contact }) => {
     refetch,
   } = useTasksByDueDate({ filterByContact: contact.id });
   const markDone = useMarkTaskDone();
-  const pendingDoneIds = usePendingDoneIds();
-  const openTasks = tasks?.filter(
-    (task) => !isDone(task) && !pendingDoneIds.includes(task.id),
+  const listedTasks = tasks?.filter(
+    (task) => !isDone(task) || isRecentlyDone(task),
   );
 
   return (
@@ -86,13 +86,13 @@ export const ContactFollowUpsCard = ({ contact }: { contact: Contact }) => {
           onRetry={() => refetch()}
         />
       )}
-      {openTasks?.length === 0 && (
+      {listedTasks?.length === 0 && (
         <p className="pt-3 text-muted-foreground">
           {translate("crm.today.follow_ups.empty")}
         </p>
       )}
       <ul>
-        {openTasks?.map((task) => (
+        {listedTasks?.map((task) => (
           <ContactFollowUpRow key={task.id} task={task} onMarkDone={markDone} />
         ))}
       </ul>
@@ -109,12 +109,16 @@ const ContactFollowUpRow = ({
 }) => {
   const translate = useTranslate();
   const dateLabel = useDateLabel();
+  const { reopen, isReopening } = useReopenTask();
+  const isPendingDone = usePendingDoneIds().includes(task.id);
+  const isChecked = isDone(task) || isPendingDone;
   return (
     <li className="flex gap-[11px] border-b py-[11px] last:border-b-0">
       <input
         type="checkbox"
-        checked={false}
-        onChange={() => onMarkDone(task)}
+        checked={isChecked}
+        disabled={isPendingDone || isReopening}
+        onChange={() => (isChecked ? reopen(task) : onMarkDone(task))}
         aria-label={translate("crm.today.follow_ups.mark_done", {
           text: task.text,
         })}
@@ -125,22 +129,27 @@ const ContactFollowUpRow = ({
         trigger={
           <button
             type="button"
-            className="-mt-0.5 min-w-0 flex-1 cursor-pointer self-start text-left wrap-anywhere hover:underline"
+            className={cn(
+              "-mt-0.5 min-w-0 flex-1 cursor-pointer self-start text-left wrap-anywhere hover:underline",
+              isChecked && "line-through",
+            )}
           >
             {task.text}
           </button>
         }
       />
-      <span
-        className={cn(
-          "text-[13.5px] whitespace-nowrap",
-          isOverdue(task.due_date)
-            ? "text-chip-orange-fg"
-            : "text-foreground-soft",
-        )}
-      >
-        {dateLabel(task.due_date, { kind: "due" })}
-      </span>
+      {task.due_date && (
+        <span
+          className={cn(
+            "text-[13.5px] whitespace-nowrap",
+            isOverdue(task.due_date)
+              ? "text-chip-orange-fg"
+              : "text-foreground-soft",
+          )}
+        >
+          {dateLabel(task.due_date, { kind: "due" })}
+        </span>
+      )}
     </li>
   );
 };

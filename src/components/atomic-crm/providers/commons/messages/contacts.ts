@@ -29,6 +29,7 @@ const en = {
     more_deals: "and %{smart_count} more |||| and %{smart_count} more",
     first_seen: "First seen",
     edit_tags: "Edit tags: %{tags}",
+    edit_tag: "Edit %{tag}",
     remove_tag: "Remove %{tag}",
   },
   timeline: {
@@ -95,6 +96,7 @@ const fr = {
     more_deals: "et %{smart_count} autre |||| et %{smart_count} autres",
     first_seen: "Vu pour la première fois",
     edit_tags: "Modifier les étiquettes : %{tags}",
+    edit_tag: "Modifier %{tag}",
     remove_tag: "Retirer %{tag}",
   },
   timeline: {

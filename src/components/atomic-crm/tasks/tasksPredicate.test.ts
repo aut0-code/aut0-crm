@@ -208,6 +208,15 @@ describe("tasksPredicate", () => {
     });
   });
 
+  it.each([null, undefined])(
+    "puts a follow-up whose due date is %s under Later only",
+    (due_date) => {
+      const task = { due_date };
+
+      expect(groupFollowUps([task])).toEqual([{ key: "later", tasks: [task] }]);
+    },
+  );
+
   describe("on a Saturday, when the week ends today", () => {
     beforeEach(() => {
       vi.setSystemTime(new Date(2026, 11, 26, 10));

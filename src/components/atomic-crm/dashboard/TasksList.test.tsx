@@ -116,6 +116,19 @@ describe("Follow-ups card", () => {
       .toEqual(["Today 1", `Follow-up 1 | ${expected} | 2:00 PM`]);
   });
 
+  it("lists a follow-up without a due date under Later, with no date", async () => {
+    await renderCard([buildTask(1, 0, { due_date: null }), buildTask(2, -1)]);
+
+    await expect
+      .poll(readHeadingsAndRows)
+      .toEqual([
+        "Overdue 1",
+        "Follow-up 2 | Call with Marcus Webb | Dec 29",
+        "Later 1",
+        "Follow-up 1 | Call with Marcus Webb",
+      ]);
+  });
+
   it("removes a follow-up marked done and puts it back on Undo", async () => {
     const update = vi.fn();
     const screen = await renderCard([buildTask(1, 0), buildTask(2, 0)], {

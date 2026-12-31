@@ -23,6 +23,7 @@ const avery = buildContact({
   last_name: "Test",
   company_id: practice.id,
   company_name: practice.name,
+  status: "hot",
 });
 const note: ContactNote = {
   id: 1,
@@ -188,25 +189,20 @@ describe("Follow-ups on Today", () => {
     expect(taskUpdates()).toHaveLength(0);
   });
 
-  it("hides a pending follow-up on the contact page until Undo", async () => {
-    const { taskUpdates } = await renderToday({
-      tasks: [buildTask(1), buildTask(2)],
-    });
+  it("shows a pending follow-up as done on the contact page", async () => {
+    const { taskUpdates } = await renderToday({ tasks: [buildTask(1)] });
     await expect.element(doneBox(1)).toBeVisible();
     await doneBox(1).click();
     await expect.element(undoButton()).toBeVisible();
 
-    await page.getByRole("link", { name: "Avery Test" }).first().click();
-    await expect
-      .element(page.getByRole("heading", { name: "Avery Test", level: 1 }))
-      .toBeVisible();
+    await page.getByRole("link", { name: /^Avery Test/ }).click();
+    const contactBox = page.getByRole("checkbox").first();
 
-    await expect.element(doneBox(2)).toBeVisible();
-    expect(doneBox(1).query()).toBeNull();
+    await expect.element(contactBox).toBeChecked();
+    await expect.element(contactBox).toBeDisabled();
     await undoButton().click();
-    await expect.element(doneBox(1)).toBeVisible();
-    await expect.element(doneBox(1)).not.toBeChecked();
-    await expect.element(doneBox(1)).toBeEnabled();
+    await expect.element(contactBox).not.toBeChecked();
+    await expect.element(contactBox).toBeEnabled();
     expect(taskUpdates()).toHaveLength(0);
   });
 

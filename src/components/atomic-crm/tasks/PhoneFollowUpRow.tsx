@@ -43,14 +43,16 @@ export const PhoneFollowUpRow = ({
           <FollowUpContact task={task} isLinked={false} />
         </span>
       </button>
-      <span
-        className={cn(
-          "shrink-0 pt-[9px] text-[13.5px] font-medium whitespace-nowrap",
-          isOverdue ? "text-chip-orange-fg" : "text-foreground-soft",
-        )}
-      >
-        {dateLabel(task.due_date, { kind: "due" })}
-      </span>
+      {task.due_date && (
+        <span
+          className={cn(
+            "shrink-0 pt-[9px] text-[13.5px] font-medium whitespace-nowrap",
+            isOverdue ? "text-chip-orange-fg" : "text-foreground-soft",
+          )}
+        >
+          {dateLabel(task.due_date, { kind: "due" })}
+        </span>
+      )}
       <TaskEditSheet
         taskId={task.id}
         open={isEditOpen}

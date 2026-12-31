@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { addDays, set } from "date-fns";
+import { addDays, set, subMinutes } from "date-fns";
 import type { DataProvider } from "ra-core";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -109,6 +109,16 @@ const readFollowUps = () =>
       .join(" | "),
   );
 
+const readDoneFollowUps = () =>
+  [
+    ...document.querySelectorAll<HTMLInputElement>(
+      '[data-region="follow-ups"] input:checked',
+    ),
+  ].map((box) => box.ariaLabel);
+
+const minutesAgo = (minutes: number) =>
+  subMinutes(WEDNESDAY, minutes).toISOString();
+
 const readDetails = () =>
   [...document.querySelectorAll('[data-region="details"] dl > div')].map(
     (row) =>
@@ -139,7 +149,7 @@ describe("ContactAside", () => {
           buildTask(1, 5),
           buildTask(2, 0),
           buildTask(3, -2),
-          buildTask(4, 0, { done_date: WEDNESDAY.toISOString() }),
+          buildTask(4, 0, { done_date: minutesAgo(6) }),
           buildTask(5, 0, { contact_id: 2 }),
         ],
       });
@@ -162,14 +172,16 @@ describe("ContactAside", () => {
         .getByRole("checkbox", { name: "Mark done: Follow-up 1" })
         .click();
 
-      await expect.poll(readFollowUps).toEqual(["Follow-up 2 | Jan 4"]);
+      await expect.poll(readDoneFollowUps).toEqual(["Mark done: Follow-up 1"]);
       await screen.getByRole("button", { name: "Undo" }).click();
-      await expect
-        .poll(readFollowUps)
-        .toEqual(["Follow-up 1 | 2:00 PM", "Follow-up 2 | Jan 4"]);
+      await expect.poll(readDoneFollowUps).toEqual([]);
+      expect(readFollowUps()).toEqual([
+        "Follow-up 1 | 2:00 PM",
+        "Follow-up 2 | Jan 4",
+      ]);
     });
 
-    it("saves a follow-up marked done once its toast closes", async () => {
+    it("saves a follow-up once its toast closes, and reopens it from its row", async () => {
       const { screen, dataProvider } = await renderRecord({
         tasks: [buildTask(1, 0)],
       });
@@ -182,8 +194,69 @@ describe("ContactAside", () => {
       await expect
         .poll(async () => (await readTask(dataProvider)).done_date)
         .toBeTruthy();
-      expect(readFollowUps()).toEqual([]);
+      await expect.poll(readDoneFollowUps).toEqual(["Mark done: Follow-up 1"]);
+
+      await screen
+        .getByRole("checkbox", { name: "Mark done: Follow-up 1" })
+        .click();
+
+      await expect
+        .poll(async () => (await readTask(dataProvider)).done_date)
+        .toBeNull();
+      await expect.poll(readDoneFollowUps).toEqual([]);
+      expect(readFollowUps()).toEqual(["Follow-up 1 | 2:00 PM"]);
     });
+
+    it("keeps a follow-up done in the last five minutes, with its actions", async () => {
+      const { screen, region } = await renderRecord({
+        tasks: [
+          buildTask(1, 0, { done_date: minutesAgo(1) }),
+          buildTask(2, 0, { done_date: minutesAgo(6) }),
+        ],
+      });
+
+      await expect.poll(readDoneFollowUps).toEqual(["Mark done: Follow-up 1"]);
+      expect(readFollowUps()).toEqual(["Follow-up 1 | 2:00 PM"]);
+      await region("follow-ups")
+        .getByRole("button", { name: "Follow-up 1" })
+        .click();
+      await screen.getByRole("menuitem", { name: "Delete" }).click();
+      await expect.poll(readFollowUps).toEqual([]);
+    });
+
+    it("says when a done follow-up could not be reopened", async () => {
+      const { screen } = await renderRecord({
+        tasks: [buildTask(1, 0, { done_date: minutesAgo(1) })],
+        overrideProvider: ({ update }) => ({
+          update: (resource, params) =>
+            resource === "tasks"
+              ? Promise.reject(new Error("Synthetic failure"))
+              : update(resource, params),
+        }),
+      });
+
+      await screen
+        .getByRole("checkbox", { name: "Mark done: Follow-up 1" })
+        .click();
+
+      await expect
+        .element(screen.getByText("Could not reopen the follow-up."))
+        .toBeVisible();
+      expect(readDoneFollowUps()).toEqual(["Mark done: Follow-up 1"]);
+    });
+
+    it.each([null, undefined])(
+      "shows no date for a follow-up whose due date is %s",
+      async (due_date) => {
+        await renderRecord({
+          tasks: [buildTask(1, 0, { due_date }), buildTask(2, -2)],
+        });
+
+        await expect
+          .poll(() => readFollowUps().toSorted())
+          .toEqual(["Follow-up 1", "Follow-up 2 | Dec 28"]);
+      },
+    );
 
     const renderFollowUp = async () => {
       const { screen, region } = await renderRecord({
@@ -379,6 +452,31 @@ describe("ContactAside", () => {
       await choose("Remove Colorado");
       await expect.poll(readDetails).toContain("Tags | Add tag");
       expect(await readTagIds(dataProvider)).toEqual([]);
+    });
+
+    it("edits each assigned tag from the Details tags", async () => {
+      const { screen, dataProvider, choose } = await renderTags([1, 2]);
+
+      await choose("Edit Colorado");
+      const dialog = screen.getByRole("dialog", { name: "Edit tag" });
+      await expect
+        .element(dialog.getByLabelText(/Tag name/))
+        .toHaveValue("Colorado");
+      await dialog.getByLabelText(/Tag name/).fill("Denver area");
+      await dialog.getByRole("button", { name: "Save" }).click();
+
+      await expect
+        .poll(readDetails)
+        .toContain("Tags | Owner operatorDenver area");
+      expect(
+        (await dataProvider.getOne<Tag>("tags", { id: 2 })).data,
+      ).toMatchObject({ name: "Denver area", color: "#eddcd2" });
+      expect(await readTagIds(dataProvider)).toEqual([1, 2]);
+
+      await choose("Edit Owner operator");
+      await expect
+        .element(dialog.getByLabelText(/Tag name/))
+        .toHaveValue("Owner operator");
     });
 
     it("creates a tag from the Details tags", async () => {

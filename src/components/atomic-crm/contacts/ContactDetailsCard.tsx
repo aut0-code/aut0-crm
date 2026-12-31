@@ -1,6 +1,6 @@
 import { Pencil, Plus, X } from "lucide-react";
 import { useReference, useTranslate } from "ra-core";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 
 import {
@@ -24,7 +24,8 @@ import { StatusChip } from "../misc/redesign/StatusChip";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
 import { useGetSalesName } from "../sales/useGetSalesName";
 import { TagCreateModal } from "../tags/TagCreateModal";
-import type { Company, Contact, Deal } from "../types";
+import { TagEditModal } from "../tags/TagEditModal";
+import type { Company, Contact, Deal, Tag } from "../types";
 import { useContactDeals } from "./useContactDeals";
 import { useContactTagEdits } from "./useContactTagEdits";
 
@@ -159,6 +160,7 @@ const ContactTagsMenu = () => {
   const { tags, unselectedTags, isPending, addTag, removeTag } =
     useContactTagEdits();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editedTagId, setEditedTagId] = useState<Tag["id"]>();
   if (isPending) return null;
 
   const hasTags = tags != null && tags.length > 0;
@@ -187,10 +189,18 @@ const ContactTagsMenu = () => {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {tags?.map((tag) => (
-            <DropdownMenuItem key={tag.id} onClick={() => removeTag(tag.id)}>
-              <X aria-hidden />
-              {translate("crm.contacts.details.remove_tag", { tag: tag.name })}
-            </DropdownMenuItem>
+            <Fragment key={tag.id}>
+              <DropdownMenuItem onClick={() => setEditedTagId(tag.id)}>
+                <Pencil aria-hidden />
+                {translate("crm.contacts.details.edit_tag", { tag: tag.name })}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => removeTag(tag.id)}>
+                <X aria-hidden />
+                {translate("crm.contacts.details.remove_tag", {
+                  tag: tag.name,
+                })}
+              </DropdownMenuItem>
+            </Fragment>
           ))}
           {unselectedTags?.map((tag) => (
             <DropdownMenuItem key={tag.id} onClick={() => addTag(tag.id)}>
@@ -204,6 +214,14 @@ const ContactTagsMenu = () => {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {tags?.map((tag) => (
+        <TagEditModal
+          key={tag.id}
+          tag={tag}
+          open={tag.id === editedTagId}
+          onClose={() => setEditedTagId(undefined)}
+        />
+      ))}
       <TagCreateModal
         open={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
