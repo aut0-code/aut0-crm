@@ -1240,6 +1240,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useCompanyDeals.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useAllRecords.ts",
           "type": "registry:component"
         },
@@ -1261,6 +1265,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/GridList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CurrentVendorCard.tsx",
           "type": "registry:component"
         },
         {

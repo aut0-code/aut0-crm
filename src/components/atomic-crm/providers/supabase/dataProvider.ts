@@ -464,6 +464,17 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
         dataProvider,
       );
     },
+    beforeGetManyReference: async (params) =>
+      params.sort.field === "name"
+        ? {
+            ...params,
+            // Two deals can share a name, and paging needs a stable order
+            sort: {
+              ...params.sort,
+              field: `name.${params.sort.order.toLowerCase()},id`,
+            },
+          }
+        : params,
   },
 ];
 
