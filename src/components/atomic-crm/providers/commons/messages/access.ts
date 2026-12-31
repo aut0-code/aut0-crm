@@ -13,6 +13,14 @@ const en = {
     "Accounts are by invitation. Ask an administrator if you need access.",
   join_title: "Join aut0 CRM",
   join_subtitle: "Choose a password to finish.",
+  join_subtitle_google:
+    "Your invitation is ready. Choose how you want to sign in.",
+  join_ready: "Your invitation is ready.",
+  continue_google: "Continue with Google",
+  google_pick_hint: "Pick the Google account for the address above.",
+  google_mismatch:
+    "That Google account doesn't match this invitation. Use %{email}, or choose a password.",
+  password_divider: "or choose a password",
   google_domain_only: "Google sign-in is only for %{domain} accounts.",
   new_password: "New password",
   save_password: "Save password and continue",
@@ -42,6 +50,14 @@ const fr = {
     "Les comptes fonctionnent sur invitation. Demandez l’accès à un administrateur.",
   join_title: "Rejoindre aut0 CRM",
   join_subtitle: "Choisissez un mot de passe pour terminer.",
+  join_subtitle_google:
+    "Votre invitation est prête. Choisissez comment vous connecter.",
+  join_ready: "Votre invitation est prête.",
+  continue_google: "Continuer avec Google",
+  google_pick_hint: "Choisissez le compte Google de l’adresse ci-dessus.",
+  google_mismatch:
+    "Ce compte Google ne correspond pas à cette invitation. Utilisez %{email} ou choisissez un mot de passe.",
+  password_divider: "ou choisissez un mot de passe",
   google_domain_only:
     "La connexion avec Google est réservée aux comptes %{domain}.",
   new_password: "Nouveau mot de passe",

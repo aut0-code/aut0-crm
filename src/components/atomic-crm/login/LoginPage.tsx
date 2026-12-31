@@ -1,28 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, required, useLogin, useNotify, useTranslate } from "ra-core";
 import type { SubmitHandler, FieldValues } from "react-hook-form";
-import { CircleAlert } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/admin/text-input";
 import { Layout } from "@/components/supabase/layout";
 import { config } from "../root/config";
+import { removeOAuthReturn } from "./oauthReturn";
+import { SignInAlert, SignInDivider } from "./SignInParts";
 import { GoogleSignInButton, SSOAuthButton } from "./SSOAuthButton";
 import {
   disableEmailPasswordAuthentication,
   googleWorkplaceDomain,
 } from "./authConfig";
 
-const OAUTH_ERROR_PARAMS = ["error", "error_code", "error_description"];
-
 const hasOAuthError = () =>
   new URLSearchParams(window.location.search).has("error");
-
-const removeOAuthError = () => {
-  const url = new URL(window.location.href);
-  OAUTH_ERROR_PARAMS.forEach((name) => url.searchParams.delete(name));
-  window.history.replaceState(window.history.state, "", url);
-};
 
 /**
  * Login page displayed when authentication is enabled and the user is not authenticated.
@@ -80,7 +73,7 @@ export const LoginPage = (props: {
 
   useEffect(() => {
     if (!googleRefused || !hasOAuthError()) return;
-    removeOAuthError();
+    removeOAuthReturn();
     // Supabase Auth repeats the error in the fragment, which the router saved as
     // the page to open after signing in. Navigating without state forgets it.
     navigate(location.pathname, { replace: true });
@@ -118,30 +111,19 @@ export const LoginPage = (props: {
           </p>
         </div>
         {signInFailed || googleRefused ? (
-          <div
-            role="alert"
-            className="flex gap-2.5 rounded-lg border border-chip-red-border bg-chip-red-bg px-3.5 py-3 text-[14.5px] leading-[1.45] text-chip-red-fg"
-          >
-            <CircleAlert
-              aria-hidden="true"
-              size={18}
-              strokeWidth={1.75}
-              className="shrink-0"
-            />
-            <span className="flex-1">
-              {googleRefused
-                ? translate("crm.auth.google_refused", {
-                    _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
-                  })
-                : translate("crm.auth.access_denied", {
-                    _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
-                  })}
-            </span>
-          </div>
+          <SignInAlert>
+            {googleRefused
+              ? translate("crm.auth.google_refused", {
+                  _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
+                })
+              : translate("crm.auth.access_denied", {
+                  _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
+                })}
+          </SignInAlert>
         ) : null}
         {config.googleSignInDomain ? (
           <GoogleSignInButton
-            domain={config.googleSignInDomain}
+            loginParams={{ googleDomain: config.googleSignInDomain }}
             redirect="/login"
             busyLabel={translate("crm.auth.opening_google")}
             onStart={clearAlert}
@@ -164,11 +146,9 @@ export const LoginPage = (props: {
         {disableEmailPasswordAuthentication ? null : (
           <>
             {hasGoogle ? (
-              <div className="flex items-center gap-3 text-sm leading-[1.45] text-muted-foreground">
-                <span className="h-px flex-1 bg-border" />
+              <SignInDivider>
                 {translate("crm.auth.email_divider")}
-                <span className="h-px flex-1 bg-border" />
-              </div>
+              </SignInDivider>
             ) : null}
             <Form className="flex flex-col gap-4" onSubmit={handleSubmit}>
               <TextInput
