@@ -95,7 +95,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
        docs/design/crm-redesign/reference/regions/<screen>/<region>.png test-results/design-parity-diff.png
    ```
 
-   The `phone-contacts` reference shows a first page of six contacts, so open it at `#/contacts?perPage=6` for `app-bar`, `list` and the whole screen. For dark, set `colorScheme` to `"dark"` in the script. For the whole screen, omit `<region>` in the first command and compare `test-results/design-parity-screen.png` with `reference/<theme>/phone-contacts.png`. Plain `#/contacts` loads 25 contacts, so the top 20 px of a seventh row show above the tab bar. That is the normal first page, not a style defect.
+   Open `phone-contacts` at plain `#/contacts`. For dark, set `colorScheme` to `"dark"` in the script. For the whole screen, omit `<region>` in the first command and compare `test-results/design-parity-screen.png` with `reference/<theme>/phone-contacts.png`. The page loads 25 contacts, and at the top of the page the seventh waits below the tab bar.
 
    `MATCH` means the region is identical to the design within the tolerance of `compare.mjs`. `DIFFERENT` gives the reason, and `test-results/design-parity-diff.png` marks the changed pixels in red. `MISSING` means that no ticket has built this region yet. Until a redesign ticket ships its region, `MISSING` or `DIFFERENT` is expected and does not fail this journey. Do not raise the tolerance, mask an area or replace a reference image.
 

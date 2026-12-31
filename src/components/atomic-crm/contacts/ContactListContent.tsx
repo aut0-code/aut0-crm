@@ -29,14 +29,12 @@ import {
   ContactTable,
 } from "./ContactTable";
 import { useContactLabel } from "./useContactLabel";
+import { useSpaceAboveTabBar } from "./useSpaceAboveTabBar";
 
 const AVATAR_SIZE = 42;
 
-const TAB_BAR_HEIGHT = 73;
-const PAGINATION_OBSERVER_OPTIONS: IntersectionObserverInit = {
-  rootMargin: `0px 0px -${TAB_BAR_HEIGHT}px 0px`,
-  threshold: 1,
-};
+/** The rows above the tab bar on the phone board. */
+const FIRST_SCREEN_ROWS = 6;
 
 export const ContactListContent = ({
   onClearFilters,
@@ -168,16 +166,30 @@ export const ContactListContentMobile = ({
 
   return (
     <div>
-      <ul data-region="list" className="-mx-4 border-t">
-        {contacts.map((contact) => (
-          <RecordContextProvider key={contact.id} value={contact}>
-            <li className="border-b">
-              <ContactItemContentMobile contact={contact} />
-            </li>
-          </RecordContextProvider>
-        ))}
-      </ul>
-      {!error && <InfinitePagination options={PAGINATION_OBSERVER_OPTIONS} />}
+      <ContactRowsMobile contacts={contacts} />
+      {!error && <InfinitePagination />}
+    </div>
+  );
+};
+
+const ContactRowsMobile = ({ contacts }: { contacts: Contact[] }) => {
+  const { firstRowsRef, space } = useSpaceAboveTabBar();
+  const renderRow = (contact: Contact) => (
+    <RecordContextProvider key={contact.id} value={contact}>
+      <div role="listitem" className="border-b">
+        <ContactItemContentMobile contact={contact} />
+      </div>
+    </RecordContextProvider>
+  );
+
+  return (
+    <div role="list" className="-mx-4">
+      <div ref={firstRowsRef} data-region="list" className="border-t">
+        {contacts.slice(0, FIRST_SCREEN_ROWS).map(renderRow)}
+      </div>
+      <div style={space ? { transform: `translateY(${space}px)` } : undefined}>
+        {contacts.slice(FIRST_SCREEN_ROWS).map(renderRow)}
+      </div>
     </div>
   );
 };

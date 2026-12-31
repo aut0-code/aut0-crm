@@ -32,13 +32,12 @@ import {
   LONG_TEXT,
   MobileLoading,
   MobileLongText,
+  MobileManyContacts,
   MobileNoMatch,
   MobileProspects,
-  MobileSixRowPage,
   MobileSparseContacts,
   MobileSuccess,
   MobileWithNameSearch,
-  SIX_ROW_PAGE,
 } from "./ContactList.mobile.stories";
 
 afterEach(() => {
@@ -866,19 +865,60 @@ describe("ContactList", () => {
       expect(avatar.getBoundingClientRect().width).toBe(42);
     });
 
-    it("loads the next page only once the end of the list clears the tab bar", async () => {
+    it("shows exactly the six rows of the board above the tab bar", async () => {
       vi.setSystemTime(BOARD_NOW);
-      const screen = await render(<MobileSixRowPage />);
-      await expect.element(screen.getByText("Northgate Imaging")).toBeVisible();
+      const screen = await renderManyContacts();
 
-      await waitForNextPageRequest();
-      expect(readMobileRows(screen)).toHaveLength(SIX_ROW_PAGE);
-
-      window.scrollTo(0, document.documentElement.scrollHeight);
       await expect
-        .poll(() => readMobileRows(screen))
-        .toHaveLength(2 * SIX_ROW_PAGE);
+        .poll(() => rowBox(screen, 7).top)
+        .toBeGreaterThanOrEqual(regionBox(screen, "tab-bar").top);
+      expect(regionBox(screen, "list").bottom).toBeCloseTo(750.88, 0);
+      expect(document.elementFromPoint(36, 769)?.closest("a")).toBeNull();
     });
+
+    it("closes the space under the sixth row while the list is scrolled", async () => {
+      const screen = await renderManyContacts();
+      await expect.poll(() => gapUnderSixthRow(screen)).toBeGreaterThan(0);
+
+      window.scrollTo(0, 1);
+      await expect.poll(() => gapUnderSixthRow(screen)).toBeCloseTo(0, 1);
+
+      window.scrollTo(0, 0);
+      await expect.poll(() => gapUnderSixthRow(screen)).toBeGreaterThan(0);
+    });
+
+    it.each([667, 915])(
+      "leaves no space under the sixth row on a %i px high phone",
+      async (height) => {
+        await page.viewport(390, height);
+        const screen = await renderManyContacts();
+
+        await waitForLayout();
+        expect(gapUnderSixthRow(screen)).toBeCloseTo(0, 1);
+      },
+    );
+
+    it.each([
+      [667, "12px"],
+      [844, "12px"],
+      [844, "16px"],
+    ])(
+      "loads the next page at the end of the list on a %i px high phone with %s text",
+      async (height, fontSize) => {
+        await page.viewport(390, height);
+        document.documentElement.style.fontSize = fontSize;
+        onTestFinished(() => {
+          document.documentElement.style.fontSize = "";
+        });
+        const screen = await renderManyContacts();
+
+        window.scrollTo(0, document.documentElement.scrollHeight);
+
+        await expect
+          .poll(() => screen.getByRole("listitem").elements())
+          .toHaveLength(2 * PAGE_SIZE);
+      },
+    );
 
     it("keeps the avatar and both chips on contacts without a name or a configured status", async () => {
       const screen = await render(<MobileSparseContacts />);
@@ -1168,8 +1208,27 @@ const pickSideFilter = async (screen: Screen, name: string, option: string) => {
 const waitForFilterDebounce = () =>
   new Promise((resolve) => setTimeout(resolve, 800));
 
-const waitForNextPageRequest = () =>
-  new Promise((resolve) => setTimeout(resolve, 500));
+const PAGE_SIZE = 25;
+
+const renderManyContacts = async () => {
+  const screen = await render(<MobileManyContacts />);
+  await expect
+    .poll(() => screen.getByRole("listitem").elements())
+    .toHaveLength(PAGE_SIZE);
+  await expect.element(screen.getByText("Northgate Imaging")).toBeVisible();
+  return screen;
+};
+
+const waitForLayout = () =>
+  new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  );
+
+const rowBox = (screen: Screen, position: number) =>
+  screen.getByRole("listitem").elements()[position - 1].getBoundingClientRect();
+
+const gapUnderSixthRow = (screen: Screen) =>
+  rowBox(screen, 7).top - rowBox(screen, 6).bottom;
 
 const outreachLinksIn = (screen: Screen) =>
   Array.from(

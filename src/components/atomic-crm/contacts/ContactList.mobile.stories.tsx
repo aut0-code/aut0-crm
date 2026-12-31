@@ -97,9 +97,9 @@ export const MobileProspects = () => (
   </StoryWrapper>
 );
 
-export const SIX_ROW_PAGE = 6;
+const OLDER_CONTACTS = 50;
 
-const olderContacts = Array.from({ length: SIX_ROW_PAGE }, (_, index) => ({
+const olderContacts = Array.from({ length: OLDER_CONTACTS }, (_, index) => ({
   ...boardContacts[0],
   id: boardContacts.length + index + 1,
   first_name: "Older",
@@ -107,13 +107,12 @@ const olderContacts = Array.from({ length: SIX_ROW_PAGE }, (_, index) => ({
   last_seen: new Date(2026, 10, 14 - index).toISOString(),
 }));
 
-export const MobileSixRowPage = () => (
+export const MobileManyContacts = () => (
   <StoryWrapper
     data={{
       companies: boardCompanies,
       contacts: [...boardContacts, ...olderContacts],
     }}
-    initialEntries={[`/?perPage=${SIX_ROW_PAGE}`]}
   >
     <ResourceContextProvider value="contacts">
       <ContactListMobile />

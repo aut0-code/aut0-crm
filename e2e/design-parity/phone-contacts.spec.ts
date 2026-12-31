@@ -10,14 +10,12 @@ import {
 const SEED_TIMEOUT_MS = 120_000;
 const THEMES: Theme[] = ["light", "dark"];
 const SCREEN = "phone-contacts";
-const BOARD_ROWS = 6;
-const BOARD_ROUTE = `/contacts?perPage=${BOARD_ROWS}`;
-const DEFAULT_PAGE_SIZE = 25;
+const ROUTE = "/contacts";
+const PAGE_SIZE = 25;
 const LAST_PHONE_WIDTH = 767;
 const PHONE_WIDTHS = [320, 390, LAST_PHONE_WIDTH];
 
-const rowsOf = (page: Page) =>
-  page.locator('[data-region="list"]').getByRole("listitem");
+const rowsOf = (page: Page) => page.getByRole("main").getByRole("listitem");
 
 test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
@@ -34,10 +32,10 @@ for (const theme of THEMES) {
         testInfo,
         screen: SCREEN,
         theme,
-        route: BOARD_ROUTE,
+        route: ROUTE,
       });
       try {
-        await expect(rowsOf(page)).toHaveCount(BOARD_ROWS);
+        await expect(rowsOf(page)).toHaveCount(PAGE_SIZE);
         await compareRegion({ page, testInfo, screen: SCREEN, region, theme });
       } finally {
         await page.context().close();
@@ -46,34 +44,29 @@ for (const theme of THEMES) {
   }
 }
 
-for (const { route, pageSize } of [
-  { route: BOARD_ROUTE, pageSize: BOARD_ROWS },
-  { route: "/contacts", pageSize: DEFAULT_PAGE_SIZE },
-]) {
-  test(`${route} loads the next ${pageSize} contacts at the end of the list`, async ({
+test("loads the next contacts at the end of the list", async ({
+  browser,
+}, testInfo) => {
+  const page = await openScreen({
     browser,
-  }, testInfo) => {
-    const page = await openScreen({
-      browser,
-      testInfo,
-      screen: SCREEN,
-      theme: "light",
-      route,
-    });
-    try {
-      const rows = rowsOf(page);
-      await expect(rows).toHaveCount(pageSize);
-
-      await page.evaluate(() =>
-        window.scrollTo(0, document.documentElement.scrollHeight),
-      );
-
-      await expect(rows).toHaveCount(2 * pageSize);
-    } finally {
-      await page.context().close();
-    }
+    testInfo,
+    screen: SCREEN,
+    theme: "light",
+    route: ROUTE,
   });
-}
+  try {
+    const rows = rowsOf(page);
+    await expect(rows).toHaveCount(PAGE_SIZE);
+
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+
+    await expect(rows).toHaveCount(2 * PAGE_SIZE);
+  } finally {
+    await page.context().close();
+  }
+});
 
 test("never scrolls sideways", async ({ browser }, testInfo) => {
   const page = await openScreen({
@@ -81,7 +74,7 @@ test("never scrolls sideways", async ({ browser }, testInfo) => {
     testInfo,
     screen: SCREEN,
     theme: "light",
-    route: BOARD_ROUTE,
+    route: ROUTE,
   });
   try {
     for (const width of PHONE_WIDTHS) {
