@@ -6,6 +6,8 @@
 - `src/components/atomic-crm/companies/CompanyRoster.tsx`, `useCompanyRoster.ts`
 - `src/components/atomic-crm/companies/CompanyEdit.tsx`, `CompanyInputs.tsx`, `CompanyVendorInputs.tsx`, `vendorFacts.ts`
 - `src/components/atomic-crm/companies/AccountLinks.tsx`, `useAccountLinks.ts`
+- `src/components/atomic-crm/companies/CurrentVendorCard.tsx`, `CurrentVendorDialog.tsx`, `CompanyListFilter.tsx`, `CompanyTable.tsx`
+- `src/components/atomic-crm/contacts/ContactDetailsCard.tsx`
 - `src/components/atomic-crm/providers/supabase/account-roster.ts`
 - `e2e/account-roster.spec.ts`
 
@@ -57,7 +59,7 @@ SEED
 
 The file holds the marker and the ids. Avery and Blake are doctors whose own company is the group, and each also has a membership row for it, so a faulty roster would list them twice. Morgan works for Ledger RCM and manages billing for both practices.
 
-This independent read prints the type of each account, the saved links, and the roster, history and number of deals that a link or type change must not touch. Save its first output as the baseline.
+This independent read prints the type and current vendor of each account, the saved links, and the roster, history and number of deals that a link, type or vendor change must not touch. Save its first output as the baseline.
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'READ'
@@ -74,7 +76,7 @@ const read = async (table, columns, column, ids, orderBy) => {
   console.log(table);
   console.table(data);
 };
-await read("companies", "id, company_type", "id", [group, secondPractice, firm, annex].map(({ id }) => id), ["id"]);
+await read("companies", "id, company_type, vendor_arrangement, vendor_name, vendor_type, vendor_handles", "id", [group, secondPractice, firm, annex].map(({ id }) => id), ["id"]);
 await read("rcm_practice_links", "rcm_company_id, practice_company_id", "rcm_company_id", [firm.id], ["practice_company_id"]);
 await read("contact_company_memberships", "contact_id, company_id, role", "contact_id", contactIds, ["company_id", "contact_id"]);
 await read("contact_notes", "id, contact_id, text, date", "contact_id", contactIds, ["id"]);
@@ -85,7 +87,7 @@ console.log("deals of the group:", count);
 READ
 ```
 
-Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only. On mobile, **Edit** on the **Details** card opens the same edit page, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. The whole roster is in the **Contacts** tab. The **Overview** tab shows its first five contacts at both sizes. The billing links are behind **More company actions** (the `...` button in the header), then **Billing relationships**, which opens a dialog. Following a link in the dialog opens that account and closes the dialog, and a reload closes it too, so open it again on each page.
+Run steps 1 to 9 at 1280×800 and 390×844. Then run steps 10 and 11 once, in that order, at 1280×800 only. On mobile, **Edit** on the **Details** card opens the same edit page, `http://127.0.0.1:<app_port>/#/companies/<id>`. Steps 1 to 10 end in the state they started from, so one seed serves both sizes. Step 11 comes last because it leaves the group's vendor recorded as `not_known`, and an account with a recorded vendor cannot become an RCM company. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. The whole roster is in the **Contacts** tab. The **Overview** tab shows its first five contacts at both sizes. The billing links are behind **More company actions** (the `...` button in the header), then **Billing relationships**, which opens a dialog. Following a link in the dialog opens that account and closes the dialog, and a reload closes it too, so open it again on each page.
 
 1. Open the group. Its tabs read `Overview`, `Contacts 3`, `Deals 1` and `Activity`. Open **Contacts**. The roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`.
 2. Open **Billing relationships** from the header menu. Under **Billing / RCM firms**, open Ledger RCM. The dialog closes. Open **Billing relationships** again: its **Client practices** are the group and Northside Practice.
@@ -97,7 +99,14 @@ Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only. On mo
 8. Open Empty Annex. The **Contacts** tab says `No contacts found`. **Billing relationships** says `No billing or RCM firm is linked yet.` and `No client practice is linked yet.`
 9. Open the group in two browser tabs. Unlink Ledger RCM in the first, then reload the second. In **Billing relationships**, choose Ledger RCM in both and press **Link** in the first, then in the second. The second says `These accounts are already linked.`, and the independent read matches the baseline.
 10. On the group, press **Edit** on the **Details** card of the **Overview** tab. **Type (required)** reads `Provider`. Set it to `RCM company` and press **Save company**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type (required)** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type (required)** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
+11. On the group's **Overview** tab, the **Current vendor** card says `We do not know who handles their billing or NSA disputes.` Press **Add what you know**. Type `Meridian Claims Law` in **Vendor**, choose `Law firm` in **Type** and `NSA disputes` in **Handles**, and press **Save**. The dialog closes. Check each place after a reload:
+    - The **Current vendor** card shows `Meridian Claims Law`, `Law firm` and `NSA disputes`.
+    - **Companies** shows `Meridian Claims Law` under **Current vendor** in the group's row.
+    - In the side menu under **Filter companies**, open **Current vendor** and choose `Meridian Claims Law`. The list shows the group, and not Northside Practice, Ledger RCM or Empty Annex.
+    - Open Avery, then Blake, from the group's **Contacts** tab. The **Details** card of each shows `Meridian Claims Law` next to **Current vendor**.
+
+    In the independent read, the group has `vendor_arrangement` `outside_vendor`, `vendor_name` `Meridian Claims Law`, `vendor_type` `law_firm` and `vendor_handles` `NSA disputes`. Everything else matches the baseline. Then press **Edit** on the **Current vendor** card, choose `Not known` in **Vendor**, press **Save** and reload. The card says `We do not know who handles their billing or NSA disputes.` again. In the independent read, `vendor_arrangement` of the group is `not_known`, its other vendor columns are `null`, and everything else matches the baseline.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the group roster, the firm's client practices, the second practice, the group after unlinking and after linking, and its edit page after the reload in step 10. Capture the viewport only: a full-page capture resizes the page and can come out blank. Also keep the baseline and later reads, the fixture marker and the tested commit. Delete `test-results/account-roster-seed.json` and discard the lane. The Playwright fixtures reset data, so run `e2e/account-roster.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the group roster, the firm's client practices, the second practice, the group after unlinking and after linking, and its edit page after the reload in step 10. From step 11, keep the **Current vendor** card, the filtered companies list and Avery's **Details** card, before the vendor is set back to `Not known`. Capture the viewport only: a full-page capture resizes the page and can come out blank. Also keep the baseline and later reads, the fixture marker and the tested commit. Delete `test-results/account-roster-seed.json` and discard the lane. The Playwright fixtures reset data, so run `e2e/account-roster.spec.ts` in a separate test instance from the observation session.
