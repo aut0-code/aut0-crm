@@ -57,14 +57,14 @@ describe("CompanyShow on mobile", () => {
       </StoryWrapper>,
     );
 
+    // The activity list below links the same people.
+    const contacts = screen.getByRole("table", { name: "Contacts at Acme" });
+    await expect.element(contacts).toBeVisible();
     await expect
-      .element(screen.getByRole("table", { name: "Contacts at Acme" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("link", { name: /Ada Lovelace/ }))
+      .element(contacts.getByRole("link", { name: /Ada Lovelace/ }))
       .toHaveAttribute("href", "/contacts/1/show");
     await expect
-      .element(screen.getByRole("link", { name: /Grace Hopper/ }))
+      .element(contacts.getByRole("link", { name: /Grace Hopper/ }))
       .toHaveAttribute("href", "/contacts/2/show");
     await expect
       .element(screen.getByRole("link", { name: /Alan Turing/ }))

@@ -130,7 +130,11 @@ describe("DealList", () => {
 
     const fee = screen.getByLabelText("Fee, % of wins");
     await fee.fill("17");
-    await screen.getByRole("button", { name: "Save" }).click();
+    // A DOM click: the message closes by itself, sometimes before the browser confirms a
+    // pointer click.
+    const save = screen.getByRole("button", { name: "Save" });
+    await expect.element(save).toBeEnabled();
+    (save.element() as HTMLButtonElement).click();
 
     await expect
       .element(screen.getByText(/the fee and win rate must be from 0 to 100/))
