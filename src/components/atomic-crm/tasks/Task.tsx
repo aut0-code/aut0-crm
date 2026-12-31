@@ -28,6 +28,7 @@ import type { Contact, Task as TData } from "../types";
 import { TaskEdit } from "./TaskEdit";
 import { TaskEditSheet } from "./TaskEditSheet";
 import { getPostponedDueDate } from "./tasksPredicate";
+import { usePendingDoneIds } from "./useFollowUps";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 export const Task = ({
@@ -46,7 +47,11 @@ export const Task = ({
   const [update, { isPending: isUpdatePending, isSuccess, variables }] =
     useUpdate();
 
+  const isPendingDone = usePendingDoneIds().includes(task.id);
+  const isChecked = !!task.done_date || isPendingDone;
+
   const handleCheck = () => () => {
+    if (isPendingDone) return;
     update("tasks", {
       id: task.id,
       data: {
@@ -79,12 +84,12 @@ export const Task = ({
       >
         <Checkbox
           id={labelId}
-          checked={!!task.done_date}
+          checked={isChecked}
           onCheckedChange={handleCheck()}
-          disabled={isUpdatePending}
+          disabled={isUpdatePending || isPendingDone}
           className="mt-1"
         />
-        <div className={`flex-grow ${task.done_date ? "line-through" : ""}`}>
+        <div className={`flex-grow ${isChecked ? "line-through" : ""}`}>
           <div className="text-sm">
             {task.type && task.type !== "none" && (
               <>
@@ -172,6 +177,7 @@ const TaskActionsMenu = ({
     },
   );
   const { handleDelete } = useDeleteWithUndoController({
+    resource: "tasks",
     record: task,
     redirect: false,
     mutationOptions: {

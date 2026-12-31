@@ -10,7 +10,11 @@ import { SectionCard } from "../misc/redesign/SectionCard";
 import { AddTask } from "../tasks/AddTask";
 import { FollowUpRow } from "../tasks/Task";
 import { groupFollowUps, isDone } from "../tasks/tasksPredicate";
-import { useMarkTaskDone, useTasksByDueDate } from "../tasks/useFollowUps";
+import {
+  useMarkTaskDone,
+  usePendingDoneIds,
+  useTasksByDueDate,
+} from "../tasks/useFollowUps";
 import type { Task } from "../types";
 
 const FIRST_ROWS = 5;
@@ -21,9 +25,10 @@ type FollowUpGroupKey = ReturnType<typeof groupFollowUps>[number]["key"];
 export const TasksList = () => {
   const translate = useTranslate();
   const { data: tasks, isPending, error, refetch } = useTasksByDueDate();
-  const { markDone, isMarkedDone } = useMarkTaskDone();
+  const markDone = useMarkTaskDone();
+  const pendingDoneIds = usePendingDoneIds();
   const openTasks = tasks?.filter(
-    (task) => !isDone(task) && !isMarkedDone(task),
+    (task) => !isDone(task) && !pendingDoneIds.includes(task.id),
   );
 
   return (
