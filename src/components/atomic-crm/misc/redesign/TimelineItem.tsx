@@ -62,7 +62,7 @@ export const TimelineItem = ({
           {body}
         </div>
       )}
-      {chip && <div className="flex">{chip}</div>}
+      {chip && <div className="text-[14.5px] max-md:text-[15px]">{chip}</div>}
     </div>
   </li>
 );

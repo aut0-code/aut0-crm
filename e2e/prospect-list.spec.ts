@@ -411,7 +411,7 @@ for (const viewport of VIEWPORTS) {
       const returnPaths = [
         () =>
           isMobile(page)
-            ? page.getByRole("button", { name: "Back to list" }).click()
+            ? page.getByRole("button", { name: "Back to contacts" }).click()
             : page
                 .getByRole("navigation", { name: "Main" })
                 .getByRole("link", { name: "Contacts" })
@@ -523,7 +523,7 @@ for (const viewport of VIEWPORTS) {
       await prospectRow(page, "Casey", workspace).click();
       await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
       await expect(
-        page.getByText(isMobile(page) ? "Blocked" : "Not contactable", {
+        page.getByText(isMobile(page) ? "Do not contact" : "Not contactable", {
           exact: true,
         }),
       ).toBeVisible();

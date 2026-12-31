@@ -97,11 +97,15 @@ const loadedFonts = (page: Page) =>
       .map(({ family }) => family.replaceAll('"', ""));
   });
 
-const expectBrandFonts = async (page: Page, heading: Locator) => {
+const searchButton = (page: Page) =>
+  page.getByRole("button", { name: "Search", exact: true });
+
+const contactActions = (page: Page) =>
+  page.getByRole("button", { name: "More contact actions" });
+
+const expectBrandFonts = async (heading: Locator, control: Locator) => {
   await expect(heading).toHaveCSS("font-family", BRAND_FONT);
-  await expect(
-    page.getByRole("button", { name: "Search", exact: true }),
-  ).toHaveCSS("font-family", BRAND_FONT);
+  await expect(control).toHaveCSS("font-family", BRAND_FONT);
 };
 
 const expectNoSidewaysScroll = async (page: Page) => {
@@ -312,11 +316,11 @@ test("renders aut0 tokens and Outfit headings and controls", async ({
   await expect(page.locator("body")).toHaveCSS("background-color", PAPER);
   await expect(page.locator("body")).toHaveCSS("color", NAVY);
   await expect(page.locator("body")).toHaveCSS("font-family", BRAND_FONT);
-  await expectBrandFonts(page, shellBrand(page, isMobile));
+  await expectBrandFonts(shellBrand(page, isMobile), searchButton(page));
 
   await page.goto(`/#/contacts/${contact.id}/show`);
   await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
-  await expectBrandFonts(page, contactHeading(page));
+  await expectBrandFonts(contactHeading(page), contactActions(page));
   expect([...new Set(await loadedFonts(page))]).toEqual(["Outfit Variable"]);
 });
 
@@ -334,7 +338,7 @@ test("falls back to local fonts when the bundled font files fail to load", async
   await page.goto(`/#/contacts/${contact.id}/show`);
 
   await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
-  await expectBrandFonts(page, contactHeading(page));
+  await expectBrandFonts(contactHeading(page), contactActions(page));
   expect(await loadedFonts(page)).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
@@ -382,18 +386,16 @@ test("keeps navigation usable by keyboard and at narrow widths with long names",
   ).toBeVisible();
   await expectNoSidewaysScroll(page);
 
-  for (const path of [
-    `/contacts/${contact.id}/show`,
-    `/companies/${company.id}/show`,
+  for (const { path, control } of [
+    { path: `/contacts/${contact.id}/show`, control: contactActions(page) },
+    { path: `/companies/${company.id}/show`, control: searchButton(page) },
   ]) {
     await page.goto(`/#${path}`);
     await expect(
       page.getByRole("heading", { name: LONG_LAST_NAME }).last(),
     ).toBeVisible();
     await expectNoSidewaysScroll(page);
-    await expect(
-      page.getByRole("button", { name: "Search", exact: true }),
-    ).toBeInViewport({ ratio: 1 });
+    await expect(control).toBeInViewport({ ratio: 1 });
   }
 });
 

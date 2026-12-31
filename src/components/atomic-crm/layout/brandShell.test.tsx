@@ -145,8 +145,8 @@ describe("brand shell", () => {
       .toBeVisible();
     const main = screen.getByRole("main").element();
     expect(main.scrollWidth).toBe(main.clientWidth);
-    const search = screen.getByRole("button", { name: "Search", exact: true });
-    expect(search.element().getBoundingClientRect().right).toBeLessThan(390);
+    const more = screen.getByRole("button", { name: "More contact actions" });
+    expect(more.element().getBoundingClientRect().right).toBeLessThan(390);
   });
 
   it.each([

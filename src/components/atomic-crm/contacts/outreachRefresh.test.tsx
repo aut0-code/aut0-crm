@@ -97,7 +97,7 @@ const desktopList = {
   restrictedLabel: "Do not contact",
 };
 const mobileRecord = {
-  restrictedLabel: "Blocked",
+  restrictedLabel: "Do not contact",
   surface: "mobile record",
   isMobile: true,
   failingView: "contact_restrictions",

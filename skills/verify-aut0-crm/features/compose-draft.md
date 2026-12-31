@@ -4,7 +4,7 @@ This journey composes, reviews, saves and revises an outreach draft on the recor
 
 ## Source paths
 
-- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactAside.tsx`, `ContactPersonalInfo.tsx`, `ContactRestrictions.tsx`, `useContactOutreach.ts`, `OutreachDraft.tsx`, `OutreachDraftEditor.tsx`, `OutreachDraftPreview.tsx`, `useOutreachDrafts.ts`
+- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactShowMobile.tsx`, `ContactHeader.tsx`, `ContactAside.tsx`, `ContactPersonalInfo.tsx`, `ContactRestrictions.tsx`, `useContactOutreach.ts`, `OutreachDraft.tsx`, `OutreachDraftEditor.tsx`, `OutreachDraftPreview.tsx`, `useOutreachDrafts.ts`
 - `src/components/atomic-crm/providers/supabase/compose-draft.ts`
 - `supabase/schemas/02_functions.sql` (`create_outreach_draft`, `revise_outreach_draft`, `decide_outreach_draft`)
 - `supabase/schemas/03_views.sql` (`contact_outreach_eligibility`, `crm_outreach_approval_state`, `email_reply_matches`)
@@ -70,7 +70,7 @@ SEED
 
 Avery and Blake are two doctors who share the Harbor inbox. Casey asked not to be contacted and works in a separate practice, because a restriction also blocks the channels of the contact's practice. Devon and Emery are reachable, each in their own practice. The empty `avatar` keeps the database from looking one up on a remote host.
 
-Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. At 1280×800 the column shows **Reach**, then **Outreach drafts**. At 390×844 the tab shows **Personal info**, then **Outreach drafts**. At 1280×800 a saved draft is one row with its subject, state and version: press the row to open it before you read the draft or press **Edit draft**. At 390×844 it is always open. Seed again for the second size, so that each run starts without drafts.
+Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. At 390×844, **Compose draft** and **Call** stay above the tabs on every tab. At 1280×800 the column shows **Reach**, then **Outreach drafts**. At 390×844 the tab shows **Personal info**, then **Outreach drafts**. At 1280×800 a saved draft is one row with its subject, state and version: press the row to open it before you read the draft or press **Edit draft**. At 390×844 it is always open. Seed again for the second size, so that each run starts without drafts.
 
 ### Restrictions
 
@@ -84,7 +84,7 @@ Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the
 
 6. Sign in as the operator and open Devon. **Outreach drafts** says `No outreach draft yet.` Press **Compose draft**, keep the email address, and write a subject and a message for Devon. **Review draft** shows the exact address, subject and message. Press **Save draft**.
 7. Do the same for Emery with other text. Reload both records. Each shows `v1` (`Version 1` on the row at 1280×800) and `Pending approval`. The open draft has its own address, subject and message. **Why delivery is blocked** lists the pending approval and `Delivery is off`.
-8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction: the sentence from step 2 for Casey, and `Unresolved shared address: a reply cannot be matched to one person.` for Avery. At 1280×800, Casey's **Compose draft** in the header is unavailable, so press the one in **Outreach drafts**.
+8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction: the sentence from step 2 for Casey, and `Unresolved shared address: a reply cannot be matched to one person.` for Avery. Casey's **Compose draft** and **Call** beside each other, in the header at 1280×800 and above the tabs at 390×844, are unavailable, so press the one in **Outreach drafts**.
 9. Approve Devon's draft as the separate approver with the script below, then reload Devon. The draft is `v1` and `Approved`, and delivery is still off.
 10. Open the draft and press **Edit draft**, change the message and review it. The review says that the approval of v1 no longer applies. Press **Save as v2** and reload: the draft is `v2` and `Pending approval`, and still says that the approval of v1 no longer applies.
 11. Sign in with the agent account and open Devon. The section says that agent sessions cannot approve or send drafts. Look at the page, the edit step and the review step: no button sends or approves a draft. No step as the operator had one either.

@@ -78,12 +78,15 @@ export const OutreachDraftProvider = ({
 }) => {
   const status = useContactOutreach(contact);
   const draftsRef = useRef<HTMLDivElement>(null);
+  // Base UI would return focus to the editor's title, which takes focus before Base UI looks for the opener.
+  const openerRef = useRef<HTMLElement | null>(null);
   const hasSaved = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [edited, setEdited] = useState<EditedDraft | null>(null);
   const [editorKey, setEditorKey] = useState(0);
 
   const openEditor = (next: EditedDraft | null) => {
+    openerRef.current = document.activeElement as HTMLElement | null;
     hasSaved.current = false;
     setEdited(next);
     setEditorKey((key) => key + 1);
@@ -96,7 +99,9 @@ export const OutreachDraftProvider = ({
       <Dialog open={isOpen} onOpenChange={setIsOpen} disablePointerDismissal>
         <DialogContent
           className="max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-lg sm:max-w-lg"
-          finalFocus={() => (hasSaved.current ? draftsRef.current : true)}
+          finalFocus={() =>
+            (hasSaved.current && draftsRef.current) || openerRef.current
+          }
         >
           <OutreachDraftEditor
             key={editorKey}

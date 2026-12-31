@@ -160,11 +160,7 @@ const renderCrm = async (
 
 type Screen = Awaited<ReturnType<typeof renderCrm>>;
 
-const openEdit = async (screen: Screen, width: number) => {
-  if (width < 768) {
-    await screen.getByRole("button", { name: "Edit", exact: true }).click();
-    return;
-  }
+const openEdit = async (screen: Screen) => {
   await screen.getByRole("button", { name: "More contact actions" }).click();
   await screen.getByRole("menuitem", { name: "Edit contact" }).click();
 };
@@ -198,20 +194,18 @@ const save = (screen: Screen) =>
   screen.getByRole("button", { name: SAVE }).click();
 
 describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
-  const { width } = viewport;
-
   it("adds a shared channel and then a direct one without a reload in between", async () => {
     const { saves } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
 
-    await openEdit(screen, width);
+    await openEdit(screen);
     await expect.element(screen.getByText(NO_CHANNEL)).toBeVisible();
     await addChannel(screen, "Shared office", "email", OFFICE_EMAIL);
     await save(screen);
     await expect.poll(() => saves.length).toBe(1);
     await expect.element(screen.getByText(NO_CHANNEL)).not.toBeInTheDocument();
 
-    await openEdit(screen, width);
+    await openEdit(screen);
     const saved = screen.getByRole("list", {
       name: "Saved emails and phone numbers",
     });
@@ -239,7 +233,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       path === "get_provider_revision" ? failure() : serve(path, body),
     );
 
-    await openEdit(screen, width);
+    await openEdit(screen);
     await expect
       .element(screen.getByRole("alert"))
       .toMatchTextContent("Error loading contact");
@@ -258,7 +252,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const email = screen.getByLabelText("Email address");
     const phone = screen.getByLabelText("Phone number");
-    await openEdit(screen, width);
+    await openEdit(screen);
     await addChannel(screen, "Direct", "email", "not-an-email");
 
     await save(screen);
@@ -288,7 +282,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const { saves } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const email = screen.getByLabelText("Email address");
-    await openEdit(screen, width);
+    await openEdit(screen);
     await addChannel(screen, "Direct", "phone", DIRECT_PHONE);
     await screen.getByRole("button", { name: "Add email" }).click();
     await email.fill("not-an-email");
@@ -314,7 +308,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     );
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const tags = screen.getByRole("combobox", { name: "Tags" });
-    await openEdit(screen, width);
+    await openEdit(screen);
     await expect.element(tags).toHaveTextContent("Owner operator");
     await pickTag(screen, "Colorado");
 
@@ -332,7 +326,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const alert = screen.getByRole("alert");
     const title = screen.getByLabelText("Title or specialty");
-    await openEdit(screen, width);
+    await openEdit(screen);
     await title.fill("My title");
     await addChannel(screen, "Shared office", "email", OFFICE_EMAIL);
     await saveElsewhere(
@@ -389,7 +383,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const { saves, saveElsewhere } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const conflicts = screen.getByRole("alert").getByRole("listitem");
-    await openEdit(screen, width);
+    await openEdit(screen);
     await screen.getByLabelText("Title or specialty").fill("My title");
     await saveElsewhere(screen, { title: "Their title", background: "First" });
     await save(screen);
@@ -420,7 +414,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const serve = answer.getMockImplementation()!;
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const alert = screen.getByRole("alert");
-    await openEdit(screen, width);
+    await openEdit(screen);
     await screen.getByLabelText("Title or specialty").fill("My title");
     await addChannel(screen, "Direct", "phone", DIRECT_PHONE);
     await saveElsewhere(screen, { background: "Their background" });
@@ -486,7 +480,7 @@ it("lists saved channels with their label and nothing to edit or remove", async 
     { scope: "shared", kind: "email", value: OFFICE_EMAIL },
   );
 
-  await openEdit(screen, VIEWPORTS[0].width);
+  await openEdit(screen);
 
   const saved = screen.getByRole("list", {
     name: "Saved emails and phone numbers",

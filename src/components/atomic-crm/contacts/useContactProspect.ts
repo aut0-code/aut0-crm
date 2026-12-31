@@ -15,11 +15,11 @@ export const useContactProspect = (contact?: Contact) => {
     );
   // A failed refresh keeps the cached status, which may be out of date. The query
   // only turns to an error after its retries, and never does while offline.
-  const hasFailed = isError || failureCount > 0;
+  const isTrusted = data != null && !isError && failureCount === 0;
   return {
     prospect: data?.prospect,
-    canReachOut:
-      data != null && !hasFailed && data.prospect?.channel_status !== "blocked",
+    isTrusted,
+    canReachOut: isTrusted && data.prospect?.channel_status !== "blocked",
     isPending,
     isError,
     refetch,

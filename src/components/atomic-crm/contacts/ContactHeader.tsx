@@ -140,19 +140,19 @@ const isContactRestricted = ({ prospect, outreach }: OutreachStatus) =>
       )));
 
 const canCompose = (status: OutreachStatus) =>
-  !status.isChecking &&
-  !status.isError &&
+  status.isTrusted &&
   status.outreach != null &&
   status.outreach.channels.length > 0 &&
   !isContactRestricted(status);
 
-const ComposeDraftButton = () => {
+export const ComposeDraftButton = ({ className }: { className?: string }) => {
   const translate = useTranslate();
   const { status, openEditor } = useOutreachDraftContext();
   if (!isSupabaseBackend()) return null;
   return (
     <Button
       type="button"
+      className={className}
       disabled={!canCompose(status)}
       onClick={() => openEditor(null)}
     >
@@ -182,7 +182,13 @@ const getDirectNumber = (
   );
 };
 
-const CallButton = ({ record }: { record: Contact }) => {
+export const CallButton = ({
+  record,
+  className,
+}: {
+  record: Contact;
+  className?: string;
+}) => {
   const translate = useTranslate();
   const { status } = useOutreachDraftContext();
   const number =
@@ -198,18 +204,27 @@ const CallButton = ({ record }: { record: Contact }) => {
   return number ? (
     <a
       href={toTelHref(number)}
-      className={cn(buttonVariants({ variant: "outline" }))}
+      className={cn(buttonVariants({ variant: "outline" }), className)}
     >
       {content}
     </a>
   ) : (
-    <Button type="button" variant="outline" disabled>
+    <Button type="button" variant="outline" className={className} disabled>
       {content}
     </Button>
   );
 };
 
-const ContactActionsMenu = ({ record }: { record: Contact }) => {
+export const ContactActionsMenu = ({
+  record,
+  onEdit,
+  triggerClassName,
+}: {
+  record: Contact;
+  /** Without it, Edit contact opens the edit page. */
+  onEdit?: () => void;
+  triggerClassName?: string;
+}) => {
   const translate = useTranslate();
   const createPath = useCreatePath();
   const exportVCard = useExportVCard(record);
@@ -229,6 +244,7 @@ const ContactActionsMenu = ({ record }: { record: Contact }) => {
               type="button"
               variant="outline"
               size="icon"
+              className={triggerClassName}
               aria-label={translate("crm.contacts.header.more_actions")}
             />
           }
@@ -237,14 +253,17 @@ const ContactActionsMenu = ({ record }: { record: Contact }) => {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem
+            onClick={onEdit}
             render={
-              <Link
-                to={createPath({
-                  resource: "contacts",
-                  type: "edit",
-                  id: record.id,
-                })}
-              />
+              onEdit ? undefined : (
+                <Link
+                  to={createPath({
+                    resource: "contacts",
+                    type: "edit",
+                    id: record.id,
+                  })}
+                />
+              )
             }
           >
             <Pencil />

@@ -231,10 +231,8 @@ const openUncheckedContact = async ({
       if (width >= 768 && closed.query()) await closed.click();
       return card(version);
     },
-    // On desktop the first one is in the contact header.
-    compose: screen
-      .getByRole("button", { name: "Compose draft" })
-      .nth(width < 768 ? 0 : 1),
+    // The first one is with the contact's name, and unavailable for a restricted contact.
+    compose: screen.getByRole("button", { name: "Compose draft" }).nth(1),
     review: dialog.getByRole("button", { name: "Review draft" }),
     save: dialog.getByRole("button", { name: /^save/i }),
   };
