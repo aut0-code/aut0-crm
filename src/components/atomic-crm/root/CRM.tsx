@@ -16,6 +16,7 @@ import { OAuthConsentPage } from "@/components/supabase/oauth-consent-page";
 import companies from "../companies";
 import contacts from "../contacts";
 import { ApprovalDetail } from "../dashboard/ApprovalDetail";
+import { ApprovalDetailMobile } from "../dashboard/ApprovalDetailMobile";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
 import {
   ApprovalsSplit,
@@ -28,6 +29,7 @@ import deals from "../deals";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
 import { MorePage } from "../layout/MorePage";
+import { catchGoogleReturn } from "../login/googleInvitation";
 import { SignupPage } from "../login/SignupPage";
 import { ConfirmationRequired } from "../login/ConfirmationRequired";
 import { ImportPage } from "../misc/ImportPage";
@@ -141,6 +143,8 @@ export const CRM = ({
   disableTelemetry,
   ...rest
 }: CRMProps) => {
+  useState(catchGoogleReturn);
+
   useEffect(() => {
     if (
       disableTelemetry ||
@@ -345,7 +349,10 @@ const MobileAdmin = ({
           />
           <Route path={ChangelogPage.path} element={<ChangelogPage />} />
           <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />
-          <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+          <Route
+            path={ApprovalDetail.path}
+            element={<ApprovalDetailMobile />}
+          />
           <Route path={ReplyReview.path} element={<ReplyReview />} />
         </CustomRoutes>
         <Resource

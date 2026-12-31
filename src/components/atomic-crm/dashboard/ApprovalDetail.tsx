@@ -5,18 +5,17 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { useTranslate, type Identifier } from "ra-core";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useParams } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 import {
   isSupabaseBackend,
   useRejectExpiredSession,
 } from "../companies/useAccountLinks";
-import { MobileBackButton } from "../misc/MobileBackButton";
 import { AlertBanner } from "../misc/redesign";
 import {
   APPROVAL_QUEUE_QUERY_KEY,
@@ -27,39 +26,34 @@ import {
   type ApprovalDraft,
   type DecisionErrorKey,
 } from "../providers/supabase/approval-queue";
-import {
-  ApprovalLoadStatus,
-  ApprovalPage,
-  ApprovalQueue,
-} from "./ApprovalQueue";
+import { ApprovalLoadStatus, ApprovalQueue } from "./ApprovalQueue";
 import {
   MessageStepper,
   RecipientList,
   ReviewHeader,
 } from "./ApprovalReviewSections";
 
-export const ApprovalDetail = () => {
-  const translate = useTranslate();
-  const isMobile = useIsMobile();
-  const { id } = useParams();
-  // Keyed so that a decision still being saved never reloads the next open draft.
-  const review = <OpenDraft key={id} draftId={Number(id)} />;
-
-  return isMobile ? (
-    <ApprovalPage
-      title={translate("crm.approvals.draft_title")}
-      back={<MobileBackButton to={ApprovalQueue.path} />}
-    >
-      {review}
-    </ApprovalPage>
-  ) : (
-    review
-  );
-};
+export const ApprovalDetail = () => <OpenDraft Review={DraftReview} />;
 
 ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
-const OpenDraft = ({ draftId }: { draftId: number }) => {
+export type DraftReviewProps = {
+  draft: ApprovalDraft;
+  refetch: UseQueryResult<ApprovalDraft | null>["refetch"];
+};
+
+type ReviewLayout = { Review: ComponentType<DraftReviewProps> };
+
+export const OpenDraft = ({ Review }: ReviewLayout) => {
+  const { id } = useParams();
+  // Keyed so that a decision still being saved never reloads the next open draft.
+  return <LoadedDraft key={id} draftId={Number(id)} Review={Review} />;
+};
+
+const LoadedDraft = ({
+  draftId,
+  Review,
+}: ReviewLayout & { draftId: number }) => {
   const translate = useTranslate();
   const rejectExpiredSession = useRejectExpiredSession();
   const canLoad = isSupabaseBackend() && Number.isSafeInteger(draftId);
@@ -84,7 +78,7 @@ const OpenDraft = ({ draftId }: { draftId: number }) => {
     meta: { persist: false },
   });
 
-  if (draft) return <DraftReview draft={draft} refetch={refetch} />;
+  if (draft) return <Review draft={draft} refetch={refetch} />;
   if (!canLoad || draft === null) {
     return <p>{translate("crm.approvals.not_found")}</p>;
   }
@@ -97,18 +91,8 @@ const OpenDraft = ({ draftId }: { draftId: number }) => {
   );
 };
 
-type RefetchDraft = UseQueryResult<ApprovalDraft | null>["refetch"];
-
-const DraftReview = ({
-  draft,
-  refetch,
-}: {
-  draft: ApprovalDraft;
-  refetch: RefetchDraft;
-}) => {
+const DraftReview = ({ draft, refetch }: DraftReviewProps) => {
   const summaryRef = useRef<HTMLElement>(null);
-  const [decidedRevisionId, setDecidedRevisionId] = useState<Identifier>();
-  const { canDecide, decision, revisionId } = draft;
   return (
     <article
       data-region="review"
@@ -116,31 +100,76 @@ const DraftReview = ({
     >
       <ReviewHeader ref={summaryRef} draft={draft} />
       <RecipientList draft={draft} />
-      <MessageStepper key={`message-${revisionId}`} draft={draft} />
-      {canDecide && (
-        <DecisionForm
-          key={`decision-${revisionId}`}
-          draft={draft}
-          refetch={refetch}
-          onDecided={() => setDecidedRevisionId(revisionId)}
-          onReloaded={() => summaryRef.current?.focus()}
-        />
-      )}
-      {decision && decidedRevisionId === revisionId && (
-        <DecisionOutcome draft={draft} decision={decision.decision} />
-      )}
-      {!canDecide && !decision && <DecisionNotAllowed />}
+      <MessageStepper key={draft.revisionId} draft={draft} />
+      <DraftDecision
+        draft={draft}
+        refetch={refetch}
+        onReloaded={() => summaryRef.current?.focus()}
+        layout={DESKTOP_DECISION}
+      />
     </article>
   );
 };
 
-const DecisionArea = ({ children }: { children: ReactNode }) => {
+export type DecisionLayout = {
+  areaClassName?: string;
+  Actions: ComponentType<{ children: ReactNode }>;
+  approveClassName: string;
+  rejectClassName: string;
+};
+
+const DECISION_BUTTON_CLASS = "h-11 px-[18px] text-[15px]";
+
+const DESKTOP_DECISION: DecisionLayout = {
+  areaClassName: "px-6 pt-5 pb-6",
+  Actions: ({ children }) => (
+    <div className="flex flex-wrap gap-2.5">{children}</div>
+  ),
+  approveClassName: DECISION_BUTTON_CLASS,
+  rejectClassName: DECISION_BUTTON_CLASS,
+};
+
+type DraftDecisionProps = DraftReviewProps & {
+  onReloaded: () => void;
+  layout: DecisionLayout;
+};
+
+export const DraftDecision = (props: DraftDecisionProps) => {
+  const { draft, layout } = props;
+  const { canDecide, decision, revisionId } = draft;
+  const [decidedRevisionId, setDecidedRevisionId] = useState<Identifier>();
+  const isJustDecided = decision && decidedRevisionId === revisionId;
+  if (decision && !isJustDecided) return null;
+  return (
+    <DecisionArea className={layout.areaClassName}>
+      {canDecide && (
+        <DecisionForm
+          key={revisionId}
+          {...props}
+          onDecided={() => setDecidedRevisionId(revisionId)}
+        />
+      )}
+      {isJustDecided && (
+        <DecisionOutcome draft={draft} decision={decision.decision} />
+      )}
+      {!canDecide && !decision && <DecisionNotAllowed />}
+    </DecisionArea>
+  );
+};
+
+const DecisionArea = ({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) => {
   const translate = useTranslate();
   return (
     <section
       aria-label={translate("crm.approvals.decision")}
       data-region="decision"
-      className="flex flex-col gap-3.5 px-6 pt-5 pb-6"
+      className={cn("flex flex-col gap-3.5", className)}
     >
       {children}
     </section>
@@ -157,30 +186,25 @@ const DecisionOutcome = ({
   const translate = useTranslate();
   const key = `crm.approvals.you_${decision}`;
   return (
-    <DecisionArea>
-      <p>
-        {translate(recipientCount > 1 ? `${key}_all` : key, {
-          number: versionNumber,
-          count: recipientCount,
-        })}
-      </p>
-    </DecisionArea>
+    <p>
+      {translate(recipientCount > 1 ? `${key}_all` : key, {
+        number: versionNumber,
+        count: recipientCount,
+      })}
+    </p>
   );
 };
 
 const DecisionNotAllowed = () => {
   const translate = useTranslate();
   return (
-    <DecisionArea>
-      <p className="text-muted-foreground">
-        {translate("crm.approvals.problems.forbidden")}
-      </p>
-    </DecisionArea>
+    <p className="text-muted-foreground">
+      {translate("crm.approvals.problems.forbidden")}
+    </p>
   );
 };
 
 const REASON_MAX_LENGTH = 500;
-const DECISION_BUTTON_CLASS = "h-11 px-[18px] text-[15px]";
 
 type DecisionProblem = DecisionErrorKey | "not_refreshed";
 
@@ -189,12 +213,8 @@ const DecisionForm = ({
   refetch,
   onDecided,
   onReloaded,
-}: {
-  draft: ApprovalDraft;
-  refetch: RefetchDraft;
-  onDecided: () => void;
-  onReloaded: () => void;
-}) => {
+  layout: { Actions, approveClassName, rejectClassName },
+}: DraftDecisionProps & { onDecided: () => void }) => {
   const translate = useTranslate();
   const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
@@ -250,7 +270,7 @@ const DecisionForm = ({
   );
 
   return (
-    <DecisionArea>
+    <>
       {problem && (
         <DecisionRefusal
           problem={problem}
@@ -284,10 +304,10 @@ const DecisionForm = ({
               {translate("crm.approvals.approve_blocked")}
             </AlertBanner>
           ) : (
-            <div className="flex flex-wrap gap-2.5">
+            <Actions>
               <Button
                 type="button"
-                className={DECISION_BUTTON_CLASS}
+                className={approveClassName}
                 disabled={decide.isPending}
                 onClick={() => decide.mutate("approved")}
               >
@@ -297,12 +317,12 @@ const DecisionForm = ({
                     })
                   : translate("crm.approvals.approve")}
               </Button>
-              {reject(DECISION_BUTTON_CLASS)}
-            </div>
+              {reject(rejectClassName)}
+            </Actions>
           )}
         </>
       )}
-    </DecisionArea>
+    </>
   );
 };
 

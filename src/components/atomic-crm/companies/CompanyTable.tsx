@@ -10,12 +10,12 @@ import { ReferenceField } from "@/components/admin/reference-field";
 import { cn } from "@/lib/utils";
 
 import { TableShell } from "../misc/redesign/TableShell";
-import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company } from "../types";
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyTypePill } from "./CompanyTypePill";
 import {
   companyLocation,
+  useSectorLabel,
   VENDOR_LABELS,
   vendorWording,
 } from "./companyWording";
@@ -31,7 +31,9 @@ const NARROW_COLUMNS = cn(
   "max-lg:[&_:is(th,td):nth-child(7)]:hidden",
 );
 
-const CurrentVendor = ({ company }: { company: Company }) => {
+export { CompanyTypePill as TypePill };
+
+export const CurrentVendor = ({ company }: { company: Company }) => {
   const translate = useTranslate();
   const wording = vendorWording(company);
   const label = translate(VENDOR_LABELS[wording]);
@@ -60,10 +62,7 @@ const CountCell = ({ count = 0 }: { count?: number }) => (
 
 const CompanyRow = ({ company }: { company: Company }) => {
   const createPath = useCreatePath();
-  const { companySectors } = useConfigurationContext();
-  const sector =
-    companySectors.find(({ value }) => value === company.sector)?.label ??
-    company.sector;
+  const sector = useSectorLabel(company);
 
   return (
     <tr>

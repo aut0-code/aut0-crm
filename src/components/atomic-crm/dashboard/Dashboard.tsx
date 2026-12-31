@@ -8,6 +8,7 @@ import { DashboardStepper } from "./DashboardStepper";
 import { DecisionBand } from "./DecisionBand";
 import { HotContacts } from "./HotContacts";
 import { InterestedReplies } from "./InterestedReplies";
+import { PipelineSummary } from "./PipelineSummary";
 import { RecentlyOpened } from "./RecentlyOpened";
 import { ReplyReviewEntry } from "./ReplyReview";
 import { TasksList } from "./TasksList";
@@ -79,6 +80,7 @@ const DashboardContent = () => {
             <ReplyReviewEntry />
             <InterestedReplies />
             {config.isDemo ? <Welcome /> : null}
+            <PipelineSummary />
             <HotContacts />
           </div>
         </div>

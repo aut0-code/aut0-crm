@@ -763,7 +763,15 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/oauthReturn.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/invitation.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/googleInvitation.ts",
           "type": "registry:component"
         },
         {
@@ -776,6 +784,10 @@
         },
         {
           "path": "src/components/atomic-crm/login/SignupPage.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/SignInParts.tsx",
           "type": "registry:component"
         },
         {
@@ -927,6 +939,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
           "type": "registry:component"
         },
@@ -1051,6 +1067,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useRecipientStepper.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useDecisionBand.ts",
           "type": "registry:component"
         },
@@ -1084,6 +1104,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/RecentlyOpened.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/PipelineSummary.tsx",
           "type": "registry:component"
         },
         {
@@ -1136,6 +1160,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalFilters.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalDetailMobile.tsx",
           "type": "registry:component"
         },
         {
@@ -1243,6 +1271,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactTagsInput.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactShow.tsx",
           "type": "registry:component"
         },
@@ -1332,6 +1364,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/vendorFacts.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/useReturnToPlace.ts",
           "type": "registry:component"
         },
         {

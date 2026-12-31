@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { CircleCheck, RefreshCw } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -7,7 +7,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
-import { AlertBanner, ListSkeleton, useDateLabel } from "../misc/redesign";
+import { MobileTitle } from "../misc/MobileTitle";
+import {
+  AlertBanner,
+  EmptyState,
+  ListSkeleton,
+  useDateLabel,
+} from "../misc/redesign";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import {
   QUEUE_SECTION_LIMIT,
@@ -29,7 +35,6 @@ export const ApprovalQueue = () => {
         <>
           <QueueSection
             title={translate("crm.approvals.pending")}
-            empty={translate("crm.approvals.empty")}
             items={queue.pending}
           />
           {queue.decided.length > 0 && (
@@ -52,36 +57,46 @@ export const ApprovalQueue = () => {
 
 ApprovalQueue.path = "/approvals";
 
+export type ApprovalLinkState = { isFromQueue?: boolean } | null;
+
+const FROM_QUEUE: ApprovalLinkState = { isFromQueue: true };
+
 const QueueSection = ({
   title,
-  empty,
   items,
 }: {
   title: string;
-  empty?: string;
   items: ApprovalQueueItem[];
-}) => (
-  <section aria-label={title} className="flex flex-col gap-3">
-    <h2 className="text-xl font-semibold">{title}</h2>
-    {items.length === 0 ? (
-      <p className="text-muted-foreground">{empty}</p>
-    ) : (
-      <ul className="flex flex-col gap-3">
-        {items.map((item) => (
-          <li key={item.draftId}>
-            <Link
-              to={`${ApprovalQueue.path}/${item.draftId}`}
-              className="flex flex-col gap-1 rounded-xl bg-card p-4 text-card-foreground ring-1 ring-foreground/10 wrap-anywhere hover:bg-muted"
-            >
-              <QueueItemText item={item} />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    )}
-    <QueueLimit count={items.length} />
-  </section>
-);
+}) => {
+  const translate = useTranslate();
+  return (
+    <section aria-label={title} className="flex flex-col gap-3">
+      <h2 className="text-lg leading-[1.45] font-semibold">{title}</h2>
+      {items.length === 0 ? (
+        <EmptyState
+          icon={CircleCheck}
+          title={translate("crm.approvals.empty")}
+          description={translate("crm.approvals.empty_description")}
+        />
+      ) : (
+        <ul className="-mx-4 border-t bg-card leading-[1.45] text-card-foreground">
+          {items.map((item) => (
+            <li key={item.draftId}>
+              <Link
+                to={`${ApprovalQueue.path}/${item.draftId}`}
+                state={FROM_QUEUE}
+                className="flex flex-col gap-[5px] border-b px-4 py-3.5 hover:bg-panel focus-visible:-outline-offset-2"
+              >
+                <QueueItemText item={item} />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <QueueLimit count={items.length} />
+    </section>
+  );
+};
 
 export const QueueLimit = ({
   count,
@@ -168,17 +183,19 @@ const DecidedLine = ({
 export const ApprovalPage = ({
   title,
   back,
+  hasSearch,
   children,
 }: {
   title: string;
   back?: ReactNode;
+  hasSearch?: boolean;
   children: ReactNode;
 }) => (
   <>
-    <MobileHeader>
+    <MobileHeader hasSearch={hasSearch}>
       {back}
       <div className="flex min-w-0 flex-1">
-        <h1 className="text-xl font-semibold">{title}</h1>
+        <MobileTitle>{title}</MobileTitle>
       </div>
     </MobileHeader>
     <MobileContent>

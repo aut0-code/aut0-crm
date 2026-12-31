@@ -1,5 +1,6 @@
 import type { ConfigurationContextValue } from "../root/ConfigurationContext";
-import type { Deal } from "../types";
+import { defaultDealStages } from "../root/defaultConfiguration";
+import type { Deal, DealStage } from "../types";
 
 export type DealsByStage = Record<Deal["stage"], Deal[]>;
 
@@ -20,27 +21,43 @@ export const getColumnPositions = (deals: Deal[]): PositionedDeal[] =>
       return [...column, { deal, position }];
     }, []);
 
+/**
+ * The configured stages, then those that only the deals have: the settings can
+ * drop a stage that deals still enter later.
+ */
+export const getShownStages = (
+  deals: Deal[],
+  dealStages: DealStage[],
+): DealStage[] => {
+  const configured = new Set(dealStages.map(({ value }) => value));
+  const missing = new Set(
+    deals.map(({ stage }) => stage).filter((stage) => !configured.has(stage)),
+  );
+  const defaults = defaultDealStages.filter(({ value }) => missing.has(value));
+  const others = [...missing]
+    .filter((stage) => !defaults.some(({ value }) => value === stage))
+    .map((stage) => ({ value: stage, label: stage }));
+  return [...dealStages, ...defaults, ...others];
+};
+
 export const getDealsByStage = (
   unorderedDeals: Deal[],
   dealStages: ConfigurationContextValue["dealStages"],
 ) => {
   if (!dealStages) return {};
+  const shownStages = getShownStages(unorderedDeals, dealStages);
   const dealsByStage: Record<Deal["stage"], Deal[]> = unorderedDeals.reduce(
     (acc, deal) => {
-      // if deal has a stage that does not exist in configuration, assign it to the first stage
-      const stage = dealStages.find((s) => s.value === deal.stage)
-        ? deal.stage
-        : dealStages[0].value;
-      acc[stage].push(deal);
+      acc[deal.stage].push(deal);
       return acc;
     },
-    dealStages.reduce(
+    shownStages.reduce(
       (obj, stage) => ({ ...obj, [stage.value]: [] }),
       {} as Record<Deal["stage"], Deal[]>,
     ),
   );
   // order each column by index
-  dealStages.forEach((stage) => {
+  shownStages.forEach((stage) => {
     dealsByStage[stage.value] =
       dealsByStage[stage.value].sort(compareBoardOrder);
   });

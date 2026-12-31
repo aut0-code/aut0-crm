@@ -13,7 +13,11 @@ const session = vi.hoisted(() => {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
   };
-  return { isServerDown: false, countsRead: [] as string[] };
+  return {
+    isServerDown: false,
+    dropsNextInterest: false,
+    countsRead: [] as string[],
+  };
 });
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
@@ -28,6 +32,13 @@ vi.mock("../providers/supabase/supabase", async () => {
           `${pathname}${search}`,
           init?.body ? String(init.body) : null,
         );
+        if (
+          session.dropsNextInterest &&
+          pathname.endsWith("/log_crm_interest")
+        ) {
+          session.dropsNextInterest = false;
+          throw new TypeError("Failed to fetch");
+        }
         if (init?.method === "HEAD") {
           const headers = {
             "Content-Range": `*/${(body as unknown[]).length}`,
@@ -45,10 +56,13 @@ vi.mock("../providers/supabase/supabase", async () => {
 const TAYLOR = "00000000-0000-4000-8000-000000003821";
 const HARBORVIEW = 3820;
 const JORDAN = 3821;
+// The approval tests write drafts to the same database, but never to Devon.
+const DEVON = 3825;
 const DATABASE_START_MS = 120_000;
 
 const GROUP_REPLY = "Asked how onboarding works";
 const OTHER_REPLY = "Wants to talk next week";
+const ROUTINE_REPLY = "Thanked us for the update";
 
 const VIEWPORTS = [
   { surface: "desktop", width: 1280, height: 800 },
@@ -96,7 +110,11 @@ const open = (path = ReplyReview.path, identity = {}) =>
 const callAsTaylor = (name: string, args: object) =>
   commands.requestCrm(TAYLOR, `/rest/v1/rpc/${name}`, JSON.stringify(args));
 
-const logReply = (id: string, summary: string, occurredAt = new Date()) =>
+const logReply = (
+  id: string,
+  summary: string,
+  { occurredAt = new Date(), contactId = JORDAN } = {},
+) =>
   callAsTaylor("log_crm_activity", {
     p_event: {
       source: "manual",
@@ -105,7 +123,7 @@ const logReply = (id: string, summary: string, occurredAt = new Date()) =>
       direction: "inbound",
       occurred_at: occurredAt.toISOString(),
       summary,
-      contact_id: JORDAN,
+      contact_id: contactId,
     },
   });
 
@@ -113,6 +131,19 @@ const readEvents = () =>
   commands.readSavedRows(
     `select source_event_id, contact_id::int, company_id::int, interest, deal_id
      from public.crm_activity_events order by id`,
+  );
+
+const readDeals = () =>
+  commands.readSavedRows(
+    "select id::int, stage, contact_ids::int[] from public.deals order by id",
+  );
+
+const readOutboundCounts = () =>
+  commands.readSavedRows(
+    `select count(distinct recipient.id)::int as drafts, count(distinct attempt.id)::int as attempts
+     from public.crm_outreach_draft_recipients as recipient
+     left join public.crm_delivery_attempts as attempt using (revision_id)
+     where recipient.contact_id = ${DEVON}`,
   );
 
 const region = (name: string) =>
@@ -132,6 +163,7 @@ const choose = async (field: string, option: string) => {
 
 beforeEach(async () => {
   session.isServerDown = false;
+  session.dropsNextInterest = false;
   session.countsRead = [];
   await page.viewport(1280, 800);
   await commands.resetHeldReplies([
@@ -177,6 +209,43 @@ describe.each(VIEWPORTS)("ReplyReview on $surface", ({ width, height }) => {
     expect(await commands.readSavedRows("select id from public.deals")).toEqual(
       [],
     );
+  });
+
+  it("opens one initial agreement when the first response is lost", async () => {
+    await page.viewport(width, height);
+    await logReply("devon", ROUTINE_REPLY, { contactId: DEVON });
+    session.dropsNextInterest = true;
+    const first = await open();
+    const reply = row("Replies", ROUTINE_REPLY);
+
+    await reply.getByRole("button", { name: "Mark interested" }).click();
+    await expect
+      .element(reply.getByRole("alert"))
+      .toMatchTextContent("The interest could not be confirmed.");
+    await reply.getByRole("button", { name: "Retry" }).click();
+
+    await expect
+      .element(reply.getByText("Interested", { exact: true }))
+      .toBeVisible();
+    await first.unmount();
+    await open();
+
+    const deals = await readDeals();
+    expect(deals).toEqual([
+      { id: expect.any(Number), stage: "initial", contact_ids: [DEVON] },
+    ]);
+    const [{ id }] = deals as { id: number }[];
+    await expect
+      .element(reply.getByRole("link", { name: "Initial agreement" }))
+      .toHaveAttribute("href", `/deals/${id}/show`);
+    await expect
+      .element(reply.getByRole("link", { name: "Evidence" }))
+      .toHaveAttribute("href", `/contacts/${DEVON}/show`);
+    expect(reply.getByRole("button").elements()).toHaveLength(0);
+    expect(await readEvents()).toMatchObject([
+      { source_event_id: "devon", interest: "expressed", deal_id: id },
+    ]);
+    expect(await readOutboundCounts()).toEqual([{ drafts: 0, attempts: 0 }]);
   });
 });
 
@@ -273,26 +342,78 @@ describe("ReplyReview", () => {
     expect(await readEvents()).toHaveLength(1);
   });
 
-  it("lists a routine reply from a known contact as activity only", async () => {
-    await logReply("routine", "Thanked us for the update");
-    await logReply(
-      "old",
-      "Said hello last quarter",
-      new Date(Date.now() - 31 * 24 * 3600 * 1000),
-    );
+  it("keeps an unmarked reply from a known contact as activity only", async () => {
+    await logReply("routine", ROUTINE_REPLY);
+    await logReply("old", "Said hello last quarter", {
+      occurredAt: new Date(Date.now() - 31 * 24 * 3600 * 1000),
+    });
 
     await open();
 
-    const reply = row("Replies", "Thanked us for the update");
+    const reply = row("Replies", ROUTINE_REPLY);
     await expect.element(reply).toMatchTextContent("Jordan Prospect");
     await expect.element(reply).toMatchTextContent("Logged as activity");
-    expect(reply.getByRole("button").elements()).toHaveLength(0);
+    await expect
+      .element(reply.getByRole("button", { name: "Mark interested" }))
+      .toBeVisible();
+    await expect
+      .element(reply.getByRole("button", { name: "Meeting accepted" }))
+      .toBeVisible();
+    expect(
+      reply.getByRole("link", { name: "Initial agreement" }).elements(),
+    ).toHaveLength(0);
+    expect(await readDeals()).toEqual([]);
     expect(page.getByText("Said hello last quarter").elements()).toHaveLength(
       0,
     );
   });
 
-  it("gives an agent session a note instead of the match action", async () => {
+  it("marks an accepted meeting with the keyboard", async () => {
+    await logReply("devon", ROUTINE_REPLY);
+    await open();
+    const reply = row("Replies", ROUTINE_REPLY);
+    const action = reply.getByRole("button", { name: "Meeting accepted" });
+    await expect.element(action).toBeVisible();
+
+    (action.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(reply.getByRole("link", { name: "Initial agreement" }))
+      .toBeVisible();
+    expect(reply.element().contains(document.activeElement)).toBe(true);
+    expect(await readEvents()).toMatchObject([
+      { source_event_id: "devon", interest: "meeting_accepted" },
+    ]);
+    expect(await readDeals()).toHaveLength(1);
+  });
+
+  it("links no agreement when the contact already has several open deals", async () => {
+    await logReply("devon", ROUTINE_REPLY);
+    await commands.readSavedRows(
+      `insert into public.deals (name, stage, contact_ids, index)
+       select name, 'initial', array[${JORDAN}], 0
+       from unnest(array['First', 'Second']) as name`,
+    );
+    await open();
+    const reply = row("Replies", ROUTINE_REPLY);
+
+    await reply.getByRole("button", { name: "Mark interested" }).click();
+
+    await expect
+      .element(reply.getByRole("link", { name: "Evidence" }))
+      .toBeVisible();
+    await expect
+      .element(reply.getByText("Interested", { exact: true }))
+      .toBeVisible();
+    expect(
+      reply.getByRole("link", { name: "Initial agreement" }).elements(),
+    ).toHaveLength(0);
+    expect(await readDeals()).toHaveLength(2);
+  });
+
+  it("gives an agent session a note instead of the match and interest actions", async () => {
+    await logReply("devon", ROUTINE_REPLY);
     await open(ReplyReview.path, { actorType: "agent" });
 
     await expect
@@ -303,7 +424,10 @@ describe("ReplyReview", () => {
       )
       .toBeVisible();
     await expect.element(page.getByText(GROUP_REPLY)).toBeVisible();
+    await expect.element(row("Replies", ROUTINE_REPLY)).toBeVisible();
     expect(button("Match").elements()).toHaveLength(0);
+    expect(button("Mark interested").elements()).toHaveLength(0);
+    expect(button("Meeting accepted").elements()).toHaveLength(0);
   });
 
   it("says that nothing needs a match", async () => {
@@ -336,7 +460,7 @@ describe.each(VIEWPORTS)("Today on $surface", ({ width, height }) => {
   });
 
   it("counts held and routine replies and opens the review", async () => {
-    await logReply("routine", "Thanked us for the update");
+    await logReply("routine", ROUTINE_REPLY);
 
     await open("/");
 

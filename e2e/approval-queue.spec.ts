@@ -170,6 +170,9 @@ const expectMessage = async (page: Page, { subject, body }: Message) => {
     .toBe(true);
 };
 
+const backButton = (page: Page) =>
+  page.getByRole("button", { name: "Back to approvals" });
+
 const draftLink = (page: Page, { draft_id }: Draft) =>
   page.locator(`a[href="#/approvals/${draft_id}"]`);
 
@@ -241,18 +244,18 @@ test("approver sees pending drafts with every recipient text", async ({
         new RegExp(`^Version 1, prepared by ${PREPARER} at [^.]+$`),
       ),
     ).toBeVisible();
-    const recipients = section(page, "Recipients").getByRole("listitem");
-    await expect(recipients).toHaveCount(draft.messages.length);
+    const rows = section(page, "Recipients").getByRole("listitem");
+    if (!isMobile) await expect(rows).toHaveCount(draft.messages.length);
     for (const [index, message] of draft.messages.entries()) {
-      await expect(recipients.nth(index)).toContainText(
-        message.recipient_address,
-      );
       if (index > 0) {
         await openWithKeyboard(
           page,
           page.getByRole("button", { name: "Next recipient" }),
         );
       }
+      await expect(
+        isMobile ? section(page, "Recipient") : rows.nth(index),
+      ).toContainText(message.recipient_address);
       await expectMessage(page, message);
     }
     await expect(decisionButtons(page)).toHaveText(
@@ -262,7 +265,7 @@ test("approver sees pending drafts with every recipient text", async ({
     );
 
     if (isMobile) {
-      await openWithKeyboard(page, page.getByRole("button", { name: "Back" }));
+      await openWithKeyboard(page, backButton(page));
     } else {
       await expect(link).toHaveAttribute("aria-current", "true");
     }
@@ -436,8 +439,9 @@ test("stale approval is refused with no decision and no delivery", async ({
   ]);
 });
 
-test("keyboard steps through every message beside the full recipient list", async ({
+test("keyboard steps through every recipient and message", async ({
   page,
+  isMobile,
   scope,
 }) => {
   const { companyId, jordan, morgan } = await createPeople(scope);
@@ -463,11 +467,24 @@ test("keyboard steps through every message beside the full recipient list", asyn
   await page.goto(`/#/approvals/${draft.draft_id}`);
 
   const rows = section(page, "Recipients").getByRole("listitem");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText("Direct");
-  await expect(rows.nth(1)).toContainText("Shared office");
+  const recipient = (position: number) =>
+    isMobile ? section(page, "Recipient") : rows.nth(position);
+  const expectShown = async (position: number) => {
+    await expect(
+      section(page, isMobile ? "Recipient" : "Message"),
+    ).toContainText(`${position + 1} of 2`);
+    await expectMessage(page, messages[position]);
+  };
+  const next = page.getByRole("button", { name: "Next recipient" });
+  const previous = page.getByRole("button", { name: "Previous recipient" });
+  await expectShown(0);
+  await expect(recipient(0)).toContainText("Direct");
+
+  await openWithKeyboard(page, next);
+  await expectShown(1);
+  await expect(recipient(1)).toContainText("Shared office");
   for (const text of [`Morgan Prospect-${scope.marker}`, officeAddress]) {
-    const cell = rows.nth(1).getByText(text, { exact: true });
+    const cell = recipient(1).getByText(text, { exact: true });
     await expect(cell).toBeVisible();
     await expect(cell).toHaveCSS("text-overflow", "clip");
     expect(
@@ -476,19 +493,6 @@ test("keyboard steps through every message beside the full recipient list", asyn
       ),
     ).toBe(true);
   }
-
-  const expectShown = async (position: number) => {
-    await expect(section(page, "Message")).toContainText(
-      `${position + 1} of 2`,
-    );
-    await expectMessage(page, messages[position]);
-  };
-  const next = page.getByRole("button", { name: "Next recipient" });
-  const previous = page.getByRole("button", { name: "Previous recipient" });
-  await expectShown(0);
-
-  await openWithKeyboard(page, next);
-  await expectShown(1);
   await page.keyboard.press("Shift+Tab");
   await expect(previous).toBeFocused();
   for (const position of [0, 1]) {
@@ -503,6 +507,7 @@ test("keyboard steps through every message beside the full recipient list", asyn
 
 test("earlier decisions open from Show history, newest first", async ({
   page,
+  isMobile,
   scope,
 }) => {
   const { jordan } = await createPeople(scope);
@@ -541,7 +546,9 @@ test("earlier decisions open from Show history, newest first", async ({
   await openQueue(page, scope.avery);
   await page.goto(`/#/approvals/${draft.draft_id}`);
   await expect(reviewHeader(page)).toContainText(
-    /Version 3, prepared by .+\. Version 2 was rejected at .+: "Too early"/,
+    isMobile
+      ? /Version 3, prepared by /
+      : /Version 3, prepared by .+\. Version 2 was rejected at .+: "Too early"/,
   );
   await expect(reviewHeader(page)).not.toContainText("Version 1");
 
@@ -563,8 +570,9 @@ test("earlier decisions open from Show history, newest first", async ({
   ).toBeVisible();
 });
 
-test("text message has a phone chip and no subject", async ({
+test("text message is named in the header and has no subject", async ({
   page,
+  isMobile,
   scope,
 }) => {
   const { jordan } = await createPeople(scope);
@@ -578,18 +586,22 @@ test("text message has a phone chip and no subject", async ({
   await openQueue(page, scope.avery);
   await page.goto(`/#/approvals/${draft.draft_id}`);
 
-  await expect(section(page, "Recipients")).toContainText(
-    message.recipient_address,
-  );
+  await expect(
+    section(page, isMobile ? "Recipient" : "Recipients"),
+  ).toContainText(message.recipient_address);
   await expect(
     reviewHeader(page).getByRole("heading", { name: "Text message" }),
   ).toBeVisible();
-  await expect(reviewHeader(page).locator("svg.lucide-phone")).toBeVisible();
+  await expect(reviewHeader(page).locator("svg.lucide-phone")).toHaveCount(
+    isMobile ? 0 : 1,
+  );
   await expect(reviewHeader(page).locator("svg.lucide-mail")).toHaveCount(0);
   await expect
     .poll(() => section(page, "Message").innerText())
     .toMatch(
-      /^Message to Jordan Prospect-\w+\s+Hello Jordan,\n\nThis is a synthetic text\.$/,
+      isMobile
+        ? /^Hello Jordan,\n\nThis is a synthetic text\.$/
+        : /^Message to Jordan Prospect-\w+\s+Hello Jordan,\n\nThis is a synthetic text\.$/,
     );
 });
 
@@ -622,6 +634,41 @@ test("a queue that cannot be loaded offers a retry", async ({
   await expect(draftLink(page, draft)).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(section(page, "Recipients")).toHaveCount(isMobile ? 0 : 1);
+});
+
+test("going back returns to the queue at the same place", async ({
+  page,
+  isMobile,
+  scope,
+}) => {
+  test.skip(!isMobile, "The desktop queue stays beside the draft.");
+  const { jordan } = await createPeople(scope);
+  const drafts: Draft[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    drafts.push(
+      await createDraft(scope, [
+        {
+          contact_id: jordan.id,
+          recipient_address: `jordan-${scope.marker}@example.invalid`,
+          subject: `Intro ${index}`,
+          body: "Hello Jordan,\n\nThis is a synthetic text.",
+        },
+      ]),
+    );
+  }
+  await openQueue(page, scope.avery);
+  const oldest = draftLink(page, drafts[0]);
+  await oldest.scrollIntoViewIfNeeded();
+  const readScroll = () => page.evaluate(() => window.scrollY);
+  const scrollBefore = await readScroll();
+  expect(scrollBefore).toBeGreaterThan(0);
+
+  await oldest.press("Enter");
+  await expectMessage(page, drafts[0].messages[0]);
+  await backButton(page).click();
+
+  await expect(oldest).toBeInViewport();
+  await expect.poll(readScroll).toBe(scrollBefore);
 });
 
 test.describe("queue beside the open draft", () => {
@@ -690,7 +737,9 @@ test.describe("queue beside the open draft", () => {
 
     for (const width of [320, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1220 });
-      await expect(section(page, "Recipients")).toBeVisible();
+      await expect(
+        section(page, width < 768 ? "Recipient" : "Recipients"),
+      ).toBeVisible();
       await expect
         .poll(() =>
           page.evaluate(

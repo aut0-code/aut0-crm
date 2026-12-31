@@ -4,13 +4,12 @@ import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Deal } from "../types";
+import type { Deal, DealStage } from "../types";
 import { formatEstimate, summarizeEstimates, type DropRule } from "./dealBoard";
-import { findDealLabel } from "./dealUtils";
 import { DealCard } from "./DealCard";
 
 interface DealColumnProps {
-  stage: string;
+  stage: DealStage;
   deals: Deal[];
   isPartial: boolean;
   dropRule: DropRule | null;
@@ -22,15 +21,17 @@ export const DealColumn = ({
   isPartial,
   dropRule,
 }: DealColumnProps) => {
-  const { dealStages } = useConfigurationContext();
   const translate = useTranslate();
   const headingId = useId();
   return (
-    <Droppable droppableId={stage} isDropDisabled={dropRule === "refuses"}>
+    <Droppable
+      droppableId={stage.value}
+      isDropDisabled={dropRule === "refuses"}
+    >
       {(droppableProvided, snapshot) => (
         <section
           aria-labelledby={headingId}
-          data-region={`column-${stage}`}
+          data-region={`column-${stage.value}`}
           className={cn(
             "flex min-h-[560px] flex-[1_1_230px] flex-col gap-2.5 rounded-xl border-2 border-transparent bg-muted px-2.5 py-3 text-[13.5px] leading-[1.45] transition-opacity duration-150 max-md:min-w-64 md:min-w-0 motion-reduce:transition-none",
             dropRule === "refuses" && "opacity-50",
@@ -44,7 +45,7 @@ export const DealColumn = ({
               id={headingId}
               className="text-base leading-[1.45] font-semibold"
             >
-              {findDealLabel(dealStages, stage)}
+              {stage.label}
             </h2>
             <span className="text-foreground-soft">
               {translate(
@@ -55,7 +56,7 @@ export const DealColumn = ({
               )}
             </span>
           </div>
-          <ColumnEstimate stage={stage} deals={deals} />
+          <ColumnEstimate stage={stage.value} deals={deals} />
           <div
             ref={droppableProvided.innerRef}
             {...droppableProvided.droppableProps}

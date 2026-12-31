@@ -4,6 +4,7 @@ import { useTranslate } from "ra-core";
 import { useDateLabel } from "../misc/redesign";
 import type {
   ApprovalDecision,
+  ApprovalDraft,
   ApprovalQueueItem,
 } from "../providers/supabase/approval-queue";
 
@@ -11,6 +12,14 @@ const getDayKey = (date: string) => {
   const daysAgo = differenceInCalendarDays(new Date(), date);
   if (daysAgo === 0) return "today";
   return daysAgo === 1 ? "yesterday" : "on";
+};
+
+export const useReviewTitle = ({ channel, recipients }: ApprovalDraft) => {
+  const translate = useTranslate();
+  return (
+    (channel === "email" && recipients[0]?.subject) ||
+    translate(`crm.approvals.${channel}`)
+  );
 };
 
 export const usePreparedLine = ({

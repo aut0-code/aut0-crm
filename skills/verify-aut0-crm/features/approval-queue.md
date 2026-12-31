@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/dashboard/ApprovalsSplit.tsx`, `ApprovalQueue.tsx`, `ApprovalFilters.tsx`, `ApprovalDetail.tsx`
+- `src/components/atomic-crm/dashboard/ApprovalsSplit.tsx`, `ApprovalQueue.tsx`, `ApprovalFilters.tsx`, `ApprovalDetail.tsx`, `ApprovalDetailMobile.tsx`
 - `src/components/atomic-crm/providers/supabase/approval-queue.ts`, `approval-filters.ts`
 - `src/components/atomic-crm/root/CRM.tsx`
 - `public.create_outreach_draft`, `public.revise_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
@@ -85,7 +85,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    ```
 
 3. Reload. **Pending** lists four drafts: three read `1 recipient` and C reads `2 recipients`. Each reads `Version 1, prepared by Taylor Teammate at` and the time. At 1280×800 the first one, D, is open beside the queue and its row is highlighted.
-4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. The header reads `Version 1, prepared by Taylor Teammate at` and the time, and names no decision. **Recipients** lists every address in full. **Message** shows the full subject and body of the first recipient from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. On C, **Next recipient** and **Previous recipient** reach the message of the other recipient with the keyboard. **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. On desktop the queue stays beside the draft. On mobile, go back with the keyboard, using **Back**.
+4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. The header reads `Version 1, prepared by Taylor Teammate at` and the time, and names no decision. On desktop **Recipients** lists every address in full. On mobile one card shows one recipient at a time, headed `Recipient 1 of 2` on C and `Recipient` on the others. **Message** shows the full subject and body of the first recipient from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. On C, **Next recipient** and **Previous recipient** reach the message of the other recipient with the keyboard. **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. On desktop the queue stays beside the draft. On mobile, **Approve** and **Reject** stay above the tab bar while the message scrolls to its last line. Go back with the keyboard, using **Back to approvals**: the queue shows the same place as before.
 5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. One line replaces the reason and the buttons: `You approved version 1. Any edit needs a new decision.` for A, `You rejected version 1. Any edit needs a new decision.` for B and `You approved version 1 for all 2 recipients. Any edit needs a new decision.` for C. Focus moves to the draft header, which names the decision. On desktop the draft moves to **Decided** in the queue and stays open. No other draft opens by itself.
 
    | Draft | Button | Reason |
