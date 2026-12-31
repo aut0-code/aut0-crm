@@ -13,7 +13,6 @@ import { useRef } from "react";
 import { Link, useMatch, useNavigate } from "react-router";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { ActivityLog } from "../activity/ActivityLog";
 import { findDealLabel, formatDealCategories } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
@@ -24,7 +23,7 @@ import { UnderlineTabs } from "../misc/redesign/UnderlineTabs";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
-import { CompanyActivity } from "./CompanyActivity";
+import { CompanyActivity, CompanyRecentActivity } from "./CompanyActivity";
 import {
   CompanyAside,
   CompanyRightColumn,
@@ -113,7 +112,7 @@ const CompanyShowContent = () => {
           {currentTab === "overview" ? (
             <>
               <OverviewContacts record={record} />
-              <OverviewActivity record={record} />
+              <CompanyRecentActivity company={record} />
             </>
           ) : (
             <CompanyTabPanel record={record} currentTab={currentTab} />
@@ -155,7 +154,7 @@ const CompanyOverviewMobile = ({ record }: { record: Company }) => (
   <>
     <OverviewContacts record={record} />
     <CompanyRightColumn record={record} className="flex-none" />
-    <OverviewActivity record={record} />
+    <CompanyRecentActivity company={record} />
   </>
 );
 
@@ -170,12 +169,6 @@ const OverviewContacts = ({ record }: { record: Company }) => (
       />
     </div>
   </CompanyRoster>
-);
-
-const OverviewActivity = ({ record }: { record: Company }) => (
-  <div data-region="activity">
-    <ActivityLog companyId={record.id} context="company" />
-  </div>
 );
 
 const COMPANY_TABS = ["overview", "contacts", "deals", "activity"] as const;

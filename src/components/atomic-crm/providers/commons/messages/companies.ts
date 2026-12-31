@@ -141,6 +141,10 @@ const en = {
       500: "250 or more",
     },
   },
+  recent_activity: {
+    title: "Recent activity",
+    empty_description: "Notes, emails and calls with this company appear here.",
+  },
   timeline: {
     title: "Activity",
     filter_label: "Filter the activity",
@@ -308,6 +312,11 @@ const fr = {
       250: "50 à 249",
       500: "250 ou plus",
     },
+  },
+  recent_activity: {
+    title: "Activité récente",
+    empty_description:
+      "Les notes, e-mails et appels avec cette entreprise apparaissent ici.",
   },
   timeline: {
     title: "Activité",

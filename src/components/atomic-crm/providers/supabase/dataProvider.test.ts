@@ -482,6 +482,11 @@ describe("company timeline", () => {
     [{ entry_group: "note" }, "eq.note", null],
     [{ entry_group: undefined }, null, null],
     [{ "entry_kind@neq": "company_added" }, null, "neq.company_added"],
+    [
+      { "entry_kind@not.in": "(draft,deal_added,deal_note)" },
+      null,
+      "not.in.(draft,deal_added,deal_note)",
+    ],
   ])(
     "narrows the history by group and kind: %o",
     async (filter, group, kind) => {

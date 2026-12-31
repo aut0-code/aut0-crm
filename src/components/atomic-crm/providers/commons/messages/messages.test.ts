@@ -67,6 +67,11 @@ describe("redesign area messages", () => {
     ["crm.contacts.timeline.show_more", "Show more", "Afficher plus"],
     ["crm.contacts.timeline.someone", "Someone", "Quelqu'un"],
     ["crm.companies.title", "Companies", "Entreprises"],
+    [
+      "crm.companies.recent_activity.title",
+      "Recent activity",
+      "Activité récente",
+    ],
     ["crm.deals.title", "Deals", "Affaires"],
     ["crm.deals.form.new_title", "New deal", "Nouvelle affaire"],
     ["crm.deals.form.edit_title", "Edit deal", "Modifier l'affaire"],
