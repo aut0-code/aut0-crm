@@ -1,96 +1,56 @@
 import { useRecordContext, useTranslate } from "ra-core";
-import { EditButton } from "@/components/admin/edit-button";
-import { DeleteButton } from "@/components/admin";
 import { ReferenceManyField } from "@/components/admin/reference-many-field";
-import { ShowButton } from "@/components/admin/show-button";
-import { cn } from "@/lib/utils";
 
 import { AddTask } from "../tasks/AddTask";
 import { TasksIterator } from "../tasks/TasksIterator";
 import { TagsListEdit } from "./TagsListEdit";
-import { ContactStatusSelector } from "./ContactInputs";
-import { ContactPersonalInfo } from "./ContactPersonalInfo";
+import { ContactReach, GenderRow, NewsletterNote } from "./ContactPersonalInfo";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { AsideSection } from "../misc/AsideSection";
 import type { Contact } from "../types";
-import { ContactMergeButton } from "./ContactMergeButton";
-import { ExportVCardButton } from "./ExportVCardButton";
-import { OutreachDraft } from "./OutreachDraft";
+import { OutreachDraftsCard } from "./OutreachDraft";
 
-export const ContactAside = ({
-  link = "edit",
-  className,
-}: {
-  link?: "edit" | "show";
-  className?: string;
-}) => {
+export const ContactAside = () => {
   const record = useRecordContext<Contact>();
   const translate = useTranslate();
 
   if (!record) return null;
 
   return (
-    <div className={cn("hidden sm:block w-92 min-w-92 text-sm", className)}>
-      <div className="mb-4 -ml-1">
-        {link === "edit" ? (
-          <EditButton label="resources.contacts.action.edit" />
-        ) : (
-          <ShowButton label="resources.contacts.action.show" />
-        )}
-      </div>
-
-      <AsideSection title={translate("resources.notes.fields.status")}>
-        <ContactStatusSelector />
-      </AsideSection>
-
-      <AsideSection
-        title={translate("resources.contacts.field_categories.personal_info")}
-      >
-        <ContactPersonalInfo />
-      </AsideSection>
-
-      {link === "edit" && <OutreachDraft />}
-
-      <AsideSection
-        title={translate("resources.contacts.field_categories.background_info")}
-      >
-        <ContactBackgroundInfo />
-      </AsideSection>
-
-      <AsideSection
-        title={translate("resources.tags.name", { smart_count: 2 })}
-      >
-        <TagsListEdit />
-      </AsideSection>
-
-      <AsideSection
-        title={translate("resources.tasks.name", { smart_count: 2 })}
-      >
-        <ReferenceManyField
-          target="contact_id"
-          reference="tasks"
-          sort={{ field: "due_date", order: "ASC" }}
-          perPage={1000}
+    <div className="flex min-w-0 flex-[2_1_330px] flex-col gap-6">
+      <ContactReach />
+      <OutreachDraftsCard />
+      <div>
+        <AsideSection
+          title={translate(
+            "resources.contacts.field_categories.background_info",
+          )}
         >
-          <TasksIterator />
-        </ReferenceManyField>
-        <AddTask />
-      </AsideSection>
+          <ContactBackgroundInfo />
+          <NewsletterNote record={record} />
+          <GenderRow record={record} />
+        </AsideSection>
 
-      {link !== "edit" && (
-        <>
-          <div className="mt-6 pt-6 border-t hidden sm:flex flex-col gap-2 items-start">
-            <ExportVCardButton />
-            <ContactMergeButton />
-          </div>
-          <div className="mt-6 pt-6 border-t hidden sm:flex flex-col gap-2 items-start">
-            <DeleteButton
-              className="h-6 cursor-pointer hover:bg-destructive/10! text-destructive! border-destructive! focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40"
-              size="sm"
-            />
-          </div>
-        </>
-      )}
+        <AsideSection
+          title={translate("resources.tags.name", { smart_count: 2 })}
+        >
+          <TagsListEdit />
+        </AsideSection>
+
+        <AsideSection
+          title={translate("resources.tasks.name", { smart_count: 2 })}
+        >
+          <ReferenceManyField
+            target="contact_id"
+            reference="tasks"
+            sort={{ field: "due_date", order: "ASC" }}
+            perPage={1000}
+          >
+            <TasksIterator />
+          </ReferenceManyField>
+          <AddTask />
+        </AsideSection>
+      </div>
     </div>
   );
 };

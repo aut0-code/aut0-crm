@@ -47,6 +47,7 @@ import {
   type ConfigurationContextValue,
 } from "./ConfigurationContext";
 import { createOfflineCache, type OfflineCache } from "./offlineCache";
+import { routerProvider } from "./routerProvider";
 import { resolveConfiguration } from "./useConfigurationLoader";
 import type { CrmDataProvider } from "../providers/types";
 import {
@@ -245,6 +246,7 @@ export const CRM = ({
     dataProvider,
     authProvider: wrappedAuthProvider,
     i18nProvider,
+    routerProvider,
     store,
     loginPage: StartPage,
     requireAuth: true,

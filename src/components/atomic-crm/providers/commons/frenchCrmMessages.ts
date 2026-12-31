@@ -282,6 +282,9 @@ export const frenchCrmMessages = {
         load_error:
           "Impossible de charger les restrictions de contact : les liens de contact sont désactivés.",
         practice_channels: "Partagés par le cabinet",
+        reach: "Joindre",
+        main_line: "Ligne principale du cabinet",
+        read_by_several: "Lu par plusieurs personnes",
         reasons: {
           requested:
             "Ne pas contacter : cette personne a demandé à ne pas être contactée.",
@@ -311,6 +314,8 @@ export const frenchCrmMessages = {
           edit: "Modifier le brouillon",
           edit_version: "Modifier le brouillon v%{version}",
           version: "v%{version}",
+          version_label: "Version %{version}",
+          open_in_approvals: "Ouvrir dans les approbations",
           state: {
             pending: "En attente d’approbation",
             approved: "Approuvé",

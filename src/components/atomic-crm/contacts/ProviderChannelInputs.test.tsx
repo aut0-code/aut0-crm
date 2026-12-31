@@ -160,10 +160,14 @@ const renderCrm = async (
 
 type Screen = Awaited<ReturnType<typeof renderCrm>>;
 
-const openEdit = (screen: Screen, width: number) =>
-  width < 768
-    ? screen.getByRole("button", { name: "Edit", exact: true }).click()
-    : screen.getByRole("link", { name: "Edit contact" }).click();
+const openEdit = async (screen: Screen, width: number) => {
+  if (width < 768) {
+    await screen.getByRole("button", { name: "Edit", exact: true }).click();
+    return;
+  }
+  await screen.getByRole("button", { name: "More contact actions" }).click();
+  await screen.getByRole("menuitem", { name: "Edit contact" }).click();
+};
 
 const VALUE_LABELS = { email: "Email address", phone: "Phone number" };
 
