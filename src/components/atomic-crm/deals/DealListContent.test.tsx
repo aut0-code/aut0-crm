@@ -244,7 +244,13 @@ describe("moving a deal with the keyboard on a wrapped board", () => {
 
   const isInView = (element: HTMLElement) => {
     const { top, bottom } = element.getBoundingClientRect();
-    return top >= 0 && bottom <= window.innerHeight;
+    const { outlineStyle, outlineOffset, outlineWidth } =
+      getComputedStyle(element);
+    const focusRing =
+      outlineStyle === "none"
+        ? 0
+        : parseFloat(outlineOffset) + parseFloat(outlineWidth);
+    return top - focusRing >= 0 && bottom + focusRing <= window.innerHeight;
   };
 
   afterEach(async () => {
@@ -309,6 +315,33 @@ describe("moving a deal with the keyboard on a wrapped board", () => {
 
       await expect.element(screen.getByText(why).first()).toBeVisible();
       expect(await readStage(1)).toBe("in-discussion");
+      await expect.poll(() => isInView(getCard(1))).toBe(true);
+    },
+  );
+
+  it.each([
+    { cut: "in the middle of the card", offset: -70 },
+    { cut: "just above the card's lower edge", offset: -1 },
+    { cut: "on the card's lower edge", offset: 0 },
+    { cut: "through the focus ring", offset: 2 },
+  ])(
+    "shows the whole card and its focus ring after a drag when the window ends $cut",
+    async ({ offset }) => {
+      const deals = [buildDeal({ id: 1, stage: "in-discussion" })];
+      const { screen } = await renderWrappedBoard(
+        { width: 768, height: 1024 },
+        deals,
+      );
+      const { bottom } = getCard(1).getBoundingClientRect();
+      const height = Math.ceil(bottom + window.scrollY) + offset;
+      await screen.unmount();
+      await renderWrappedBoard({ width: 768, height }, deals);
+
+      await lift(1);
+      await expect.poll(() => readColumnTops().size).toBe(1);
+      await userEvent.keyboard("{Escape}");
+
+      await expect.poll(() => readColumnTops().size).toBe(STAGES.length);
       await expect.poll(() => isInView(getCard(1))).toBe(true);
     },
   );
