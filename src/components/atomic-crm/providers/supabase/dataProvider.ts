@@ -41,6 +41,13 @@ const getBaseDataProvider = () =>
     sortOrder: "asc,desc.nullslast" as any,
   });
 
+// Imported contacts share one date: without the id tie-break, their order changes with the page size
+const withIdTieBreak = (sort: GetListParams["sort"]) => {
+  if (!sort || sort.field === "id") return sort;
+  const direction = sort.order === "ASC" ? "asc" : "desc.nullslast";
+  return { ...sort, field: `${sort.field}.${direction},id` };
+};
+
 const processCompanyLogo = async (params: any) => {
   const logo = params.data.logo;
 
@@ -81,7 +88,10 @@ const getDataProviderWithCustomMethods = () => {
       if (resource === "contacts") {
         return getProspectList(
           (contactParams) =>
-            baseDataProvider.getList("contacts_summary", contactParams),
+            baseDataProvider.getList("contacts_summary", {
+              ...contactParams,
+              sort: withIdTieBreak(contactParams.sort),
+            }),
           params,
         );
       }

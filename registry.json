@@ -939,6 +939,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/side-section/SideContactLink.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/filters/FilterCategory.tsx",
           "type": "registry:component"
         },
@@ -1056,6 +1060,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealArchivedList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/CloseDealContent.tsx",
           "type": "registry:component"
         },
         {
@@ -1251,6 +1259,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useContactListNavigation.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useContactLabel.ts",
           "type": "registry:component"
         },
@@ -1364,6 +1376,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactLoadStatus.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactListNavigator.tsx",
           "type": "registry:component"
         },
         {

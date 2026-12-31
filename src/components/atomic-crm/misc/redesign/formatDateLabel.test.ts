@@ -1,6 +1,12 @@
+import { parseISO } from "date-fns";
 import { commands } from "vitest/browser";
 
-import { formatDateLabel, type DateLabelOptions } from "./formatDateLabel";
+import {
+  formatDateLabel,
+  formatDayText,
+  parseDayText,
+  type DateLabelOptions,
+} from "./formatDateLabel";
 
 const NOW = "2026-12-30T10:05:00-05:00";
 
@@ -148,5 +154,45 @@ describe("formatDateLabel", () => {
     expect(label("2027-01-03T10:00:00-05:00", { ...french, kind: "due" })).toBe(
       "dim. 3 janv.",
     );
+  });
+});
+
+describe("day text", () => {
+  it.each([
+    ["en", "2026-12-30", "Dec 30, 2026"],
+    ["en", "2026-01-05", "Jan 5, 2026"],
+    ["fr", "2026-12-30", "30 déc. 2026"],
+    ["fr", "2026-07-14", "14 juil. 2026"],
+  ])("writes and reads back in %s the day %s", (locale, day, text) => {
+    expect(formatDayText(parseISO(day), locale)).toBe(text);
+    expect(parseDayText(text, locale)).toBe(day);
+  });
+
+  it.each([
+    ["en", " jan 15, 2026 "],
+    ["en", "2026-01-15"],
+    ["fr", "2026-01-15"],
+    ["fr", "15 janv 2026"],
+  ])("reads in %s the text %j", (locale, text) => {
+    expect(parseDayText(text, locale)).toBe("2026-01-15");
+  });
+
+  it.each(["", "soon", "Feb 30, 2026", "Jan 15", "Jan 15, 26", "2026-13-01"])(
+    "reads no day from %j",
+    (text) => {
+      expect(parseDayText(text, "en")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["en", "J 15, 2026"],
+    ["en", "m 5, 2026"],
+    ["en", "A 5, 2026"],
+    ["en", "D 30, 2026"],
+    ["fr", "15 j 2026"],
+    ["fr", "5 M 2026"],
+    ["fr", "5 a 2026"],
+  ])("reads in %s no day from the month initial in %j", (locale, text) => {
+    expect(parseDayText(text, locale)).toBeNull();
   });
 });

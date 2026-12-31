@@ -35,6 +35,7 @@ import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
 import { ContactHeader } from "./ContactHeader";
+import { ContactListNavigator } from "./ContactListNavigator";
 import { ContactNoteComposer } from "./ContactNoteComposer";
 import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
@@ -284,12 +285,16 @@ const ContactShowContentMobile = () => {
 const ContactShowContent = () => {
   const { record, isPending } = useShowContext<Contact>();
   useTrackRecentContact();
-  if (isPending || !record) return null;
 
   return (
-    <OutreachDraftProvider key={record.id} contact={record}>
-      <ContactRecord record={record} />
-    </OutreachDraftProvider>
+    <>
+      <ContactListNavigator />
+      {!isPending && record && (
+        <OutreachDraftProvider key={record.id} contact={record}>
+          <ContactRecord record={record} />
+        </OutreachDraftProvider>
+      )}
+    </>
   );
 };
 
