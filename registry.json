@@ -312,6 +312,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/approval-filters.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/account-roster.ts",
           "type": "registry:component"
         },
@@ -1004,6 +1008,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useApprovalFilters.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/Welcome.tsx",
           "type": "registry:component"
         },
@@ -1057,6 +1065,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalQueue.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalFilters.tsx",
           "type": "registry:component"
         },
         {
