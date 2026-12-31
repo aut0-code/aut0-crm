@@ -1,10 +1,14 @@
+import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { commands, page, userEvent, type Locator } from "vitest/browser";
 
+import { useIsMobile } from "@/hooks/use-mobile";
 import { StoryWrapper } from "@/test/StoryWrapper";
+import { Layout } from "../layout/Layout";
 
 interface Member {
   userId: string;
+  fullName: string;
   app_metadata: { crm_role?: string };
 }
 
@@ -44,10 +48,12 @@ vi.mock("../providers/supabase/supabase", async () => {
 
 const TAYLOR: Member = {
   userId: "00000000-0000-4000-8000-000000003821",
+  fullName: "Taylor Teammate",
   app_metadata: {},
 };
 const AVERY: Member = {
   userId: "00000000-0000-4000-8000-000000003822",
+  fullName: "Avery Approver",
   app_metadata: { crm_role: "approver" },
 };
 const JORDAN = 3821;
@@ -99,10 +105,25 @@ const readDecisions = () =>
 const readDeliveryAttempts = () =>
   commands.readSavedRows("select id from public.crm_delivery_attempts");
 
+// The mobile shell needs a data router, which StoryWrapper does not provide.
+const DesktopShell = ({ children }: { children: ReactNode }) =>
+  useIsMobile() ? children : <Layout>{children}</Layout>;
+
 const openAs = (member: Member, path: string) => {
+  const { userId, fullName, app_metadata } = member;
   session.member = member;
   return render(
-    <StoryWrapper initialEntries={[path]}>
+    <StoryWrapper
+      initialEntries={[path]}
+      layout={DesktopShell}
+      authProvider={{
+        getIdentity: async () => ({
+          id: userId,
+          fullName,
+          crmRole: app_metadata.crm_role,
+        }),
+      }}
+    >
       <div />
     </StoryWrapper>,
   );
@@ -112,8 +133,9 @@ const region = (name: string) =>
   page.getByRole("region", { name, exact: true });
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
+// The person card in the sidebar is a button that names the approver.
 const decisionButtons = () =>
-  page.getByRole("button", { name: /approve|reject/i });
+  page.getByRole("main").getByRole("button", { name: /approve|reject/i });
 
 const expectText = (container: Locator, text: string) =>
   expect

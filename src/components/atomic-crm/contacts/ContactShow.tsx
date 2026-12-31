@@ -281,8 +281,8 @@ const ContactShowContent = () => {
   if (isPending || !record) return null;
 
   return (
-    <div className="mt-2 mb-2 flex gap-8">
-      <div className="flex-1">
+    <div className="mt-2 mb-2 flex flex-wrap gap-8">
+      <div className="min-w-0 flex-[1_1_440px]">
         <Card>
           <CardContent>
             <div className="flex">

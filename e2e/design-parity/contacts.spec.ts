@@ -24,7 +24,7 @@ test("contacts opens as Riley Chen with the records of the reference images", as
   await expect(contacts.nth(2)).toContainText("Marcus Webb");
   await expect(page.getByText("1-9 of 214")).toBeVisible();
 
-  await page.getByRole("button", { name: "R", exact: true }).click();
+  await page.getByRole("button", { name: "Riley Chen" }).click();
   await expect(page.getByRole("menu").getByText("Riley Chen")).toBeVisible();
   await page.context().close();
 });

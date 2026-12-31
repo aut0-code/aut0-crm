@@ -205,8 +205,9 @@ const section = (page: Page, name: string) =>
 const draftLink = (page: Page, { draft_id }: Draft) =>
   page.locator(`a[href="#/approvals/${draft_id}"]`);
 
+// The person card in the sidebar is a button that names the approver.
 const decisionButtons = (page: Page) =>
-  page.getByRole("button", { name: /approve|reject/i });
+  page.getByRole("main").getByRole("button", { name: /approve|reject/i });
 
 const readDecisions = async ({ draft_id }: Draft) =>
   unwrap(

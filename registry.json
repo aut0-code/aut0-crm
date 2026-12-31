@@ -676,11 +676,23 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/Topbar.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/TopToolbar.tsx",
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/Sidebar.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/PullToRefresh.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/layout/PersonCard.tsx",
           "type": "registry:component"
         },
         {

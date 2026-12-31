@@ -126,13 +126,13 @@ export const GlobalSearchButton = ({
           onClick={openDialog}
           aria-label={translate("crm.search.title")}
           aria-keyshortcuts="Control+K Meta+K"
-          className="mr-2 w-40 justify-start bg-background px-3 font-normal text-muted-foreground lg:w-64"
+          className="w-70 justify-start gap-[9px] bg-card px-2.5 leading-[normal] font-normal text-muted-foreground"
         >
           <Search />
           <span className="flex-1 text-left">
             {translate("crm.search.title")}
           </span>
-          <kbd className="pointer-events-none hidden rounded border bg-muted px-1.5 font-sans text-[10px] font-medium lg:inline">
+          <kbd className="pointer-events-none rounded-[5px] border bg-muted px-1.5 py-0.5 font-sans text-[12px]">
             {SHORTCUT_LABEL}
           </kbd>
         </Button>
