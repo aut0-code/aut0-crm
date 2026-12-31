@@ -692,6 +692,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/FormSection.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/FilterPill.tsx",
           "type": "registry:component"
         },

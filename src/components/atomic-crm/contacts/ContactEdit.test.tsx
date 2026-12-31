@@ -27,6 +27,17 @@ describe("ContactEdit", () => {
       page.viewport(1600, 900);
     });
 
+    it("heads the page with its title", async () => {
+      const screen = await render(<ContactEditBasic silent />);
+
+      const heading = screen.getByRole("heading", {
+        level: 1,
+        name: "Edit contact",
+      });
+      await expect.element(heading).toBeVisible();
+      expect(heading.element().closest('[data-region="title"]')).not.toBeNull();
+    });
+
     it("shows empty email and phone inputs when the contact has none", async () => {
       const screen = await render(<ContactEditBasic silent />);
 
