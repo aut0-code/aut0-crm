@@ -1,16 +1,29 @@
-import { Handshake, ListFilter, RefreshCw, User } from "lucide-react";
+import isPlainObject from "lodash/isPlainObject";
+import {
+  Archive,
+  Handshake,
+  ListFilter,
+  Plus,
+  RefreshCw,
+  User,
+} from "lucide-react";
 import {
   ListBase,
+  parseQueryFromLocation,
   useGetIdentity,
   useListContext,
   useLocaleState,
+  useRedirect,
+  useStoreContext,
   useTranslate,
   type Identifier,
 } from "ra-core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { matchPath, useLocation, useSearchParams } from "react-router";
 
+import { ExportButton } from "@/components/admin/export-button";
 import { Button } from "@/components/ui/button";
+import { SheetClose } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
 import { DataImportButton } from "../dataImport/DataImportButton";
@@ -26,6 +39,7 @@ import { ResponsiveFilters } from "../misc/ResponsiveFilters";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal, DealStage } from "../types";
 import { formatEstimate, summarizeEstimates } from "./dealBoard";
+import { DealArchivedDialog } from "./DealArchivedList";
 import { DealCardLink } from "./DealCard";
 import { DealCreate } from "./DealCreate";
 import { DealEdit } from "./DealEdit";
@@ -36,6 +50,10 @@ import { getDealsByStage, getShownStages } from "./stages";
 
 const LIST_PATH = "/deals";
 const STAGE_PARAM = "stage";
+const FILTER_PARAM = "filter";
+const STORE_KEY = "deals.phone";
+const DEALS_PER_PAGE = 100;
+const DEALS_SORT = { field: "index", order: "DESC" } as const;
 const FIRST_OPEN_STAGE = "in-discussion";
 const NO_FILTERS_OUTSIDE_SHEET: string[] = [];
 
@@ -43,16 +61,17 @@ const errorShownInListOptions = { onError: () => {} };
 
 const DealListMobile = () => {
   const { identity } = useGetIdentity();
+  const isFilterReady = useFilterFromAddress();
 
-  if (!identity) return null;
+  if (!identity || !isFilterReady) return null;
 
   return (
     // Filters kept in the URL would replace the stage there.
     <ListBase
-      perPage={100}
+      perPage={DEALS_PER_PAGE}
       filter={{ "archived_at@is": null }}
-      sort={{ field: "index", order: "DESC" }}
-      storeKey="deals.phone"
+      sort={DEALS_SORT}
+      storeKey={STORE_KEY}
       disableSyncWithLocation
       queryOptions={errorShownInListOptions}
     >
@@ -62,8 +81,38 @@ const DealListMobile = () => {
   );
 };
 
+// A saved link carries its filter in the address. Moves it to the store, where
+// the list keeps its filters, before the list loads any deal.
+const useFilterFromAddress = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const store = useStoreContext();
+  const hasFilter = searchParams.has(FILTER_PARAM);
+
+  useEffect(() => {
+    if (!hasFilter) return;
+    const { filter } = parseQueryFromLocation({
+      search: searchParams.toString(),
+    });
+    if (isPlainObject(filter)) {
+      store.setItem(STORE_KEY, {
+        filter,
+        displayedFilters: {},
+        page: 1,
+        perPage: DEALS_PER_PAGE,
+        sort: DEALS_SORT.field,
+        order: DEALS_SORT.order,
+      });
+    }
+    const stage = searchParams.get(STAGE_PARAM);
+    setSearchParams(stage ? { [STAGE_PARAM]: stage } : {}, { replace: true });
+  }, [hasFilter, searchParams, setSearchParams, store]);
+
+  return !hasFilter;
+};
+
 const DealHeader = ({ viewerId }: { viewerId: Identifier }) => {
   const translate = useTranslate();
+  const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   return (
     <MobileHeader hasSearch={false}>
       <h1 className="flex-1 text-[21px] font-semibold tracking-[-0.01em]">
@@ -72,8 +121,9 @@ const DealHeader = ({ viewerId }: { viewerId: Identifier }) => {
       <ResponsiveFilters
         outsideFilters={NO_FILTERS_OUTSIDE_SHEET}
         triggerAndSheetTitle={translate("crm.deals.side.title")}
-        // The approved phone screen has no toolbar, and phones have no user menu
-        sheetAction={<DataImportButton resource="deals" />}
+        sheetActions={
+          <DealSheetActions openArchive={() => setIsArchiveOpen(true)} />
+        }
       >
         <SideFiltersInSheet>
           <DealCompanyFilter />
@@ -89,7 +139,38 @@ const DealHeader = ({ viewerId }: { viewerId: Identifier }) => {
           </SideFilterGroup>
         </SideFiltersInSheet>
       </ResponsiveFilters>
+      <DealArchivedDialog
+        open={isArchiveOpen}
+        onOpenChange={setIsArchiveOpen}
+      />
     </MobileHeader>
+  );
+};
+
+// The approved phone screen has no toolbar, and phones have no user menu
+const DealSheetActions = ({ openArchive }: { openArchive: () => void }) => {
+  const translate = useTranslate();
+  const redirect = useRedirect();
+  return (
+    <div className="flex flex-col gap-3 *:min-h-11">
+      <SheetClose
+        render={
+          <Button
+            variant="outline"
+            onClick={() => redirect("create", "deals")}
+          />
+        }
+      >
+        <Plus />
+        {translate("crm.deals.list.new")}
+      </SheetClose>
+      <SheetClose render={<DataImportButton resource="deals" />} />
+      <ExportButton />
+      <SheetClose render={<Button variant="outline" onClick={openArchive} />}>
+        <Archive />
+        {translate("crm.deals.list.archived.trigger")}
+      </SheetClose>
+    </div>
   );
 };
 

@@ -71,6 +71,10 @@ const parityDb = {
   ),
 };
 
+const BAYLINE_ID = parityData.companies.findIndex(
+  ({ name }) => name === "Bayline Surgical",
+);
+
 const TestLayout = ({ children }: { children: ReactNode }) => {
   useConfigurationLoader();
   const { pathname, search } = useLocation();
@@ -144,6 +148,13 @@ const pickFilter = async (screen: Screen, group: string, option: string) => {
     .click();
   await screen.getByRole("option", { name: option, exact: true }).click();
   await confirmFilters();
+};
+
+const linkWithFilter = (filter: Record<string, unknown>, stage?: string) =>
+  `/deals?${new URLSearchParams({ filter: JSON.stringify(filter), ...(stage && { stage }) })}`;
+
+const goTo = (path: string) => {
+  window.location.hash = `#${path}`;
 };
 
 const expectNoSidewaysScroll = () => {
@@ -408,6 +419,110 @@ describe("DealListMobile", () => {
       await expect.poll(cardNames).toEqual(["Mine"]);
     });
 
+    it("filters by the company of a saved link, also after a stage change, until cleared", async () => {
+      const screen = await renderDeals({
+        path: linkWithFilter({ company_id: BAYLINE_ID }, "initial"),
+      });
+
+      await expect
+        .poll(stageLabels)
+        .toEqual(["Initial 1", "In discussion 0", "Won 0", "Lost 0"]);
+      expect(cardNames()).toEqual(["Bayline group rollout"]);
+
+      await stageButton("Won 0").click();
+      await expect.element(stageButton("Won 0", true)).toBeVisible();
+      await stageButton("Initial 1").click();
+      await expect.poll(cardNames).toEqual(["Bayline group rollout"]);
+      await openFilters();
+      const sheet = screen.getByRole("dialog", { name: "Filter deals" });
+      await expect
+        .element(
+          sheet.getByRole("button", { name: "Company: Bayline Surgical" }),
+        )
+        .toBeVisible();
+
+      await sheet.getByRole("button", { name: "Clear filters" }).click();
+
+      await expect
+        .poll(stageLabels)
+        .toEqual(["Initial 3", "In discussion 3", "Won 3", "Lost 2"]);
+      await expectAddress(screen, "/deals?stage=initial");
+    });
+
+    it("never loads the deals of other companies for a saved link", async () => {
+      const dataProvider = createDataProvider({
+        db: createCrmDb(parityDb),
+        latency: 0,
+        silent: true,
+      });
+      const requested: unknown[] = [];
+      const getList = ((resource, params) => {
+        if (resource === "deals") requested.push(params.filter);
+        return dataProvider.getList(resource, params);
+      }) as DataProvider["getList"];
+
+      await renderDeals({
+        dataProvider: { ...dataProvider, getList },
+        path: linkWithFilter({ company_id: BAYLINE_ID }, "initial"),
+      });
+
+      await expect.element(card("Bayline group rollout")).toBeVisible();
+      expect(requested).toEqual([
+        { "archived_at@is": null, company_id: BAYLINE_ID },
+      ]);
+    });
+
+    it("applies a saved link opened from the list instead of the filter kept in the browser", async () => {
+      goTo("/deals?stage=initial");
+      await renderDeals({
+        routing: "hash",
+        store: memoryStore({
+          "deals.phone": { filter: { company_id: 9999 }, page: 1 },
+        }),
+      });
+      await expect.element(stageButton("Initial 0", true)).toBeVisible();
+
+      goTo(linkWithFilter({ company_id: BAYLINE_ID }, "initial"));
+      await expect.element(card("Bayline group rollout")).toBeVisible();
+
+      goTo(linkWithFilter({}));
+      await expect.element(stageButton("In discussion 3", true)).toBeVisible();
+    });
+
+    it("counts and clears a saved filter that has no control on phones", async () => {
+      const screen = await renderDeals({
+        path: linkWithFilter({ sales_id: OTHER_OWNER_ID }),
+      });
+      const trigger = screen.getByRole("button", { name: "Filter deals" });
+      await expect.element(trigger).toHaveTextContent("1");
+      const ownedCount = parityDb.deals.filter(
+        ({ sales_id }) => sales_id === OTHER_OWNER_ID,
+      ).length;
+      const countShown = () =>
+        stageLabels().reduce(
+          (sum, label) => sum + Number(label?.match(/\d+$/)),
+          0,
+        );
+      await expect.poll(countShown).toBe(ownedCount);
+
+      await trigger.click();
+      await screen.getByRole("button", { name: "Clear filters" }).click();
+
+      await expect.element(stageButton("In discussion 3", true)).toBeVisible();
+    });
+
+    it.each(["{broken", "null", '"text"'])(
+      "shows every deal for the unreadable filter %s",
+      async (filter) => {
+        const screen = await renderDeals({
+          path: `/deals?${new URLSearchParams({ stage: "won", filter })}`,
+        });
+
+        await expect.element(stageButton("Won 3", true)).toBeVisible();
+        await expectAddress(screen, "/deals?stage=won");
+      },
+    );
+
     it("keeps the stages when no deal matches, and clears the filters from there", async () => {
       const store = memoryStore({
         "deals.phone": {
@@ -435,6 +550,110 @@ describe("DealListMobile", () => {
       await main().getByRole("button", { name: "Clear filters" }).click();
 
       await expect.element(stageButton("In discussion 3", true)).toBeVisible();
+    });
+  });
+
+  describe("the actions in the filter sheet", () => {
+    const archivedDeal = buildDeal({
+      id: 50,
+      name: "Shelved pilot",
+      archived_at: "2026-01-01T00:00:00Z",
+    });
+    const filterSheet = () =>
+      page.getByRole("dialog", { name: "Filter deals" });
+
+    it("offers what the desktop toolbar does, at touch size", async () => {
+      await renderDeals();
+
+      await openFilters();
+
+      const actions = [
+        filterSheet().getByRole("button", { name: "Import CSV" }),
+        filterSheet().getByRole("button", { name: "New deal" }),
+        filterSheet().getByRole("button", { name: "Export" }),
+        filterSheet().getByRole("button", { name: "Archived deals" }),
+      ];
+      for (const action of actions) {
+        await expect.element(action).toBeVisible();
+        expect(
+          action.element().getBoundingClientRect().height,
+        ).toBeGreaterThanOrEqual(44);
+      }
+    });
+
+    it("opens an archived deal and returns to the stage", async () => {
+      const screen = await renderDeals({
+        data: { ...parityDb, deals: [...parityDb.deals, archivedDeal] },
+        path: "/deals?stage=initial",
+      });
+      await expect.element(stageButton("Initial 3", true)).toBeVisible();
+
+      await openFilters();
+      await filterSheet()
+        .getByRole("button", { name: "Archived deals" })
+        .click();
+      const archive = screen.getByRole("dialog", { name: "Archived Deals" });
+      await expect.element(filterSheet()).not.toBeInTheDocument();
+      await archive.getByText("Shelved pilot").click();
+      const sheet = screen.getByRole("dialog", { name: "Shelved pilot" });
+      await expect.element(sheet.getByText("Archived Deal")).toBeVisible();
+      await sheet.getByRole("button", { name: "Close deal" }).click();
+
+      await expectAddress(screen, "/deals?stage=initial");
+    });
+
+    it("reaches the archived deals when no active deal is left", async () => {
+      const screen = await renderDeals({ data: { deals: [archivedDeal] } });
+      await expect.element(stageGroup()).not.toBeInTheDocument();
+
+      await openFilters();
+      await filterSheet()
+        .getByRole("button", { name: "Archived deals" })
+        .click();
+
+      await expect
+        .element(
+          screen
+            .getByRole("dialog", { name: "Archived Deals" })
+            .getByText("Shelved pilot"),
+        )
+        .toBeVisible();
+    });
+
+    it("exports the filtered deals of every stage as a CSV file", async () => {
+      const files: Blob[] = [];
+      vi.spyOn(URL, "createObjectURL").mockImplementation((file) => {
+        files.push(file as Blob);
+        return "blob:export";
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        () => {},
+      );
+      onTestFinished(() => void vi.restoreAllMocks());
+      await renderDeals({
+        path: linkWithFilter({ company_id: BAYLINE_ID }),
+      });
+      await expect.element(stageButton("Initial 1")).toBeVisible();
+
+      await openFilters();
+      await filterSheet().getByRole("button", { name: "Export" }).click();
+
+      await expect.poll(() => files.length).toBe(1);
+      const csv = await files[0].text();
+      expect(csv).toContain("Bayline group rollout");
+      expect(csv).not.toContain("Summit Ortho pilot");
+    });
+
+    it("opens the New deal form", async () => {
+      const screen = await renderDeals();
+
+      await openFilters();
+      await filterSheet().getByRole("button", { name: "New deal" }).click();
+
+      await expect
+        .element(screen.getByRole("heading", { name: "New deal" }))
+        .toBeVisible();
+      await expect.element(filterSheet()).not.toBeInTheDocument();
     });
   });
 
