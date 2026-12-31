@@ -8,7 +8,10 @@
 - `src/components/atomic-crm/providers/supabase/authProvider.ts`
 - `src/components/admin/user-menu.tsx`
 - `src/components/atomic-crm/settings/SettingsPageMobile.tsx`
+- `src/components/supabase/set-password-page.tsx`
+- `public/auth-callback.html`
 - `e2e/invite-access.spec.ts`
+- `e2e/design-parity/invite.spec.ts`
 
 ## How to get to it
 
@@ -90,8 +93,33 @@ The file holds the marker, the contact id and the synthetic sign-ins. Unknown ha
    (localStorage.getItem("REACT_QUERY_OFFLINE_CACHE") ?? "").includes("Prospect-");
    ```
 
-9. List the recorded requests. The only host is 127.0.0.1, and none goes to `/auth/v1/invite` or `/auth/v1/recover`. Requests to `/functions/v1/users` are only `GET` (or its `OPTIONS` preflight), from the roster on the mobile settings.
+9. In a new browser context at 1280×800, join from an invitation. This command creates an invited person and the link of their invitation, without sending mail:
+
+   ```sh
+   node --env-file=.env.e2e --input-type=module > test-results/invite-access-link.json <<'INVITE'
+   import { createClient } from "@supabase/supabase-js";
+   const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+   if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+   const db = createClient(url, key, { auth: { persistSession: false } });
+   const run = async (query) => {
+     const { data, error } = await query;
+     if (error) throw error;
+     return data;
+   };
+   const id = crypto.randomUUID();
+   const email = `invitee-${id.slice(0, 8)}@example.invalid`;
+   const appPort = 5175 + (new URL(url).port - 54341) / 20;
+   await run(db.from("user_invitations").insert({ user_id: id }));
+   await run(db.auth.admin.createUser({ id, email, user_metadata: { first_name: "Nia", last_name: "Newcomer" } }));
+   const { properties } = await run(db.auth.admin.generateLink({ type: "invite", email, options: { redirectTo: `http://localhost:${appPort}/auth-callback.html` } }));
+   console.log(JSON.stringify({ email, link: properties.action_link }, null, 2));
+   INVITE
+   ```
+
+   Open `link` in the browser. Opening it uses it up, so do not fetch it first. The page says `Join aut0 CRM` with `Nia Newcomer` and the address from the file, and the address bar ends in `/#/set-password` with no token. Type a password of your choice in both fields and press `Save password and continue`: Today opens. Open `link` again: the page says `This link no longer works`, and `Go to sign in` leads away from it. Do not press a Google button.
+
+10. List the recorded requests. The only hosts are 127.0.0.1 and, in step 9, localhost. None goes to `/auth/v1/invite` or `/auth/v1/recover`. Requests to `/functions/v1/users` are only `GET` (or its `OPTIONS` preflight), from the roster on the mobile settings.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the denied alert, the opened record, the signed-out screen, the second identity and the screen after revocation. Also keep the revocation read, the request list, the fixture marker and the tested commit. Delete `test-results/invite-access-seed.json` and discard the lane. The Playwright fixtures reset data, so run `e2e/invite-access.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the denied alert, the opened record, the signed-out screen, the second identity and the screen after revocation. Also keep the revocation read, the request list, the fixture marker and the tested commit. Delete `test-results/invite-access-seed.json` and `test-results/invite-access-link.json`, and discard the lane. The Playwright fixtures reset data, so run `e2e/invite-access.spec.ts` in a separate test instance from the observation session.

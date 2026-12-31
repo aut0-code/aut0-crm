@@ -752,6 +752,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/invitation.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/authConfig.ts",
           "type": "registry:component"
         },
@@ -773,6 +777,10 @@
         },
         {
           "path": "src/components/atomic-crm/login/LoginPage.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/InvitationForm.tsx",
           "type": "registry:component"
         },
         {
