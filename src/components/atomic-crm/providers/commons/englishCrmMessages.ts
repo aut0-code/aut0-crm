@@ -403,13 +403,9 @@ export const englishCrmMessages = {
       action: {
         back_to_deal: "Back to deal",
         create: "Create deal",
-        new: "New Deal",
       },
       field_categories: {
         misc: "Misc",
-      },
-      filters: {
-        only_mine: "Only deals I manage",
       },
       archived: {
         action: "Archive",
@@ -417,7 +413,6 @@ export const englishCrmMessages = {
         list_title: "Archived Deals",
         success: "Deal archived",
         title: "Archived Deal",
-        view: "View archived deals",
       },
       inputs: {
         linked_to: "Linked to",

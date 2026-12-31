@@ -1,6 +1,6 @@
 import type { Deal } from "../types";
 import { getDealEstimate, type DealEstimate } from "./dealUtils";
-import { getMoveRefusal, getNextStages } from "./stages";
+import { CLOSED_STAGES, getMoveRefusal, getNextStages } from "./stages";
 
 export const PROGRESS_STEPS = [
   "initial",
@@ -75,6 +75,9 @@ export const summarizeEstimates = (deals: DealEstimate[]): EstimateSummary => {
     size: deals.length,
   };
 };
+
+export const countOpenDeals = (deals: Pick<Deal, "stage">[]): number =>
+  deals.filter(({ stage }) => !CLOSED_STAGES.includes(stage)).length;
 
 export type DropRule = "accepts" | "asks" | "refuses";
 

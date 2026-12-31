@@ -1,4 +1,5 @@
 import {
+  countOpenDeals,
   formatEstimate,
   getAfterSigning,
   getDropRule,
@@ -85,6 +86,18 @@ describe("summarizeEstimates", () => {
     },
   ])("$name", ({ deals, summary }) => {
     expect(summarizeEstimates(deals)).toEqual(summary);
+  });
+});
+
+describe("countOpenDeals", () => {
+  it("counts deals that are neither won nor lost", () => {
+    const deals = ["initial", "in-discussion", "won", "lost", "older-stage"];
+
+    expect(countOpenDeals(deals.map((stage) => ({ stage })))).toBe(3);
+  });
+
+  it("returns 0 for no deals", () => {
+    expect(countOpenDeals([])).toBe(0);
   });
 });
 

@@ -16,6 +16,7 @@ import {
 
 import parityData from "../../../../docs/design/crm-redesign/parity-data.json";
 import { createDataProvider } from "../providers/fakerest";
+import { DEFAULT_USER } from "../providers/fakerest/authProvider";
 import {
   CONFIGURATION_STORE_KEY,
   type ConfigurationContextValue,
@@ -25,37 +26,57 @@ import type { Deal } from "../types";
 import DealList from "./DealList";
 
 import {
-  AdminAccountManagerFilter,
-  NonAdminAccountManagerFilter,
+  ArchivedDeals,
+  OwnerFilter,
   RequiredFieldsOnly,
 } from "./DealList.stories";
 import { WithDeletedContact } from "./DealShow.stories";
 
+const getRegion = (name: string) =>
+  document.querySelector<HTMLElement>(`[data-region="${name}"]`)!;
+
+const parityCompanies = parityData.companies.map(({ name }, id) =>
+  buildCompany({ id, name }),
+);
+type ParityDeal = Partial<Deal> & {
+  company: string;
+  sales: string;
+  estimate?: Partial<Deal>;
+};
+const OTHER_OWNER_ID = 1;
+const parityDeals = (parityData.deals as ParityDeal[]).map(
+  ({ company, sales, estimate, ...deal }, id) =>
+    buildDeal({
+      ...deal,
+      ...estimate,
+      id,
+      company_id: parityData.companies.findIndex(({ key }) => key === company),
+      sales_id: sales === parityData.viewer ? DEFAULT_USER.id : OTHER_OWNER_ID,
+    }),
+);
+
+const renderCards = async (deals: Deal[]) => {
+  vi.setSystemTime(parityData.now);
+  await page.viewport(1440, 920);
+  const screen = await render(
+    <StoryWrapper
+      data={{ companies: parityCompanies, deals }}
+      initialEntries={["/deals"]}
+    >
+      {null}
+    </StoryWrapper>,
+  );
+  await expect
+    .poll(() => document.querySelectorAll("[data-rfd-draggable-id]").length)
+    .toBe(deals.length);
+  const getCard = (name: string) =>
+    screen.getByRole("button", { name: new RegExp(`^${name}`) });
+  return { screen, getCard };
+};
+
 describe("DealList", () => {
   beforeAll(() => {
     page.viewport(1600, 900);
-  });
-
-  it("lets an admin filter the board by account manager instead of only-mine", async () => {
-    const screen = await render(<AdminAccountManagerFilter />);
-
-    await expect.element(screen.getByText("Jane deal")).toBeVisible();
-    await expect.element(screen.getByText("Marie deal")).toBeVisible();
-    await expect
-      .element(screen.getByText("Only deals I manage"))
-      .not.toBeInTheDocument();
-
-    await screen.getByRole("combobox", { name: "Account manager" }).click();
-    await screen.getByRole("option", { name: "Marie Curie" }).click();
-
-    await expect.element(screen.getByText("Jane deal")).not.toBeInTheDocument();
-
-    const clearButton = screen.getByRole("button", { name: "Clear value" });
-    await clearButton.element().focus();
-    await userEvent.keyboard("{Enter}");
-
-    await expect.element(screen.getByText("Jane deal")).toBeVisible();
-    await expect.element(screen.getByText("Marie deal")).toBeVisible();
   });
 
   it.each(["/deals", "/deals/1/show", "/deals/1"])(
@@ -179,6 +200,11 @@ describe("DealList", () => {
     await expect
       .element(screen.getByText(/^Showing 100 of 101 deals/))
       .toBeVisible();
+    const title = page.elementLocator(getRegion("title"));
+    await expect
+      .element(title.getByText("101 deals", { exact: true }))
+      .toBeVisible();
+    await expect.element(title.getByText(/still open/)).not.toBeInTheDocument();
   });
 
   it("shows plain stage counts when every deal fits on the board", async () => {
@@ -242,6 +268,7 @@ describe("DealList", () => {
     await expect
       .element(screen.getByText("No deals found"))
       .not.toBeInTheDocument();
+    expect(getRegion("title").querySelector("p")).toBeNull();
 
     isOffline = false;
     await alert.getByRole("button", { name: "Retry" }).click();
@@ -249,56 +276,9 @@ describe("DealList", () => {
     await expect.element(screen.getByText(/Acme deal/)).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();
   });
-
-  it("keeps the only-mine switch for a user who is not an admin", async () => {
-    const screen = await render(<NonAdminAccountManagerFilter />);
-
-    await expect.element(screen.getByText("Only deals I manage")).toBeVisible();
-    await expect
-      .element(screen.getByRole("combobox", { name: "Account manager" }))
-      .not.toBeInTheDocument();
-  });
 });
 
 describe("deal cards", () => {
-  const parityCompanies = parityData.companies.map(({ name }, id) =>
-    buildCompany({ id, name }),
-  );
-  type ParityDeal = Partial<Deal> & {
-    company: string;
-    estimate?: Partial<Deal>;
-  };
-  const parityDeals = (parityData.deals as ParityDeal[]).map(
-    ({ company, estimate, ...deal }, id) =>
-      buildDeal({
-        ...deal,
-        ...estimate,
-        id,
-        company_id: parityData.companies.findIndex(
-          ({ key }) => key === company,
-        ),
-      }),
-  );
-
-  const renderCards = async (deals: Deal[]) => {
-    vi.setSystemTime(parityData.now);
-    await page.viewport(1440, 920);
-    const screen = await render(
-      <StoryWrapper
-        data={{ companies: parityCompanies, deals }}
-        initialEntries={["/deals"]}
-      >
-        {null}
-      </StoryWrapper>,
-    );
-    await expect
-      .poll(() => document.querySelectorAll("[data-rfd-draggable-id]").length)
-      .toBe(deals.length);
-    const getCard = (name: string) =>
-      screen.getByRole("button", { name: new RegExp(`^${name}`) });
-    return { screen, getCard };
-  };
-
   const readLines = (card: Locator) =>
     [...card.element().querySelectorAll("*")]
       .filter((node) => node.childElementCount === 0 && node.textContent)
@@ -491,6 +471,152 @@ describe("deal cards", () => {
     await expect
       .element(card.getByText("Next: onboarding"))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("above the board", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the Deals title with 11 deals, 6 still open, Export and New deal", async () => {
+    await renderCards(parityDeals);
+
+    const title = page.elementLocator(getRegion("title"));
+    await expect
+      .element(title.getByRole("heading", { name: "Deals", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(title.getByText("11 deals, 6 still open", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(title.getByRole("button", { name: "Export" }))
+      .toBeEnabled();
+    await expect
+      .element(title.getByRole("link", { name: "New deal", exact: true }))
+      .toHaveAttribute("href", "/deals/create");
+  });
+
+  it("keeps only All deals, My deals and Archived deals above the board", async () => {
+    const { screen } = await renderCards(parityDeals);
+
+    const buttons = page
+      .elementLocator(getRegion("filters"))
+      .getByRole("button");
+    expect(buttons.elements().map((button) => button.textContent)).toEqual([
+      "All deals",
+      "My deals",
+      "Archived deals",
+    ]);
+    await expect
+      .element(screen.getByRole("button", { name: "All deals" }))
+      .toHaveAttribute("aria-pressed", "true");
+    for (const role of ["searchbox", "textbox", "combobox", "switch"]) {
+      await expect.element(screen.getByRole(role)).not.toBeInTheDocument();
+    }
+  });
+
+  it("counts and shows only my deals after pressing My deals", async () => {
+    const { screen, getCard } = await renderCards(parityDeals);
+    const mine = screen.getByRole("button", { name: "My deals" });
+
+    await mine.click();
+
+    await expect
+      .element(screen.getByText("8 deals, 6 still open"))
+      .toBeVisible();
+    await expect.element(mine).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(getCard("Pinecrest partner plan"))
+      .not.toBeInTheDocument();
+    await expect.element(getCard("Imaging group")).not.toBeInTheDocument();
+    await expect.element(getCard("Eastfield anesthesia")).toBeVisible();
+
+    await screen.getByRole("button", { name: "All deals" }).click();
+
+    await expect
+      .element(screen.getByText("11 deals, 6 still open"))
+      .toBeVisible();
+    await expect.element(getCard("Pinecrest partner plan")).toBeVisible();
+  });
+
+  it("keeps the empty columns when I manage no deal", async () => {
+    const screen = await render(<OwnerFilter viewerHasDeals={false} />);
+    await expect.element(screen.getByText("Marie deal")).toBeVisible();
+
+    await screen.getByRole("button", { name: "My deals" }).click();
+
+    await expect
+      .element(screen.getByText("0 deals, 0 still open"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "Initial" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("No deals found"))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens the archived deals dialog with an empty state when none are archived", async () => {
+    const { screen } = await renderCards(parityDeals);
+
+    await screen.getByRole("button", { name: "Archived deals" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "Archived Deals" });
+    await expect.element(dialog.getByText("No archived deals")).toBeVisible();
+  });
+
+  it("lists an archived deal in the dialog and not on the board", async () => {
+    await page.viewport(1440, 920);
+    const screen = await render(<ArchivedDeals />);
+    await expect.element(screen.getByText("Open deal")).toBeVisible();
+    await expect.element(screen.getByText("Old deal")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("1 deal, 1 still open"))
+      .toBeVisible();
+
+    await screen.getByRole("button", { name: "Archived deals" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "Archived Deals" });
+    await expect.element(dialog.getByText("Old deal")).toBeVisible();
+    await expect.element(dialog.getByText("Open deal")).not.toBeInTheDocument();
+  });
+
+  it("says when the archived deals do not load, and loads them on Retry", async () => {
+    await page.viewport(1440, 920);
+    let isOffline = true;
+    const screen = await render(
+      <ArchivedDeals canLoadArchived={() => !isOffline} />,
+    );
+
+    await screen.getByRole("button", { name: "Archived deals" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "Archived Deals" });
+    await expect
+      .element(dialog.getByText("Archived deals could not be loaded."))
+      .toBeVisible();
+
+    isOffline = false;
+    await dialog.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(dialog.getByText("Old deal")).toBeVisible();
+  });
+
+  it("keeps New deal and the owner filter on a phone, with nothing scrolling the page sideways", async () => {
+    await page.viewport(320, 844);
+    const screen = await render(<OwnerFilter />);
+
+    await expect
+      .element(screen.getByRole("link", { name: "New deal" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "My deals" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Deals", exact: true }))
+      .toBeVisible();
+    const { scrollWidth, clientWidth } = document.documentElement;
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
   });
 });
 

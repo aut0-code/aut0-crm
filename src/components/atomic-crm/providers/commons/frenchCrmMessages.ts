@@ -416,13 +416,9 @@ export const frenchCrmMessages = {
       action: {
         back_to_deal: "Retour à l'affaire",
         create: "Créer une affaire",
-        new: "Nouvelle affaire",
       },
       field_categories: {
         misc: "Divers",
-      },
-      filters: {
-        only_mine: "Seulement les affaires que je gère",
       },
       archived: {
         action: "Archiver",
@@ -430,7 +426,6 @@ export const frenchCrmMessages = {
         list_title: "Affaires archivées",
         success: "Affaire archivée",
         title: "Affaire archivée",
-        view: "Afficher les affaires archivées",
       },
       inputs: {
         linked_to: "Lié à",

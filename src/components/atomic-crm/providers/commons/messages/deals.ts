@@ -2,6 +2,19 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Deals",
+  list: {
+    summary: "%{count}, %{open}",
+    open: "%{smart_count} still open",
+    new: "New deal",
+    all: "All deals",
+    mine: "My deals",
+    archived: {
+      trigger: "Archived deals",
+      empty_title: "No archived deals",
+      empty_description: "Deals you archive are listed here.",
+      load_error: "Archived deals could not be loaded.",
+    },
+  },
   sheet: {
     more_actions: "More deal actions",
     close: "Close deal",
@@ -39,6 +52,19 @@ const en = {
 
 const fr = {
   title: "Affaires",
+  list: {
+    summary: "%{count}, %{open}",
+    open: "%{smart_count} encore ouverte |||| %{smart_count} encore ouvertes",
+    new: "Nouvelle affaire",
+    all: "Toutes les affaires",
+    mine: "Mes affaires",
+    archived: {
+      trigger: "Affaires archivées",
+      empty_title: "Aucune affaire archivée",
+      empty_description: "Les affaires que vous archivez apparaissent ici.",
+      load_error: "Impossible de charger les affaires archivées.",
+    },
+  },
   sheet: {
     more_actions: "Plus d'actions sur l'affaire",
     close: "Fermer l'affaire",
