@@ -1,5 +1,6 @@
+import pick from "lodash/pick";
 import type { GetListParams } from "ra-core";
-import { page } from "vitest/browser";
+import { commands, page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import {
@@ -9,13 +10,17 @@ import {
   StoryWrapper,
 } from "@/test/StoryWrapper";
 import { createDataProvider } from "../providers/fakerest";
-import { config } from "../root/config";
-import type { ContactNote, ContactTimelineEntry } from "../types";
+import { getDataProvider } from "../providers/supabase/dataProvider";
+import type { Contact, ContactNote, ContactTimelineEntry } from "../types";
 import { RecordTimeline } from "./RecordTimeline";
 
-const { serve } = vi.hoisted(() => ({
-  serve: vi.fn<(url: URL) => Response>(),
-}));
+const { serve } = vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://crm.invalid",
+    supabasePublishableKey: "test-key",
+  };
+  return { serve: vi.fn<(url: URL) => Response | Promise<Response>>() };
+});
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
   const client = createClient("http://crm.invalid", "test-key", {
@@ -33,10 +38,52 @@ const LENA = buildContact({
   phone_jsonb: [{ number: "(555) 010-0142", type: "Work" }],
   linkedin_url: "https://www.linkedin.com/in/lena",
 });
+const JANE = buildContact({
+  id: 2,
+  first_name: "Jane",
+  last_name: "Synthetic",
+  email_jsonb: [{ email: "jane@example.com", type: "Work" }],
+});
 const MEMBERS = [
   buildSale({ id: 0, first_name: "Riley", last_name: "Chen" }),
   buildSale({ id: 2, first_name: "Grok", last_name: "Bot" }),
 ];
+
+const LENAS_EVENT = 1;
+const JANES_EVENT = 2;
+const EVENT_WITHOUT_CONTACT = 3;
+
+type Rows = Record<string, Record<string, unknown>[]>;
+
+const TABLES: Rows = {
+  sales: MEMBERS,
+  contacts_summary: [LENA, JANE],
+  crm_activity_events: [
+    { id: LENAS_EVENT, contact_id: LENA.id, summary: "Asked about offers" },
+    { id: JANES_EVENT, contact_id: JANE.id, summary: "Asked about offers" },
+    { id: EVENT_WITHOUT_CONTACT, contact_id: null, summary: "Asked" },
+  ],
+};
+
+/** Answers as PostgREST does: whole rows, unless the request names its columns. */
+const answerFrom =
+  (tables: Rows) =>
+  ({ pathname, searchParams }: URL) => {
+    const ids = searchParams.get("id")?.match(/\d+/g);
+    const select = searchParams.get("select");
+    const columns = select?.includes("(") ? undefined : select?.split(",");
+    const rows = (tables[pathname.split("/").at(-1)!] ?? []).filter(
+      ({ id }) => !ids || ids.includes(String(id)),
+    );
+    return Response.json(
+      columns ? rows.map((row) => pick(row, columns)) : rows,
+    );
+  };
+
+const readRequests = (table: string) =>
+  serve.mock.calls
+    .filter(([{ pathname }]) => pathname === `/rest/v1/${table}`)
+    .map(([{ searchParams }]) => Object.fromEntries(searchParams));
 
 const minutesBefore = (minutes: number) =>
   new Date(Date.UTC(2026, 0, 31, 12, 0) - minutes * 60_000).toISOString();
@@ -57,7 +104,7 @@ const buildEntry = (
   note_id: null,
   draft_id: null,
   deal_id: null,
-  event_id: null,
+  event_id: LENAS_EVENT,
   ...overrides,
 });
 
@@ -72,6 +119,7 @@ const buildNoteEntry = ({ id, text, date }: ContactNote) =>
     direction: null,
     summary: text,
     note_id: id,
+    event_id: null,
   });
 
 const NOTE: ContactNote = {
@@ -140,9 +188,11 @@ const createBase = () =>
 const renderTimeline = async (
   entries: ContactTimelineEntry[],
   {
+    contact = LENA,
     base = createBase(),
     read = async (params) => readTimeline(entries, params),
   }: {
+    contact?: Contact;
     base?: ReturnType<typeof createBase>;
     read?: (
       params: GetListParams,
@@ -157,9 +207,14 @@ const renderTimeline = async (
           resource === "contact_timeline"
             ? read(params)
             : base.getList(resource, params),
+        getMany: (resource: string, params: any): Promise<any> =>
+          (resource === "contact_notes" ? base : getDataProvider()).getMany(
+            resource,
+            params,
+          ),
       }}
     >
-      <RecordTimeline contact={LENA} />
+      <RecordTimeline contact={contact} />
     </StoryWrapper>,
   );
   return { container, base };
@@ -176,11 +231,18 @@ const chooseFilter = (name: string) =>
 describe("RecordTimeline", () => {
   beforeEach(async () => {
     await page.viewport(1280, 900);
-    serve.mockReset().mockImplementation(() => Response.json([]));
-    config.supabaseUrl = "http://crm.invalid";
-    return () => {
-      delete config.supabaseUrl;
-    };
+    serve.mockReset().mockImplementation(answerFrom(TABLES));
+    const { fetch } = window;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: object) => {
+      const url = new URL(
+        input instanceof Request ? input.url : input,
+        window.location.href,
+      );
+      return url.origin === "http://crm.invalid"
+        ? serve(url)
+        : fetch(input, init);
+    });
+    return () => vi.unstubAllGlobals();
   });
 
   it("filters by notes and outreach, and shows added deals under All only", async () => {
@@ -242,14 +304,52 @@ describe("RecordTimeline", () => {
     entries = [buildEntry({ id: "event.99.1", summary: "Newest" }), ...entries];
     await page.getByRole("button", { name: "Show more" }).click();
 
-    await expect.poll(readSummaries).toEqual(summaries);
+    await expect.poll(readSummaries).toEqual([undefined, ...summaries]);
+    await expect.element(items().first()).toMatchTextContent(/Newest$/);
     await expect
       .element(page.getByRole("button", { name: "Show more" }))
       .not.toBeInTheDocument();
   });
 
+  it.each([
+    ["and the next page still has entries", 21],
+    ["and the next page is gone", 20],
+  ])(
+    "shows every entry that is left when a teammate deletes one before Show more, %s",
+    async (_case, replyCount) => {
+      const replies = Array.from({ length: replyCount }, (_, index) =>
+        buildEntry({ id: `event.${index}.1`, summary: `Reply ${index}` }),
+      );
+      let entries = [
+        buildEntry({ id: "event.99.1", summary: "Soon deleted" }),
+        ...replies,
+      ];
+      const { container } = await renderTimeline([], {
+        read: async (params) => readTimeline(entries, params),
+      });
+      await expect.poll(() => items().elements().length).toBe(20);
+
+      entries = replies;
+      await page.getByRole("button", { name: "Show more" }).click();
+
+      const readSummaries = () =>
+        Array.from(
+          container.querySelectorAll("li"),
+          (item) => item.textContent?.match(/Reply \d+/)?.[0],
+        );
+      await expect
+        .poll(readSummaries)
+        .toEqual(entries.map(({ summary }) => summary));
+      await expect
+        .element(page.getByRole("button", { name: "Show more" }))
+        .not.toBeInTheDocument();
+    },
+  );
+
   it.each<[string, Partial<ContactTimelineEntry>]>([
     ["Lena Ortiz replied by email", {}],
+    ["Jane Synthetic replied by email", { event_id: JANES_EVENT }],
+    ["Someone replied by email", { event_id: EVENT_WITHOUT_CONTACT }],
     ["Lena Ortiz replied by text", { entry_kind: "text" }],
     ["Lena Ortiz called", { entry_kind: "call" }],
     ["Someone sent an email", { direction: "outbound" }],
@@ -296,12 +396,19 @@ describe("RecordTimeline", () => {
   });
 
   it("shows the interest of a reply and the decision on each draft", async () => {
-    serve.mockImplementation(() =>
-      Response.json([
-        { draft_id: 1, decision: null },
-        { draft_id: 2, decision: "approved" },
-        { draft_id: 3, decision: "rejected" },
-      ]),
+    const drafts = [
+      { draft_id: 1, id: 10, decisions: [] },
+      { draft_id: 2, id: 20, decisions: [{ decision: "approved" }] },
+      { draft_id: 3, id: 30, decisions: [{ decision: "rejected" }] },
+    ];
+    serve.mockImplementation(
+      answerFrom({
+        ...TABLES,
+        crm_outreach_draft_revisions: drafts,
+        crm_outreach_approval_state: drafts.map(({ id }) => ({
+          current_revision_id: id,
+        })),
+      }),
     );
     const buildDraft = (id: number) =>
       buildEntry({
@@ -345,9 +452,13 @@ describe("RecordTimeline", () => {
     expect(container.querySelectorAll("a")).toHaveLength(1);
   });
 
-  it("asks for a draft's decision only, and shows no address or message", async () => {
-    serve.mockImplementation(() =>
-      Response.json([{ draft_id: 5, decision: null }]),
+  it("asks for names and decisions only, and shows no address or message", async () => {
+    serve.mockImplementation(
+      answerFrom({
+        ...TABLES,
+        crm_outreach_draft_revisions: [{ draft_id: 5, id: 50, decisions: [] }],
+        crm_outreach_approval_state: [{ current_revision_id: 50 }],
+      }),
     );
     const { container } = await renderTimeline([
       buildEntry({
@@ -356,22 +467,158 @@ describe("RecordTimeline", () => {
         direction: null,
         summary: "Following up on our call",
         draft_id: 5,
+        event_id: null,
       }),
+      buildEntry({
+        id: "event.4.1",
+        direction: "outbound",
+        actor_kind: "agent",
+        actor_sales_id: 2,
+      }),
+      buildEntry({ id: "event.2.1", event_id: JANES_EVENT }),
       ...EACH_GROUP,
     ]);
     await expect.element(page.getByText("Pending approval")).toBeVisible();
+    await expect.element(page.getByText("Grok Bot")).toBeVisible();
+    await expect.element(page.getByText("Jane Synthetic")).toBeVisible();
 
-    const requests = serve.mock.calls.map(([url]) => [
-      url.pathname,
-      Object.fromEntries(url.searchParams),
+    const selected = serve.mock.calls.map(
+      ([{ pathname, searchParams }]) =>
+        `${pathname.replace("/rest/v1/", "")}: ${searchParams.get("select")}`,
+    );
+    expect([...new Set(selected)].sort()).toEqual([
+      "contacts_summary: id,first_name,last_name",
+      "crm_activity_events: id,contact_id",
+      "crm_outreach_approval_state: current_revision_id",
+      "crm_outreach_draft_revisions: id,draft_id,decisions:crm_outreach_approval_decisions(decision),recipients:crm_outreach_draft_recipients!inner()",
+      "sales: id,first_name,last_name",
     ]);
-    expect(requests).toEqual([
-      [
-        "/rest/v1/crm_outreach_approval_state",
-        { select: "draft_id,decision", draft_id: "in.(5)" },
-      ],
+    expect(readRequests("crm_outreach_draft_revisions")).toEqual([
+      expect.objectContaining({
+        "recipients.contact_id": "eq.1",
+        draft_id: "in.(5)",
+      }),
     ]);
-    expect(container.textContent).not.toMatch(/lena@example|010-0142/);
+    expect(container.textContent).not.toMatch(/@example|010-0142/);
+  });
+
+  describe("a draft that is revised, read from the real tables", () => {
+    const TAYLOR = "00000000-0000-4000-8000-000000003821";
+    const APPROVER = "00000000-0000-4000-8000-000000003822";
+    const JORDAN = buildContact({ id: 3821, first_name: "Jordan" });
+    const MORGAN = buildContact({ id: 3822, first_name: "Morgan" });
+    type Draft = Record<"draft_id" | "revision_id" | "content_hash", unknown>;
+
+    const call = async (userId: string, name: string, args: object) => {
+      const { status, body } = await commands.requestCrm(
+        userId,
+        `/rest/v1/rpc/${name}`,
+        JSON.stringify(args),
+      );
+      expect(status, JSON.stringify(body)).toBe(200);
+      return (body as Draft[])[0];
+    };
+    const writeTo = ({ id }: Contact, subject: string) => ({
+      contact_id: id,
+      recipient_address: `prospect-${id}@example.invalid`,
+      subject,
+      body: "Would a short walkthrough help?",
+    });
+    const prepare = (...recipients: object[]) =>
+      call(TAYLOR, "create_outreach_draft", {
+        p_draft: { channel: "email", recipients },
+      });
+    const revise = (draft: Draft, ...recipients: object[]) =>
+      call(TAYLOR, "revise_outreach_draft", {
+        p_draft_id: draft.draft_id,
+        p_expected_revision_id: draft.revision_id,
+        p_recipients: recipients,
+      });
+    const decide = (draft: Draft, decision: string) =>
+      call(APPROVER, "decide_outreach_draft", {
+        p_draft_id: draft.draft_id,
+        p_revision_id: draft.revision_id,
+        p_content_hash: draft.content_hash,
+        p_decision: decision,
+        p_reason: null,
+      });
+    const openTimelineOf = async (contact: Contact) => {
+      const { body } = await commands.requestCrm(
+        TAYLOR,
+        `/rest/v1/contact_timeline?contact_id=eq.${contact.id}&entry_kind=eq.draft`,
+        null,
+      );
+      await renderTimeline(body as ContactTimelineEntry[], { contact });
+      await expect
+        .poll(() => readRequests("crm_outreach_approval_state").length)
+        .toBeGreaterThan(0);
+      await expect
+        .element(items().first())
+        .toMatchTextContent(/Taylor Teammate prepared a draft/);
+    };
+
+    beforeEach(async () => {
+      await commands.resetApprovals();
+      serve.mockImplementation(async ({ pathname, search }) => {
+        const { status, body } = await commands.requestCrm(
+          TAYLOR,
+          `${pathname}${search}`,
+          null,
+        );
+        return Response.json(body, { status });
+      });
+    }, 120_000);
+
+    it.each([
+      ["the person it dropped", JORDAN, /First proposalRejected$/],
+      ["the person it added", MORGAN, /New proposalApproved$/],
+    ])("shows its own decision to %s", async (_case, contact, chip) => {
+      const first = await prepare(writeTo(JORDAN, "First proposal"));
+      await decide(first, "rejected");
+      const second = await revise(first, writeTo(MORGAN, "New proposal"));
+      await decide(second, "approved");
+
+      await openTimelineOf(contact);
+
+      await expect.element(items().first()).toMatchTextContent(chip);
+    });
+
+    it.each([
+      ["another person", MORGAN],
+      ["the same person", JORDAN],
+    ])(
+      "shows no decision on a version that was replaced by one for %s",
+      async (_case, contact) => {
+        const first = await prepare(writeTo(JORDAN, "First proposal"));
+        const second = await revise(first, writeTo(contact, "New proposal"));
+        await decide(second, "approved");
+        // Decided and still current, so its chip shows when the decisions are in.
+        await decide(await prepare(writeTo(JORDAN, "Other")), "approved");
+
+        await openTimelineOf(JORDAN);
+
+        await expect.element(page.getByText("Approved").first()).toBeVisible();
+        const texts = items()
+          .elements()
+          .map(({ textContent }) => textContent);
+        expect(texts).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/First proposal$/),
+            expect.stringMatching(/OtherApproved$/),
+          ]),
+        );
+      },
+    );
+
+    it("shows a version that still waits for its decision as pending", async () => {
+      await prepare(writeTo(JORDAN, "First proposal"));
+
+      await openTimelineOf(JORDAN);
+
+      await expect
+        .element(items().first())
+        .toMatchTextContent(/First proposalPending approval$/);
+    });
   });
 
   describe("notes", () => {
@@ -499,6 +746,33 @@ describe("RecordTimeline", () => {
 
     await expect.poll(() => items().elements().length).toBe(3);
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("adds no page to entries it could not refresh, and offers Show more again after Retry", async () => {
+    const replies = Array.from({ length: 21 }, (_, index) =>
+      buildEntry({ id: `event.${index}.1`, summary: `Reply ${index}` }),
+    );
+    let isOffline = false;
+    await renderTimeline([], {
+      read: async (params) => {
+        if (isOffline && params.pagination?.page === 1) {
+          throw new Error("Failed to fetch");
+        }
+        return readTimeline(replies, params);
+      },
+    });
+    await expect.poll(() => items().elements().length).toBe(20);
+
+    isOffline = true;
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(items().elements()).toHaveLength(20);
+
+    isOffline = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("button", { name: "Show more" }).click();
+
+    await expect.poll(() => items().elements().length).toBe(21);
   });
 
   it("explains an empty timeline, and an empty filter with a way back", async () => {

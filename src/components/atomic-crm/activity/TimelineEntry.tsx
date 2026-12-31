@@ -16,6 +16,8 @@ import {
   ResourceContextProvider,
   useGetManyAggregate,
   useTranslate,
+  type Identifier,
+  type RaRecord,
 } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
@@ -231,23 +233,56 @@ const EntryItem = ({
   );
 };
 
+const NAME_ONLY = { columns: ["id", "first_name", "last_name"] };
+const CONTACT_ONLY = { columns: ["id", "contact_id"] };
+
+/**
+ * Names who sent an inbound event. The timeline also lists the event for the contacts that
+ * were copied on it, so the open record is not always the sender.
+ */
+const useSenderName = (eventId: Identifier | null, contact: Contact) => {
+  const getContactLabel = useContactLabel();
+  const { data: events, isLoading: isEventLoading } = useGetManyAggregate<
+    RaRecord & { contact_id: Identifier | null }
+  >(
+    "crm_activity_events",
+    { ids: [eventId!], meta: CONTACT_ONLY },
+    { enabled: eventId !== null },
+  );
+  const senderId = events?.[0]?.contact_id ?? null;
+  const isOpenRecord = senderId === contact.id;
+  const { data: others, isLoading: isOtherLoading } =
+    useGetManyAggregate<Contact>(
+      "contacts",
+      { ids: [senderId!], meta: NAME_ONLY },
+      { enabled: senderId !== null && !isOpenRecord },
+    );
+  const sender = isOpenRecord ? contact : others?.[0];
+  return {
+    name: sender && getContactLabel(sender),
+    isLoading: isEventLoading || isOtherLoading,
+  };
+};
+
 const Actor = ({
-  entry: { actor_kind, actor_sales_id, direction },
+  entry: { actor_kind, actor_sales_id, direction, event_id },
   contact,
 }: Pick<TimelineEntryProps, "entry" | "contact">) => {
   const translate = useTranslate();
-  const getContactLabel = useContactLabel();
-  const { data: members, isLoading } = useGetManyAggregate<Sale>(
-    "sales",
-    { ids: [actor_sales_id!] },
-    { enabled: actor_sales_id !== null },
-  );
+  const { data: members, isLoading: isMemberLoading } =
+    useGetManyAggregate<Sale>(
+      "sales",
+      { ids: [actor_sales_id!], meta: NAME_ONLY },
+      { enabled: actor_sales_id !== null },
+    );
   const isContact =
     direction === "inbound" && actor_kind === null && actor_sales_id === null;
+  const sender = useSenderName(isContact ? event_id : null, contact);
   const memberName = [members?.[0]?.first_name, members?.[0]?.last_name]
     .filter(Boolean)
     .join(" ");
-  const name = isContact ? getContactLabel(contact) : memberName;
+  const name = isContact ? sender.name : memberName;
+  const isLoading = isMemberLoading || sender.isLoading;
 
   return (
     <>

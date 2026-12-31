@@ -108,11 +108,20 @@ const TimelineEntries = ({
   const translate = useTranslate();
   const { data, error, isPending, refetch } =
     useListContext<ContactTimelineEntry>();
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useInfinitePaginationContext();
-  // An entry added since the first page was read moves the last one of that page to the next page.
+  const { fetchNextPage, hasNextPage } = useInfinitePaginationContext();
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  // An entry added while the pages are read moves the last one of a page to the next page.
   const entries = uniqBy(data ?? [], "id");
-  const draftDecisions = useDraftDecisions(entries);
+  const draftDecisions = useDraftDecisions(contact.id, entries);
+
+  // Pages count from the newest entry. One deleted since they were read moves the first entry
+  // of the next page into a page that is already loaded, so those are read again first.
+  const showMore = async () => {
+    setIsLoadingMore(true);
+    const refreshed = await refetch();
+    if (refreshed && !refreshed.isError) await fetchNextPage();
+    setIsLoadingMore(false);
+  };
 
   if (isPending) {
     return (
@@ -166,8 +175,8 @@ const TimelineEntries = ({
           type="button"
           variant="outline"
           className="self-start"
-          disabled={isFetchingNextPage}
-          onClick={() => fetchNextPage()}
+          disabled={isLoadingMore}
+          onClick={showMore}
         >
           {translate("crm.contacts.timeline.show_more")}
         </Button>

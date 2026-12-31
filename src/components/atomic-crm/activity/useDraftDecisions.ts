@@ -13,17 +13,17 @@ import {
 import type { ContactTimelineEntry } from "../types";
 
 export const useDraftDecisions = (
+  contactId: Identifier,
   entries: ContactTimelineEntry[],
 ): Map<Identifier, DraftDecision> => {
   const rejectExpiredSession = useRejectExpiredSession();
   const draftIds = entries.flatMap(({ draft_id }) => draft_id ?? []);
   const { data = [] } = useQuery({
-    queryKey: [...APPROVAL_QUEUE_QUERY_KEY, "decisions", draftIds],
-    queryFn: () => fetchDraftDecisions(draftIds).catch(rejectExpiredSession),
+    queryKey: [...APPROVAL_QUEUE_QUERY_KEY, "decisions", contactId, draftIds],
+    queryFn: () =>
+      fetchDraftDecisions(contactId, draftIds).catch(rejectExpiredSession),
     enabled: isSupabaseBackend() && draftIds.length > 0,
     placeholderData: keepPreviousData,
   });
-  return new Map(
-    data.map(({ draft_id, decision }) => [draft_id, decision ?? "pending"]),
-  );
+  return new Map(data.map(({ draft_id, decision }) => [draft_id, decision]));
 };

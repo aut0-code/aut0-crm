@@ -1,5 +1,6 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import type { QueryClient } from "@tanstack/react-query";
+import uniqBy from "lodash/uniqBy";
 import { HttpError, type Identifier } from "ra-core";
 
 import type { Contact, Sale } from "../../types";
@@ -225,16 +226,50 @@ export const fetchPendingApprovalCount = async (): Promise<number> => {
 
 export type DraftDecision = "pending" | "approved" | "rejected";
 
-export const fetchDraftDecisions = (draftIds: Identifier[]) =>
-  readRows<{
-    draft_id: Identifier;
-    decision: Exclude<DraftDecision, "pending"> | null;
-  }>(
-    getSupabaseClient()
-      .from("crm_outreach_approval_state")
-      .select("draft_id, decision")
-      .in("draft_id", draftIds),
+type VersionRow = {
+  id: Identifier;
+  draft_id: Identifier;
+  decisions: { decision: ApprovalDecision["decision"] }[];
+};
+
+/**
+ * Reads the decision on the version of each draft that contact_timeline shows: the first one
+ * for the contact. A decision never covers another version, which can have other recipients.
+ * A version that was replaced before a decision gets no row.
+ */
+export const fetchDraftDecisions = async (
+  contactId: Identifier,
+  draftIds: Identifier[],
+): Promise<{ draft_id: Identifier; decision: DraftDecision }[]> => {
+  const supabase = getSupabaseClient();
+  const [versions, states] = await Promise.all([
+    readRows<VersionRow>(
+      supabase
+        .from("crm_outreach_draft_revisions")
+        .select(
+          `id, draft_id, decisions:crm_outreach_approval_decisions(decision), ${RECIPIENTS}()`,
+        )
+        .eq("recipients.contact_id", contactId)
+        .in("draft_id", draftIds)
+        .order("revision_number"),
+    ),
+    readRows<QueueStateRow>(
+      supabase
+        .from("crm_outreach_approval_state")
+        .select("current_revision_id")
+        .in("draft_id", draftIds),
+    ),
+  ]);
+  const currentIds = new Set(
+    states.map(({ current_revision_id }) => current_revision_id),
   );
+  return uniqBy(versions, "draft_id").flatMap(
+    ({ id, draft_id, decisions: [decided] }) => {
+      if (decided) return { draft_id, decision: decided.decision };
+      return currentIds.has(id) ? { draft_id, decision: "pending" } : [];
+    },
+  );
+};
 
 /** The sidebar outlives route changes, so opening a page does not reload its count. */
 export const refreshPendingApprovalCount = (client: QueryClient): void => {
