@@ -307,6 +307,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/dealSideFilter.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/deal-pipeline.ts",
           "type": "registry:component"
         },
@@ -344,6 +348,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/fakerest/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/fakerest/dealSideFilter.ts",
           "type": "registry:component"
         },
         {
@@ -944,6 +952,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealSideSection.tsx",
           "type": "registry:component"
         },
         {

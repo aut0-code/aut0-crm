@@ -27,6 +27,7 @@ import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
+import { applyDealSideFilter } from "./dealSideFilter";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
@@ -459,7 +460,9 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
     resource: "deals",
     beforeGetList: async (params, dataProvider) => {
       return searchDealCategories(
-        applyFullTextSearch(["name", "description"])(params),
+        applyFullTextSearch(["name", "description"])(
+          applyDealSideFilter(params),
+        ),
         params.filter?.q,
         dataProvider,
       );

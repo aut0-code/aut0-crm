@@ -1,4 +1,6 @@
 import isEqual from "lodash/isEqual";
+import omit from "lodash/omit";
+import pick from "lodash/pick";
 import { Plus, RefreshCw } from "lucide-react";
 import {
   ListBase,
@@ -22,13 +24,14 @@ import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
 import type { Deal } from "../types";
-import { countOpenDeals } from "./dealBoard";
+import { countOpenDeals, DEAL_SIDE_FILTER_KEYS } from "./dealBoard";
 import { DealArchivedList } from "./DealArchivedList";
 import { DealCreate } from "./DealCreate";
 import { DealEdit } from "./DealEdit";
 import { DealEmpty } from "./DealEmpty";
 import { DealListContent } from "./DealListContent";
 import { DealShow } from "./DealShow";
+import { DealSideSection } from "./DealSideSection";
 
 const DealList = () => {
   const { identity } = useGetIdentity();
@@ -45,6 +48,7 @@ const DealList = () => {
       sort={{ field: "index", order: "DESC" }}
       storeKey="deals.board"
     >
+      <DealSideSection />
       <div className="flex flex-col gap-6">
         {isMobile ? (
           <div className="flex flex-wrap gap-2">
@@ -114,13 +118,17 @@ const DealActions = () => {
 const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListFilterContext();
+  const isMobile = useIsMobile();
   const mine = { sales_id: viewerId };
+  // Phones have no side menu, so none of its filters has a control there
+  const sideFilterKeys = isMobile ? [] : DEAL_SIDE_FILTER_KEYS;
+  const otherFilters = omit(filterValues, sideFilterKeys);
 
-  // A link can carry a filter that has no control here. Neither option is then
+  // A link can carry a filter that has no control. Neither option is then
   // selected, and pressing one drops that filter.
   const getSelected = () => {
-    if (isEqual(filterValues, {})) return "all";
-    if (isEqual(filterValues, mine)) return "mine";
+    if (isEqual(otherFilters, {})) return "all";
+    if (isEqual(otherFilters, mine)) return "mine";
     return "other";
   };
 
@@ -135,7 +143,12 @@ const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
           { value: "mine", label: translate("crm.deals.list.mine") },
         ]}
         value={getSelected()}
-        onChange={(owner) => setFilters(owner === "mine" ? mine : {})}
+        onChange={(owner) =>
+          setFilters({
+            ...pick(filterValues, sideFilterKeys),
+            ...(owner === "mine" && mine),
+          })
+        }
       />
       <DealArchivedList />
     </div>
