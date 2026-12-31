@@ -48,7 +48,7 @@ const ERROR_STATUS: Record<string, number> = {
   P0002: 500,
 };
 
-const EMBED = /(\w+):(\w+)\(([\w,]+)\)/g;
+const EMBED = /(\w+):(\w+)(?:!inner)?\(([\w,]*)\)/g;
 const FILTER = /^(not\.)?(eq|gte|in|is)\.(.*)$/;
 
 let opened: Promise<PGlite> | undefined;
@@ -69,7 +69,8 @@ const orderAndLimit = (params: URLSearchParams, prefix = "") => {
 
 const toSelect = (table: string, params: URLSearchParams) => {
   const values: unknown[] = [];
-  const columns = (params.get("select") ?? "*").replace(
+  const select = params.get("select") ?? "*";
+  const columns = select.replace(
     EMBED,
     (_, alias, child, childColumns) =>
       `(select coalesce(jsonb_agg(child), '[]') from (
@@ -80,6 +81,17 @@ const toSelect = (table: string, params: URLSearchParams) => {
   const filters = [...params]
     .filter(([name]) => !/^(select|(\w+\.)?(order|limit))$/.test(name))
     .map(([column, filter]) => {
+      const [, alias, childColumn] = column.match(/^(\w+)\.(\w+)$/) ?? [];
+      if (alias) {
+        const child = select.match(new RegExp(`${alias}:(\\w+)!inner`))?.[1];
+        if (!child || !filter.startsWith("eq.")) {
+          throw new Error(`Unsupported filter ${column}=${filter}`);
+        }
+        return `exists (
+          select 1 from public.${child}
+          where revision_id = parent.id and ${childColumn} = $${values.push(filter.slice(3))}
+        )`;
+      }
       const [, not = "", operator, operand] = filter.match(FILTER) ?? [];
       if (operator === "is" && operand === "null") {
         return `${column} is ${not && "not"} null`;

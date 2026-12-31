@@ -3,7 +3,6 @@ import {
   InfiniteListBase,
   RecordRepresentation,
   ShowBase,
-  useListContext,
   useShowContext,
   useTranslate,
 } from "ra-core";
@@ -11,18 +10,18 @@ import type { ShowBaseProps } from "ra-core";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { TextField } from "@/components/admin/text-field";
-import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Pencil } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 
+import { RecordTimeline } from "../activity/RecordTimeline";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
 import { TopbarBreadcrumb } from "../layout/Topbar";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
-import { NotesIteratorMobile, NotesList } from "../notes";
+import { NotesIteratorMobile } from "../notes";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
 import { TagsListEdit } from "./TagsListEdit";
 import { ContactEditSheet } from "./ContactEditSheet";
@@ -32,7 +31,7 @@ import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { ContactTasksList } from "./ContactTasksList";
 import { OutreachDraft, OutreachDraftProvider } from "./OutreachDraft";
 import { useOutreachDraftContext } from "./outreachDraftContext";
-import type { Contact, ContactNote } from "../types";
+import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
 import { ContactHeader } from "./ContactHeader";
@@ -315,37 +314,20 @@ const ContactRecord = ({ record }: { record: Contact }) => {
       <ContactHeader record={record} />
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
-          <InfiniteListBase
-            resource="contact_notes"
-            filter={{ contact_id: record.id }}
-            sort={{ field: "date", order: "DESC" }}
-            perPage={25}
-            disableSyncWithLocation
-            storeKey={false}
-          >
-            <ContactNoteComposer record={record} />
-            <ContactNotesCard prospect={prospect} />
-          </InfiniteListBase>
+          <RecordTimeline
+            contact={record}
+            composer={<ContactNoteComposer record={record} />}
+          />
         </div>
-        <ContactAside />
+        <div className="min-w-0 flex-[2_1_330px]">
+          <ContactAside />
+          {prospect && (
+            <div className="mt-6">
+              <ProspectStatusBadge prospect={prospect} />
+            </div>
+          )}
+        </div>
       </div>
     </div>
-  );
-};
-
-const ContactNotesCard = ({ prospect }: { prospect: Contact["prospect"] }) => {
-  const { data = [] } = useListContext<ContactNote>();
-  if (!prospect && data.length === 0) return null;
-  return (
-    <Card>
-      <CardContent>
-        {prospect && (
-          <div className="mb-4">
-            <ProspectStatusBadge prospect={prospect} />
-          </div>
-        )}
-        <NotesList showStatus />
-      </CardContent>
-    </Card>
   );
 };

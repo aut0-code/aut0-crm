@@ -299,6 +299,28 @@ describe("contact timeline", () => {
     expect(url.searchParams.has("entry_group")).toBe(false);
   });
 
+  it("leaves the entry for the contact being added out of the query", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("[]", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": "*/0",
+        },
+      }),
+    );
+
+    await getDataProvider().getList("contact_timeline", {
+      filter: { contact_id: 42, "entry_kind@neq": "contact_added" },
+      pagination,
+      sort,
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get("contact_id")).toBe("eq.42");
+    expect(url.searchParams.get("entry_kind")).toBe("neq.contact_added");
+  });
+
   it("asks for the contact whose id is zero", async () => {
     fetchMock.mockResolvedValue(
       new Response("[]", {
@@ -519,5 +541,103 @@ describe("deals of a company", () => {
       offset: "25",
       order: "name.asc,id.asc",
     });
+  });
+});
+
+describe("deals filtered from the side menu", () => {
+  const fetchMock = vi.fn();
+  const OPEN = "stage.not.in.(won,lost)";
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 30, 10, 5));
+    fetchMock
+      .mockReset()
+      .mockImplementation(async () =>
+        Response.json([], { headers: { "Content-Range": "*/0" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    };
+  });
+
+  const requestedFilters = async (filter: Record<string, unknown>) => {
+    await getDataProvider().getList("deals", {
+      filter,
+      pagination: { page: 1, perPage: 100 },
+      sort: { field: "index", order: "DESC" },
+    });
+    const {
+      order: _order,
+      offset: _offset,
+      limit: _limit,
+      ...filters
+    } = Object.fromEntries(
+      new URL(String(fetchMock.mock.lastCall![0])).searchParams,
+    );
+    return filters;
+  };
+
+  it.each([
+    [
+      { expected_close: "past-due" },
+      `(${OPEN},expected_closing_date.lt.2026-12-30)`,
+    ],
+    [
+      { expected_close: "this-month" },
+      `(${OPEN},expected_closing_date.gte.2026-12-30,expected_closing_date.lte.2026-12-31)`,
+    ],
+    [
+      { expected_close: "next-month" },
+      `(${OPEN},expected_closing_date.gte.2027-01-01,expected_closing_date.lte.2027-01-31)`,
+    ],
+    [
+      { expected_close: "later" },
+      `(${OPEN},expected_closing_date.gte.2027-02-01)`,
+    ],
+    [
+      { after_signing: "needs-onboarding" },
+      "(stage.eq.won,onboarded_on.is.null,first_used_on.is.null)",
+    ],
+    [
+      { after_signing: "waiting-first-use" },
+      "(stage.eq.won,onboarded_on.not.is.null,first_used_on.is.null)",
+    ],
+    [{ after_signing: "in-use" }, "(stage.eq.won,first_used_on.not.is.null)"],
+    [
+      { expected_close: "later", after_signing: "in-use" },
+      `(${OPEN},expected_closing_date.gte.2027-02-01,stage.eq.won,first_used_on.not.is.null)`,
+    ],
+    [{ expected_close: "someday" }, "(id.eq.-1)"],
+    [{ after_signing: "someday" }, "(id.eq.-1)"],
+  ])("asks for %j in the viewer's month", async (filter, and) => {
+    expect(await requestedFilters(filter)).toEqual({ and });
+  });
+
+  it("combines with the company, the category, the owner and a search", async () => {
+    expect(
+      await requestedFilters({
+        "archived_at@is": null,
+        "categories@ov": '{"Practice pilot"}',
+        company_id: 2,
+        expected_close: "past-due",
+        q: "zebra",
+        sales_id: 0,
+      }),
+    ).toEqual({
+      and: `(${OPEN},expected_closing_date.lt.2026-12-30)`,
+      archived_at: "is.null",
+      categories: 'ov.{"Practice pilot"}',
+      company_id: "eq.2",
+      or: "(name.ilike.*zebra*,description.ilike.*zebra*)",
+      sales_id: "eq.0",
+    });
+  });
+
+  it("sends no condition for an empty choice", async () => {
+    expect(
+      await requestedFilters({ expected_close: "", after_signing: undefined }),
+    ).toEqual({});
   });
 });

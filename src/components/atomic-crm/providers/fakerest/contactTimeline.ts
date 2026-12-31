@@ -42,7 +42,11 @@ const compareNewestFirst = (
 
 export const getContactTimeline = async (
   dataProvider: DataProvider,
-  { contact_id, entry_group }: ContactTimelineFilter,
+  {
+    contact_id,
+    entry_group,
+    "entry_kind@neq": excludedKind,
+  }: ContactTimelineFilter,
 ): Promise<ContactTimelineEntry[]> => {
   const [{ data: notes }, { data: deals }, { data: contacts }] =
     await Promise.all([
@@ -97,6 +101,7 @@ export const getContactTimeline = async (
     .filter(
       (entry) =>
         entry.occurred_at &&
+        entry.entry_kind !== excludedKind &&
         (!entry_group || entry.entry_group === entry_group),
     )
     .sort(compareNewestFirst);

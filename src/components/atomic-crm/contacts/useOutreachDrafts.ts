@@ -34,6 +34,7 @@ export const useSaveDraft = (
   // A refused save refreshes the list too: another session may have saved a newer version.
   const refreshDrafts = () => {
     void queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["contact_timeline"] });
     return queryClient.invalidateQueries({ queryKey: [DRAFTS_KEY] });
   };
   return useMutation({
