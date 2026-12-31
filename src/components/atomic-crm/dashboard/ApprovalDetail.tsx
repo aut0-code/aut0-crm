@@ -69,7 +69,7 @@ export const ApprovalDetail = () => {
 
   return (
     <ApprovalPage
-      title={translate("crm.approvals.draft_title", { _: "Draft review" })}
+      title={translate("crm.approvals.draft_title")}
       back={{
         mobile: <MobileBackButton to={ApprovalQueue.path} />,
         desktop: (
@@ -77,7 +77,7 @@ export const ApprovalDetail = () => {
             to={ApprovalQueue.path}
             className="w-fit text-sm text-link underline-offset-4 hover:underline"
           >
-            {translate("crm.approvals.back", { _: "Back to approvals" })}
+            {translate("crm.approvals.back")}
           </Link>
         ),
       }}
@@ -85,17 +85,11 @@ export const ApprovalDetail = () => {
       {draft ? (
         <DraftReview draft={draft} refetch={refetch} />
       ) : !canLoad || draft === null ? (
-        <p>
-          {translate("crm.approvals.not_found", {
-            _: "This draft does not exist or you cannot see it.",
-          })}
-        </p>
+        <p>{translate("crm.approvals.not_found")}</p>
       ) : (
         <ApprovalLoadStatus
           error={error}
-          message={translate("crm.approvals.draft_load_error", {
-            _: "This draft could not be loaded.",
-          })}
+          message={translate("crm.approvals.draft_load_error")}
           onRetry={refetch}
         />
       )}
@@ -116,12 +110,8 @@ const DraftReview = ({
 }) => {
   const translate = useTranslate();
   const summaryRef = useRef<HTMLDivElement>(null);
-  const recipientsTitle = translate("crm.approvals.recipients", {
-    _: "Recipients",
-  });
-  const historyTitle = translate("crm.approvals.history", {
-    _: "Decision history",
-  });
+  const recipientsTitle = translate("crm.approvals.recipients");
+  const historyTitle = translate("crm.approvals.history");
   return (
     <>
       <div
@@ -133,8 +123,8 @@ const DraftReview = ({
           <DecisionBadge decision={draft.decision?.decision} />
           <Badge variant="outline">
             {draft.channel === "email"
-              ? translate("crm.approvals.email", { _: "Email" })
-              : translate("crm.approvals.text", { _: "Text message" })}
+              ? translate("crm.approvals.email")
+              : translate("crm.approvals.text")}
           </Badge>
           <RecipientCount count={draft.recipientCount} />
         </div>
@@ -162,9 +152,7 @@ const DraftReview = ({
         <h2 className="text-xl font-semibold">{historyTitle}</h2>
         {draft.history.length === 0 ? (
           <p className="text-muted-foreground">
-            {translate("crm.approvals.no_history", {
-              _: "No decisions recorded yet.",
-            })}
+            {translate("crm.approvals.no_history")}
           </p>
         ) : (
           <ul className="flex flex-col gap-3 text-sm wrap-anywhere">
@@ -183,23 +171,6 @@ const DraftReview = ({
 const REASON_MAX_LENGTH = 500;
 
 type DecisionProblem = DecisionErrorKey | "not_refreshed";
-
-const PROBLEM_MESSAGES: Record<DecisionProblem, string> = {
-  stale:
-    "This draft changed after you opened it. Nothing was approved or sent. Review the new version.",
-  forbidden:
-    "You cannot decide this draft. Only a designated approver who did not prepare it can.",
-  recipient_restricted:
-    "A recipient is now marked do not contact. Nothing was approved or sent. Reload the draft to see the reason or reject it.",
-  conflict: "This version was already decided.",
-  invalid:
-    "The reason was not accepted. Leave out patient, claim and account identifiers.",
-  not_found: "This draft does not exist or you cannot see it.",
-  unknown:
-    "The decision could not be confirmed. Nothing was sent. Reload the draft to check it.",
-  not_refreshed:
-    "The decision was saved, but this page could not be refreshed.",
-};
 
 const APPROVE_BLOCKED_ID = "approve-blocked-reason";
 
@@ -243,7 +214,7 @@ const DecisionForm = ({
     },
   });
 
-  const title = translate("crm.approvals.decision", { _: "Decision" });
+  const title = translate("crm.approvals.decision");
   const problem: DecisionProblem | null = decide.isError
     ? getDecisionErrorKey(decide.error)
     : decide.isSuccess
@@ -260,15 +231,11 @@ const DecisionForm = ({
       {problem && (
         <Alert variant="destructive" ref={focusOnMount} tabIndex={-1}>
           <AlertDescription>
-            {translate(`crm.approvals.problems.${problem}`, {
-              _: PROBLEM_MESSAGES[problem],
-            })}
+            {translate(`crm.approvals.problems.${problem}`)}
           </AlertDescription>
           {reload.isError && (
             <AlertDescription>
-              {translate("crm.approvals.draft_load_error", {
-                _: "This draft could not be loaded.",
-              })}
+              {translate("crm.approvals.draft_load_error")}
             </AlertDescription>
           )}
           {problem !== "forbidden" && problem !== "invalid" && (
@@ -279,12 +246,8 @@ const DecisionForm = ({
               onClick={() => reload.mutate()}
             >
               {problem === "stale"
-                ? translate("crm.approvals.load_new_version", {
-                    _: "Load the new version",
-                  })
-                : translate("crm.approvals.reload_draft", {
-                    _: "Reload the draft",
-                  })}
+                ? translate("crm.approvals.load_new_version")
+                : translate("crm.approvals.reload_draft")}
             </Button>
           )}
         </Alert>
@@ -293,9 +256,7 @@ const DecisionForm = ({
         <>
           <div className="flex flex-col gap-2">
             <Label htmlFor="decision-reason">
-              {translate("crm.approvals.reason_label", {
-                _: "Reason (optional)",
-              })}
+              {translate("crm.approvals.reason_label")}
             </Label>
             <Textarea
               id="decision-reason"
@@ -307,9 +268,7 @@ const DecisionForm = ({
           </div>
           {isApproveBlocked && (
             <p id={APPROVE_BLOCKED_ID} className="text-sm text-destructive">
-              {translate("crm.approvals.approve_blocked", {
-                _: "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
-              })}
+              {translate("crm.approvals.approve_blocked")}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -323,9 +282,8 @@ const DecisionForm = ({
               {isBatch
                 ? translate("crm.approvals.approve_all", {
                     count: draft.recipientCount,
-                    _: "Approve all %{count} recipients",
                   })
-                : translate("crm.approvals.approve", { _: "Approve" })}
+                : translate("crm.approvals.approve")}
             </Button>
             <Button
               variant="outline"
@@ -335,9 +293,8 @@ const DecisionForm = ({
               {isBatch
                 ? translate("crm.approvals.reject_all", {
                     count: draft.recipientCount,
-                    _: "Reject all %{count} recipients",
                   })
-                : translate("crm.approvals.reject", { _: "Reject" })}
+                : translate("crm.approvals.reject")}
             </Button>
           </div>
         </>
@@ -358,8 +315,8 @@ const RecipientMessage = ({ recipient }: { recipient: ApprovalRecipient }) => {
           <span className="text-muted-foreground">{recipient.address}</span>
           <Badge variant="secondary">
             {recipient.channelScope === "direct"
-              ? translate("crm.approvals.direct", { _: "Direct" })
-              : translate("crm.approvals.shared", { _: "Shared" })}
+              ? translate("crm.approvals.direct")
+              : translate("crm.approvals.shared")}
           </Badge>
         </div>
         {recipient.restrictionCodes.map((code) => (
