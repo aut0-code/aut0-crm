@@ -6,6 +6,7 @@ const en = {
   import: "Import",
   new: "New contact",
   search: "Search contacts",
+  no_match_description: "Remove a filter to see more people.",
   totals: {
     at_companies: "%{people} at %{companies}",
     people: "%{smart_count} person |||| %{smart_count} people",
@@ -116,6 +117,7 @@ const fr = {
   import: "Importer",
   new: "Nouveau contact",
   search: "Rechercher des contacts",
+  no_match_description: "Retirez un filtre pour voir plus de personnes.",
   totals: {
     at_companies: "%{people} dans %{companies}",
     people: "%{smart_count} personne |||| %{smart_count} personnes",

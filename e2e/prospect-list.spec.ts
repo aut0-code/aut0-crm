@@ -174,6 +174,7 @@ const setFilter = async (page: Page, select: () => Promise<void>) => {
   await select();
   if (isMobile(page)) {
     await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
   }
 };
 
@@ -305,21 +306,35 @@ test("keeps the filters in the side menu, where Clear counts and removes them", 
   );
 });
 
-test("shows direct, shared and blocked status distinctly on a phone", async ({
+test("shows the reach of each contact and the count of the filter sheet on a phone", async ({
   page,
   workspace,
 }) => {
   await page.setViewportSize(VIEWPORTS[1]);
   await openOwnProspects(page, workspace);
 
-  for (const [name, status] of [
+  for (const [name, reach] of [
     ["Avery", "Direct"],
-    ["Blake", "Shared"],
-    ["Casey", "Blocked"],
+    ["Blake", "Shared office"],
+    ["Casey", "Do not contact"],
   ] as const) {
     const row = prospectRow(page, name, workspace);
-    await expect(row.getByText(/^(Direct|Shared|Blocked)$/)).toHaveText(status);
+    await expect(
+      row.getByText(/^(Direct|Shared office|Do not contact)$/),
+    ).toHaveText(reach);
   }
+
+  const filterButton = page.getByRole("button", { name: "Add filter" });
+  await filterButton.click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("3 prospects", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Not contactable" }).click();
+  await expect(sheet.getByText("1 prospect", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Confirm" }).click();
+  await expect(sheet).toBeHidden();
+
+  await expectProspects(page, ["Casey"], workspace);
+  await expect(filterButton).toHaveAccessibleDescription("2 applied");
 });
 
 test("shows the reach and next step of each contact in the table", async ({
@@ -489,16 +504,20 @@ for (const viewport of VIEWPORTS) {
       await openOwnProspects(page, workspace);
       await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
 
-      await expect(outreachLinks(page)).toHaveCount(2);
-      await expect(
-        page.getByRole("link", { name: "Email", exact: true }),
-      ).toHaveAttribute(
-        "href",
-        `mailto:avery-${workspace.marker}@example.invalid`,
-      );
-      await expect(
-        page.getByRole("link", { name: "Call", exact: true }),
-      ).toHaveAttribute("href", "tel:+15550100100");
+      if (isMobile(page)) {
+        await expect(outreachLinks(page)).toHaveCount(0);
+      } else {
+        await expect(outreachLinks(page)).toHaveCount(2);
+        await expect(
+          page.getByRole("link", { name: "Email", exact: true }),
+        ).toHaveAttribute(
+          "href",
+          `mailto:avery-${workspace.marker}@example.invalid`,
+        );
+        await expect(
+          page.getByRole("link", { name: "Call", exact: true }),
+        ).toHaveAttribute("href", "tel:+15550100100");
+      }
 
       await prospectRow(page, "Casey", workspace).click();
       await expect(page).toHaveURL(/\/contacts\/\d+\/show/);

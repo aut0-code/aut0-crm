@@ -1,24 +1,35 @@
 import {
-  RecordContextProvider,
-  RecordRepresentation,
-  useListContext,
-  useTimeout,
-  useTranslate,
-} from "ra-core";
-import type { ReactNode } from "react";
+  ListFilter,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Stethoscope,
+} from "lucide-react";
+import { RecordContextProvider, useListContext, useTranslate } from "ra-core";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
-import { TextField } from "@/components/admin/text-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { RotateCcw } from "lucide-react";
 
-import { Status } from "../misc/Status";
+import { InfinitePagination } from "../misc/InfinitePagination";
+import {
+  AlertBanner,
+  EmptyState,
+  ListSkeleton,
+  useDateLabel,
+} from "../misc/redesign";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
-import { ContactTable } from "./ContactTable";
-import { ProspectOutreachLink } from "./ProspectOutreachLink";
-import { ProspectStatusBadge } from "./ProspectStatusBadge";
+import { ContactCreateSheet } from "./ContactCreateSheet";
+import {
+  ContactReachChip,
+  ContactStatusChip,
+  ContactTable,
+} from "./ContactTable";
+import { useContactLabel } from "./useContactLabel";
+
+const AVATAR_SIZE = 42;
 
 export const ContactListContent = ({
   onClearFilters,
@@ -101,112 +112,126 @@ export const ContactListContentMobile = ({
 }: {
   onClearFilters: () => void;
 }) => {
-  const { data: contacts, error, isPending } = useListContext<Contact>();
-  const oneSecondHasPassed = useTimeout(1000);
+  const translate = useTranslate();
+  const {
+    data: contacts,
+    error,
+    filterValues,
+    isPending,
+    isPlaceholderData,
+    refetch,
+  } = useListContext<Contact>();
 
-  if (isPending) {
-    if (!oneSecondHasPassed) {
-      return null;
-    }
-    return (
-      <>
-        {[...Array(5)].map((_, index) => (
-          <div
-            key={index}
-            className="flex flex-row items-center py-2 hover:bg-muted transition-colors first:rounded-t-xl last:rounded-b-xl"
-          >
-            <div className="flex flex-row gap-4 items-center mr-4">
-              <Skeleton className="w-10 h-10 rounded-full" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <Skeleton className="w-32 h-5 mb-2" />
-              <Skeleton className="w-48 h-4" />
-            </div>
-          </div>
-        ))}
-      </>
-    );
+  if (isPending || (isPlaceholderData && !contacts?.length)) {
+    return <ListSkeleton />;
   }
 
   if (error && !contacts) {
-    return <ContactListError />;
+    return (
+      <AlertBanner
+        tone="error"
+        action={
+          <Button type="button" variant="secondary" onClick={() => refetch()}>
+            <RefreshCw aria-hidden />
+            {translate("crm.common.retry")}
+          </Button>
+        }
+      >
+        {translate("resources.contacts.list.error_loading")}
+      </AlertBanner>
+    );
+  }
+
+  if (contacts.length === 0) {
+    return Object.keys(filterValues).length > 0 ? (
+      <EmptyState
+        icon={ListFilter}
+        title={translate("resources.contacts.empty.title")}
+        description={translate("crm.contacts.no_match_description")}
+        actions={
+          <Button variant="outline" onClick={onClearFilters}>
+            {translate("resources.contacts.prospects.clear_filters")}
+          </Button>
+        }
+      />
+    ) : (
+      <ContactListEmptyMobile />
+    );
   }
 
   return (
-    <div className="md:divide-y">
-      {contacts.map((contact) => (
-        <RecordContextProvider key={contact.id} value={contact}>
-          <ContactItemContentMobile
-            contact={contact}
-            isOutreachChecked={!error}
-          />
-        </RecordContextProvider>
-      ))}
-      {contacts.length === 0 && (
-        <ContactListNoResults onClearFilters={onClearFilters} />
-      )}
+    <div>
+      <ul data-region="list" className="-mx-4 border-t">
+        {contacts.map((contact) => (
+          <RecordContextProvider key={contact.id} value={contact}>
+            <li className="border-b">
+              <ContactItemContentMobile contact={contact} />
+            </li>
+          </RecordContextProvider>
+        ))}
+      </ul>
+      {!error && <InfinitePagination />}
     </div>
   );
 };
 
-const ContactItemContentMobile = ({
-  contact,
-  isOutreachChecked,
-}: {
-  contact: Contact;
-  /** False when the last refresh failed: the cached outreach channel may be blocked by now. */
-  isOutreachChecked: boolean;
-}) => {
+const ContactListEmptyMobile = () => {
   const translate = useTranslate();
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   return (
-    <div className="flex items-center hover:bg-muted transition-colors">
-      <Link
-        to={`/contacts/${contact.id}/show`}
-        className="flex flex-1 min-w-0 flex-row gap-4 items-center py-2"
-      >
-        <Avatar />
-        <div className="flex flex-col grow min-w-0 justify-between">
-          <div className="flex-1 min-w-0">
-            <div className="flex justify-between">
-              <div className="font-medium">
-                <RecordRepresentation />
-              </div>
-              <Status status={contact.status} />
-            </div>
-            <div className="text-sm text-muted-foreground">
-              <div className="flex flex-col gap-1">
-                <span>
-                  {contact.title && contact.company_id != null
-                    ? `${translate("resources.contacts.position_at", {
-                        title: contact.title,
-                      })} `
-                    : contact.title}
-                  {contact.company_id != null && (
-                    <ReferenceField
-                      source="company_id"
-                      reference="companies"
-                      link={false}
-                    >
-                      <TextField source="name" />
-                    </ReferenceField>
-                  )}
-                </span>
-                {contact.nb_tasks ? (
-                  <span>
-                    {translate("crm.common.task_count", {
-                      smart_count: contact.nb_tasks,
-                    })}
-                  </span>
-                ) : null}
-                <ProspectStatusBadge prospect={contact.prospect} />
-              </div>
-            </div>
-          </div>
-        </div>
-      </Link>
-      {isOutreachChecked && (
-        <ProspectOutreachLink prospect={contact.prospect} className="ml-4" />
-      )}
-    </div>
+    <>
+      <ContactCreateSheet open={isCreateOpen} onOpenChange={setIsCreateOpen} />
+      <EmptyState
+        icon={Stethoscope}
+        title={translate("resources.contacts.empty.title")}
+        description={translate("resources.contacts.empty.description")}
+        actions={
+          <Button onClick={() => setIsCreateOpen(true)}>
+            <Plus aria-hidden />
+            {translate("crm.contacts.new")}
+          </Button>
+        }
+      />
+    </>
+  );
+};
+
+const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
+  const dateLabel = useDateLabel();
+  const name = useContactLabel()(contact);
+  return (
+    <Link
+      to={`/contacts/${contact.id}/show`}
+      className="flex gap-3 bg-card px-4 py-[13px] text-[15px] leading-[1.45] text-foreground no-underline transition-colors hover:bg-panel"
+    >
+      <span aria-hidden className="size-[42px] shrink-0">
+        <Avatar width={AVATAR_SIZE} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-[7px]">
+        <span className="flex justify-between gap-2">
+          <span className="flex min-w-0 flex-col gap-px">
+            <span className="font-medium">{name}</span>
+            {contact.company_id != null && (
+              <span className="min-h-[1.45em] text-[13.5px] text-muted-foreground">
+                <ReferenceField
+                  source="company_id"
+                  reference="companies"
+                  link={false}
+                />
+              </span>
+            )}
+          </span>
+          {contact.last_seen && (
+            <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+              {dateLabel(contact.last_seen, { kind: "relative-day" })}
+            </span>
+          )}
+        </span>
+        <span className="flex flex-wrap gap-1.5">
+          <ContactReachChip contact={contact} />
+          <ContactStatusChip status={contact.status} />
+        </span>
+      </span>
+    </Link>
   );
 };
