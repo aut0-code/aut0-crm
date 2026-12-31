@@ -27,6 +27,7 @@ import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
+import { applyDealSideFilter } from "./dealSideFilter";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
@@ -85,10 +86,11 @@ const getDataProviderWithCustomMethods = () => {
         );
       }
       if (resource === "activity_log") {
-        const { data, total } = await baseDataProvider.getList(
-          "activity_log",
-          params,
-        );
+        const { data, total } = await baseDataProvider.getList("activity_log", {
+          ...params,
+          // Imported records share one date: without the id tie-break, their order changes from page to page
+          sort: { field: "date.desc.nullslast,id", order: "DESC" },
+        });
         // Rename snake_case view columns to camelCase to match Activity type
         return {
           data: data.map((row: any) => ({
@@ -459,7 +461,9 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
     resource: "deals",
     beforeGetList: async (params, dataProvider) => {
       return searchDealCategories(
-        applyFullTextSearch(["name", "description"])(params),
+        applyFullTextSearch(["name", "description"])(
+          applyDealSideFilter(params),
+        ),
         params.filter?.q,
         dataProvider,
       );

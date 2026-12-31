@@ -163,7 +163,7 @@ describe("Follow-ups on phones", () => {
 
   it("clears the tab bar when the Today card is scrolled into view", async () => {
     await renderPhone(DESIGN_TASKS);
-    await expect.element(page.getByText("Latest Activity")).toBeVisible();
+    await expect.element(page.getByText("Latest activity")).toBeVisible();
 
     card().scrollIntoView({ block: "nearest" });
 

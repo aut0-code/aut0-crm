@@ -79,7 +79,9 @@ const test = base.extend<{ practice: Practice }>({
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Contacts", exact: true }),
+    ).toBeVisible();
 
     await cb({ marker, harbor, harborId, salesId, doctors });
   },
@@ -461,4 +463,109 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
     .select("config")
     .single();
   expect(configuration?.config.taskTypes).toEqual(taskTypes);
+});
+
+const ESTIMATE_LABELS = [
+  "Cases a month",
+  "Expected win rate, %",
+  "Average award, $",
+  "Fee, % of wins",
+];
+
+const estimateDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Estimated fees" });
+
+const typeEstimate = async (page: Page, numbers: string[]) => {
+  await page.getByRole("button", { name: /^(Add|Edit) estimate$/ }).click();
+  for (const [index, number] of numbers.entries()) {
+    await estimateDialog(page).getByLabel(ESTIMATE_LABELS[index]).fill(number);
+  }
+};
+
+const readEstimate = async (dealId: number) => {
+  const { data, error } = await adminSupabase
+    .from("deals")
+    .select(
+      "cases_per_month, win_rate_percent, average_award, fee_percent, amount",
+    )
+    .eq("id", dealId)
+    .single();
+  if (error) throw new Error(`Failed to read estimate: ${error.message}`);
+  return Object.values(data);
+};
+
+const SAVED_ESTIMATES = [
+  { numbers: ["1", "50", "25", "1"], amount: 2, shown: "$2" },
+  { numbers: ["10", "25", "2,333", "5"], amount: 3500, shown: "$4K" },
+  { numbers: ["60", "70", "1,200", "15"], amount: 90720, shown: "$91K" },
+];
+
+test("shows the estimate it is about to save, then the same one after reload", async ({
+  page,
+  practice,
+}) => {
+  test.slow();
+  const { harbor } = practice;
+  const dealId = await logInterest(practice.doctors.Avery);
+  await openDeal(page, dealId, harbor);
+  const sheet = dealSheet(page, harbor);
+
+  for (const { numbers, amount, shown } of SAVED_ESTIMATES) {
+    await typeEstimate(page, numbers);
+    await expect(estimateDialog(page).getByRole("status")).toHaveText(
+      `About ${shown} a year`,
+    );
+    await estimateDialog(page)
+      .getByRole("button", { name: "Save estimate" })
+      .click();
+    await expect(estimateDialog(page)).toBeHidden();
+    await expect(sheet.getByText(`About ${shown} a year`)).toBeVisible();
+    expect(await readEstimate(dealId)).toEqual([
+      ...numbers.map((number) => Number(number.replace(",", ""))),
+      amount,
+    ]);
+  }
+
+  await page.reload();
+  await expect(sheet.getByText("About $91K a year")).toBeVisible();
+  await expect(sheet.getByText("15% of wins")).toBeVisible();
+  await closeDeal(page, harbor);
+  await expect(dealCard(page, "Initial", harbor)).toContainText(
+    "Est. $91K a year",
+  );
+});
+
+test("removes the estimate only after asking once", async ({
+  page,
+  practice,
+}) => {
+  const { harbor } = practice;
+  const dealId = await logInterest(practice.doctors.Avery);
+  const { error } = await adminSupabase
+    .from("deals")
+    .update({ amount: 48000, fee_percent: 15 })
+    .eq("id", dealId);
+  expect(error).toBeNull();
+  await openDeal(page, dealId, harbor);
+  const sheet = dealSheet(page, harbor);
+  await expect(sheet.getByText("About $48K a year")).toBeVisible();
+
+  await typeEstimate(page, ["", "", "", ""]);
+  await estimateDialog(page)
+    .getByRole("button", { name: "Save estimate" })
+    .click();
+  await expect(estimateDialog(page).getByRole("alert")).toContainText(
+    "Remove the yearly estimate?",
+  );
+  expect((await readEstimate(dealId)).at(-1)).toBe(48000);
+  await estimateDialog(page)
+    .getByRole("button", { name: "Remove estimate" })
+    .click();
+  await expect(estimateDialog(page)).toBeHidden();
+
+  await page.reload();
+  await expect(
+    sheet.getByRole("button", { name: "Add estimate" }),
+  ).toBeVisible();
+  expect(await readEstimate(dealId)).toEqual([null, null, null, null, null]);
 });

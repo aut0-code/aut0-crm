@@ -227,6 +227,31 @@ describe("provider edit", () => {
   });
 });
 
+describe("activity log", () => {
+  it("asks for the newest first, undated entries last, with the id as tie-break", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      Response.json([], { headers: { "Content-Range": "*/0" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getDataProvider()
+      .getList("activity_log", {
+        filter: { company_id: 7 },
+        pagination: { page: 2, perPage: 20 },
+        sort: { field: "date", order: "DESC" },
+      })
+      .finally(() => vi.unstubAllGlobals());
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      company_id: "eq.7",
+      order: "date.desc.nullslast,id.desc.nullslast",
+      offset: "20",
+      limit: "20",
+    });
+  });
+});
+
 describe("contact timeline", () => {
   const fetchMock = vi.fn();
   const pagination = { page: 2, perPage: 20 };
@@ -541,5 +566,103 @@ describe("deals of a company", () => {
       offset: "25",
       order: "name.asc,id.asc",
     });
+  });
+});
+
+describe("deals filtered from the side menu", () => {
+  const fetchMock = vi.fn();
+  const OPEN = "stage.not.in.(won,lost)";
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 30, 10, 5));
+    fetchMock
+      .mockReset()
+      .mockImplementation(async () =>
+        Response.json([], { headers: { "Content-Range": "*/0" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    };
+  });
+
+  const requestedFilters = async (filter: Record<string, unknown>) => {
+    await getDataProvider().getList("deals", {
+      filter,
+      pagination: { page: 1, perPage: 100 },
+      sort: { field: "index", order: "DESC" },
+    });
+    const {
+      order: _order,
+      offset: _offset,
+      limit: _limit,
+      ...filters
+    } = Object.fromEntries(
+      new URL(String(fetchMock.mock.lastCall![0])).searchParams,
+    );
+    return filters;
+  };
+
+  it.each([
+    [
+      { expected_close: "past-due" },
+      `(${OPEN},expected_closing_date.lt.2026-12-30)`,
+    ],
+    [
+      { expected_close: "this-month" },
+      `(${OPEN},expected_closing_date.gte.2026-12-30,expected_closing_date.lte.2026-12-31)`,
+    ],
+    [
+      { expected_close: "next-month" },
+      `(${OPEN},expected_closing_date.gte.2027-01-01,expected_closing_date.lte.2027-01-31)`,
+    ],
+    [
+      { expected_close: "later" },
+      `(${OPEN},expected_closing_date.gte.2027-02-01)`,
+    ],
+    [
+      { after_signing: "needs-onboarding" },
+      "(stage.eq.won,onboarded_on.is.null,first_used_on.is.null)",
+    ],
+    [
+      { after_signing: "waiting-first-use" },
+      "(stage.eq.won,onboarded_on.not.is.null,first_used_on.is.null)",
+    ],
+    [{ after_signing: "in-use" }, "(stage.eq.won,first_used_on.not.is.null)"],
+    [
+      { expected_close: "later", after_signing: "in-use" },
+      `(${OPEN},expected_closing_date.gte.2027-02-01,stage.eq.won,first_used_on.not.is.null)`,
+    ],
+    [{ expected_close: "someday" }, "(id.eq.-1)"],
+    [{ after_signing: "someday" }, "(id.eq.-1)"],
+  ])("asks for %j in the viewer's month", async (filter, and) => {
+    expect(await requestedFilters(filter)).toEqual({ and });
+  });
+
+  it("combines with the company, the category, the owner and a search", async () => {
+    expect(
+      await requestedFilters({
+        "archived_at@is": null,
+        "categories@ov": '{"Practice pilot"}',
+        company_id: 2,
+        expected_close: "past-due",
+        q: "zebra",
+        sales_id: 0,
+      }),
+    ).toEqual({
+      and: `(${OPEN},expected_closing_date.lt.2026-12-30)`,
+      archived_at: "is.null",
+      categories: 'ov.{"Practice pilot"}',
+      company_id: "eq.2",
+      or: "(name.ilike.*zebra*,description.ilike.*zebra*)",
+      sales_id: "eq.0",
+    });
+  });
+
+  it("sends no condition for an empty choice", async () => {
+    expect(
+      await requestedFilters({ expected_close: "", after_signing: undefined }),
+    ).toEqual({});
   });
 });

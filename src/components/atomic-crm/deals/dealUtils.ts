@@ -31,6 +31,63 @@ export const getDealEstimate = (deal: DealEstimate): number | null => {
     : (deal.amount ?? null);
 };
 
+export const ESTIMATE_INPUTS = [
+  "cases_per_month",
+  "win_rate_percent",
+  "average_award",
+  "fee_percent",
+] as const;
+
+export type EstimateInputs = Pick<Deal, (typeof ESTIMATE_INPUTS)[number]>;
+
+const MONTHS_PER_YEAR = 12n;
+const HUNDREDTHS_PER_PERCENT = 100;
+const HUNDREDTHS_PER_WHOLE = 10_000n;
+const AMOUNT_SCALE = HUNDREDTHS_PER_WHOLE * HUNDREDTHS_PER_WHOLE;
+// From this amount up, Postgres keeps only 4 decimals of the division by 10000 (select_div_scale in numeric.c).
+const FOUR_DECIMALS_FROM = 2_000_000_000_000n * AMOUNT_SCALE;
+const FOUR_DECIMALS_SCALE = 10_000n;
+
+const divideHalfUp = (dividend: bigint, divisor: bigint) =>
+  (dividend + divisor / 2n) / divisor;
+
+const toHundredths = (percent: number) =>
+  BigInt(Math.round(percent * HUNDREDTHS_PER_PERCENT));
+
+/**
+ * The amount that crm_private.set_deal_estimate saves for the same numbers.
+ * Whole-number arithmetic, because floats round some halves down and Postgres rounds them up.
+ */
+export const computeYearlyEstimate = ({
+  cases_per_month,
+  win_rate_percent,
+  average_award,
+  fee_percent,
+}: EstimateInputs): number | null => {
+  if (
+    cases_per_month == null ||
+    win_rate_percent == null ||
+    average_award == null ||
+    fee_percent == null
+  )
+    return null;
+
+  const scaledAmount =
+    toHundredths(fee_percent) *
+    toHundredths(win_rate_percent) *
+    BigInt(Math.round(average_award)) *
+    BigInt(Math.round(cases_per_month)) *
+    MONTHS_PER_YEAR;
+  if (scaledAmount < FOUR_DECIMALS_FROM)
+    return Number(divideHalfUp(scaledAmount, AMOUNT_SCALE));
+
+  const fourDecimals = divideHalfUp(
+    scaledAmount,
+    AMOUNT_SCALE / FOUR_DECIMALS_SCALE,
+  );
+  return Number(divideHalfUp(fourDecimals, FOUR_DECIMALS_SCALE));
+};
+
 export const findCategoryLabel = (
   dealCategories: LabeledValue[],
   value: string,

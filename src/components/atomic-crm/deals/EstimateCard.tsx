@@ -1,9 +1,8 @@
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { useLocaleState, useTranslate } from "ra-core";
-import { Link } from "react-router";
+import { useRef, useState } from "react";
 
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { useConfigurationContext } from "../root/ConfigurationContext";
@@ -11,18 +10,68 @@ import type { Deal } from "../types";
 import { formatEstimate } from "./dealBoard";
 import { DealSection } from "./DealSection";
 import { getDealEstimate } from "./dealUtils";
+import { EstimateDialog } from "./EstimateDialog";
 
 export const EstimateCard = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();
+  const groupRef = useRef<HTMLDivElement>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const estimate = getDealEstimate(deal);
+  const onEdit = deal.archived_at ? undefined : () => setIsEditing(true);
+
+  return (
+    <div
+      ref={groupRef}
+      role="group"
+      aria-label={translate("crm.deals.sheet.estimate.title")}
+      tabIndex={-1}
+      className="outline-none"
+    >
+      {estimate == null ? (
+        <MissingEstimateCard onAdd={onEdit} />
+      ) : (
+        <YearlyEstimate deal={deal} estimate={estimate} onEdit={onEdit} />
+      )}
+      <EstimateDialog
+        deal={deal}
+        isOpen={isEditing}
+        onOpenChange={setIsEditing}
+        savedFocusRef={groupRef}
+      />
+    </div>
+  );
+};
+
+const YearlyEstimate = ({
+  deal,
+  estimate,
+  onEdit,
+}: {
+  deal: Deal;
+  estimate: number;
+  onEdit?: () => void;
+}) => {
+  const translate = useTranslate();
   const [locale = "en"] = useLocaleState();
   const { currency } = useConfigurationContext();
-  const estimate = getDealEstimate(deal);
-  if (estimate == null) return <MissingEstimateCard deal={deal} />;
-
   return (
     <DealSection
       region="estimated-fees"
       title={translate("crm.deals.sheet.estimate.title")}
+      action={
+        onEdit && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="gap-[7px] px-3.5 leading-none"
+            onClick={onEdit}
+          >
+            <Pencil aria-hidden />
+            {translate("crm.deals.sheet.estimate.edit")}
+          </Button>
+        )
+      }
     >
       <div className="mt-2.5 flex flex-col gap-3.5 rounded-xl bg-muted p-4">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -97,7 +146,7 @@ const Figure = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-const MissingEstimateCard = ({ deal }: { deal: Deal }) => {
+const MissingEstimateCard = ({ onAdd }: { onAdd?: () => void }) => {
   const translate = useTranslate();
   return (
     <SectionCard
@@ -107,14 +156,11 @@ const MissingEstimateCard = ({ deal }: { deal: Deal }) => {
       <p className="mt-2 mb-3.5 text-[15px] text-foreground-soft">
         {translate("crm.deals.sheet.estimate.missing")}
       </p>
-      {!deal.archived_at && (
-        <Link
-          to={`/deals/${deal.id}`}
-          className={cn(buttonVariants({ variant: "secondary" }))}
-        >
+      {onAdd && (
+        <Button type="button" variant="secondary" onClick={onAdd}>
           <Plus aria-hidden />
           {translate("crm.deals.sheet.estimate.add")}
-        </Link>
+        </Button>
       )}
     </SectionCard>
   );

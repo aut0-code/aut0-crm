@@ -6,6 +6,7 @@ const en = {
   search: "Search companies",
   load_error: "Companies could not be loaded.",
   show: {
+    load_error: "Company could not be loaded.",
     more_actions: "More company actions",
     new_deal: "New deal",
     sector_in_place: "%{sector} in %{place}",
@@ -120,6 +121,7 @@ const fr = {
   search: "Rechercher des entreprises",
   load_error: "Impossible de charger les entreprises.",
   show: {
+    load_error: "Impossible de charger l'entreprise.",
     more_actions: "Autres actions sur l'entreprise",
     new_deal: "Nouvelle affaire",
     sector_in_place: "%{sector} à %{place}",

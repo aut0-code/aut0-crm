@@ -1,11 +1,15 @@
 import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
+import type { CSSProperties } from "react";
+
+import { Dialog } from "@/components/ui/dialog";
 
 import type { Company, Deal, DealNote } from "../types";
 import pack from "../../../../docs/design/crm-redesign/regions.json";
 import { toLayoutStep } from "../misc/redesign/parts.stories";
 import { DealShow } from "./DealShow";
 import { EstimateCard } from "./EstimateCard";
+import { EstimateDialogPanel } from "./EstimateDialog";
 
 import {
   StoryWrapper,
@@ -180,14 +184,39 @@ export const BoardDeal = () => (
   </StoryWrapper>
 );
 
-const [left, top, width] =
-  pack.components.regions["not-enough-to-estimate-yet"].map(toLayoutStep);
+const boxOf = (
+  region: "not-enough-to-estimate-yet" | "edit-estimate-on-a-deal",
+): CSSProperties => {
+  const [left, top, width] = pack.components.regions[region].map(toLayoutStep);
+  return { position: "absolute", left, top, width };
+};
 
 export const NotEnoughToEstimate = () => (
   <StoryWrapper>
-    <div style={{ position: "absolute", left, top, width }}>
+    <div style={boxOf("not-enough-to-estimate-yet")}>
       <EstimateCard deal={buildDeal({ amount: null })} />
     </div>
+  </StoryWrapper>
+);
+
+const ignore = () => {};
+
+export const EditEstimate = () => (
+  <StoryWrapper>
+    <Dialog>
+      <div style={boxOf("edit-estimate-on-a-deal")}>
+        <EstimateDialogPanel
+          deal={buildDeal({
+            cases_per_month: 60,
+            win_rate_percent: 70,
+            average_award: 1200,
+            fee_percent: 15,
+          })}
+          onCancel={ignore}
+          onSave={ignore}
+        />
+      </div>
+    </Dialog>
   </StoryWrapper>
 );
 
