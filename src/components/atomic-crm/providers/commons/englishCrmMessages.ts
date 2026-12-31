@@ -441,6 +441,7 @@ export const englishCrmMessages = {
           "Where the signed agreement is kept. Leave out patient, claim and email details.",
         reason_placeholder:
           "A short reason. Leave out patient, claim and email details.",
+        invalid_date: "Enter a date like Dec 30, 2026",
         future_date: "The signature date cannot be in the future",
         updated: "Stage updated",
         edit_help: "Change the stage from the deal page.",

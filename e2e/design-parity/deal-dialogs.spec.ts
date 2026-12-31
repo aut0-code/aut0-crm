@@ -9,11 +9,23 @@ import { regionOf, setUpStorybook } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
 const THEMES: Theme[] = ["light", "dark"];
-const STORY_ID = "redesign-deal-dialogs--new-deal";
-const REGION = "new-deal";
-const FIELDS = ["Name", "Company", "Fee, % of wins", "Term"];
+const DIALOGS = {
+  "new-deal": {
+    fields: ["Name", "Company", "Fee, % of wins", "Term"],
+    submit: "Save",
+  },
+  "mark-won": {
+    fields: ["Signature date", "Signature evidence"],
+    submit: "Mark won",
+  },
+  "mark-lost": { fields: ["Lost reason"], submit: "Mark lost" },
+};
+type Region = keyof typeof DIALOGS;
+const REGIONS = Object.keys(DIALOGS) as Region[];
+const storyIdOf = (region: Region) => `redesign-deal-dialogs--${region}`;
 const PHONE_WIDTHS = [320, 390];
 const WIDTHS = [...PHONE_WIDTHS, 600, 768, 1024, 1280, 1920];
+const PHONE_BREAKPOINT = 768;
 const DIALOG_WIDTH = 432;
 
 const { openStory } = setUpStorybook();
@@ -25,7 +37,8 @@ const waitForOpen = async (dialog: Locator) => {
   );
 };
 
-const measureDialog = async (dialog: Locator) => {
+const measureDialog = async (dialog: Locator, region: Region) => {
+  const { fields, submit } = DIALOGS[region];
   await waitForOpen(dialog);
   const boxOf = async (locator: Locator) => (await locator.boundingBox())!;
   const shell = await boxOf(dialog);
@@ -61,9 +74,9 @@ const measureDialog = async (dialog: Locator) => {
         styles.backgroundColor,
       ];
     }),
-    fields: await Promise.all(FIELDS.map(measureFromTopLeft)),
+    fields: await Promise.all(fields.map(measureFromTopLeft)),
     cancel: await measureFromBottomRight("Cancel"),
-    save: await measureFromBottomRight("Save"),
+    submit: await measureFromBottomRight(submit),
   };
 };
 
@@ -72,29 +85,48 @@ const openNewDeal = async (page: Page) => {
   return page.getByRole("dialog", { name: "New deal" });
 };
 
-const openEditDeal = async (page: Page) => {
+const openSummitPilot = async (page: Page) => {
   await page.getByRole("button", { name: /Summit Ortho pilot/ }).click();
-  await page
-    .getByRole("dialog", { name: "Summit Ortho pilot" })
-    .getByRole("link", { name: "Edit", exact: true })
-    .click();
+  return page.getByRole("dialog", { name: "Summit Ortho pilot" });
+};
+
+const openEditDeal = async (page: Page) => {
+  const sheet = await openSummitPilot(page);
+  await sheet.getByRole("link", { name: "Edit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Edit deal" });
   await expect(dialog.getByLabel("Company")).toHaveText("Summit Ortho");
   return dialog;
 };
 
-for (const theme of THEMES) {
-  test(`${theme} components/${REGION} matches its reference`, async ({
-    browser,
-  }, testInfo) => {
-    const options = { browser, testInfo, screen: "components", theme };
-    const page = await openStory(options, STORY_ID, REGION);
-    await waitForOpen(regionOf(page, REGION));
+type CloseAction = "Mark won" | "Mark lost";
 
-    await compareRegion({ ...options, page, region: REGION });
+const pressInSheet = (name: CloseAction) => async (page: Page) => {
+  await page
+    .getByRole("dialog", { name: "Summit Ortho pilot" })
+    .getByRole("button", { name, exact: true })
+    .click();
+  return page.getByRole("dialog", { name, exact: true });
+};
 
-    await page.context().close();
-  });
+const openCloseDeal = (name: CloseAction) => async (page: Page) => {
+  await openSummitPilot(page);
+  return pressInSheet(name)(page);
+};
+
+for (const region of REGIONS) {
+  for (const theme of THEMES) {
+    test(`${theme} components/${region} matches its reference`, async ({
+      browser,
+    }, testInfo) => {
+      const options = { browser, testInfo, screen: "components", theme };
+      const page = await openStory(options, storyIdOf(region), region);
+      await waitForOpen(regionOf(page, region));
+
+      await compareRegion({ ...options, page, region });
+
+      await page.context().close();
+    });
+  }
 }
 
 test.describe("on the running app", () => {
@@ -103,19 +135,37 @@ test.describe("on the running app", () => {
     seedParityData();
   });
 
-  for (const { name, open } of [
-    { name: "New", open: openNewDeal },
-    { name: "Edit", open: openEditDeal },
-  ]) {
+  const dialogs: {
+    name: string;
+    region: Region;
+    open: (page: Page) => Promise<Locator>;
+    reopenAfterShellSwap?: (page: Page) => Promise<Locator>;
+  }[] = [
+    { name: "New", region: "new-deal", open: openNewDeal },
+    { name: "Edit", region: "new-deal", open: openEditDeal },
+    {
+      name: "Mark won",
+      region: "mark-won",
+      open: openCloseDeal("Mark won"),
+      reopenAfterShellSwap: pressInSheet("Mark won"),
+    },
+    {
+      name: "Mark lost",
+      region: "mark-lost",
+      open: openCloseDeal("Mark lost"),
+      reopenAfterShellSwap: pressInSheet("Mark lost"),
+    },
+  ];
+  for (const { name, region, open, reopenAfterShellSwap } of dialogs) {
     test(`the ${name} dialog measures the same as the drawn one`, async ({
       browser,
     }, testInfo) => {
       const story = await openStory(
         { browser, testInfo, screen: "components", theme: "light" },
-        STORY_ID,
-        REGION,
+        storyIdOf(region),
+        region,
       );
-      const drawn = await measureDialog(regionOf(story, REGION));
+      const drawn = await measureDialog(regionOf(story, region), region);
       await story.context().close();
       const page = await openScreen({
         browser,
@@ -126,7 +176,7 @@ test.describe("on the running app", () => {
 
       const dialog = await open(page);
 
-      expect(await measureDialog(dialog)).toEqual(drawn);
+      expect(await measureDialog(dialog, region)).toEqual(drawn);
       expect(drawn.shell.slice(0, 3)).toEqual(["432px", "14px", "24px"]);
       await page.context().close();
     });
@@ -142,13 +192,20 @@ test.describe("on the running app", () => {
       });
       const dialog = await open(page);
 
+      let isPhone = false;
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 800 });
+        if (isPhone !== width < PHONE_BREAKPOINT)
+          await reopenAfterShellSwap?.(page);
+        isPhone = width < PHONE_BREAKPOINT;
         await expect
           .poll(async () => (await dialog.boundingBox())?.width)
           .toBe(Math.min(width - 32, DIALOG_WIDTH));
         await expect(
-          dialog.getByRole("button", { name: "Save", exact: true }),
+          dialog.getByRole("button", {
+            name: DIALOGS[region].submit,
+            exact: true,
+          }),
         ).toBeInViewport({ ratio: 1 });
         const tooWide = await dialog.evaluate((element) => {
           const scrollable = [element, ...element.querySelectorAll("*")].filter(
