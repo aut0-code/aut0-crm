@@ -40,7 +40,7 @@ export const RecentContactsGroup = ({
             {contact.first_name} {contact.last_name}
           </span>
           {contact.company_name ? (
-            <span className="ml-auto shrink-0 text-sm text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate text-right text-sm text-muted-foreground">
               {contact.company_name}
             </span>
           ) : null}

@@ -50,7 +50,7 @@ const RecentContactLink = ({ contact }: { contact: Contact }) => (
     </span>
     <span className={LINES}>
       <span className={cn(NAME_LINE, "wrap-anywhere text-(--side-text)")}>
-        {`${contact.first_name} ${contact.last_name}`}
+        {[contact.first_name, contact.last_name].filter(Boolean).join(" ")}
       </span>
       {contact.company_name && (
         <span className={cn(PRACTICE_LINE, "truncate text-(--side-label)")}>

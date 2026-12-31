@@ -8,6 +8,7 @@ import {
 } from "../contacts/useRecentContacts";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
+import type { Contact } from "../types";
 import { Dashboard } from "./Dashboard";
 
 const LONG_PRACTICE = "Front Range Orthopedics and Sports Medicine of Colorado";
@@ -128,6 +129,27 @@ describe("RecentlyOpened", () => {
     for (const row of rows().elements())
       expect(heightOf(row)).toBeGreaterThanOrEqual(MIN_ROW_HEIGHT);
   });
+
+  it.each([
+    ["last", { first_name: "Ada", last_name: null }, "Ada"],
+    ["first", { first_name: null, last_name: "Lovelace" }, "Lovelace"],
+  ])(
+    "shows only the known name of a contact with no %s name",
+    async (_, names, shown) => {
+      const contact = { ...contacts[0], ...names } as unknown as Contact;
+      await renderToday({
+        views: viewsOf([contact.id]),
+        getMany: (async () => ({ data: [contact] })) as DataProvider["getMany"],
+      });
+
+      await expect
+        .element(section().getByText(shown, { exact: true }))
+        .toBeVisible();
+      await expect
+        .element(rows())
+        .toHaveAccessibleName(`${shown} ${contact.company_name}`);
+    },
+  );
 
   it("cuts a long practice with an ellipsis on one line", async () => {
     await renderToday({ views: viewsOf([5, 1]) });

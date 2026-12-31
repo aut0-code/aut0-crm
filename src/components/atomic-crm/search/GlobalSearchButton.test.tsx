@@ -500,6 +500,60 @@ describe("GlobalSearchDialog recently viewed contacts", () => {
     ]);
   });
 
+  it.each([
+    [
+      1280,
+      "Front Range Orthopedics and Sports Medicine of Colorado at University Medical Center",
+    ],
+    [375, "Front Range Orthopedics and Sports Medicine of Colorado"],
+  ])(
+    "shows the whole name beside a long practice at %i px",
+    async (width, company_name) => {
+      await page.viewport(width, 800);
+      const screen = await render(
+        <StoryWrapper data={{ contacts: [buildContact({ company_name })] }}>
+          <SeedViews views={[{ id: 1, viewedAt: Date.now() }]} />
+          <GlobalSearchDialog open onOpenChange={() => {}} />
+        </StoryWrapper>,
+      );
+      const group = screen.getByRole("group", RECENT_GROUP);
+      await expect.element(group.getByText(company_name)).toBeInTheDocument();
+
+      const name = group.getByText("Ada Lovelace").element();
+      const practice = group.getByText(company_name).element();
+
+      expect(name.clientWidth).toBeGreaterThan(0);
+      expect(name.scrollWidth).toBe(name.clientWidth);
+      expect(practice.clientWidth).toBeGreaterThan(0);
+      expect(practice.scrollWidth).toBeGreaterThan(practice.clientWidth);
+      expect(getComputedStyle(practice).textOverflow).toBe("ellipsis");
+    },
+  );
+
+  it("shows a short practice whole, at the end of the row", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{ contacts: [buildContact({ company_name: "Clearpath RCM" })] }}
+      >
+        <SeedViews views={[{ id: 1, viewedAt: Date.now() }]} />
+        <GlobalSearchDialog open onOpenChange={() => {}} />
+      </StoryWrapper>,
+    );
+    const group = screen.getByRole("group", RECENT_GROUP);
+    await expect.element(group.getByText("Clearpath RCM")).toBeVisible();
+
+    const practice = group.getByText("Clearpath RCM").element();
+    const text = document.createRange();
+    text.selectNodeContents(practice);
+    const row = group.getByRole("option").element();
+    const rowEnd =
+      row.getBoundingClientRect().right -
+      parseFloat(getComputedStyle(row).paddingRight);
+
+    expect(practice.scrollWidth).toBe(practice.clientWidth);
+    expect(text.getBoundingClientRect().right).toBeCloseTo(rowEnd, 0);
+  });
+
   it("replaces them with search results once the user types", async () => {
     const screen = await render(
       <StoryWrapper data={twoContacts}>
