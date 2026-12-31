@@ -83,8 +83,6 @@ const signIn = async (page: Page, appUrl: string) => {
   // A click would leave the pointer there, and the next screen would show its hover style.
   await submit.press("Enter");
   await expect(submit).toBeHidden({ timeout: APP_TIMEOUT_MS });
-  // The click leaves the pointer where the next screen may show a hover style.
-  await page.mouse.move(0, 0);
 };
 
 type OpenOptions = {
