@@ -818,7 +818,7 @@ describe("contact header", () => {
 });
 
 describe("follow-ups saved by the server", () => {
-  const OVERDUE: Task = {
+  let overdue: Task = {
     id: 7,
     contact_id: 1,
     sales_id: 2,
@@ -831,6 +831,8 @@ describe("follow-ups saved by the server", () => {
   let isClosedElsewhere: boolean;
 
   beforeEach(async () => {
+    // A save still running when a test ends keeps its task pending in the next one.
+    overdue = { ...overdue, id: Number(overdue.id) + 1 };
     commands = [];
     isClosedElsewhere = false;
     serve.mockImplementation((_path, body) => {
@@ -844,7 +846,7 @@ describe("follow-ups saved by the server", () => {
             },
             { status: 400 },
           )
-        : Response.json([{ result_entity_id: OVERDUE.id }]);
+        : Response.json([{ result_entity_id: overdue.id }]);
     });
     return () => page.viewport(1280, 800);
   });
@@ -863,7 +865,7 @@ describe("follow-ups saved by the server", () => {
             buildSale(),
             buildSale({ id: 2, first_name: "Jordan", last_name: "Reyes" }),
           ],
-          tasks: [OVERDUE],
+          tasks: [overdue],
         }),
         silent: true,
       });
@@ -917,7 +919,7 @@ describe("follow-ups saved by the server", () => {
           {
             p_request_key: expect.any(String),
             p_operation: "complete_task",
-            p_payload: { task_id: OVERDUE.id },
+            p_payload: { task_id: overdue.id },
           },
         ]);
       await expect.element(checkbox).toBeChecked();
@@ -935,7 +937,10 @@ describe("follow-ups saved by the server", () => {
       await expect
         .poll(() => commands)
         .toMatchObject([
-          { p_operation: "reschedule_task", p_payload: { task_id: 7 } },
+          {
+            p_operation: "reschedule_task",
+            p_payload: { task_id: overdue.id },
+          },
         ]);
     });
 
@@ -966,7 +971,7 @@ describe("follow-ups saved by the server", () => {
         {
           p_operation: "reschedule_task",
           p_payload: {
-            task_id: OVERDUE.id,
+            task_id: overdue.id,
             due_date: new Date("2027-01-08T15:30").toISOString(),
           },
         },
