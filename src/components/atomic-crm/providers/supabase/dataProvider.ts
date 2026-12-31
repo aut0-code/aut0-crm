@@ -5,6 +5,7 @@ import {
   type CreateParams,
   type DataProvider,
   type GetListParams,
+  type GetManyParams,
   type Identifier,
   type ResourceCallbacks,
   type UpdateParams,
@@ -128,6 +129,12 @@ const getDataProviderWithCustomMethods = () => {
       }
 
       return baseDataProvider.getOne(resource, params);
+    },
+    async getMany(resource: string, params: GetManyParams) {
+      return baseDataProvider.getMany(
+        resource === "contacts" ? "contacts_summary" : resource,
+        params,
+      );
     },
     async create(resource: string, params: CreateParams): Promise<any> {
       return resource === "contacts" && params.meta?.providerEdit

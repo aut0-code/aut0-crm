@@ -7,6 +7,13 @@ describe("redesign area messages", () => {
 
   it.each([
     ["crm.today.title", "Today", "Aujourd'hui"],
+    ["crm.today.tools_label", "Today tools", "Outils d'Aujourd'hui"],
+    ["crm.today.recently_opened", "Recently opened", "Ouverts récemment"],
+    [
+      "crm.today.recently_opened_loading",
+      "Loading recently opened contacts",
+      "Chargement des contacts ouverts récemment",
+    ],
     ["crm.approvals.title", "Approvals", "Approbations"],
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.companies.title", "Companies", "Entreprises"],

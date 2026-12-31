@@ -1,11 +1,10 @@
-import { useGetMany, useTranslate } from "ra-core";
+import { useTranslate } from "ra-core";
 import type { ReactNode } from "react";
 
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 
 import { Avatar } from "../contacts/Avatar";
-import { useRecentContacts } from "../contacts/useRecentContacts";
-import type { Contact } from "../types";
+import { useRecentContactRecords } from "../contacts/useRecentContacts";
 
 /**
  * The contacts viewed on this device lately, offered before the user types a
@@ -20,19 +19,9 @@ export const RecentContactsGroup = ({
   fallback: ReactNode;
 }) => {
   const translate = useTranslate();
-  const ids = useRecentContacts();
-  const { data, isPending } = useGetMany<Contact>(
-    "contacts",
-    { ids },
-    { enabled: ids.length > 0 },
-  );
+  const { contacts, isPending } = useRecentContactRecords();
 
-  // getMany does not keep the order of ids, which is the order of views
-  const contacts = ids
-    .map((id) => data?.find((contact) => contact.id === id))
-    .filter((contact) => contact != null);
-
-  if (!ids.length || (!isPending && !contacts.length)) return fallback;
+  if (!isPending && !contacts.length) return fallback;
 
   return (
     <CommandGroup

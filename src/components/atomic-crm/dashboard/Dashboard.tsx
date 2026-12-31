@@ -6,10 +6,18 @@ import { DashboardActivityLog } from "./DashboardActivityLog";
 import { DashboardStepper } from "./DashboardStepper";
 import { DealsChart } from "./DealsChart";
 import { HotContacts } from "./HotContacts";
+import { RecentlyOpened } from "./RecentlyOpened";
 import { TasksList } from "./TasksList";
 import { Welcome } from "./Welcome";
 
-export const Dashboard = () => {
+export const Dashboard = () => (
+  <>
+    <RecentlyOpened />
+    <DashboardContent />
+  </>
+);
+
+const DashboardContent = () => {
   const {
     data: dataContact,
     total: totalContact,
