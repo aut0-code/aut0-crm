@@ -2,7 +2,9 @@ import { format } from "date-fns";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
+import designRegions from "../../../../docs/design/crm-redesign/regions.json";
 import {
+  BoardDeal,
   ClosingDate,
   LINKED_VENDOR_ID,
   Lost,
@@ -28,6 +30,14 @@ const valueOf = (label: string) =>
 const readNotes = () =>
   [...document.querySelectorAll('[data-region="notes"] ol > li')].map((item) =>
     item.textContent!.trim(),
+  );
+
+const fractionOf = (y: number) => y - Math.floor(y);
+
+const readRegionOffset = (region: string) =>
+  fractionOf(
+    document.querySelector(`[data-region="${region}"]`)!.getBoundingClientRect()
+      .top,
   );
 
 const EARLIER_NOTE = "Jane Doe added a noteJan 10, 2025Earlier note";
@@ -253,6 +263,25 @@ describe("DealShow", () => {
       .toBeVisible();
     await expect.poll(() => valueOf("Account manager")).toBe("Jane Doe");
     expect(valueOf("Up against")).toBeUndefined();
+  });
+
+  it("starts each section at the design's fraction of a pixel, which sets its captured height", async () => {
+    const screen = await render(<BoardDeal />);
+    const participants = screen
+      .getByRole("region", { name: "Participants" })
+      .getByRole("link");
+    await expect.element(participants).toHaveLength(2);
+    await expect.poll(() => valueOf("Up against")).toContain("NSA disputes");
+    await expect.poll(readNotes).toHaveLength(1);
+
+    const { regions } = designRegions.deal;
+    for (const region of ["details", "participants", "notes"] as const) {
+      const [, designTop] = regions[region];
+      expect(readRegionOffset(region), region).toBeCloseTo(
+        fractionOf(designTop),
+        1,
+      );
+    }
   });
 
   it("adds a note at the top with the operator's name and today's time", async () => {
