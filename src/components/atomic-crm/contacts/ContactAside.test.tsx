@@ -253,7 +253,7 @@ describe("ContactAside", () => {
         });
 
         await expect
-          .poll(() => readFollowUps().toSorted())
+          .poll(() => readFollowUps().sort())
           .toEqual(["Follow-up 1", "Follow-up 2 | Dec 28"]);
       },
     );
