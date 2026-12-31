@@ -78,7 +78,10 @@ const renderCompanies = ({
 
 /** Holds back the list without filters until the test releases it. */
 const holdUnfilteredList = (companies: Company[]) => {
-  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const { getList } = createDataProvider({
     db: createCrmDb({ companies }),
     latency: 0,
