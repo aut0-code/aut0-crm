@@ -93,6 +93,9 @@ const dealCard = (page: Page, stage: string, dealName: string) =>
     name: new RegExp(`^${dealName}`),
   });
 
+const dealSheet = (page: Page, dealName: string) =>
+  page.getByRole("dialog", { name: dealName, exact: true });
+
 const participantsOf = (page: Page) =>
   page.getByRole("dialog").getByRole("region", { name: /^Participants/ });
 
@@ -129,9 +132,16 @@ const expectParticipants = async (
   }
 };
 
-const closeDialog = async (page: Page) => {
-  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+const openDeal = async (page: Page, dealId: number, dealName: string) => {
+  await page.goto(`/#/deals/${dealId}/show`);
+  await expect(dealSheet(page, dealName)).toBeVisible();
+  await expect(participantsOf(page)).toBeVisible();
+};
+
+const closeDeal = async (page: Page, dealName: string) => {
+  const sheet = dealSheet(page, dealName);
+  await sheet.getByRole("button", { name: "Close deal" }).click();
+  await expect(sheet).toBeHidden();
 };
 
 test("links two doctors into one agreement and keeps an independent one", async ({
@@ -148,11 +158,11 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await page.goto("/#/deals");
   await expect(stageColumn(page, "Initial")).toContainText("2 deals");
 
-  await page.goto(`/#/deals/${groupDealId}/show`);
+  await openDeal(page, groupDealId, harbor);
   await expectParticipants(page, ["Avery"], practice);
   await addParticipant(page, "Blake", practice);
   await expectParticipants(page, ["Avery", "Blake"], practice);
-  await closeDialog(page);
+  await closeDeal(page, harbor);
   await expect(stageColumn(page, "Initial")).toContainText("1 deal");
   await expect(dealCard(page, "Initial", harbor)).toHaveCount(1);
 
@@ -187,9 +197,11 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await expect(stageColumn(page, "In discussion")).toContainText("1 deal");
   await expect(stageColumn(page, "Initial")).toContainText("1 deal");
   await dealCard(page, "In discussion", harbor).click();
+  await expect(dealSheet(page, harbor)).toBeVisible();
   await expectParticipants(page, ["Avery", "Blake"], practice);
-  await closeDialog(page);
+  await closeDeal(page, harbor);
   await dealCard(page, "Initial", caseyDealName).click();
+  await expect(dealSheet(page, `Casey agreement ${marker}`)).toBeVisible();
   await expectParticipants(page, ["Casey"], practice);
 
   const deals = await readDeals();
@@ -213,7 +225,7 @@ test("links two doctors into one agreement and keeps an independent one", async 
 });
 
 test("refuses to guess between two open deals", async ({ page, practice }) => {
-  const { harborId, salesId, doctors } = practice;
+  const { harbor, harborId, salesId, doctors } = practice;
   const averyDealId = await logInterest(doctors.Avery);
   const { error } = await adminSupabase.from("deals").insert(
     ["First", "Second"].map((name) => ({
@@ -229,7 +241,7 @@ test("refuses to guess between two open deals", async ({ page, practice }) => {
   const dealsBefore = await readDeals();
   expect(dealsBefore).toHaveLength(3);
 
-  await page.goto(`/#/deals/${averyDealId}/show`);
+  await openDeal(page, averyDealId, harbor);
   await addParticipant(page, "Blake", practice);
 
   await expect(participantsOf(page).getByRole("alert")).toContainText(
@@ -252,23 +264,26 @@ test("shows the empty board when there are no deals", async ({
   expect(await readDeals()).toEqual([]);
 });
 
-const openDeal = async (page: Page, dealId: number) => {
-  await page.goto(`/#/deals/${dealId}/show`);
-  await expect(participantsOf(page)).toBeVisible();
-};
-
 const closeForm = (page: Page, action: "Mark won" | "Mark lost") =>
   page.getByRole("dialog", { name: action });
 
 const expectField = (page: Page, name: string, value: string) =>
   expect(page.getByRole("group", { name, exact: true })).toContainText(value);
 
-const setDealDate = async (page: Page, label: string, date: string) => {
-  await page.getByRole("dialog").getByRole("link", { name: "Edit" }).click();
-  await expect(page.getByRole("link", { name: "Back to deal" })).toBeVisible();
-  await page.getByLabel(label).fill(date);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(participantsOf(page)).toBeVisible();
+const setDealDate = async (
+  page: Page,
+  dealName: string,
+  label: string,
+  date: string,
+) => {
+  await dealSheet(page, dealName).getByRole("link", { name: "Edit" }).click();
+  // The closing sheet still holds a field with the same label while it slides out.
+  const editForm = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("link", { name: "Back to deal" }) });
+  await editForm.getByLabel(label).fill(date);
+  await editForm.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dealSheet(page, dealName)).toBeVisible();
 };
 
 const readOutcome = async (dealId: number) => {
@@ -334,6 +349,7 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   practice,
 }) => {
   test.slow();
+  const { harbor } = practice;
   const taskTypes = [
     { value: "none", label: "None" },
     { value: "site-visit", label: "Site visit" },
@@ -346,7 +362,7 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   const lostDealId = await logInterest(practice.doctors.Casey);
   await startDiscussion(lostDealId);
 
-  await openDeal(page, wonDealId);
+  await openDeal(page, wonDealId, harbor);
   await page.getByRole("button", { name: "Move to In discussion" }).click();
   await page.getByRole("button", { name: "Mark won" }).click();
   await closeForm(page, "Mark won")
@@ -368,7 +384,7 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
     .getByRole("button", { name: "Save" })
     .click();
   await expect(closeForm(page, "Mark won")).toBeHidden();
-  await openDeal(page, lostDealId);
+  await openDeal(page, lostDealId, harbor);
   await page.getByRole("button", { name: "Mark lost" }).click();
   await closeForm(page, "Mark lost")
     .getByLabel("Lost reason")
@@ -380,7 +396,7 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
 
   await page.reload();
   await expectField(page, "Lost reason", "Chose another vendor");
-  await openDeal(page, wonDealId);
+  await openDeal(page, wonDealId, harbor);
   await page.reload();
   await expectField(page, "Signed on", "Jan 15, 2026");
   await expectField(
@@ -390,13 +406,13 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   );
   await expectField(page, "Onboarded on", "Not yet");
 
-  await setDealDate(page, "Onboarded on", "2026-02-10");
+  await setDealDate(page, harbor, "Onboarded on", "2026-02-10");
   await expectField(page, "Onboarded on", "Feb 10, 2026");
   await expectField(page, "First used on", "Not yet");
-  await setDealDate(page, "First used on", "2026-03-05");
+  await setDealDate(page, harbor, "First used on", "2026-03-05");
   await expectField(page, "Onboarded on", "Feb 10, 2026");
   await expectField(page, "First used on", "Mar 5, 2026");
-  await closeDialog(page);
+  await closeDeal(page, harbor);
   await expect(stageColumn(page, "Won")).toContainText("1 deal");
   await expect(stageColumn(page, "Lost")).toContainText("1 deal");
 

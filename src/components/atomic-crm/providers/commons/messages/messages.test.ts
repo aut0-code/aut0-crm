@@ -7,6 +7,13 @@ describe("redesign area messages", () => {
 
   it.each([
     ["crm.today.title", "Today", "Aujourd'hui"],
+    ["crm.today.tools_label", "Today tools", "Outils d'Aujourd'hui"],
+    ["crm.today.recently_opened", "Recently opened", "Ouverts récemment"],
+    [
+      "crm.today.recently_opened_loading",
+      "Loading recently opened contacts",
+      "Chargement des contacts ouverts récemment",
+    ],
     [
       "crm.today.band.note",
       "Nothing is sent until an approver decides. Any change to a draft asks again.",
@@ -27,11 +34,12 @@ describe("redesign area messages", () => {
     ["crm.layout.more", "More", "Plus"],
     ["crm.layout.date.yesterday", "Yesterday", "Hier"],
     ["crm.layout.date.yesterday_inline", "yesterday", "hier"],
+    ["crm.contacts.unnamed", "Contact #7", "Contact n° 7"],
   ])("translates %s in both catalogs", async (key, english, french) => {
     await i18nProvider.changeLocale("en");
-    expect(i18nProvider.translate(key)).toBe(english);
+    expect(i18nProvider.translate(key, { id: 7 })).toBe(english);
 
     await i18nProvider.changeLocale("fr");
-    expect(i18nProvider.translate(key)).toBe(french);
+    expect(i18nProvider.translate(key, { id: 7 })).toBe(french);
   });
 });

@@ -2,6 +2,9 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Today",
+  tools_label: "Today tools",
+  recently_opened: "Recently opened",
+  recently_opened_loading: "Loading recently opened contacts",
   band: {
     decide:
       "%{smart_count} draft needs your decision |||| %{smart_count} drafts need your decision",
@@ -33,6 +36,9 @@ const en = {
 
 const fr = {
   title: "Aujourd'hui",
+  tools_label: "Outils d'Aujourd'hui",
+  recently_opened: "Ouverts récemment",
+  recently_opened_loading: "Chargement des contacts ouverts récemment",
   band: {
     decide:
       "%{smart_count} brouillon attend votre décision |||| %{smart_count} brouillons attendent votre décision",

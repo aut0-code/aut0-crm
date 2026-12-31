@@ -17,6 +17,10 @@ import companies from "../companies";
 import contacts from "../contacts";
 import { ApprovalDetail } from "../dashboard/ApprovalDetail";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
+import {
+  ApprovalsSplit,
+  FirstPendingRedirect,
+} from "../dashboard/ApprovalsSplit";
 import { Dashboard } from "../dashboard/Dashboard";
 import { MobileDashboard } from "../dashboard/MobileDashboard";
 import deals from "../deals";
@@ -281,8 +285,10 @@ const DesktopAdmin = (
         <Route path={SettingsPage.path} element={<SettingsPage />} />
         <Route path={ImportPage.path} element={<ImportPage />} />
         <Route path={ChangelogPage.path} element={<ChangelogPage />} />
-        <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />
-        <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+        <Route path={ApprovalQueue.path} element={<ApprovalsSplit />}>
+          <Route index element={<FirstPendingRedirect />} />
+          <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+        </Route>
       </CustomRoutes>
       <Resource name="deals" {...deals} />
       <Resource name="contacts" {...contacts} />

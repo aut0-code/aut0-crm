@@ -42,6 +42,28 @@ describe("globalSearch", () => {
   });
 });
 
+describe("contacts by id", () => {
+  it("brings the company name of each contact, as the contact list does", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      Response.json([
+        {
+          id: 1,
+          ...(String(input).includes("/contacts_summary?") && {
+            company_name: "Summit Ortho",
+          }),
+        },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { data } = await getDataProvider()
+      .getMany("contacts", { ids: [1] })
+      .finally(() => vi.unstubAllGlobals());
+
+    expect(data).toEqual([{ id: 1, company_name: "Summit Ortho" }]);
+  });
+});
+
 describe("contact avatar", () => {
   const fetchMock = vi.fn();
 

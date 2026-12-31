@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/dashboard/ApprovalQueue.tsx`, `ApprovalDetail.tsx`
+- `src/components/atomic-crm/dashboard/ApprovalsSplit.tsx`, `ApprovalQueue.tsx`, `ApprovalDetail.tsx`
 - `src/components/atomic-crm/providers/supabase/approval-queue.ts`
 - `src/components/atomic-crm/root/CRM.tsx`
 - `public.create_outreach_draft`, `public.revise_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
@@ -84,9 +84,9 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    DRAFTS
    ```
 
-3. Reload. **Pending** lists four drafts: three read `1 recipient` and C reads `2 recipients`. Each reads `Version 1` and `Prepared by Taylor Teammate`.
-4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. It shows `Version 1`, `Prepared by Taylor Teammate` and, for every recipient, the address with the full subject and body from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. **Decision history** reads `No decisions recorded yet.` **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. Go back with the keyboard, using **Back to approvals** on desktop and **Back** on mobile.
-5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. The buttons disappear, focus moves to the draft summary and **Decision history** shows the decision.
+3. Reload. **Pending** lists four drafts: three read `1 recipient` and C reads `2 recipients`. Each reads `Version 1, prepared by Taylor Teammate at` and the time. At 1280×800 the first one, D, is open beside the queue and its row is highlighted.
+4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. It shows `Version 1`, `Prepared by Taylor Teammate` and, for every recipient, the address with the full subject and body from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. **Decision history** reads `No decisions recorded yet.` **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. On desktop the queue stays beside the draft. On mobile, go back with the keyboard, using **Back**.
+5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. The buttons disappear, focus moves to the draft summary and **Decision history** shows the decision. On desktop the draft moves to **Decided** in the queue and stays open. No other draft opens by itself.
 
    | Draft | Button | Reason |
    | --- | --- | --- |
@@ -94,7 +94,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    | B, Morgan | **Reject** | `The synthetic follow-up is too early` |
    | C, both | **Approve all 2 recipients** | `Checked both synthetic texts` |
 
-6. Open `/#/approvals` and reload. **Decided** lists A `Approved`, B `Rejected` and C `Approved`, each with `Version 1`, `Decided by Avery Approver` and its reason. **Pending** lists only D. Open each decided draft: **Decision history** shows the same four facts, and there is no button to approve or reject.
+6. Open `/#/approvals` and reload. **Decided** lists A `Approved`, B `Rejected` and C `Approved`, each with `Approved by Avery Approver` or `Rejected by Avery Approver` and the time. **Pending** lists only D. Open each decided draft: **Decision history** shows the decision, `Version 1`, `Decided by Avery Approver` and the reason, and there is no button to approve or reject.
 7. Read the saved rows with the service role. This writes a helper that steps 8 and 9 use too.
 
    ```sh

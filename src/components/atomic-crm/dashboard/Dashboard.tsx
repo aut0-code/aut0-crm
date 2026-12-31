@@ -8,11 +8,19 @@ import { DashboardStepper } from "./DashboardStepper";
 import { DealsChart } from "./DealsChart";
 import { DecisionBand } from "./DecisionBand";
 import { HotContacts } from "./HotContacts";
+import { RecentlyOpened } from "./RecentlyOpened";
 import { TasksList } from "./TasksList";
 import { useTodayLabel } from "./useTodayLabel";
 import { Welcome } from "./Welcome";
 
-export const Dashboard = () => {
+export const Dashboard = () => (
+  <>
+    <RecentlyOpened />
+    <DashboardContent />
+  </>
+);
+
+const DashboardContent = () => {
   const translate = useTranslate();
   const todayLabel = useTodayLabel();
   const {

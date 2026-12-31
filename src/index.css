@@ -47,6 +47,9 @@
   --color-brand: var(--brand);
   --color-brand-panel: var(--brand-panel);
   --color-brand-panel-muted: var(--brand-panel-muted);
+  --color-google-surface: var(--google-surface);
+  --color-google-border: var(--google-border);
+  --color-google-foreground: var(--google-foreground);
   --color-link: var(--link);
   --color-foreground-soft: var(--foreground-soft);
   --color-panel: var(--panel);
@@ -55,6 +58,7 @@
   --color-track: var(--track);
   --color-field-halo: var(--field-halo);
   --color-nav-badge: var(--nav-badge);
+  --color-scrim: var(--scrim);
   --color-chip-blue-bg: var(--chip-blue-bg);
   --color-chip-blue-fg: var(--chip-blue-fg);
   --color-chip-blue-border: var(--chip-blue-border);
@@ -201,6 +205,14 @@
   --sidebar-card: rgba(255, 255, 255, 0.05);
   --sidebar-card-border: rgba(255, 255, 255, 0.14);
   --sidebar-card-muted: #b4c2d4;
+  /* The design keeps the Google button white in both themes, so these have no dark values. */
+  --google-surface: #ffffff;
+  --google-border: #747775;
+  --google-foreground: #1f1f1f;
+  --google-red: #ea4335;
+  --google-blue: #4285f4;
+  --google-yellow: #fbbc05;
+  --google-green: #34a853;
   /* The decision band is navy in both themes, so these have no dark values either. */
   --band-muted: #c3cfde;
   --band-divider: rgba(255, 255, 255, 0.13);
@@ -211,6 +223,8 @@
   /* The design keeps these two cobalt in both themes, so they cannot derive from --ring and --link. */
   --field-halo: rgba(45, 106, 227, 0.2);
   --nav-badge: #2558c4;
+  /* The design dims the page behind a sheet the same way in both themes. */
+  --scrim: rgba(21, 37, 56, 0.42);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);

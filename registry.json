@@ -884,6 +884,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealSheetHeader.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealParticipants.tsx",
           "type": "registry:component"
         },
@@ -988,11 +992,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useApprovalQueue.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/Welcome.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/dashboard/TasksList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/RecentlyOpened.tsx",
           "type": "registry:component"
         },
         {
@@ -1032,6 +1044,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/ApprovalsSplit.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/ApprovalQueue.tsx",
           "type": "registry:component"
         },
@@ -1057,6 +1073,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/useContactOutreach.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useContactLabel.ts",
           "type": "registry:component"
         },
         {

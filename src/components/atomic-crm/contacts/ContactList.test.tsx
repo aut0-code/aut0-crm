@@ -100,13 +100,12 @@ describe("ContactList", () => {
       .not.toBeInTheDocument();
   });
 
-  it("writes the list parameters of every side menu filter and of the search", async () => {
+  it("writes the list parameters of the reach and date filters", async () => {
     const screen = await render(<Prospects />);
-    const sideMenu = screen.getByRole("region", { name: "Contacts tools" });
-    const today = new Date();
-    const weekStart = startOfWeek(today).toISOString();
-    const monthStart = startOfMonth(today);
-    const options: [name: string, filter: Record<string, unknown>][] = [
+    const weekStart = startOfWeek(new Date()).toISOString();
+    const monthStart = startOfMonth(new Date());
+
+    await expectSideOptions(screen, [
       ["Contactable", { prospect_contactable: true }],
       ["Not contactable", { prospect_contactable: false }],
       ["Today", { "last_seen@gte": endOfYesterday().toISOString() }],
@@ -117,6 +116,13 @@ describe("ContactList", () => {
         "Before last month",
         { "last_seen@lte": subMonths(monthStart, 1).toISOString() },
       ],
+    ]);
+  });
+
+  it("writes the list parameters of the status, tag, follow-up and manager filters", async () => {
+    const screen = await render(<Prospects />);
+
+    await expectSideOptions(screen, [
       ["Cold", { status: "cold" }],
       ["Warm", { status: "warm" }],
       ["Hot", { status: "hot" }],
@@ -125,16 +131,12 @@ describe("ContactList", () => {
       ["Has open follow-ups", { "nb_tasks@gt": 0 }],
       ["Me", { sales_id: 0 }],
       ["Marie Curie", { sales_id: 1 }],
-    ];
+    ]);
+  });
 
-    for (const [name, filter] of options) {
-      const option = sideMenu.getByRole("button", { name, exact: true });
-      await option.click();
-      await expect.poll(() => readAddressFilter(screen)).toEqual(filter);
-      await expect.element(option).toHaveAttribute("aria-pressed", "true");
-      await option.click();
-      await expect.poll(() => readAddressFilter(screen)).toEqual({});
-    }
+  it("adds up the list parameters of practice, specialty and the search", async () => {
+    const screen = await render(<Prospects />);
+
     await pickSideFilter(screen, "Practice", "Harbor");
     await expect
       .poll(() => readAddressFilter(screen))
@@ -604,6 +606,21 @@ const readAddressFilter = (screen: Screen) =>
   JSON.parse(
     screen.getByLabelText("Address filter").element().textContent || "{}",
   );
+
+const expectSideOptions = async (
+  screen: Screen,
+  options: [name: string, filter: Record<string, unknown>][],
+) => {
+  const sideMenu = screen.getByRole("region", { name: "Contacts tools" });
+  for (const [name, filter] of options) {
+    const option = sideMenu.getByRole("button", { name, exact: true });
+    await option.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual(filter);
+    await expect.element(option).toHaveAttribute("aria-pressed", "true");
+    await option.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({});
+  }
+};
 
 const pickSideFilter = async (screen: Screen, name: string, option: string) => {
   await screen
