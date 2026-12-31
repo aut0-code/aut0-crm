@@ -1076,6 +1076,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useExportVCard.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useContactStatusUpdate.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useContactProspect.ts",
           "type": "registry:component"
         },
@@ -1089,6 +1097,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/useContactImport.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/outreachDraftContext.ts",
           "type": "registry:component"
         },
         {
@@ -1188,6 +1200,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactHeader.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactEmpty.tsx",
           "type": "registry:component"
         },
@@ -1240,6 +1256,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useCompanyDeals.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useAllRecords.ts",
           "type": "registry:component"
         },
@@ -1261,6 +1281,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/GridList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CurrentVendorCard.tsx",
           "type": "registry:component"
         },
         {

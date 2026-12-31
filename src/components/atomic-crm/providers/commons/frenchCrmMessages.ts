@@ -221,7 +221,6 @@ export const frenchCrmMessages = {
         error: "Échec de la fusion des contacts",
         merging: "Fusion...",
         no_additional_data: "Aucune donnée supplémentaire à fusionner",
-        select_target: "Veuillez sélectionner un contact avec lequel fusionner",
         success: "Contacts fusionnés avec succès",
         target_contact: "Contact cible (sera conservé)",
         title: "Fusionner les contacts",

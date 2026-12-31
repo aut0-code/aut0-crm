@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { ListTodo, Plus } from "lucide-react";
 import {
   CreateBase,
   Form,
@@ -66,10 +66,15 @@ export const AddTask = ({
 
   return (
     <>
-      {display === "button" ? (
+      {display === "button" && selectContact ? (
         <Button type="button" variant="secondary" onClick={handleOpen}>
           <Plus aria-hidden />
           {translate("crm.today.follow_ups.add")}
+        </Button>
+      ) : display === "button" ? (
+        <Button type="button" variant="outline" onClick={handleOpen}>
+          <ListTodo />
+          {translate("crm.contacts.header.add_follow_up")}
         </Button>
       ) : (
         <div className="my-2">
