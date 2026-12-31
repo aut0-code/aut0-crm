@@ -99,17 +99,18 @@ describe("DealShow", () => {
       .not.toBeInTheDocument();
   });
 
-  it("counts and lists only the participants that still exist", async () => {
+  it("lists only the participants that still exist", async () => {
     const screen = await render(<WithDeletedContact />);
+    const links = screen
+      .getByRole("region", { name: "Participants" })
+      .getByRole("link");
 
+    await expect.element(links).toHaveLength(2);
     await expect
-      .element(screen.getByRole("heading", { name: "Participants (2)" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("link", { name: "Avery Doctor" }))
+      .element(links.filter({ hasText: "Avery Doctor" }))
       .toHaveAttribute("href", "/contacts/1/show");
     await expect
-      .element(screen.getByRole("link", { name: "Blake Doctor" }))
+      .element(links.filter({ hasText: "Blake Doctor" }))
       .toHaveAttribute("href", "/contacts/2/show");
   });
 

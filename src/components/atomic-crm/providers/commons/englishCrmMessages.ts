@@ -54,7 +54,6 @@ export const englishCrmMessages = {
       action: {
         create: "Create Company",
         edit: "Edit company",
-        new: "New Company",
         show: "Show company",
       },
       added_on: "Added on %{date}",
@@ -219,7 +218,6 @@ export const englishCrmMessages = {
         error: "Failed to merge contacts",
         merging: "Merging...",
         no_additional_data: "No additional data to merge",
-        select_target: "Please select a contact to merge with",
         success: "Contacts merged successfully",
         target_contact: "Target Contact (will be kept)",
         title: "Merge Contact",
@@ -610,7 +608,6 @@ export const englishCrmMessages = {
         edit_for: "Edit task for %{name}",
       },
       empty: "No tasks yet",
-      empty_list_hint: "Tasks added to your contacts will appear here.",
       filters: {
         later: "Later",
         overdue: "Overdue",

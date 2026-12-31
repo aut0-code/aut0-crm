@@ -54,7 +54,6 @@ export const frenchCrmMessages = {
       action: {
         create: "Créer une entreprise",
         edit: "Modifier l'entreprise",
-        new: "Nouvelle entreprise",
         show: "Afficher l'entreprise",
       },
       added_on: "Ajoutée le %{date}",
@@ -221,7 +220,6 @@ export const frenchCrmMessages = {
         error: "Échec de la fusion des contacts",
         merging: "Fusion...",
         no_additional_data: "Aucune donnée supplémentaire à fusionner",
-        select_target: "Veuillez sélectionner un contact avec lequel fusionner",
         success: "Contacts fusionnés avec succès",
         target_contact: "Contact cible (sera conservé)",
         title: "Fusionner les contacts",
@@ -624,7 +622,6 @@ export const frenchCrmMessages = {
         edit_for: "Modifier la tâche pour %{name}",
       },
       empty: "Aucune tâche pour l'instant",
-      empty_list_hint: "Les tâches ajoutées à vos contacts apparaîtront ici.",
       filters: {
         later: "Plus tard",
         overdue: "En retard",

@@ -357,6 +357,7 @@ const MobileAdmin = ({
           name="companies"
           list={CompanyListMobile}
           show={CompanyShow}
+          edit={companies.edit}
         />
         <Resource name="deals" {...deals} />
         <Resource name="tasks" list={MobileTasksList} />

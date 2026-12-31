@@ -31,6 +31,7 @@ const en = {
       empty_description: "Add the first note about this deal.",
       more_actions: "More note actions",
     },
+    add_participant: "Add",
   },
   card: {
     fee: "%{fee}% of wins",
@@ -87,6 +88,7 @@ const fr = {
       empty_description: "Ajoutez la première note sur cette affaire.",
       more_actions: "Plus d'actions sur la note",
     },
+    add_participant: "Ajouter",
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",

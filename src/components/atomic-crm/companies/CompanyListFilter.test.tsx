@@ -152,8 +152,11 @@ const chooseFrom = async (group: string, option: string) => {
 const expectCompanies = (names: string[], allNames = ALL_NAMES) =>
   expect
     .poll(() => {
-      const list = page.getByRole("main").element().textContent!;
-      return allNames.filter((name) => list.includes(name));
+      const rows = page
+        .getByRole("rowheader")
+        .elements()
+        .map((row) => row.textContent!);
+      return allNames.filter((name) => rows.some((row) => row.includes(name)));
     })
     .toEqual(names);
 
@@ -212,7 +215,7 @@ describe("CompanyListFilter", () => {
     await expectCompanies(ALL_NAMES);
     const main = page.getByRole("main");
     await expect
-      .element(main.getByRole("textbox", { name: "Search" }))
+      .element(main.getByRole("searchbox", { name: "Search companies" }))
       .toBeVisible();
     await expect
       .element(main.getByRole("button", { name: /employee|^Me$/ }))
@@ -404,7 +407,9 @@ describe("CompanyListFilter", () => {
   it("keeps the filters in place when nothing matches", async () => {
     await renderCompanies({ filter: { size: 1, sector: "health-care" } });
 
-    await expect.element(page.getByText("No companies found")).toBeVisible();
+    await expect
+      .element(page.getByText("No companies match these filters"))
+      .toBeVisible();
     await buttonOf("Clear 2 filters").click();
 
     await expectCompanies(ALL_NAMES);

@@ -149,7 +149,7 @@ const DealBody = ({ record }: { record: Deal }) => {
       </div>
       <DealOutcome deal={record} />
       <DealDetails deal={record} />
-      <DealParticipants deal={record} />
+      <DealParticipants key={record.id} deal={record} />
       <DealNotes deal={record} />
     </div>
   );
