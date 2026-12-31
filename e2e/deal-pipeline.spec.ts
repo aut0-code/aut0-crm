@@ -97,13 +97,16 @@ const dealSheet = (page: Page, dealName: string) =>
   page.getByRole("dialog", { name: dealName, exact: true });
 
 const participantsOf = (page: Page) =>
-  page.getByRole("dialog").getByRole("region", { name: /^Participants/ });
+  page.getByRole("dialog").getByRole("region", { name: "Participants" });
 
 const addParticipant = async (
   page: Page,
   name: DoctorName,
   { marker }: Practice,
 ) => {
+  await participantsOf(page)
+    .getByRole("button", { name: "Add", exact: true })
+    .click();
   await participantsOf(page)
     .getByRole("combobox", { name: "Add someone from this practice" })
     .click();
@@ -119,11 +122,6 @@ const expectParticipants = async (
   { marker, doctors }: Practice,
 ) => {
   const participants = participantsOf(page);
-  await expect(
-    participants.getByRole("heading", {
-      name: `Participants (${names.length})`,
-    }),
-  ).toBeVisible();
   await expect(participants.getByRole("link")).toHaveCount(names.length);
   for (const name of names) {
     await expect(

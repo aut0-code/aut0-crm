@@ -12,6 +12,7 @@ const en = {
     load_error: "This deal could not be loaded.",
     not_found_title: "Deal not found",
     not_found_description: "It may have been deleted or merged.",
+    add_participant: "Add",
   },
   card: {
     fee: "%{fee}% of wins",
@@ -50,6 +51,7 @@ const fr = {
     load_error: "Impossible de charger cette affaire.",
     not_found_title: "Affaire introuvable",
     not_found_description: "Elle a peut-être été supprimée ou fusionnée.",
+    add_participant: "Ajouter",
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",
