@@ -1,3 +1,4 @@
+import type { I18nProvider } from "ra-core";
 import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { commands, page, userEvent, type Locator } from "vitest/browser";
@@ -5,6 +6,8 @@ import { commands, page, userEvent, type Locator } from "vitest/browser";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { StoryWrapper } from "@/test/StoryWrapper";
 import { Layout } from "../layout/Layout";
+import { i18nProvider } from "../providers/commons/i18nProvider";
+import type { DecisionErrorKey } from "../providers/supabase/approval-queue";
 
 interface Member {
   userId: string;
@@ -116,7 +119,7 @@ const readDeliveryAttempts = () =>
 const DesktopShell = ({ children }: { children: ReactNode }) =>
   useIsMobile() ? children : <Layout>{children}</Layout>;
 
-const openAs = (member: Member, path: string) => {
+const openAs = (member: Member, path: string, i18nProvider?: I18nProvider) => {
   const { userId, fullName, app_metadata } = member;
   session.member = member;
   return render(
@@ -130,6 +133,7 @@ const openAs = (member: Member, path: string) => {
           crmRole: app_metadata.crm_role,
         }),
       }}
+      i18nProvider={i18nProvider}
     >
       <div />
     </StoryWrapper>,
@@ -501,4 +505,122 @@ describe("Sidebar count after another session changes the drafts", () => {
     await expect.element(button("Approve")).toBeVisible();
     await expect.element(approvalsLink()).toHaveTextContent("Approvals2");
   });
+});
+
+describe("Approvals in French", () => {
+  const expectNoRawKey = () =>
+    expect(document.body.innerHTML).not.toContain("crm.approvals.");
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+    await i18nProvider.changeLocale("fr");
+  });
+
+  afterEach(async () => {
+    await i18nProvider.changeLocale("en");
+  });
+
+  it("shows the queue and draft review in French", async () => {
+    const rejected = await prepare([write(MORGAN, "Intro")]);
+    await callAs(AVERY, "decide_outreach_draft", {
+      p_draft_id: rejected.draft_id,
+      p_revision_id: rejected.revision_id,
+      p_content_hash: rejected.content_hash,
+      p_decision: "rejected",
+      p_reason: "Trop tôt",
+    });
+    const messages = [write(JORDAN, "Update"), write(MORGAN, "Update")];
+    const { draft_id, revision_id } = await prepare(messages);
+
+    await openAs(AVERY, "/approvals", i18nProvider);
+
+    await expect
+      .element(page.getByRole("heading", { level: 1, name: "Approbations" }))
+      .toBeVisible();
+    const pending = region("En attente").getByRole("link");
+    for (const text of [
+      "2 destinataires",
+      "Version 1",
+      "Préparé par Taylor Teammate",
+    ]) {
+      await expectText(pending, text);
+    }
+    for (const text of [
+      "1 destinataire",
+      "Refusé",
+      "Décidé par Avery Approver",
+      "Motif : Trop tôt",
+    ]) {
+      await expectText(region("Traités").getByRole("link"), text);
+    }
+    expectNoRawKey();
+
+    await pending.click();
+
+    await expect
+      .element(
+        page.getByRole("heading", { level: 1, name: "Relecture du brouillon" }),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Retour aux approbations" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("E-mail", { exact: true }))
+      .toBeVisible();
+    await expectText(region("Destinataires"), "Directe");
+    await expectText(
+      region("Historique des décisions"),
+      "Aucune décision enregistrée pour le moment.",
+    );
+    await expect
+      .element(page.getByLabelText("Motif (facultatif)"))
+      .toBeVisible();
+    await expect
+      .element(button("Refuser pour les 2 destinataires"))
+      .toBeVisible();
+    expectNoRawKey();
+
+    await callAs(TAYLOR, "revise_outreach_draft", {
+      p_draft_id: draft_id,
+      p_expected_revision_id: revision_id,
+      p_recipients: messages.map((message) => ({
+        ...message,
+        body: "A second synthetic version.",
+      })),
+    });
+    await button("Approuver pour les 2 destinataires").click();
+
+    await expectText(
+      page.getByRole("alert"),
+      "Ce brouillon a changé après son ouverture. Rien n’a été approuvé ni envoyé. Relisez la nouvelle version.",
+    );
+    expectNoRawKey();
+
+    await button("Charger la nouvelle version").click();
+    await button("Approuver pour les 2 destinataires").click();
+
+    await expectText(region("Historique des décisions"), "Approuvé");
+    expectNoRawKey();
+  });
+
+  const PROBLEMS: Record<DecisionErrorKey | "not_refreshed", RegExp> = {
+    stale: /^Ce brouillon a changé/,
+    forbidden: /^Vous ne pouvez pas décider/,
+    recipient_restricted: /^Un destinataire est désormais/,
+    conflict: /^Cette version a déjà fait l’objet/,
+    invalid: /^Le motif n’a pas été accepté/,
+    not_found: /^Ce brouillon n’existe pas/,
+    unknown: /^La décision n’a pas pu être confirmée/,
+    not_refreshed: /^La décision a été enregistrée/,
+  };
+
+  it.each(Object.entries(PROBLEMS))(
+    "explains the %s decision problem in French",
+    (problem, french) => {
+      expect(
+        i18nProvider.translate(`crm.approvals.problems.${problem}`),
+      ).toMatch(french);
+    },
+  );
 });

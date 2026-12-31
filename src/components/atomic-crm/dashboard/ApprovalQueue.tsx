@@ -45,19 +45,17 @@ export const ApprovalQueue = () => {
   const queue = hasBackend ? data : EMPTY_QUEUE;
 
   return (
-    <ApprovalPage title={translate("crm.approvals.title", { _: "Approvals" })}>
+    <ApprovalPage title={translate("crm.approvals.title")}>
       {queue ? (
         <>
           <QueueSection
-            title={translate("crm.approvals.pending", { _: "Pending" })}
-            empty={translate("crm.approvals.empty", {
-              _: "No drafts are waiting for approval",
-            })}
+            title={translate("crm.approvals.pending")}
+            empty={translate("crm.approvals.empty")}
             items={queue.pending}
           />
           {queue.decided.length > 0 && (
             <QueueSection
-              title={translate("crm.approvals.decided", { _: "Decided" })}
+              title={translate("crm.approvals.decided")}
               items={queue.decided}
             />
           )}
@@ -65,9 +63,7 @@ export const ApprovalQueue = () => {
       ) : (
         <ApprovalLoadStatus
           error={error}
-          message={translate("crm.approvals.load_error", {
-            _: "Approvals could not be loaded.",
-          })}
+          message={translate("crm.approvals.load_error")}
           onRetry={refetch}
         />
       )}
@@ -105,7 +101,6 @@ const QueueSection = ({
         <p className="text-sm text-muted-foreground">
           {translate("crm.approvals.limit", {
             limit: QUEUE_SECTION_LIMIT,
-            _: "Only the newest %{limit} drafts are shown.",
           })}
         </p>
       )}
@@ -133,7 +128,6 @@ const QueueItem = ({ item }: { item: ApprovalQueueItem }) => {
         {hiddenCount > 0 &&
           ` ${translate("crm.approvals.more_recipients", {
             count: hiddenCount,
-            _: "and %{count} more",
           })}`}
       </span>
       <PreparedBy version={item} />
@@ -216,11 +210,10 @@ export const ApprovalLoadStatus = ({
 export const RecipientCount = ({ count }: { count: number }) =>
   useTranslate()("crm.approvals.recipient_count", {
     smart_count: count,
-    _: "%{smart_count} recipient |||| %{smart_count} recipients",
   });
 
 export const Version = ({ number }: { number: number }) =>
-  useTranslate()("crm.approvals.version", { number, _: "Version %{number}" });
+  useTranslate()("crm.approvals.version", { number });
 
 export const PreparedBy = ({
   version: { versionNumber, preparer, preparedAt },
@@ -234,7 +227,6 @@ export const PreparedBy = ({
       {" · "}
       {translate("crm.approvals.prepared_by", {
         name: preparer,
-        _: "Prepared by %{name}",
       })}
       {" · "}
       <time dateTime={preparedAt}>
@@ -251,18 +243,12 @@ export const DecisionBadge = ({
 }) => {
   const translate = useTranslate();
   if (decision === "approved") {
-    return (
-      <Badge>{translate("crm.approvals.approved", { _: "Approved" })}</Badge>
-    );
+    return <Badge>{translate("crm.approvals.approved")}</Badge>;
   }
   return decision === "rejected" ? (
-    <Badge variant="destructive">
-      {translate("crm.approvals.rejected", { _: "Rejected" })}
-    </Badge>
+    <Badge variant="destructive">{translate("crm.approvals.rejected")}</Badge>
   ) : (
-    <Badge variant="outline">
-      {translate("crm.approvals.pending", { _: "Pending" })}
-    </Badge>
+    <Badge variant="outline">{translate("crm.approvals.pending")}</Badge>
   );
 };
 
@@ -281,7 +267,6 @@ export const DecisionSummary = ({
           {" · "}
           {translate("crm.approvals.decided_by", {
             name: approver,
-            _: "Decided by %{name}",
           })}
           {" · "}
           <time dateTime={decidedAt}>
@@ -293,7 +278,6 @@ export const DecisionSummary = ({
         <span className="whitespace-pre-wrap">
           {translate("crm.approvals.reason", {
             reason,
-            _: "Reason: %{reason}",
           })}
         </span>
       )}

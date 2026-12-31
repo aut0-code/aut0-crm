@@ -28,6 +28,7 @@ import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { getCompanyAvatar } from "../commons/getCompanyAvatar";
 import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
+import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getContactTimeline } from "./contactTimeline";
 import { getSearchResults } from "./search";
 import type { CrmDataProvider } from "../types";
@@ -210,6 +211,12 @@ export const createDataProvider = ({
         );
         const start = (page - 1) * perPage;
         return { data: all.slice(start, start + perPage), total: all.length };
+      }
+      if (resource === "companies") {
+        return baseDataProvider.getList(
+          resource,
+          await applyCompanyVendorFilter(params, baseDataProvider),
+        );
       }
       return baseDataProvider.getList(resource, params);
     },

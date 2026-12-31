@@ -88,10 +88,10 @@ const test = base.extend<{ practice: Practice }>({
 const stageColumn = (page: Page, stage: string) =>
   page.getByRole("region", { name: stage, exact: true });
 
-const dealCard = (page: Page, stage: string, participants: string) =>
-  stageColumn(page, stage)
-    .getByRole("button")
-    .filter({ hasText: participants });
+const dealCard = (page: Page, stage: string, dealName: string) =>
+  stageColumn(page, stage).getByRole("button", {
+    name: new RegExp(`^${dealName}`),
+  });
 
 const dealSheet = (page: Page, dealName: string) =>
   page.getByRole("dialog", { name: dealName, exact: true });
@@ -150,6 +150,7 @@ test("links two doctors into one agreement and keeps an independent one", async 
 }) => {
   test.slow();
   const { marker, harbor, harborId, doctors } = practice;
+  const caseyDealName = `Casey agreement ${marker}`;
   const groupDealId = await logInterest(doctors.Avery);
   const blakeDealId = await logInterest(doctors.Blake);
   expect(blakeDealId).not.toBe(groupDealId);
@@ -163,13 +164,11 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await expectParticipants(page, ["Avery", "Blake"], practice);
   await closeDeal(page, harbor);
   await expect(stageColumn(page, "Initial")).toContainText("1 deal");
-  await expect(dealCard(page, "Initial", "2 participants")).toHaveCount(1);
+  await expect(dealCard(page, "Initial", harbor)).toHaveCount(1);
 
   await page.getByRole("link", { name: "New Deal" }).click();
   const form = page.getByRole("dialog");
-  await form
-    .getByRole("textbox", { name: "Name" })
-    .fill(`Casey agreement ${marker}`);
+  await form.getByRole("textbox", { name: "Name" }).fill(caseyDealName);
   await form.getByRole("combobox", { name: "Company" }).click();
   await page.getByRole("option", { name: harbor }).click();
   const contactInput = form.getByPlaceholder("Search").first();
@@ -180,32 +179,28 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await expect(form).toBeHidden();
   await expect(stageColumn(page, "Initial")).toContainText("2 deals");
 
-  await dealCard(page, "Initial", "2 participants").focus();
+  await dealCard(page, "Initial", harbor).focus();
   await page.keyboard.press("Space");
   await expect(page.getByText(/You have lifted an item/)).toBeAttached();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByText(/You have moved the item from/)).toBeAttached();
   await page.keyboard.press("Space");
-  await expect(dealCard(page, "In discussion", "2 participants")).toHaveCount(
-    1,
-  );
+  await expect(dealCard(page, "In discussion", harbor)).toHaveCount(1);
   await expect
     .poll(async () => (await readDeals()).map(({ stage }) => stage).sort())
     .toEqual(["in-discussion", "initial"]);
 
   await page.reload();
 
-  await expect(dealCard(page, "In discussion", "2 participants")).toHaveCount(
-    1,
-  );
-  await expect(dealCard(page, "Initial", "1 participant")).toHaveCount(1);
+  await expect(dealCard(page, "In discussion", harbor)).toHaveCount(1);
+  await expect(dealCard(page, "Initial", caseyDealName)).toHaveCount(1);
   await expect(stageColumn(page, "In discussion")).toContainText("1 deal");
   await expect(stageColumn(page, "Initial")).toContainText("1 deal");
-  await dealCard(page, "In discussion", "2 participants").click();
+  await dealCard(page, "In discussion", harbor).click();
   await expect(dealSheet(page, harbor)).toBeVisible();
   await expectParticipants(page, ["Avery", "Blake"], practice);
   await closeDeal(page, harbor);
-  await dealCard(page, "Initial", "1 participant").click();
+  await dealCard(page, "Initial", caseyDealName).click();
   await expect(dealSheet(page, `Casey agreement ${marker}`)).toBeVisible();
   await expectParticipants(page, ["Casey"], practice);
 
@@ -220,7 +215,7 @@ test("links two doctors into one agreement and keeps an independent one", async 
     },
     {
       id: expect.any(Number),
-      name: `Casey agreement ${marker}`,
+      name: caseyDealName,
       stage: "initial",
       company_id: harborId,
       contact_ids: [doctors.Casey],

@@ -1,7 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { openScreen, seedParityData } from "./parity";
+import {
+  expectRegionMatches,
+  openScreen,
+  seedParityData,
+  type Theme,
+} from "./parity";
 
 const SEED_TIMEOUT_MS = 120_000;
+const SCREENS = ["contacts", "contacts-filtered"];
+const THEMES: Theme[] = ["light", "dark"];
 
 test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
@@ -28,3 +35,19 @@ test("contacts opens as Riley Chen with the records of the reference images", as
   await expect(page.getByRole("menu").getByText("Riley Chen")).toBeVisible();
   await page.context().close();
 });
+
+for (const screen of SCREENS) {
+  for (const theme of THEMES) {
+    test(`${theme} ${screen}/side-section matches its reference`, async ({
+      browser,
+    }, testInfo) => {
+      await expectRegionMatches({
+        browser,
+        testInfo,
+        screen,
+        region: "side-section",
+        theme,
+      });
+    });
+  }
+}

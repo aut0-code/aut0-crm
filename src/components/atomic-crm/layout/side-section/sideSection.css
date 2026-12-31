@@ -9,6 +9,10 @@
   --side-control-border: rgba(255, 255, 255, 0.16);
   --side-divider: rgba(255, 255, 255, 0.13);
   --side-scrollbar: rgba(255, 255, 255, 0.28);
+  --side-status-cold: #9fb1c7;
+  --side-status-warm: #8eb4f5;
+  --side-status-hot: #fb923c;
+  --side-status-in-contract: #34d399;
   scrollbar-width: thin;
   scrollbar-color: var(--side-scrollbar) transparent;
 }
