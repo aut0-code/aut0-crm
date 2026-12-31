@@ -26,7 +26,12 @@ const session = vi.hoisted(() => {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
   };
-  return { member: null as Member | null, isServerDown: false };
+  return {
+    member: null as Member | null,
+    isServerDown: false,
+    openRequests: 0,
+    decisionGate: null as Promise<void> | null,
+  };
 });
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
@@ -36,11 +41,20 @@ vi.mock("../providers/supabase/supabase", async () => {
       fetch: async (input, init) => {
         if (session.isServerDown) return new Response(null, { status: 403 });
         const { pathname, search } = new URL(String(input));
-        const { status, body } = await commands.requestCrm(
-          session.member!.userId,
-          `${pathname}${search}`,
-          init?.body ? String(init.body) : null,
-        );
+        if (pathname.endsWith("/rpc/decide_outreach_draft")) {
+          await session.decisionGate;
+        }
+        session.openRequests += 1;
+        const { status, body } = await commands
+          .requestCrm(
+            session.member!.userId,
+            `${pathname}${search}`,
+            init?.body ? String(init.body) : null,
+          )
+          .finally(() => {
+            // One read of the queue sends several requests in a row.
+            setTimeout(() => (session.openRequests -= 1), 50);
+          });
         if (init?.method === "HEAD") {
           const headers = {
             "Content-Range": `*/${(body as unknown[]).length}`,
@@ -68,6 +82,7 @@ const AVERY: Member = {
 };
 const JORDAN = 3821;
 const MORGAN = 3822;
+const CASEY = 3823;
 
 const DATABASE_START_MS = 120_000;
 
@@ -148,6 +163,8 @@ const button = (name: string) =>
 const decisionButtons = () =>
   page.getByRole("main").getByRole("button", { name: /approve|reject/i });
 
+const waitForRequests = () => expect.poll(() => session.openRequests).toBe(0);
+
 const expectText = (container: Locator, text: string) =>
   expect
     .element(container)
@@ -160,6 +177,7 @@ const approvalsLink = () =>
 
 beforeEach(async () => {
   session.isServerDown = false;
+  session.decisionGate = null;
   await commands.resetApprovals();
 }, DATABASE_START_MS);
 
@@ -222,18 +240,24 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
     await expect
       .element(page.getByText("No drafts are waiting for approval"))
       .toBeVisible();
-    for (const { messages, badge, reason } of choices) {
+    for (const { messages, badge } of choices) {
       const decided = region("Decided")
         .getByRole("link")
-        .filter({ hasText: reason });
-      for (const fact of [
-        messages[0].subject,
-        badge,
-        "Version 1",
-        "Decided by Avery Approver",
-      ]) {
-        await expectText(decided, fact);
-      }
+        .filter({ hasText: messages[0].subject });
+      await expectText(decided, `${badge} by Avery Approver, `);
+    }
+    const { messages, badge, reason } = choices[0];
+    await region("Decided")
+      .getByRole("link")
+      .filter({ hasText: messages[0].subject })
+      .click();
+    for (const fact of [
+      badge,
+      "Version 1",
+      "Decided by Avery Approver",
+      reason,
+    ]) {
+      await expectText(region("Decision history"), fact);
     }
   });
 
@@ -406,6 +430,140 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
   });
 });
 
+describe("Approvals beside the open draft on desktop", () => {
+  const pendingRow = (subject: string) =>
+    region("Pending").getByRole("link").filter({ hasText: subject });
+  const decidedRow = (subject: string) =>
+    region("Decided").getByRole("link").filter({ hasText: subject });
+  const expectOpen = (row: Locator) =>
+    expect.element(row).toHaveAttribute("aria-current", "true");
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+  });
+
+  it("opens the first pending draft beside the queue", async () => {
+    await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(MORGAN, "Follow-up")]);
+
+    await openAs(AVERY, "/approvals");
+
+    await expect
+      .element(page.getByRole("heading", { level: 1, name: "Approvals" }))
+      .toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Read every recipient and the exact message before you decide.",
+        ),
+      )
+      .toBeVisible();
+    await expectText(region("Recipients"), write(MORGAN, "Follow-up").body);
+    await expectOpen(pendingRow("Follow-up"));
+    await expect
+      .element(pendingRow("Intro"))
+      .not.toHaveAttribute("aria-current");
+    await expect
+      .element(region("Pending").getByRole("heading"))
+      .toHaveTextContent("Pending 2");
+    await expectText(
+      pendingRow("Intro"),
+      `1 recipient: prospect-${JORDAN}@example.invalid`,
+    );
+    await expectText(
+      pendingRow("Intro"),
+      "Version 1, prepared by Taylor Teammate at ",
+    );
+  });
+
+  it("opens a draft by its address beside the queue", async () => {
+    const { draft_id } = await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(MORGAN, "Follow-up")]);
+
+    await openAs(AVERY, `/approvals/${draft_id}`);
+
+    await expectText(region("Recipients"), write(JORDAN, "Intro").body);
+    await expectOpen(pendingRow("Intro"));
+    await expect.element(pendingRow("Follow-up")).toBeVisible();
+  });
+
+  it("keeps the decided draft open and moves it to Decided", async () => {
+    await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(MORGAN, "Follow-up")]);
+    await openAs(AVERY, "/approvals");
+    await expectOpen(pendingRow("Follow-up"));
+
+    await button("Approve").click();
+
+    await expectOpen(decidedRow("Follow-up"));
+    await expect.element(pendingRow("Follow-up")).not.toBeInTheDocument();
+    await expectText(region("Decision history"), "Approved");
+    await expectText(region("Recipients"), write(MORGAN, "Follow-up").body);
+    await expect
+      .element(pendingRow("Intro"))
+      .not.toHaveAttribute("aria-current");
+  });
+
+  it("does not reload the next open draft when an earlier decision is saved", async () => {
+    const intro = write(JORDAN, "Intro");
+    const next = await prepare([intro]);
+    await prepare([write(MORGAN, "Follow-up")]);
+    let saveDecision = () => {};
+    session.decisionGate = new Promise((resolve) => {
+      saveDecision = resolve;
+    });
+    await openAs(AVERY, "/approvals");
+    await button("Approve").click();
+    await pendingRow("Intro").click();
+    await expectText(region("Recipients"), intro.body);
+    await callAs(TAYLOR, "revise_outreach_draft", {
+      p_draft_id: next.draft_id,
+      p_expected_revision_id: next.revision_id,
+      p_recipients: [{ ...intro, body: "A second synthetic version." }],
+    });
+
+    saveDecision();
+
+    await expect.element(decidedRow("Follow-up")).toBeVisible();
+    await expectText(pendingRow("Intro"), "Version 2");
+    await expectText(region("Recipients"), intro.body);
+  });
+
+  it("names two addresses and counts the others", async () => {
+    await prepare([
+      write(JORDAN, "Update"),
+      write(MORGAN, "Update"),
+      write(CASEY, "Update"),
+    ]);
+
+    await openAs(AVERY, "/approvals");
+
+    await expectText(
+      pendingRow("Update"),
+      `3 recipients: prospect-${JORDAN}@example.invalid, prospect-${MORGAN}@example.invalid and 1 more`,
+    );
+  });
+});
+
+it("opens a draft from the list and goes back on mobile", async () => {
+  await page.viewport(390, 844);
+  const message = write(JORDAN, "Intro");
+  await prepare([message]);
+  await openAs(AVERY, "/approvals");
+  await expect.element(region("Pending").getByRole("link")).toBeVisible();
+  await expect.element(region("Recipients")).not.toBeInTheDocument();
+
+  await region("Pending").getByRole("link").click();
+
+  await expectText(region("Recipients"), message.body);
+  await expect.element(region("Pending")).not.toBeInTheDocument();
+
+  await button("Back").click();
+
+  await expect.element(region("Pending").getByRole("link")).toBeVisible();
+  await expect.element(region("Recipients")).not.toBeInTheDocument();
+});
+
 it("counts the waiting drafts in the sidebar and updates the count after a decision", async () => {
   await page.viewport(1440, 1360);
   const subjects = ["Intro", "Follow-up", "Update"];
@@ -439,11 +597,11 @@ describe("Sidebar count after another session changes the drafts", () => {
   });
 
   it("matches the Pending list when the Approvals page opens", async () => {
-    const first = await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(JORDAN, "Intro")]);
     await openAs(AVERY, "/");
     await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
     await prepare([write(JORDAN, "Follow-up")]);
-    await prepare([write(JORDAN, "Update")]);
+    const newest = await prepare([write(JORDAN, "Update")]);
 
     await approvalsLink().click();
 
@@ -451,11 +609,12 @@ describe("Sidebar count after another session changes the drafts", () => {
     await expect.element(approvalsLink()).toHaveTextContent("Approvals3");
 
     await page.getByRole("link", { name: "Today" }).click();
-    await approve(first);
+    await approve(newest);
     await approvalsLink().click();
 
     await expect.poll(() => pendingDrafts().elements()).toHaveLength(2);
     await expect.element(approvalsLink()).toHaveTextContent("Approvals2");
+    await expectText(region("Recipients"), write(JORDAN, "Follow-up").body);
   });
 
   it("comes back with the Pending list when Retry succeeds", async () => {
@@ -474,15 +633,19 @@ describe("Sidebar count after another session changes the drafts", () => {
 
   it("drops a draft that turns out to be decided when it opens", async () => {
     const draft = await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(JORDAN, "Update")]);
     await openAs(AVERY, "/approvals");
-    await expect.element(pendingDrafts()).toBeVisible();
-    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+    await expect.poll(() => pendingDrafts().elements()).toHaveLength(2);
+    await expectText(region("Recipients"), write(JORDAN, "Update").body);
+    await waitForRequests();
     await approve(draft);
 
-    await pendingDrafts().click();
+    await pendingDrafts().filter({ hasText: "Intro" }).click();
 
     await expectText(region("Decision history"), "Approved");
-    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+    await expectText(region("Decided"), "Intro");
+    await expect.poll(() => pendingDrafts().elements()).toHaveLength(1);
   });
 
   it("updates when the draft is reloaded after a refused decision", async () => {
@@ -537,34 +700,35 @@ describe("Approvals in French", () => {
     await expect
       .element(page.getByRole("heading", { level: 1, name: "Approbations" }))
       .toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Lisez chaque destinataire et le message exact avant de décider.",
+        ),
+      )
+      .toBeVisible();
     const pending = region("En attente").getByRole("link");
     for (const text of [
-      "2 destinataires",
-      "Version 1",
-      "Préparé par Taylor Teammate",
+      `2 destinataires : prospect-${JORDAN}@example.invalid, prospect-${MORGAN}@example.invalid`,
+      "Version 1, préparée par Taylor Teammate à ",
     ]) {
       await expectText(pending, text);
     }
     for (const text of [
-      "1 destinataire",
-      "Refusé",
-      "Décidé par Avery Approver",
-      "Motif : Trop tôt",
+      `1 destinataire : prospect-${MORGAN}@example.invalid`,
+      "Refusé par Avery Approver, ",
     ]) {
       await expectText(region("Traités").getByRole("link"), text);
     }
+
+    await region("Traités").getByRole("link").click();
+
+    await expectText(region("Historique des décisions"), "Motif : Trop tôt");
     expectNoRawKey();
 
     await pending.click();
 
-    await expect
-      .element(
-        page.getByRole("heading", { level: 1, name: "Relecture du brouillon" }),
-      )
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("link", { name: "Retour aux approbations" }))
-      .toBeVisible();
+    await expect.element(region("Relecture du brouillon")).toBeVisible();
     await expect
       .element(page.getByText("E-mail", { exact: true }))
       .toBeVisible();
@@ -601,6 +765,18 @@ describe("Approvals in French", () => {
     await button("Approuver pour les 2 destinataires").click();
 
     await expectText(region("Historique des décisions"), "Approuvé");
+    expectNoRawKey();
+  });
+
+  it("explains an empty queue in French", async () => {
+    await openAs(AVERY, "/approvals", i18nProvider);
+
+    await expect
+      .element(page.getByText("Aucun brouillon en attente d’approbation"))
+      .toBeVisible();
+    await expect
+      .element(page.getByText(/^Les nouveaux brouillons apparaissent ici/))
+      .toBeVisible();
     expectNoRawKey();
   });
 
