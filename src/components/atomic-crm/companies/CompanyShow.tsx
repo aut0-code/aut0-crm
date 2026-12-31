@@ -34,6 +34,7 @@ import {
 } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
+import { TopbarBreadcrumb } from "../layout/Topbar";
 import { MobileBackButton } from "../misc/MobileBackButton";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { Status } from "../misc/Status";
@@ -131,6 +132,15 @@ const CompanyShowContent = () => {
 
   return (
     <div className="mt-2 flex flex-wrap pb-2 gap-8">
+      <TopbarBreadcrumb
+        links={[
+          {
+            to: "/companies",
+            label: translate("resources.companies.name", { smart_count: 2 }),
+          },
+        ]}
+        current={record.name}
+      />
       <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
         <Card>
           <CardContent>

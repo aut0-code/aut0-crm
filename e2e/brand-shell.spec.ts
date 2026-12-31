@@ -355,3 +355,50 @@ test("keeps navigation usable by keyboard and at narrow widths with long names",
     ).toBeInViewport({ ratio: 1 });
   }
 });
+
+test("reaches the shell by keyboard in reading order on a record page", async ({
+  page,
+  isMobile,
+  seedWorkspace,
+}) => {
+  test.skip(isMobile, "Phones keep the bottom navigation");
+  await seedWorkspace();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await signIn(page);
+  await page.goto("/#/companies");
+  await page.getByRole("link", { name: "Brand Shell Practice" }).click();
+
+  const topbar = page.getByRole("banner");
+  const breadcrumb = topbar.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(breadcrumb.getByText("Brand Shell Practice")).toBeVisible();
+  await expect(page).toHaveTitle(BRAND);
+  await expect(page.getByRole("banner")).toHaveCount(1);
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(
+    page.locator('[data-region="sidebar"] h1, [data-region="topbar"] h1'),
+  ).toHaveCount(0);
+
+  const links = page.getByRole("navigation", { name: "Main" });
+  const controls = [
+    page.getByRole("link", { name: BRAND, exact: true }),
+    ...["Today", "Approvals", "Contacts", "Companies", "Deals"].map((name) =>
+      links.getByRole("link", { name, exact: true }),
+    ),
+    page.getByRole("button", { name: "Riley Operator" }),
+    breadcrumb.getByRole("link", { name: "Companies" }),
+    ...["Search", "Change theme", "Refresh"].map((name) =>
+      topbar.getByRole("button", { name, exact: true }),
+    ),
+  ];
+  await controls[1].focus();
+  await page.keyboard.press("Shift+Tab");
+  for (const control of controls) {
+    await expect(control).toBeFocused();
+    await expect(control).toHaveCSS("outline-width", "2px");
+    await expect(control).toHaveCSS("outline-style", "solid");
+    await expect(control).toHaveCSS("outline-color", COBALT);
+    await page.keyboard.press("Tab");
+  }
+  await expect(page.getByRole("main").locator(":focus")).toHaveCount(1);
+});
