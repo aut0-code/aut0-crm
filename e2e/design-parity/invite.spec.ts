@@ -1,25 +1,11 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import {
-  type Browser,
-  expect,
-  type Locator,
-  type Page,
-  test,
-  type TestInfo,
-} from "@playwright/test";
+import { type Browser, expect, test, type TestInfo } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { adminSupabase } from "../fixtures";
-import {
-  openBoard,
-  openPage,
-  PACK,
-  seedParityData,
-  type Theme,
-} from "./parity";
+import { compareRegion, openPage, seedParityData, type Theme } from "./parity";
 import {
   expectNoSidewaysScroll,
   expectSpecimen,
+  GOOGLE_DOMAIN,
   turnGoogleOn,
   WIDTHS,
 } from "./signInStates";
@@ -27,41 +13,11 @@ import {
 const SEED_TIMEOUT_MS = 120_000;
 const THEMES = ["light", "dark"] as const;
 const INVITEE = { name: "Sam Rivera", email: "sam.rivera@example.com" };
+const INVITEE_DOMAIN = "example.com";
 const EXPIRED_LINK = "/set-password?error=otp_expired";
 const JOIN = "Join aut0 CRM";
-const SAVE = "Save password and continue";
-const LABELS = ["New password", "Confirm password"];
-const STYLED_TEXTS = [JOIN, "SR", INVITEE.name, INVITEE.email, ...LABELS];
-const COMPARED_STYLES = [
-  "color",
-  "background-color",
-  "font-size",
-  "font-weight",
-  "letter-spacing",
-];
-/** Chromium lays out in 1/64 px, and the pack rounds its boxes to 0.01 px. */
-const BOX_TOLERANCE_PX = 0.03;
-
-interface Measured {
-  region: string | null;
-  tag: string;
-  box: [x: number, y: number, width: number, height: number];
-  text?: string;
-}
-
-const MEASURED = (
-  JSON.parse(
-    readFileSync(path.join(PACK, "measurements/invite.json"), "utf8"),
-  ) as Measured[]
-).filter(({ region }) => region === "form");
-
-const measuredBox = (text: string) =>
-  MEASURED.find((element) => element.text === text)!.box;
-
-const MEASURED_CARD = MEASURED.find(
-  ({ tag, text }) => tag === "div" && !text,
-)!.box;
-const MEASURED_INPUTS = MEASURED.filter(({ tag }) => tag === "input");
+const GOOGLE = "Continue with Google";
+const REFUSED_RETURN = "?error=server_error&error_code=unexpected_failure";
 
 let inviteLink: string;
 
@@ -93,11 +49,18 @@ const openLink = async (
     link,
     heading,
     theme,
-    hasGoogle = false,
-  }: { link: string; heading: string; theme: Theme; hasGoogle?: boolean },
+    screen = "invite",
+    googleDomain,
+  }: {
+    link: string;
+    heading: string;
+    theme: Theme;
+    screen?: string;
+    googleDomain?: string;
+  },
 ) => {
-  const page = await openPage({ browser, testInfo, screen: "invite", theme });
-  if (hasGoogle) await turnGoogleOn(page);
+  const page = await openPage({ browser, testInfo, screen, theme });
+  if (googleDomain) await turnGoogleOn(page, googleDomain);
   const { origin } = new URL(testInfo.project.use.baseURL!);
   await page.goto(`${origin}/#${link}`);
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
@@ -109,31 +72,6 @@ const openLink = async (
   return page;
 };
 
-const formOf = (page: Page) => page.locator('[data-region="form"]');
-
-const textOf = (page: Page, text: string) =>
-  formOf(page).getByText(text, { exact: true });
-
-const expectBox = async (
-  element: Locator,
-  name: string,
-  expected: Measured["box"],
-) => {
-  const { x, y, width, height } = (await element.boundingBox())!;
-  [x, y, width, height].forEach((length, index) => {
-    expect(
-      Math.abs(length - expected[index]),
-      `${name}: ${[x, y, width, height]} instead of ${expected}`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE_PX);
-  });
-};
-
-const stylesOf = (element: Locator) =>
-  element.evaluate((node, names) => {
-    const styles = getComputedStyle(node);
-    return names.map((name) => `${name}: ${styles.getPropertyValue(name)}`);
-  }, COMPARED_STYLES);
-
 test.beforeAll(async () => {
   test.setTimeout(SEED_TIMEOUT_MS);
   seedParityData();
@@ -141,40 +79,70 @@ test.beforeAll(async () => {
 });
 
 for (const theme of THEMES) {
-  test(`the invitation form sits at its measured boxes in ${theme}`, async ({
+  test(`the invitation form matches the ${theme} reference with Google on`, async ({
     browser,
   }, testInfo) => {
     const page = await openLink(browser, testInfo, {
       link: inviteLink,
       heading: JOIN,
       theme,
+      googleDomain: INVITEE_DOMAIN,
     });
-    const board = await openBoard({
-      browser,
+
+    await compareRegion({
+      page,
       testInfo,
       screen: "invite",
+      region: "form",
       theme,
     });
-    await expect(page.getByText(/Google|or choose a password/)).toHaveCount(0);
-
-    for (const text of [...STYLED_TEXTS, SAVE]) {
-      await expectBox(textOf(page, text), text, measuredBox(text));
-    }
-    await expectBox(page.getByTestId("invitee"), "card", MEASURED_CARD);
-    for (const [index, label] of LABELS.entries()) {
-      const input = page.getByLabel(label);
-      await expectBox(input, `${label} input`, MEASURED_INPUTS[index].box);
-      expect(await stylesOf(input)).toEqual(
-        await stylesOf(board.getByLabel(label)),
-      );
-    }
-    for (const text of STYLED_TEXTS) {
-      expect(await stylesOf(textOf(page, text)), text).toEqual(
-        await stylesOf(textOf(board, text)),
-      );
-    }
     await page.context().close();
-    await board.context().close();
+  });
+
+  test(`the phone invitation matches the ${theme} reference with Google on`, async ({
+    browser,
+  }, testInfo) => {
+    const page = await openLink(browser, testInfo, {
+      link: inviteLink,
+      heading: JOIN,
+      theme,
+      screen: "phone-invite",
+      googleDomain: INVITEE_DOMAIN,
+    });
+
+    await compareRegion({ page, testInfo, screen: "phone-invite", theme });
+    await page.context().close();
+  });
+
+  test(`shows the ${theme} invitation-a-different-google-account-was-picked state`, async ({
+    browser,
+  }, testInfo) => {
+    const page = await openLink(browser, testInfo, {
+      link: inviteLink,
+      heading: JOIN,
+      theme,
+      googleDomain: INVITEE_DOMAIN,
+    });
+    await page.route("**/auth/v1/authorize?**", (route) =>
+      route.abort("aborted"),
+    );
+    const request = page.waitForRequest("**/auth/v1/authorize?**");
+    await page.getByRole("button", { name: GOOGLE }).click();
+    await request;
+
+    const { origin } = new URL(testInfo.project.use.baseURL!);
+    await page.goto(`${origin}/${REFUSED_RETURN}`);
+    await expect(page.getByRole("alert")).toContainText(INVITEE.email);
+    await expect(page).toHaveURL(`${origin}/#/set-password`);
+    await page.evaluate(() => document.fonts.ready);
+
+    await expectSpecimen({
+      page,
+      testInfo,
+      specimen: "invitation-a-different-google-account-was-picked",
+      theme,
+    });
+    await page.context().close();
   });
 
   test(`shows the ${theme} invitation-link-expired-or-already-used state`, async ({
@@ -202,7 +170,7 @@ for (const theme of THEMES) {
       link: inviteLink,
       heading: JOIN,
       theme,
-      hasGoogle: true,
+      googleDomain: GOOGLE_DOMAIN,
     });
 
     await expectSpecimen({
@@ -215,11 +183,28 @@ for (const theme of THEMES) {
   });
 }
 
+test("the invitation offers only a password while Google is off", async ({
+  browser,
+}, testInfo) => {
+  const page = await openLink(browser, testInfo, {
+    link: inviteLink,
+    heading: JOIN,
+    theme: "light",
+  });
+
+  await expect(page.getByText(INVITEE.name)).toBeVisible();
+  await expect(page.getByText(INVITEE.email)).toBeVisible();
+  await expect(page.getByLabel("New password")).toBeVisible();
+  await expect(page.getByText(/Google|or choose a password/)).toHaveCount(0);
+  await page.context().close();
+});
+
 test("the invitation never scrolls sideways", async ({ browser }, testInfo) => {
   const page = await openLink(browser, testInfo, {
     link: inviteLink,
     heading: JOIN,
     theme: "light",
+    googleDomain: INVITEE_DOMAIN,
   });
 
   for (const width of WIDTHS) {

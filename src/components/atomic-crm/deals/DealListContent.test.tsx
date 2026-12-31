@@ -16,8 +16,19 @@ import DealList from "./DealList";
 
 const STAGES = ["initial", "in-discussion", "won", "lost"];
 
+const nextFrame = () =>
+  new Promise((resolve) => requestAnimationFrame(resolve));
+
+// A resize cancels a keyboard drag, and on a busy machine its event arrives after
+// the viewport call resolves. A frame runs its resize event before its callbacks.
+const resizeWindow = async (width: number, height: number) => {
+  await page.viewport(width, height);
+  await nextFrame();
+  await nextFrame();
+};
+
 const renderBoard = async (deals: Deal[]) => {
-  await page.viewport(1440, 920);
+  await resizeWindow(1440, 920);
   const dataProvider = createDataProvider({
     db: createCrmDb({ companies: [buildCompany()], deals }),
     latency: 0,
@@ -195,7 +206,7 @@ describe("moving a deal with the keyboard on a wrapped board", () => {
     { width, height }: { width: number; height: number },
     deals: Deal[],
   ) => {
-    await page.viewport(width, height);
+    await resizeWindow(width, height);
     const dataProvider = createDataProvider({
       db: createCrmDb({ companies: [buildCompany()], deals }),
       latency: 0,
@@ -235,9 +246,6 @@ describe("moving a deal with the keyboard on a wrapped board", () => {
     const { top, bottom } = element.getBoundingClientRect();
     return top >= 0 && bottom <= window.innerHeight;
   };
-
-  const nextFrame = () =>
-    new Promise((resolve) => requestAnimationFrame(resolve));
 
   afterEach(async () => {
     await userEvent.keyboard("{Escape}");

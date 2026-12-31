@@ -763,7 +763,15 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/oauthReturn.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/invitation.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/googleInvitation.ts",
           "type": "registry:component"
         },
         {
@@ -776,6 +784,10 @@
         },
         {
           "path": "src/components/atomic-crm/login/SignupPage.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/SignInParts.tsx",
           "type": "registry:component"
         },
         {
@@ -924,6 +936,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/OnlyMineInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
           "type": "registry:component"
         },
         {
@@ -1244,6 +1260,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactTasksList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactTagsInput.tsx",
           "type": "registry:component"
         },
         {
