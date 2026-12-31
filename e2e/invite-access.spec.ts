@@ -309,11 +309,6 @@ test("joins from an invitation link, which then no longer works", async ({
   baseURL,
   scenario: _scenario,
 }) => {
-  // The web server of the CI job answers every address without a dot with the app.
-  await page.route(
-    ({ pathname }) => pathname === "/auth-callback.html",
-    (route) => route.fulfill({ path: "public/auth-callback.html" }),
-  );
   const { email, link } = await createInvitationLink(baseURL!);
 
   await followLink(page, link);
