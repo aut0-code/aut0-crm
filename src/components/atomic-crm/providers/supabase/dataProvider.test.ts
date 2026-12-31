@@ -309,3 +309,37 @@ describe("contact timeline", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("deals of a company", () => {
+  it("breaks name ties by id, so pages neither repeat nor skip a deal", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string) =>
+        new Response("[]", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Range": "*/0",
+          },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getDataProvider()
+      .getManyReference("deals", {
+        target: "company_id",
+        id: 1,
+        filter: { "archived_at@is": null },
+        pagination: { page: 2, perPage: 25 },
+        sort: { field: "name", order: "ASC" },
+      })
+      .finally(() => vi.unstubAllGlobals());
+
+    const { searchParams } = new URL(fetchMock.mock.calls[0][0]);
+    expect(Object.fromEntries(searchParams)).toMatchObject({
+      archived_at: "is.null",
+      company_id: "eq.1",
+      offset: "25",
+      order: "name.asc,id.asc",
+    });
+  });
+});

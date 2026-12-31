@@ -1,7 +1,6 @@
 import { Globe, Linkedin, Phone, RotateCcw } from "lucide-react";
 import {
   useGetIdentity,
-  useGetManyReference,
   useLocaleState,
   useRecordContext,
   useTranslate,
@@ -34,6 +33,7 @@ import type { Company, Deal } from "../types";
 import { CurrentVendorCard } from "./CurrentVendorCard";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
 import { sizes } from "./sizes";
+import { useCompanyDeals } from "./useCompanyDeals";
 import { useGetSalesName } from "../sales/useGetSalesName";
 
 interface CompanyAsideProps {
@@ -270,7 +270,6 @@ export const CompanyRightColumn = ({ record }: { record: Company }) => (
 );
 
 const MAX_VISIBLE_DEALS = 5;
-const MAX_LOADED_DEALS = 100;
 const STAGE_ORDER = ["in-discussion", "initial", "won", "lost"];
 
 const compareDeals = (dealA: Deal, dealB: Deal) =>
@@ -280,18 +279,7 @@ const compareDeals = (dealA: Deal, dealB: Deal) =>
 
 const CompanyDealsCard = ({ record }: { record: Company }) => {
   const translate = useTranslate();
-  const {
-    data: deals,
-    total = 0,
-    error,
-    refetch,
-  } = useGetManyReference<Deal>("deals", {
-    target: "company_id",
-    id: record.id,
-    filter: { "archived_at@is": null },
-    pagination: { page: 1, perPage: MAX_LOADED_DEALS },
-    sort: { field: "index", order: "ASC" },
-  });
+  const { data: deals, total = 0, error, refetch } = useCompanyDeals(record.id);
 
   return (
     <SectionCard title={translate("crm.deals.title")} data-region="deals">

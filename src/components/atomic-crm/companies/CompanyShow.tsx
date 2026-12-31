@@ -1,3 +1,4 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { ReferenceManyField } from "@/components/admin/reference-many-field";
 import { SortButton } from "@/components/admin/sort-button";
 import { buttonVariants } from "@/components/ui/button";
@@ -54,7 +55,10 @@ import {
   CompanyRosterStatus,
   MembershipRole,
 } from "./CompanyRoster";
+import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
 import { useCompanyRoster, type RosterContact } from "./useCompanyRoster";
+
+const DEALS_PER_PAGE = 25;
 
 export const CompanyShow = (props: ShowBaseProps = {}) => {
   const isMobile = useIsMobile();
@@ -110,6 +114,7 @@ const CompanyShowContent = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Company>();
   const { data: roster } = useCompanyRoster(record?.id);
+  const { total: activeDealCount } = useCompanyDeals(record?.id);
   const navigate = useNavigate();
 
   // Get tab from URL or default to "activity"
@@ -128,6 +133,7 @@ const CompanyShowContent = () => {
   if (isPending || !record) return null;
 
   const contactCount = roster?.length ?? record.nb_contacts ?? 0;
+  const dealCount = activeDealCount ?? record.nb_deals ?? 0;
 
   return (
     <div className="mt-2 flex flex-wrap items-start gap-6 pb-2">
@@ -161,10 +167,10 @@ const CompanyShowContent = () => {
                         smart_count: contactCount,
                       })}
                 </TabsTrigger>
-                {record.nb_deals ? (
+                {dealCount > 0 ? (
                   <TabsTrigger value="deals">
                     {translate("resources.companies.nb_deals", {
-                      smart_count: record.nb_deals ?? 0,
+                      smart_count: dealCount,
                     })}
                   </TabsTrigger>
                 ) : null}
@@ -191,15 +197,23 @@ const CompanyShowContent = () => {
                 </CompanyRoster>
               </TabsContent>
               <TabsContent value="deals">
-                {record.nb_deals ? (
-                  <ReferenceManyField
-                    reference="deals"
-                    target="company_id"
-                    sort={{ field: "name", order: "ASC" }}
-                  >
-                    <DealsIterator />
-                  </ReferenceManyField>
-                ) : null}
+                <ReferenceManyField
+                  reference="deals"
+                  target="company_id"
+                  filter={ACTIVE_DEALS_FILTER}
+                  perPage={DEALS_PER_PAGE}
+                  sort={{ field: "name", order: "ASC" }}
+                  empty={
+                    <p className="text-sm text-muted-foreground">
+                      {translate("crm.companies.deals.empty")}
+                    </p>
+                  }
+                  pagination={
+                    dealCount > DEALS_PER_PAGE ? <ListPagination /> : null
+                  }
+                >
+                  <DealsIterator />
+                </ReferenceManyField>
               </TabsContent>
             </Tabs>
           </CardContent>

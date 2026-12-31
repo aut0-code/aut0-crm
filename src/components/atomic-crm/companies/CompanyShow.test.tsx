@@ -257,6 +257,26 @@ describe("CompanyShow right column", () => {
       </StoryWrapper>,
     );
 
+  const buildDeals = (prefix: string, count: number): Partial<Deal>[] =>
+    Array.from({ length: count }, (_, index) => ({
+      id: index + 1,
+      index,
+      name: `${prefix} ${String(index + 1).padStart(2, "0")}`,
+    }));
+
+  const buildArchivedDeals = (count: number): Partial<Deal>[] =>
+    buildDeals("Archived", count).map((deal) => ({
+      ...deal,
+      id: Number(deal.id) + 100,
+      archived_at: "2026-12-01T09:00:00.000Z",
+    }));
+
+  const listedDeals = (
+    screen: Awaited<ReturnType<typeof renderCompany>>,
+    prefix: string,
+  ) =>
+    screen.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
+
   const expectText = (region: string) =>
     expect.poll(
       () =>
@@ -396,6 +416,52 @@ describe("CompanyShow right column", () => {
     await expect
       .element(screen.getByRole("link", { name: /Deal 6/ }))
       .toBeVisible();
+  });
+
+  it("reaches all the deals the card counts when archived ones would fill the page", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 26 },
+      { deals: [...buildDeals("Deal", 6), ...buildArchivedDeals(20)] },
+    );
+
+    await screen.getByRole("link", { name: "View all deals (6)" }).click();
+
+    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(6);
+    expect(listedDeals(screen, "Archived")).toHaveLength(0);
+    await expect
+      .element(screen.getByRole("tab", { name: "6 deals" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Go to next page" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("reaches the deals past the first page", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 26 },
+      { deals: buildDeals("Deal", 26) },
+    );
+    await screen.getByRole("link", { name: "View all deals (26)" }).click();
+    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(25);
+
+    await screen.getByRole("link", { name: "Go to next page" }).click();
+
+    await expect
+      .element(screen.getByRole("link", { name: /^Deal 26/ }))
+      .toBeVisible();
+    expect(listedDeals(screen, "Deal")).toHaveLength(1);
+  });
+
+  it("says that a company with only archived deals has none on the deals tab", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 2 },
+      { deals: buildArchivedDeals(2), path: "/companies/1/show/deals" },
+    );
+
+    await expect.element(screen.getByText("No deals yet.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: /deal/ }))
+      .not.toBeInTheDocument();
   });
 
   it("says that a company has no deals", async () => {
