@@ -58,7 +58,7 @@ describe("CompanyShow on mobile", () => {
     );
 
     await expect
-      .element(screen.getByRole("heading", { name: "Contacts" }))
+      .element(screen.getByRole("table", { name: "Contacts at Acme" }))
       .toBeVisible();
     await expect
       .element(screen.getByRole("link", { name: /Ada Lovelace/ }))
@@ -71,7 +71,7 @@ describe("CompanyShow on mobile", () => {
       .not.toBeInTheDocument();
   });
 
-  it("hides the contacts block when the company has no contact", async () => {
+  it("says that the company has no contacts", async () => {
     const screen = await render(
       <StoryWrapper
         data={{ companies: [buildCompany({ id: 1, nb_contacts: 0 })] }}
@@ -80,10 +80,8 @@ describe("CompanyShow on mobile", () => {
       </StoryWrapper>,
     );
 
-    await expect.element(screen.getByText("Acme")).toBeVisible();
-    await expect
-      .element(screen.getByRole("heading", { name: "Contacts" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("No contacts found")).toBeVisible();
+    await expect.element(screen.getByRole("table")).not.toBeInTheDocument();
   });
 
   it("hides the contacts of the previous company while the next ones load", async () => {
@@ -485,7 +483,8 @@ describe("CompanyShow right column", () => {
       { id: 1 },
       {
         dataProvider: {
-          getManyReference: async () => {
+          getManyReference: async (resource) => {
+            if (resource !== "deals") return { data: [], total: 0 };
             if (isFailing) throw new Error("raw error");
             return { data: [buildDeal()] as any[], total: 1 };
           },
@@ -628,6 +627,255 @@ describe("CompanyShow right column", () => {
       await expectText("about").toBeTruthy();
       await expectText("deals").toContain(long);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+});
+
+describe("CompanyShow Overview layout", () => {
+  const PHONE = { isMobile: true, width: 390, height: 844 };
+  const DESKTOP = { isMobile: false, width: 1440, height: 1270 };
+  const QUERY_RETRIES_TIMEOUT_MS = 20000;
+  const ONE_LINE_CHIP_HEIGHT = 24;
+  const LONG = "Unbroken".repeat(12);
+  const summit = buildCompany({
+    id: 1,
+    name: "Summit Ortho",
+    website: "summitortho.example",
+    description: "Physician-owned group with four surgeons.",
+    vendor_arrangement: "outside_vendor",
+    vendor_name: "Meridian Claims Law",
+    vendor_type: "law_firm",
+  });
+  const buildPeople = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      buildContact({
+        id: index + 1,
+        company_id: 1,
+        first_name: "Person",
+        last_name: `${index + 1}`,
+        last_seen: `2025-01-${20 - index}T10:00:00.000Z`,
+      }),
+    );
+
+  const region = (name: string) =>
+    document.querySelector<HTMLElement>(`[data-region="${name}"]`);
+  const boxOf = (name: string) => region(name)!.getBoundingClientRect();
+  const waitForRegions = (names: string[]) =>
+    expect
+      .poll(() => names.filter((name) => !region(name)?.offsetHeight))
+      .toEqual([]);
+  const expectInOrder = (names: string[]) => {
+    const boxes = names.map(boxOf);
+    boxes.slice(1).forEach(({ top }, index) => {
+      expect(top).toBeGreaterThanOrEqual(boxes[index].bottom);
+    });
+    expect(new Set(boxes.map(({ left }) => left)).size).toBe(1);
+  };
+
+  const renderOverview = async (
+    { isMobile, width, height }: typeof PHONE,
+    {
+      company = summit,
+      contacts = buildPeople(4),
+      ...props
+    }: { company?: Company; contacts?: Contact[] } & Partial<
+      Parameters<typeof StoryWrapper>[0]
+    > = {},
+  ) => {
+    mockIsMobile.mockReturnValue(isMobile);
+    await page.viewport(width, height);
+    return render(
+      <StoryWrapper
+        data={{
+          companies: [{ ...company, nb_contacts: contacts.length }],
+          contacts,
+          deals: [buildDeal()],
+        }}
+        initialEntries={["/companies/1/show"]}
+        {...props}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+  };
+
+  beforeEach(() => async () => {
+    await page.viewport(1280, 800);
+    await i18nProvider.changeLocale("en");
+  });
+
+  it("shows contacts and activity left of the deals, vendor, details and about cards at 1440 px", async () => {
+    const leftColumn = ["contacts", "activity"];
+    const rightColumn = ["deals", "current-vendor", "details", "about"];
+    await renderOverview(DESKTOP);
+
+    await waitForRegions(["header", "tabs", ...leftColumn, ...rightColumn]);
+
+    expectInOrder(leftColumn);
+    expectInOrder(rightColumn);
+    expect(boxOf("contacts").top).toBe(boxOf("deals").top);
+    expect(boxOf("deals").left - boxOf("contacts").right).toBeCloseTo(24);
+  });
+
+  it("stacks every region in one column on a phone", async () => {
+    const regions = [
+      "header",
+      "tabs",
+      "contacts",
+      "deals",
+      "current-vendor",
+      "details",
+      "about",
+      "activity",
+    ];
+    await renderOverview(PHONE);
+
+    await waitForRegions(regions);
+
+    expectInOrder(regions);
+  });
+
+  it.each([320, 390, 768, 1280, 1920])(
+    "never scrolls sideways at %i px",
+    async (width) => {
+      await renderOverview(
+        { isMobile: width < 768, width, height: 900 },
+        {
+          company: {
+            ...summit,
+            website: `${LONG}.example`,
+            vendor_name: LONG,
+            description: LONG,
+          },
+          contacts: buildPeople(1).map((contact) => ({
+            ...contact,
+            last_name: LONG,
+            title: LONG,
+          })),
+        },
+      );
+      await waitForRegions(["contacts", "deals", "about", "activity"]);
+
+      const overflowing = [
+        ...document.querySelectorAll("[data-region], [data-region] *"),
+      ].filter((element) => element.getBoundingClientRect().right > width);
+
+      expect(overflowing).toEqual([]);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+
+  it.each([
+    { device: "desktop", size: DESKTOP },
+    { device: "a phone", size: PHONE },
+  ])(
+    "shows five contacts and leads to the others on $device",
+    async ({ size }) => {
+      const screen = await renderOverview(size, { contacts: buildPeople(6) });
+      const people = screen.getByRole("rowheader");
+      await expect.element(people).toHaveLength(5);
+
+      await screen.getByRole("link", { name: "View all contacts (6)" }).click();
+
+      await expect.element(people).toHaveLength(6);
+      await expect
+        .element(screen.getByRole("button", { name: "Contacts 6" }))
+        .toHaveAttribute("aria-current", "true");
+    },
+  );
+
+  it("shows only names and statuses in the contacts table of a narrow phone", async () => {
+    const screen = await renderOverview(
+      { ...PHONE, width: 320 },
+      {
+        contacts: buildPeople(1).map((contact) => ({
+          ...contact,
+          status: "in-contract",
+        })),
+      },
+    );
+
+    await expect.element(screen.getByRole("columnheader")).toHaveLength(2);
+    await expect
+      .element(screen.getByRole("columnheader", { name: "Name" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("columnheader", { name: "Status" }))
+      .toBeVisible();
+    const chip = screen.getByText("In contract", { exact: true }).element();
+    expect(chip.getBoundingClientRect().height).toBe(ONE_LINE_CHIP_HEIGHT);
+  });
+
+  it("offers to add the vendor on a phone when none is recorded", async () => {
+    const screen = await renderOverview(PHONE, {
+      company: { ...summit, vendor_arrangement: null },
+    });
+
+    await expect
+      .element(screen.getByRole("link", { name: "Add what you know" }))
+      .toBeVisible();
+    expect(region("not-known-yet")).not.toBeNull();
+    expect(region("current-vendor")).toBeNull();
+  });
+
+  it.each([
+    { device: "desktop", size: DESKTOP },
+    { device: "a phone", size: PHONE },
+  ])("shows that the company is loading on $device", async ({ size }) => {
+    const screen = await renderOverview(size, {
+      dataProvider: { getOne: () => new Promise(() => {}) },
+    });
+
+    await expect
+      .element(screen.getByRole("status", { name: "Loading...", exact: true }))
+      .toBeVisible();
+  });
+
+  it.each([
+    {
+      locale: "en",
+      size: DESKTOP,
+      message: "Company could not be loaded.",
+      retry: "Retry",
+    },
+    {
+      locale: "fr",
+      size: PHONE,
+      message: "Impossible de charger l'entreprise.",
+      retry: "Réessayer",
+    },
+  ])(
+    "explains a company that failed to load and tries again ($locale)",
+    { timeout: 30000 },
+    async ({ locale, size, message, retry }) => {
+      await i18nProvider.changeLocale(locale);
+      let isFailing = true;
+      const provider = createDataProvider({
+        db: createCrmDb({ companies: [summit] }),
+        silent: true,
+      });
+      const screen = await renderOverview(size, {
+        i18nProvider,
+        dataProvider: {
+          getOne: async (resource, params) => {
+            if (isFailing && resource === "companies") throw new Error("raw");
+            return provider.getOne(resource, params);
+          },
+        },
+      });
+      await expect
+        .element(screen.getByRole("alert").filter({ hasText: message }), {
+          timeout: QUERY_RETRIES_TIMEOUT_MS,
+        })
+        .toBeVisible();
+
+      isFailing = false;
+      await screen.getByRole("button", { name: retry }).click();
+
+      await expect
+        .element(screen.getByRole("heading", { name: "Summit Ortho" }))
+        .toBeVisible();
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
     },
   );
 });
