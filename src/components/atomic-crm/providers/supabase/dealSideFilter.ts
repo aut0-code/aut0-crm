@@ -41,7 +41,6 @@ const getAfterSigningConditions = (option: unknown) => {
   return isAfterSigning(option) ? AFTER_SIGNING_CONDITIONS[option] : NO_DEAL;
 };
 
-/** Matches the same deals as the filter of the FakeRest provider. */
 export const applyDealSideFilter = (params: GetListParams): GetListParams => {
   const { expected_close, after_signing } = params.filter ?? {};
   const conditions = [

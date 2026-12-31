@@ -73,7 +73,6 @@ const ISO_DAY = "yyyy-MM-dd";
 
 const formatDay = (date: Date) => format(date, ISO_DAY);
 
-/** The days of an option in the viewer's time zone. No day is in two options. */
 export const getExpectedCloseRange = (
   option: ExpectedClose,
   now: Date = new Date(),

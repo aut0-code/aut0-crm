@@ -9,7 +9,6 @@ import {
 } from "../../deals/dealBoard";
 import type { Deal } from "../../types";
 
-/** Matches the same deals as the filter of the Supabase provider. */
 export const applyDealSideFilter = async (
   params: GetListParams,
   dataProvider: DataProvider,
