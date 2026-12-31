@@ -8,8 +8,12 @@ import {
   StoryWrapper,
 } from "@/test/StoryWrapper";
 
+import { Dialog } from "@/components/ui/dialog";
+
+import { i18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
 import type { Company } from "../types";
+import { CurrentVendorDialogPanel } from "./CurrentVendorDialog";
 
 const MERIDIAN: Partial<Company> = {
   vendor_arrangement: "outside_vendor",
@@ -29,6 +33,9 @@ const HIDDEN_FIELDS = [
   "Date",
 ];
 const NOT_KNOWN = "We do not know who handles their billing or NSA disputes.";
+
+const PATIENT_NOTE = "Patient MRN 4471 asked for an update";
+const REFUSED = "Not saved: leave out patient and claim details.";
 
 const openCompany = async (
   company: Partial<Company>,
@@ -362,7 +369,7 @@ describe("current vendor dialog", () => {
       error: new HttpError("invalid vendor text", 400, {
         hint: "crm_company_vendor_text",
       }),
-      message: "Not saved: leave out patient and claim details.",
+      message: REFUSED,
     },
     {
       name: "a lost connection",
@@ -376,12 +383,152 @@ describe("current vendor dialog", () => {
     const known = dialog.getByLabelText("What we know");
     await openEditor();
     await vendor.fill("Northline");
-    await known.fill("Patient name: Synthetic Person");
+    await known.fill("Asked for Synthetic Person");
 
     await save();
 
     await expect.element(dialog.getByRole("alert")).toHaveTextContent(message);
     await expect.element(vendor).toHaveValue("Northline");
-    await expect.element(known).toHaveValue("Patient name: Synthetic Person");
+    await expect.element(known).toHaveValue("Asked for Synthetic Person");
+  });
+
+  it("refuses patient details under their own field and sends nothing", async () => {
+    const update = vi.fn(() => Promise.reject(new Error("must not save")));
+    const { dialog, card, openEditor, save, readCompany } = await openCompany(
+      MERIDIAN,
+      { update },
+    );
+    const known = dialog.getByLabelText("What we know");
+    await openEditor();
+    await known.fill(PATIENT_NOTE);
+
+    await save();
+
+    await expect.element(known).toHaveAccessibleDescription(REFUSED);
+    await expect.element(known).toBeInvalid();
+    await expect.element(known).toHaveFocus();
+    await expect.element(known).toHaveValue(PATIENT_NOTE);
+    expect(dialog.getByText(REFUSED).elements()).toHaveLength(1);
+    expect(update).not.toHaveBeenCalled();
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(card).toMatchTextContent("Works on contingency.");
+    expect(await readCompany()).toMatchObject(MERIDIAN);
+  });
+
+  it("refuses every field that needs it, and clears each once it is edited", async () => {
+    const { dialog, vendor, openEditor, save, readCompany } = await openCompany(
+      {},
+    );
+    const fields = [
+      vendor,
+      ...["Handles", "What we know", "How we learned it"].map((label) =>
+        dialog.getByLabelText(label),
+      ),
+    ];
+    const [, handles, known, source] = fields;
+    const useText = async (field: typeof vendor, text: string) => {
+      await field.click();
+      await userEvent.keyboard(text);
+      await page.getByRole("option", { name: `Use "${text}"` }).click();
+    };
+    await openEditor();
+    await vendor.fill("Claim id");
+    await useText(handles, "Denial 20261234");
+    await known.fill(PATIENT_NOTE);
+    await useText(source, "See attached");
+
+    await save();
+
+    for (const field of fields) {
+      await expect.element(field).toHaveAccessibleDescription(REFUSED);
+    }
+    await expect.element(vendor).toHaveFocus();
+
+    await vendor.fill("Northline");
+    await expect.element(vendor).not.toHaveAccessibleDescription();
+    await useText(handles, "Appeals only");
+    await expect.element(handles).not.toHaveAccessibleDescription();
+    await expect.element(source).toHaveAccessibleDescription(REFUSED);
+    await known.fill("Slow updates");
+    await useText(source, "A colleague");
+    await save();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await readCompany()).toMatchObject({
+      vendor_name: "Northline",
+      vendor_handles: "Appeals only",
+      vendor_known: "Slow updates",
+      vendor_source: "A colleague",
+    });
+  });
+
+  it("saves In house after a refused note", async () => {
+    const { dialog, vendor, openEditor, choose, save, readCompany } =
+      await openCompany(MERIDIAN);
+    const known = dialog.getByLabelText("What we know");
+    await openEditor();
+    await known.fill(PATIENT_NOTE);
+    await save();
+    await expect.element(known).toBeInvalid();
+
+    await choose("In house");
+    await vendor.fill("Northline");
+    await expect.element(known).toHaveValue(PATIENT_NOTE);
+    await expect.element(known).not.toHaveAccessibleDescription();
+    await vendor.fill("In house");
+    await page.getByRole("option", { name: "In house" }).click();
+    await save();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await readCompany()).toMatchObject({
+      vendor_arrangement: "in_house",
+      vendor_known: null,
+    });
+  });
+
+  it("replaces an earlier save error with the refusal", async () => {
+    const { dialog, openEditor, save } = await openCompany(MERIDIAN, {
+      update: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    const known = dialog.getByLabelText("What we know");
+    await openEditor();
+    await known.fill("Slow updates");
+    await save();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+
+    await known.fill(PATIENT_NOTE);
+    await save();
+
+    await expect.element(known).toHaveAccessibleDescription(REFUSED);
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("words the refusal in French", async () => {
+    const onSave = vi.fn();
+    onTestFinished(async () => {
+      await i18nProvider.changeLocale("en");
+    });
+    await i18nProvider.changeLocale("fr");
+    const screen = await render(
+      <StoryWrapper i18nProvider={i18nProvider}>
+        <Dialog>
+          <CurrentVendorDialogPanel
+            company={buildCompany({ ...MERIDIAN, vendor_known: PATIENT_NOTE })}
+            onCancel={() => {}}
+            onSave={onSave}
+          />
+        </Dialog>
+      </StoryWrapper>,
+    );
+
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Ce que nous savons" }))
+      .toHaveAccessibleDescription(
+        "Non enregistré : retirez les détails de patient et de dossier.",
+      );
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

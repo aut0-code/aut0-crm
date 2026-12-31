@@ -9,11 +9,13 @@ import {
   useId,
   useRef,
   useState,
+  type AriaAttributes,
   type FormEvent,
   type ReactNode,
   type Ref,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -40,9 +42,14 @@ import {
   toVendorDialogDraft,
   toVendorDialogPayload,
   vendorTypeChoices,
+  type VendorChoice,
   type VendorDialogDraft,
 } from "./vendorFacts";
 import { VendorSuggestInput } from "./VendorSuggestInput";
+import {
+  findRefusedVendorFields,
+  type VendorTextField,
+} from "./vendorTextRule";
 
 export const CurrentVendorDialog = ({
   company,
@@ -109,6 +116,7 @@ export const CurrentVendorDialog = ({
           errorKey={error ? getCompanyVendorSaveErrorKey(error) : undefined}
           isSaving={isPending}
           onCancel={() => handleOpenChange(false)}
+          onRefuse={reset}
           onSave={handleSave}
         />
       </DialogContent>
@@ -122,6 +130,7 @@ export const CurrentVendorDialogPanel = ({
   errorKey,
   isSaving = false,
   onCancel,
+  onRefuse,
   onSave,
 }: {
   ref?: Ref<HTMLFormElement>;
@@ -129,6 +138,7 @@ export const CurrentVendorDialogPanel = ({
   errorKey?: string;
   isSaving?: boolean;
   onCancel: () => void;
+  onRefuse?: () => void;
   onSave: (draft: VendorDialogDraft, recorded: Company) => void;
 }) => {
   const translate = useTranslate();
@@ -136,10 +146,41 @@ export const CurrentVendorDialogPanel = ({
   const [recorded] = useState(company);
   const recordedName = useRecordedVendorName(recorded);
   const [draft, setDraft] = useState(() => toVendorDialogDraft(recorded));
+  const [refusedFields, setRefusedFields] = useState<VendorTextField[]>([]);
+  const refusal = translate("crm.companies.vendor.dialog.text_refused");
+  const errorOf = (field: VendorTextField) =>
+    refusedFields.includes(field) ? refusal : undefined;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!isSaving) onSave(draft, recorded);
+    if (isSaving) return;
+    const refused = findRefusedVendorFields(
+      toVendorDialogPayload(draft, recorded),
+    );
+    if (refused.length === 0) {
+      onSave(draft, recorded);
+      return;
+    }
+    const form = event.currentTarget;
+    flushSync(() => {
+      setRefusedFields(refused);
+      onRefuse?.();
+    });
+    form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  };
+
+  const handleChoiceChange = (choice: VendorChoice) => {
+    setDraft({ ...draft, choice });
+    setRefusedFields(
+      choice.kind === "outside_vendor"
+        ? refusedFields.filter((field) => field !== "vendor")
+        : [],
+    );
+  };
+
+  const handleFieldsChange = (changes: Partial<VendorDialogDraft>) => {
+    setDraft({ ...draft, ...changes });
+    setRefusedFields(refusedFields.filter((field) => !(field in changes)));
   };
 
   return (
@@ -151,14 +192,17 @@ export const CurrentVendorDialogPanel = ({
       className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[14px] border bg-card p-6 text-[15px] leading-[1.45] text-card-foreground shadow-lifted"
     >
       <DialogTitle>{translate("resources.companies.vendor.title")}</DialogTitle>
-      <Field label={translate("crm.companies.vendor.dialog.vendor")}>
-        {(id) => (
+      <Field
+        label={translate("crm.companies.vendor.dialog.vendor")}
+        error={errorOf("vendor")}
+      >
+        {(control) => (
           <VendorSuggestInput
-            id={id}
+            {...control}
             choice={draft.choice}
             linkedName={recordedName}
             isReadOnly={isSaving}
-            onChange={(choice) => setDraft({ ...draft, choice })}
+            onChange={handleChoiceChange}
           />
         )}
       </Field>
@@ -166,8 +210,9 @@ export const CurrentVendorDialogPanel = ({
         <OutsideVendorFields
           company={recorded}
           draft={draft}
+          errorOf={errorOf}
           isReadOnly={isSaving}
-          onChange={(changes) => setDraft({ ...draft, ...changes })}
+          onChange={handleFieldsChange}
         />
       )}
       {errorKey && (
@@ -200,11 +245,13 @@ export const CurrentVendorDialogPanel = ({
 const OutsideVendorFields = ({
   company,
   draft,
+  errorOf,
   isReadOnly,
   onChange,
 }: {
   company: Company;
   draft: VendorDialogDraft;
+  errorOf: (field: VendorTextField) => string | undefined;
   isReadOnly: boolean;
   onChange: (changes: Partial<VendorDialogDraft>) => void;
 }) => {
@@ -219,7 +266,7 @@ const OutsideVendorFields = ({
     <>
       <div className="flex flex-wrap gap-4">
         <Field label={translate("crm.companies.vendor.dialog.type")} isHalf>
-          {(id) => (
+          {({ id }) => (
             <Select
               items={typeItems}
               value={draft.type || null}
@@ -243,11 +290,12 @@ const OutsideVendorFields = ({
         </Field>
         <Field
           label={translate("resources.companies.fields.vendor_handles")}
+          error={errorOf("handles")}
           isHalf
         >
-          {(id) => (
+          {(control) => (
             <FreeTextSelect
-              id={id}
+              {...control}
               value={draft.handles}
               suggestions={["billing", "nsa_disputes", "both"].map((key) =>
                 translate(`crm.companies.vendor.dialog.handles.${key}`),
@@ -259,10 +307,13 @@ const OutsideVendorFields = ({
           )}
         </Field>
       </div>
-      <Field label={translate("resources.companies.fields.vendor_known")}>
-        {(id) => (
+      <Field
+        label={translate("resources.companies.fields.vendor_known")}
+        error={errorOf("known")}
+      >
+        {(control) => (
           <Textarea
-            id={id}
+            {...control}
             className="field-sizing-fixed h-20 resize-y"
             maxLength={MAX_VENDOR_TEXT_LENGTH}
             value={draft.known}
@@ -274,11 +325,12 @@ const OutsideVendorFields = ({
       <div className="flex flex-wrap gap-4">
         <Field
           label={translate("resources.companies.fields.vendor_source")}
+          error={errorOf("source")}
           isHalf
         >
-          {(id) => (
+          {(control) => (
             <FreeTextSelect
-              id={id}
+              {...control}
               value={draft.source}
               suggestions={["call", "email", "meeting", "website"].map((key) =>
                 translate(`crm.companies.vendor.dialog.source.${key}`),
@@ -290,7 +342,7 @@ const OutsideVendorFields = ({
           )}
         </Field>
         <Field label={translate("crm.companies.vendor.dialog.date")} isHalf>
-          {(id) => <Input id={id} readOnly value={learnedOnLabel} />}
+          {({ id }) => <Input id={id} readOnly value={learnedOnLabel} />}
         </Field>
       </div>
     </>
@@ -314,16 +366,24 @@ const useLearnedOnLabel = ({
   });
 };
 
+type FieldControl = { id: string } & Pick<
+  AriaAttributes,
+  "aria-invalid" | "aria-describedby"
+>;
+
 const Field = ({
   label,
+  error,
   isHalf = false,
   children,
 }: {
   label: string;
+  error?: string;
   isHalf?: boolean;
-  children: (id: string) => ReactNode;
+  children: (control: FieldControl) => ReactNode;
 }) => {
   const id = useId();
+  const errorId = useId();
   return (
     <div
       className={cn(
@@ -332,7 +392,15 @@ const Field = ({
       )}
     >
       <Label htmlFor={id}>{label}</Label>
-      {children(id)}
+      {children({
+        id,
+        ...(error && { "aria-invalid": true, "aria-describedby": errorId }),
+      })}
+      {error && (
+        <p id={errorId} className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 };
