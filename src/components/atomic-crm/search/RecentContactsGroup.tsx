@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 
 import { Avatar } from "../contacts/Avatar";
+import { useContactLabel } from "../contacts/useContactLabel";
 import { useRecentContactRecords } from "../contacts/useRecentContacts";
 
 /**
@@ -19,6 +20,7 @@ export const RecentContactsGroup = ({
   fallback: ReactNode;
 }) => {
   const translate = useTranslate();
+  const getLabel = useContactLabel();
   const { contacts, isPending } = useRecentContactRecords();
 
   if (!isPending && !contacts.length) return fallback;
@@ -36,9 +38,7 @@ export const RecentContactsGroup = ({
           className="text-base"
         >
           <Avatar record={contact} width={25} height={25} />
-          <span className="truncate">
-            {contact.first_name} {contact.last_name}
-          </span>
+          <span className="truncate">{getLabel(contact)}</span>
           {contact.company_name ? (
             <span className="min-w-0 flex-1 truncate text-right text-sm text-muted-foreground">
               {contact.company_name}

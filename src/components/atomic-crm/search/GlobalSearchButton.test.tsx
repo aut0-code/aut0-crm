@@ -13,6 +13,7 @@ import {
   RECENT_PERIOD,
   type RecentContactView,
 } from "../contacts/useRecentContacts";
+import type { Contact } from "../types";
 import { GlobalSearchDialog } from "./GlobalSearchButton";
 
 const PLACEHOLDER = "Search contacts, companies, deals, tasks and notes...";
@@ -552,6 +553,26 @@ describe("GlobalSearchDialog recently viewed contacts", () => {
 
     expect(practice.scrollWidth).toBe(practice.clientWidth);
     expect(text.getBoundingClientRect().right).toBeCloseTo(rowEnd, 0);
+  });
+
+  it("labels a contact that has no name with its record number", async () => {
+    const nameless = {
+      ...buildContact({ id: 7 }),
+      first_name: null,
+      last_name: null,
+    } as unknown as Contact;
+    const screen = await render(
+      <StoryWrapper data={{ contacts: [nameless] }}>
+        <SeedViews views={[{ id: 7, viewedAt: Date.now() }]} />
+        <GlobalSearchDialog open onOpenChange={() => {}} />
+      </StoryWrapper>,
+    );
+
+    const group = screen.getByRole("group", RECENT_GROUP);
+    await expect.element(group.getByText("Contact #7")).toBeVisible();
+    await expect
+      .element(group.getByRole("option"))
+      .toHaveAccessibleName("Contact #7");
   });
 
   it("replaces them with search results once the user types", async () => {

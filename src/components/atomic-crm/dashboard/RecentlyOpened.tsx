@@ -4,6 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 import { Avatar } from "../contacts/Avatar";
+import { useContactLabel } from "../contacts/useContactLabel";
 import { useRecentContactRecords } from "../contacts/useRecentContacts";
 import { SideSection } from "../layout/side-section";
 import type { Contact } from "../types";
@@ -18,6 +19,7 @@ const PLACEHOLDER = "bg-(--side-control)";
 
 export const RecentlyOpened = () => {
   const translate = useTranslate();
+  const getLabel = useContactLabel();
   const { ids, contacts, isPending, isError } = useRecentContactRecords();
 
   if (isError || (!isPending && !contacts.length)) return null;
@@ -32,7 +34,11 @@ export const RecentlyOpened = () => {
       ) : (
         <div className="flex flex-col gap-[2px]">
           {contacts.map((contact) => (
-            <RecentContactLink key={contact.id} contact={contact} />
+            <RecentContactLink
+              key={contact.id}
+              contact={contact}
+              label={getLabel(contact)}
+            />
           ))}
         </div>
       )}
@@ -40,7 +46,13 @@ export const RecentlyOpened = () => {
   );
 };
 
-const RecentContactLink = ({ contact }: { contact: Contact }) => (
+const RecentContactLink = ({
+  contact,
+  label,
+}: {
+  contact: Contact;
+  label: string;
+}) => (
   <Link
     to={`/contacts/${contact.id}/show`}
     className={cn(ROW, "no-underline hover:bg-(--side-hover)")}
@@ -50,7 +62,7 @@ const RecentContactLink = ({ contact }: { contact: Contact }) => (
     </span>
     <span className={LINES}>
       <span className={cn(NAME_LINE, "wrap-anywhere text-(--side-text)")}>
-        {[contact.first_name, contact.last_name].filter(Boolean).join(" ")}
+        {label}
       </span>
       {contact.company_name && (
         <span className={cn(PRACTICE_LINE, "truncate text-(--side-label)")}>

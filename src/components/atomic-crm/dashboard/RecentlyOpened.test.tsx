@@ -6,8 +6,13 @@ import {
   RECENT_CONTACTS_STORE_KEY,
   RECENT_PERIOD,
 } from "../contacts/useRecentContacts";
+import {
+  type ContactImportSchema,
+  useContactImport,
+} from "../contacts/useContactImport";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
+import { usePapaParse } from "../misc/usePapaParse";
 import type { Contact } from "../types";
 import { Dashboard } from "./Dashboard";
 
@@ -28,11 +33,30 @@ const contacts = [
 const viewsOf = (ids: Identifier[], viewedAt = Date.now()) =>
   ids.map((id) => ({ id, viewedAt }));
 
+const ImportContacts = ({ csv }: { csv: string }) => {
+  const processBatch = useContactImport();
+  const { importer, parseCsv } = usePapaParse<ContactImportSchema>({
+    processBatch,
+  });
+  return (
+    <>
+      <button onClick={() => parseCsv(new File([csv], "contacts.csv"))}>
+        Import contacts
+      </button>
+      {importer.state === "complete" && (
+        <p>{`${importer.importCount} imported, ${importer.errorCount} failed`}</p>
+      )}
+    </>
+  );
+};
+
 const renderToday = ({
   views = [],
   getMany,
   layout = Layout,
+  csv,
 }: {
+  csv?: string;
   views?: ReturnType<typeof viewsOf>;
   getMany?: DataProvider["getMany"];
   layout?: typeof Layout;
@@ -46,6 +70,7 @@ const renderToday = ({
       store={memoryStore({ [RECENT_CONTACTS_STORE_KEY]: views })}
     >
       <h1>Today page</h1>
+      {csv && <ImportContacts csv={csv} />}
       <Dashboard />
     </StoryWrapper>,
   );
@@ -148,6 +173,60 @@ describe("RecentlyOpened", () => {
       await expect
         .element(rows())
         .toHaveAccessibleName(`${shown} ${contact.company_name}`);
+    },
+  );
+
+  it("labels an imported contact that has only an email with its record number", async () => {
+    await renderToday({
+      csv: "first_name,last_name,email_work\n,,fixture@example.invalid",
+    });
+    await page.getByRole("button", { name: "Import contacts" }).click();
+    await expect.element(page.getByText("1 imported, 0 failed")).toBeVisible();
+    const id = contacts.length + 1;
+    window.location.hash = `#/contacts/${id}/show`;
+    await expect
+      .element(page.getByText("fixture@example.invalid"))
+      .toBeVisible();
+
+    await openToday();
+
+    await expect.poll(rowTargets).toEqual(targetsOf([id]));
+    await expect.element(rows()).toHaveAccessibleName(`Contact #${id}`);
+    await expect
+      .element(section().getByText(`Contact #${id}`, { exact: true }))
+      .toBeVisible();
+  });
+
+  it.each([
+    ["no practice", { company_name: undefined }, "Contact #1"],
+    [
+      "a practice",
+      { company_name: "Clearpath RCM" },
+      "Contact #1 Clearpath RCM",
+    ],
+    [
+      "blank names",
+      { first_name: " ", last_name: " ", company_name: undefined },
+      "Contact #1",
+    ],
+  ])(
+    "labels a nameless contact with %s by its record number",
+    async (_, fields, label) => {
+      const contact = {
+        ...contacts[0],
+        first_name: null,
+        last_name: null,
+        ...fields,
+      } as unknown as Contact;
+      await renderToday({
+        views: viewsOf([contact.id]),
+        getMany: (async () => ({ data: [contact] })) as DataProvider["getMany"],
+      });
+
+      await expect
+        .element(section().getByText("Contact #1", { exact: true }))
+        .toBeVisible();
+      await expect.element(rows()).toHaveAccessibleName(label);
     },
   );
 
