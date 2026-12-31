@@ -37,36 +37,44 @@ export const SideFilterGroupLabelContext = createContext<string | undefined>(
   undefined,
 );
 
-type SideFilter = { keys: readonly string[]; applied: boolean };
-type RegisterSideFilter = (id: string, filter: SideFilter) => () => void;
+/** Counts a field once, whatever its operators: a date range is one filter. */
+export const countAppliedFilters = (
+  filters: FilterValues,
+  keys: readonly string[],
+) =>
+  new Set(
+    keys
+      .filter((key) => isDefined(filters[key]) && filters[key] !== "")
+      .map((key) => key.split("@")[0]),
+  ).size;
+
+type RegisterSideFilter = (id: string, keys: readonly string[]) => () => void;
 
 export const SideFilterRegistryContext =
   createContext<RegisterSideFilter | null>(null);
 
 export const useSideFilterRegistry = () => {
-  const [filters, setFilters] = useState<Record<string, SideFilter>>({});
-  const register = useCallback<RegisterSideFilter>((id, filter) => {
-    setFilters((current) => ({ ...current, [id]: filter }));
-    return () => setFilters((current) => omit(current, id));
+  const [keysById, setKeysById] = useState<Record<string, readonly string[]>>(
+    {},
+  );
+  const register = useCallback<RegisterSideFilter>((id, keys) => {
+    setKeysById((current) => ({ ...current, [id]: keys }));
+    return () => setKeysById((current) => omit(current, id));
   }, []);
 
-  return useMemo(() => {
-    const registered = Object.values(filters);
-    return {
-      register,
-      appliedCount: registered.filter(({ applied }) => applied).length,
-      keys: registered.flatMap(({ keys }) => keys),
-    };
-  }, [filters, register]);
+  return useMemo(
+    () => ({ register, keys: Object.values(keysById).flat() }),
+    [keysById, register],
+  );
 };
 
-export const useRegisterSideFilter = ({ keys, applied }: SideFilter) => {
+export const useRegisterSideFilter = (keys: readonly string[]) => {
   const id = useId();
   const register = useContext(SideFilterRegistryContext);
   const serializedKeys = JSON.stringify(keys);
 
   useLayoutEffect(
-    () => register?.(id, { keys: JSON.parse(serializedKeys), applied }),
-    [register, id, serializedKeys, applied],
+    () => register?.(id, JSON.parse(serializedKeys)),
+    [register, id, serializedKeys],
   );
 };

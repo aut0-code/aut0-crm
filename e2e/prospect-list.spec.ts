@@ -161,8 +161,24 @@ const setFilter = async (page: Page, select: () => Promise<void>) => {
   }
 };
 
+const sideMenu = (page: Page) =>
+  page.getByRole("region", { name: "Contacts tools" });
+
 const fillSpecialty = (page: Page, specialty: string) =>
   page.getByRole("textbox", { name: "Specialty" }).fill(specialty);
+
+const pickInSideMenu = async (page: Page, filter: string, option: string) => {
+  await sideMenu(page)
+    .getByRole("button", { name: filter, exact: true })
+    .click();
+  await page.getByPlaceholder("Search", { exact: true }).fill(option);
+  await page.getByRole("option", { name: option, exact: true }).click();
+};
+
+const selectSpecialty = (page: Page, specialty: string) =>
+  isMobile(page)
+    ? fillSpecialty(page, specialty)
+    : pickInSideMenu(page, "Specialty", specialty);
 
 const outreachLinks = (page: Page) =>
   page.locator('a[href^="mailto:"], a[href^="tel:"]');
@@ -183,6 +199,7 @@ const SCENARIOS: Scenario[] = [
   {
     title: "practice",
     select: async (page, { harbor }) => {
+      if (!isMobile(page)) return pickInSideMenu(page, "Practice", harbor);
       await page.getByRole("combobox", { name: "Practice" }).click();
       await page.getByRole("option", { name: harbor }).click();
     },
@@ -191,7 +208,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     title: "specialty",
-    select: (page) => fillSpecialty(page, "Dermatology"),
+    select: (page) => selectSpecialty(page, "Dermatology"),
     all: ["Avery", "Casey"],
     priority: ["Avery"],
   },
@@ -242,6 +259,36 @@ test("switches All and Priority and filters by practice, specialty and contactab
   }
 });
 
+test("keeps the filters in the side menu, where Clear counts and removes them", async ({
+  page,
+  workspace,
+}) => {
+  const search = encodeURIComponent(JSON.stringify({ q: workspace.marker }));
+  const main = page.getByRole("main");
+  const contactable = { name: "Contactable", exact: true };
+  const clear = sideMenu(page).getByRole("button", { name: "Clear 1 filter" });
+  await page.setViewportSize(VIEWPORTS[0]);
+  await page.goto(`/#/contacts?filter=${search}`);
+  await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+
+  await sideMenu(page).getByRole("button", contactable).click();
+
+  await expectProspects(page, ["Avery", "Blake"], workspace);
+  await expect(clear).toHaveText("Clear 1");
+  await expect(main.getByRole("button", { name: /^Sort by/ })).toBeVisible();
+  await expect(main.getByRole("button", contactable)).toHaveCount(0);
+  await expect(main.getByRole("combobox", { name: "Practice" })).toHaveCount(0);
+  await expect(main.getByRole("textbox", { name: "Specialty" })).toHaveCount(0);
+
+  await clear.click();
+
+  await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
+  await expect(clear).toBeHidden();
+  await expect(main.getByPlaceholder("Search name, company...")).toHaveValue(
+    workspace.marker,
+  );
+});
+
 test("shows direct, shared and blocked status distinctly", async ({
   page,
   workspace,
@@ -286,7 +333,7 @@ for (const viewport of VIEWPORTS) {
       ];
       await openOwnProspects(page, workspace);
       await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
-      await setFilter(page, () => fillSpecialty(page, "Dermatology"));
+      await setFilter(page, () => selectSpecialty(page, "Dermatology"));
       await expectProspects(page, ["Avery", "Casey"], workspace);
       await priority.click();
       await expectProspects(page, ["Avery"], workspace);
@@ -309,8 +356,10 @@ for (const viewport of VIEWPORTS) {
           ).toBeVisible();
         } else {
           await expect(
-            page.getByRole("textbox", { name: "Specialty" }),
-          ).toHaveValue("Dermatology");
+            sideMenu(page).getByRole("button", {
+              name: "Specialty: Dermatology",
+            }),
+          ).toBeVisible();
         }
       }
     });

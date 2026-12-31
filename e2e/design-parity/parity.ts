@@ -34,6 +34,9 @@ const ROUTES: Record<string, string> = {
   today: "/",
   approvals: "/approvals",
   contacts: "/contacts?perPage=9",
+  "contacts-filtered": `/contacts?perPage=9&filter=${encodeURIComponent(
+    JSON.stringify({ prospect_contactable: true, status: "hot" }),
+  )}`,
   companies: "/companies?perPage=9",
   deals: "/deals",
   "phone-today": "/",

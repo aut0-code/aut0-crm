@@ -13,10 +13,7 @@ const TAGS_FILTER = "tags@cs";
 export const SideFilterTags = () => {
   const { data: tags } = useTags();
   const { filterValues, setFilters } = useListContext();
-  useRegisterSideFilter({
-    keys: [TAGS_FILTER],
-    applied: Boolean(filterValues[TAGS_FILTER]),
-  });
+  useRegisterSideFilter([TAGS_FILTER]);
 
   if (!tags?.length) return null;
 

@@ -1,14 +1,18 @@
+import { endOfYesterday, startOfMonth, startOfWeek, subMonths } from "date-fns";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 
 import {
   AdminAccountManagerFilter,
+  AdminAccountManagerFilterMobile,
   DesktopEmpty,
   DesktopSuccess,
   DesktopLoading,
   DesktopError,
   Prospects,
   ProspectsMobile,
+  ProspectsOverTwoPages,
+  ProspectsWithTwinPractices,
   BulkTagButton,
   NonAdminAccountManagerFilter,
 } from "./ContactList.stories";
@@ -19,6 +23,7 @@ import {
 } from "./ContactList.mobile.stories";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -71,7 +76,7 @@ describe("ContactList", () => {
     const priority = screen.getByRole("button", { name: "Priority" });
 
     await expect.element(screen.getByText("3 prospects")).toBeVisible();
-    await screen.getByRole("textbox", { name: "Specialty" }).fill("dermat");
+    await pickSideFilter(screen, "Specialty", "Dermatology");
     await expect.element(screen.getByText("2 prospects")).toBeVisible();
 
     await priority.click();
@@ -87,13 +92,154 @@ describe("ContactList", () => {
   it("filters prospects by practice", async () => {
     const screen = await render(<Prospects />);
 
-    await screen.getByRole("combobox", { name: "Practice" }).click();
-    await screen.getByRole("option", { name: "Harbor" }).click();
+    await pickSideFilter(screen, "Practice", "Harbor");
 
     await expect.element(screen.getByText("2 prospects")).toBeVisible();
     await expect
       .element(screen.getByText("Casey Test"))
       .not.toBeInTheDocument();
+  });
+
+  it("writes the list parameters of every side menu filter and of the search", async () => {
+    const screen = await render(<Prospects />);
+    const sideMenu = screen.getByRole("region", { name: "Contacts tools" });
+    const today = new Date();
+    const weekStart = startOfWeek(today).toISOString();
+    const monthStart = startOfMonth(today);
+    const options: [name: string, filter: Record<string, unknown>][] = [
+      ["Contactable", { prospect_contactable: true }],
+      ["Not contactable", { prospect_contactable: false }],
+      ["Today", { "last_seen@gte": endOfYesterday().toISOString() }],
+      ["This week", { "last_seen@gte": weekStart }],
+      ["Before this week", { "last_seen@lte": weekStart }],
+      ["Before this month", { "last_seen@lte": monthStart.toISOString() }],
+      [
+        "Before last month",
+        { "last_seen@lte": subMonths(monthStart, 1).toISOString() },
+      ],
+      ["Cold", { status: "cold" }],
+      ["Warm", { status: "warm" }],
+      ["Hot", { status: "hot" }],
+      ["In contract", { status: "in-contract" }],
+      ["VIP", { "tags@cs": "{1}" }],
+      ["Has open follow-ups", { "nb_tasks@gt": 0 }],
+      ["Me", { sales_id: 0 }],
+      ["Marie Curie", { sales_id: 1 }],
+    ];
+
+    for (const [name, filter] of options) {
+      const option = sideMenu.getByRole("button", { name, exact: true });
+      await option.click();
+      await expect.poll(() => readAddressFilter(screen)).toEqual(filter);
+      await expect.element(option).toHaveAttribute("aria-pressed", "true");
+      await option.click();
+      await expect.poll(() => readAddressFilter(screen)).toEqual({});
+    }
+    await pickSideFilter(screen, "Practice", "Harbor");
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ company_id: 1 });
+    await pickSideFilter(screen, "Specialty", "Dermatology");
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ company_id: 1, "title@ilike": "Dermatology" });
+    await screen.getByPlaceholder("Search name, company...").fill("avery");
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ company_id: 1, "title@ilike": "Dermatology", q: "avery" });
+  });
+
+  it("counts and clears the side menu filters, keeping the search and the cohort", async () => {
+    const pageFilters = { q: "test", prospect_cohort: "priority" };
+    const screen = await render(
+      <Prospects
+        filter={{ ...pageFilters, prospect_contactable: true, company_id: 1 }}
+      />,
+    );
+    const clear = screen.getByRole("button", { name: "Clear 2 filters" });
+
+    await expect.element(clear).toHaveTextContent("Clear 2");
+    await clear.click();
+
+    await expect.poll(() => readAddressFilter(screen)).toEqual(pageFilters);
+    await expect.element(clear).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByPlaceholder("Search name, company..."))
+      .toHaveValue("test");
+  });
+
+  it("counts one date filter when two presets share the same cutoff", async () => {
+    vi.setSystemTime(new Date(2026, 10, 3, 12));
+    const cutoff = new Date(2026, 10, 1).toISOString();
+    const screen = await render(<Prospects />);
+    const clear = screen.getByRole("button", { name: /^Clear \d/ });
+
+    await screen.getByRole("button", { name: "Before this month" }).click();
+
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ "last_seen@lte": cutoff });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+    await clear.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({});
+  });
+
+  it("counts a saved date filter that no longer matches a preset", async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12));
+    const cutoff = new Date(2026, 11, 20).toISOString();
+    const screen = await render(
+      <Prospects filter={{ "last_seen@lte": cutoff }} />,
+    );
+    const clear = screen.getByRole("button", { name: /^Clear \d/ });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+
+    await screen
+      .getByRole("button", { name: "Contactable", exact: true })
+      .click();
+
+    await expect.element(clear).toHaveTextContent("Clear 2");
+    await clear.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({});
+  });
+
+  it("offers each specialty once, and names one from an old link", async () => {
+    const screen = await render(
+      <Prospects filter={{ "title@ilike": "dermat" }} />,
+    );
+    await expect.element(screen.getByText("2 prospects")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Specialty: dermat" }).click();
+
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("option")
+          .elements()
+          .map((option) => option.textContent),
+      )
+      .toEqual(["Cardiology", "Dermatology", "dermat"]);
+  });
+
+  it("offers a specialty found only after the first 1,000 contacts", async () => {
+    const screen = await render(<ProspectsOverTwoPages />);
+
+    await pickSideFilter(screen, "Specialty", "Urology");
+
+    await expect.element(screen.getByText("1 prospect")).toBeVisible();
+  });
+
+  it("offers both practices of the same name on either side of a page boundary", async () => {
+    const screen = await render(<ProspectsWithTwinPractices />);
+    await screen.getByRole("button", { name: "Practice", exact: true }).click();
+    await screen.getByPlaceholder("Search", { exact: true }).fill("Twin");
+    const twins = screen.getByRole("option", { name: "Twin Practice" });
+
+    await expect.poll(() => twins.elements()).toHaveLength(2);
+    await twins.nth(1).click();
+
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ company_id: 1001 });
   });
 
   it("keeps the switch on screen when no prospect matches", async () => {
@@ -131,13 +277,13 @@ describe("ContactList", () => {
   it("clears a zero-result search typed just before, with every other filter", async () => {
     const screen = await render(<Prospects />);
     const search = screen.getByPlaceholder("Search name, company...");
-    const specialty = screen.getByRole("textbox", { name: "Specialty" });
     await expect.element(screen.getByText("3 prospects")).toBeVisible();
     await screen.getByRole("button", { name: "Priority" }).click();
+    await pickSideFilter(screen, "Specialty", "Cardiology");
     await search.fill("nobody");
     await expect.element(screen.getByText("No contacts found")).toBeVisible();
 
-    await specialty.fill("cardio");
+    await search.fill("nobody else");
     await screen
       .getByRole("button", { name: "Clear search and filters" })
       .click();
@@ -145,7 +291,9 @@ describe("ContactList", () => {
 
     await expect.element(screen.getByText("3 prospects")).toBeVisible();
     await expect.element(search).toHaveValue("");
-    await expect.element(specialty).toHaveValue("");
+    await expect
+      .element(screen.getByText("Any specialty", { exact: true }))
+      .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "All", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
@@ -430,15 +578,11 @@ describe("ContactList", () => {
 
   describe("account manager filter on mobile", () => {
     beforeAll(() => {
-      // Under the `md` breakpoint, so ResponsiveFilters renders its sheet, but
-      // still wide enough for the desktop list itself: production serves
-      // <ContactListMobile> at phone widths, and this desktop list collapses its
-      // name column to 0px there.
-      page.viewport(700, 800);
+      page.viewport(375, 667);
     });
 
     it("picks an account manager from inside the filter sheet", async () => {
-      const screen = await render(<AdminAccountManagerFilter />);
+      const screen = await render(<AdminAccountManagerFilterMobile />);
 
       await expect.element(screen.getByText("Ada Lovelace")).toBeVisible();
 
@@ -454,13 +598,26 @@ describe("ContactList", () => {
   });
 });
 
+type Screen = Awaited<ReturnType<typeof render>>;
+
+const readAddressFilter = (screen: Screen) =>
+  JSON.parse(
+    screen.getByLabelText("Address filter").element().textContent || "{}",
+  );
+
+const pickSideFilter = async (screen: Screen, name: string, option: string) => {
+  await screen
+    .getByRole("region", { name: "Contacts tools" })
+    .getByRole("button", { name, exact: true })
+    .click();
+  await screen.getByRole("option", { name: option }).click();
+};
+
 // FilterLiveForm applies an edit 500 ms after the last keystroke.
 const waitForFilterDebounce = () =>
   new Promise((resolve) => setTimeout(resolve, 800));
 
-const expectOutreachLinks = async (
-  screen: Awaited<ReturnType<typeof render>>,
-) => {
+const expectOutreachLinks = async (screen: Screen) => {
   await expect.element(screen.getByText("Casey Test")).toBeVisible();
   const links = Array.from(
     screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),

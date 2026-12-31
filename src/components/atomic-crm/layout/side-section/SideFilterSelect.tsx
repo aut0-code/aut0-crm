@@ -48,7 +48,7 @@ export const SideFilterSelect = ({
   const applied = value !== undefined && value !== "";
   const selected = choices?.find(({ id }) => String(id) === String(value));
   const appliedLabel = selected?.label ?? name;
-  useRegisterSideFilter({ keys: [source], applied });
+  useRegisterSideFilter([source]);
 
   const handleSelect = (id: SideFilterChoice["id"]) => {
     setFilters({ ...filterValues, [source]: id });
