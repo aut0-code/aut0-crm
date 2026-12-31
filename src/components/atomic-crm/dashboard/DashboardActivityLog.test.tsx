@@ -15,7 +15,20 @@ import {
 import { i18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
 import type { Db } from "../providers/fakerest/dataGenerator/types";
+import { getDataProvider } from "../providers/supabase/dataProvider";
 import { DashboardActivityLog } from "./DashboardActivityLog";
+
+vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://crm.invalid",
+    supabasePublishableKey: "test-key",
+  };
+});
+vi.mock("../providers/supabase/supabase", () => ({
+  getSupabaseClient: () => ({
+    auth: { getSession: async () => ({ data: { session: null } }) },
+  }),
+}));
 
 const VIEWER = buildSale({ id: 0, first_name: "Riley", last_name: "Chen" });
 const TEAMMATE = buildSale({ id: 1, first_name: "Sam", last_name: "Patel" });
@@ -98,6 +111,32 @@ const createServer = (data: Partial<Db>) => {
   return { readActivity, dataProvider: dataProvider as never };
 };
 
+/**
+ * Answers like PostgREST over deals imported in one batch, which all have the
+ * same date. Postgres may return rows that the requested order leaves tied in a
+ * different order for each limit, so this server reverses them past the first two.
+ */
+const stubImportedDeals = (count: number) => {
+  const imported = Array.from({ length: count }, (_, index) => ({
+    id: `deal.${index + 1}.created`,
+    type: "deal.created",
+    date: hoursBeforeNoon(1),
+    sales_id: VIEWER.id,
+    deal: { id: index + 1, name: `Deal ${index + 1}` },
+  }));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const { pathname, searchParams } = new URL(String(input));
+    if (!pathname.endsWith("/activity_log")) return Response.json([VIEWER]);
+    const limit = Number(searchParams.get("limit"));
+    const isOrderedById = /(^|,)id\./.test(searchParams.get("order") ?? "");
+    const found =
+      isOrderedById || limit > 2 ? [...imported].reverse() : imported;
+    return Response.json(found.slice(0, limit), {
+      headers: { "Content-Range": `0-${limit - 1}/${count}` },
+    });
+  });
+};
+
 const WithoutQueryRetries = ({ children }: { children: ReactNode }) => {
   const queryClient = useQueryClient();
   const defaults = queryClient.getDefaultOptions();
@@ -108,7 +147,9 @@ const WithoutQueryRetries = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-const renderCard = ({ dataProvider }: ReturnType<typeof createServer>) =>
+const renderCard = ({
+  dataProvider,
+}: Pick<ReturnType<typeof createServer>, "dataProvider">) =>
   render(
     <StoryWrapper dataProvider={dataProvider} i18nProvider={i18nProvider}>
       <WithoutQueryRetries>
@@ -131,6 +172,7 @@ const loadError = () =>
   page.getByText("The latest activity could not be loaded.");
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await i18nProvider.changeLocale("en");
 });
 
@@ -178,6 +220,22 @@ describe("DashboardActivityLog", () => {
     await expect.poll(rows).toHaveLength(15);
     await expect.element(showMore()).not.toBeInTheDocument();
     expect(sentences().at(-1)).toBe("Riley Chen added the deal Deal 15");
+  });
+
+  it("keeps the shown entries after Show more when an import gave them all the same date", async () => {
+    stubImportedDeals(21);
+    await renderCard({ dataProvider: getDataProvider() as never });
+    await expect.poll(rows).toHaveLength(2);
+    const shownFirst = sentences();
+
+    await showMore().click();
+    await expect.poll(rows).toHaveLength(12);
+    const shownSecond = sentences();
+    expect(shownSecond.slice(0, 2)).toEqual(shownFirst);
+
+    await showMore().click();
+    await expect.poll(rows).toHaveLength(21);
+    expect(sentences().slice(0, 12)).toEqual(shownSecond);
   });
 
   it("shows a contact that has no date without a time", async () => {

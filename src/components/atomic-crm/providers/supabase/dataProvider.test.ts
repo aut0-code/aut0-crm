@@ -227,6 +227,31 @@ describe("provider edit", () => {
   });
 });
 
+describe("activity log", () => {
+  it("asks for the newest first, undated entries last, with the id as tie-break", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      Response.json([], { headers: { "Content-Range": "*/0" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getDataProvider()
+      .getList("activity_log", {
+        filter: { company_id: 7 },
+        pagination: { page: 2, perPage: 20 },
+        sort: { field: "date", order: "DESC" },
+      })
+      .finally(() => vi.unstubAllGlobals());
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      company_id: "eq.7",
+      order: "date.desc.nullslast,id.desc.nullslast",
+      offset: "20",
+      limit: "20",
+    });
+  });
+});
+
 describe("contact timeline", () => {
   const fetchMock = vi.fn();
   const pagination = { page: 2, perPage: 20 };

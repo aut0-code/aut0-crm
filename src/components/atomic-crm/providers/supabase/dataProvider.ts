@@ -85,10 +85,11 @@ const getDataProviderWithCustomMethods = () => {
         );
       }
       if (resource === "activity_log") {
-        const { data, total } = await baseDataProvider.getList(
-          "activity_log",
-          params,
-        );
+        const { data, total } = await baseDataProvider.getList("activity_log", {
+          ...params,
+          // Imported records share one date: without the id tie-break, their order changes from page to page
+          sort: { field: "date.desc.nullslast,id", order: "DESC" },
+        });
         // Rename snake_case view columns to camelCase to match Activity type
         return {
           data: data.map((row: any) => ({
