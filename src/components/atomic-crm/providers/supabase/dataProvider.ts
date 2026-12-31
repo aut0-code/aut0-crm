@@ -25,6 +25,7 @@ import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
 import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
+import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
@@ -413,15 +414,18 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
   },
   {
     resource: "companies",
-    beforeGetList: async (params) => {
-      return applyFullTextSearch([
-        "name",
-        "phone_number",
-        "website",
-        "zipcode",
-        "city",
-        "state_abbr",
-      ])(params);
+    beforeGetList: async (params, dataProvider) => {
+      return applyCompanyVendorFilter(
+        applyFullTextSearch([
+          "name",
+          "phone_number",
+          "website",
+          "zipcode",
+          "city",
+          "state_abbr",
+        ])(params),
+        dataProvider,
+      );
     },
     beforeCreate: async (params) => {
       const createParams = await processCompanyLogo(params);
