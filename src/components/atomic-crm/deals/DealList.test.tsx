@@ -15,8 +15,10 @@ import {
 } from "@/test/StoryWrapper";
 
 import parityData from "../../../../docs/design/crm-redesign/parity-data.json";
+import { Layout } from "../layout/Layout";
 import { createDataProvider } from "../providers/fakerest";
 import { DEFAULT_USER } from "../providers/fakerest/authProvider";
+import type { Db } from "../providers/fakerest/dataGenerator/types";
 import {
   CONFIGURATION_STORE_KEY,
   type ConfigurationContextValue,
@@ -58,13 +60,31 @@ const parityDeals = (parityData.deals as ParityDeal[]).map(
     }),
 );
 
-const renderCards = async (deals: Deal[]) => {
-  vi.setSystemTime(parityData.now);
+const parityCategories = [
+  { value: "Practice pilot", label: "Practice pilot" },
+  { value: "Group rollout", label: "Group rollout" },
+];
+
+const renderCards = async (
+  deals: Deal[],
+  {
+    now = parityData.now,
+    layout,
+  }: { now?: string; layout?: typeof Layout } = {},
+) => {
+  vi.setSystemTime(now);
   await page.viewport(1440, 920);
   const screen = await render(
     <StoryWrapper
-      data={{ companies: parityCompanies, deals }}
+      data={{
+        companies: parityCompanies,
+        configuration: [
+          { id: 1, config: { dealCategories: parityCategories } },
+        ] as unknown as Db["configuration"],
+        deals,
+      }}
       initialEntries={["/deals"]}
+      layout={layout}
     >
       {null}
     </StoryWrapper>,
@@ -614,6 +634,171 @@ describe("above the board", () => {
       .toBeVisible();
     const { scrollWidth, clientWidth } = document.documentElement;
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  });
+});
+
+describe("the side menu", () => {
+  const ALL_DEALS = "11 deals, 6 still open";
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const renderSideMenu = async (now = parityData.now) => {
+    const { screen, getCard } = await renderCards(parityDeals, {
+      now,
+      layout: Layout,
+    });
+    const side = screen.getByRole("region", { name: "Deals tools" });
+    const readDeals = () =>
+      [...document.querySelectorAll("[data-rfd-draggable-id]")]
+        .map(
+          (card) =>
+            parityDeals[Number(card.getAttribute("data-rfd-draggable-id"))]
+              .name,
+        )
+        .sort();
+    const pick = async (group: string, option: string) => {
+      await side.getByRole("button", { name: group, exact: true }).click();
+      await screen.getByRole("option", { name: option, exact: true }).click();
+    };
+    return { screen, side, getCard, readDeals, pick };
+  };
+
+  it("holds the four filter groups in order", async () => {
+    await renderSideMenu();
+
+    expect(getRegion("side-section").innerText.split(/\n+/)).toEqual([
+      "Filter deals",
+      "Company",
+      "Any company",
+      "Category",
+      "Any category",
+      "Expected close",
+      "Past due",
+      "This month",
+      "Next month",
+      "Later",
+      "After signing",
+      "Needs onboarding",
+      "Waiting for first use",
+      "In use",
+    ]);
+  });
+
+  it.each([
+    [parityData.now, "Past due", []],
+    [parityData.now, "This month", []],
+    [
+      parityData.now,
+      "Next month",
+      ["Harborview anesthesia", "Summit Ortho pilot"],
+    ],
+    [
+      parityData.now,
+      "Later",
+      [
+        "Bayline group rollout",
+        "Clearpath dispute automation",
+        "Emergency group trial",
+        "Hand surgery add-on",
+      ],
+    ],
+    ["2027-01-29T12:00:00", "Past due", ["Harborview anesthesia"]],
+    ["2027-01-29T12:00:00", "This month", ["Summit Ortho pilot"]],
+    [
+      "2027-01-31T23:30:00",
+      "Next month",
+      [
+        "Bayline group rollout",
+        "Clearpath dispute automation",
+        "Emergency group trial",
+      ],
+    ],
+    [parityData.now, "Needs onboarding", ["Eastfield anesthesia"]],
+    [parityData.now, "Waiting for first use", ["Clearpath starter plan"]],
+    [parityData.now, "In use", ["Pinecrest partner plan"]],
+  ])("at %s, %s leaves only %j until Clear", async (now, option, names) => {
+    const { screen, side, readDeals } = await renderSideMenu(now);
+
+    await side.getByRole("button", { name: option }).click();
+
+    await expect.poll(readDeals).toEqual(names);
+    const clear = side.getByRole("button", { name: /^Clear/ });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+
+    await clear.click();
+
+    await expect.element(screen.getByText(ALL_DEALS)).toBeVisible();
+    await expect.poll(readDeals).toHaveLength(11);
+    await expect.element(clear).not.toBeInTheDocument();
+  });
+
+  it("filters by a company and a category, and removes each on its own", async () => {
+    const { side, readDeals, pick } = await renderSideMenu();
+
+    await pick("Company", "Summit Ortho");
+    await expect
+      .poll(readDeals)
+      .toEqual(["Hand surgery add-on", "Summit Ortho pilot"]);
+    await pick("Category", "Practice pilot");
+    await expect.poll(readDeals).toEqual(["Summit Ortho pilot"]);
+    await expect
+      .element(side.getByRole("button", { name: /^Clear/ }))
+      .toHaveTextContent("Clear 2");
+
+    await side
+      .getByRole("button", { name: "Remove filter Summit Ortho" })
+      .click();
+    await expect.poll(readDeals).toEqual(["Summit Ortho pilot"]);
+    await side
+      .getByRole("button", { name: "Remove filter Practice pilot" })
+      .click();
+    await expect.poll(readDeals).toHaveLength(11);
+  });
+
+  it("lists every company by name", async () => {
+    const { screen, side } = await renderSideMenu();
+
+    await side.getByRole("button", { name: "Company", exact: true }).click();
+    await expect.element(screen.getByRole("option").first()).toBeVisible();
+
+    const names = screen
+      .getByRole("option")
+      .elements()
+      .map((option) => option.textContent);
+    expect(names).toEqual(
+      parityData.companies
+        .map(({ name }) => name)
+        .sort((a, b) => a.localeCompare(b)),
+    );
+  });
+
+  it("keeps the side menu filter and the owner apart", async () => {
+    const { screen, side, readDeals, pick } = await renderSideMenu();
+    const all = screen.getByRole("button", { name: "All deals" });
+    const mine = screen.getByRole("button", { name: "My deals" });
+
+    await pick("Company", "Clearpath RCM");
+    await expect
+      .poll(readDeals)
+      .toEqual(["Clearpath dispute automation", "Clearpath starter plan"]);
+    await expect.element(all).toHaveAttribute("aria-pressed", "true");
+
+    await mine.click();
+    await expect.poll(readDeals).toEqual(["Clearpath dispute automation"]);
+    await expect.element(mine).toHaveAttribute("aria-pressed", "true");
+    const clear = side.getByRole("button", { name: /^Clear/ });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+
+    await clear.click();
+    await expect
+      .element(screen.getByText("8 deals, 6 still open"))
+      .toBeVisible();
+    await expect.element(mine).toHaveAttribute("aria-pressed", "true");
+
+    await all.click();
+    await expect.element(screen.getByText(ALL_DEALS)).toBeVisible();
   });
 });
 

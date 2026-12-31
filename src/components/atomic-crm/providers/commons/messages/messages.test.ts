@@ -62,6 +62,14 @@ describe("redesign area messages", () => {
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.companies.title", "Companies", "Entreprises"],
     ["crm.deals.title", "Deals", "Affaires"],
+    ["crm.deals.side.title", "Filter deals", "Filtrer les affaires"],
+    ["crm.deals.side.label", "Deals tools", "Outils des affaires"],
+    ["crm.deals.side.expected_close_options.past-due", "Past due", "En retard"],
+    [
+      "crm.deals.side.after_signing_options.waiting-first-use",
+      "Waiting for first use",
+      "En attente d'utilisation",
+    ],
     ["crm.forms.edit_contact", "Edit contact", "Modifier le contact"],
     ["crm.forms.new_contact", "New contact", "Nouveau contact"],
     [

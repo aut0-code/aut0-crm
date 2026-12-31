@@ -30,6 +30,7 @@ import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getContactTimeline } from "./contactTimeline";
+import { applyDealSideFilter } from "./dealSideFilter";
 import { getSearchResults } from "./search";
 import type { CrmDataProvider } from "../types";
 import {
@@ -216,6 +217,12 @@ export const createDataProvider = ({
         return baseDataProvider.getList(
           resource,
           await applyCompanyVendorFilter(params, baseDataProvider),
+        );
+      }
+      if (resource === "deals") {
+        return baseDataProvider.getList(
+          resource,
+          await applyDealSideFilter(params, baseDataProvider),
         );
       }
       return baseDataProvider.getList(resource, params);

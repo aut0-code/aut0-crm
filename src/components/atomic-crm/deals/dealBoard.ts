@@ -1,3 +1,5 @@
+import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
+
 import type { Deal } from "../types";
 import { getDealEstimate, type DealEstimate } from "./dealUtils";
 import { CLOSED_STAGES, getMoveRefusal, getNextStages } from "./stages";
@@ -14,7 +16,16 @@ export type ProgressStep = (typeof PROGRESS_STEPS)[number];
 
 type SigningDates = Pick<Deal, "stage" | "onboarded_on" | "first_used_on">;
 
-export type AfterSigning = "needs-onboarding" | "waiting-first-use" | "in-use";
+export const AFTER_SIGNING_OPTIONS = [
+  "needs-onboarding",
+  "waiting-first-use",
+  "in-use",
+] as const;
+
+export type AfterSigning = (typeof AFTER_SIGNING_OPTIONS)[number];
+
+export const isAfterSigning = (value: unknown): value is AfterSigning =>
+  AFTER_SIGNING_OPTIONS.some((option) => option === value);
 
 export const getAfterSigning = ({
   stage,
@@ -25,6 +36,11 @@ export const getAfterSigning = ({
   if (first_used_on) return "in-use";
   return onboarded_on ? "waiting-first-use" : "needs-onboarding";
 };
+
+export const matchesAfterSigning = (
+  deal: SigningDates,
+  option: AfterSigning,
+): boolean => getAfterSigning(deal) === option;
 
 const AFTER_SIGNING_STEP = {
   "needs-onboarding": "won",
@@ -38,6 +54,64 @@ export const getProgressStep = (deal: SigningDates): ProgressStep | null => {
   if (afterSigning) return AFTER_SIGNING_STEP[afterSigning];
   return deal.stage === "in-discussion" ? "in_discussion" : "initial";
 };
+
+export const EXPECTED_CLOSE_OPTIONS = [
+  "past-due",
+  "this-month",
+  "next-month",
+  "later",
+] as const;
+
+export type ExpectedClose = (typeof EXPECTED_CLOSE_OPTIONS)[number];
+
+export const isExpectedClose = (value: unknown): value is ExpectedClose =>
+  EXPECTED_CLOSE_OPTIONS.some((option) => option === value);
+
+export type ExpectedCloseRange = { lt?: string; gte?: string; lte?: string };
+
+const ISO_DAY = "yyyy-MM-dd";
+
+const formatDay = (date: Date) => format(date, ISO_DAY);
+
+/** The days of an option in the viewer's time zone. No day is in two options. */
+export const getExpectedCloseRange = (
+  option: ExpectedClose,
+  now: Date = new Date(),
+): ExpectedCloseRange => {
+  const today = formatDay(now);
+  const nextMonth = addMonths(startOfMonth(now), 1);
+  const ranges: Record<ExpectedClose, ExpectedCloseRange> = {
+    "past-due": { lt: today },
+    "this-month": { gte: today, lte: formatDay(endOfMonth(now)) },
+    "next-month": {
+      gte: formatDay(nextMonth),
+      lte: formatDay(endOfMonth(nextMonth)),
+    },
+    later: { gte: formatDay(addMonths(nextMonth, 1)) },
+  };
+  return ranges[option];
+};
+
+export const matchesExpectedClose = (
+  {
+    stage,
+    expected_closing_date,
+  }: Pick<Deal, "stage"> & { expected_closing_date?: string | null },
+  option: ExpectedClose,
+  now: Date = new Date(),
+): boolean => {
+  if (CLOSED_STAGES.includes(stage) || !expected_closing_date) return false;
+  const day = expected_closing_date.slice(0, ISO_DAY.length);
+  const { lt, gte, lte } = getExpectedCloseRange(option, now);
+  return (!lt || day < lt) && (!gte || day >= gte) && (!lte || day <= lte);
+};
+
+export const DEAL_SIDE_FILTER_KEYS = [
+  "company_id",
+  "categories@ov",
+  "expected_close",
+  "after_signing",
+] as const;
 
 type ProgressDates = SigningDates & Pick<Deal, "created_at" | "signed_on">;
 
