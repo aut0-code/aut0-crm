@@ -1,31 +1,19 @@
 import { useMutation } from "@tanstack/react-query";
 import {
+  Form,
   useDataProvider,
   useEditController,
   useNotify,
-  useRecordContext,
   useRedirect,
   useTranslate,
 } from "ra-core";
 import type { SubmitHandler } from "react-hook-form";
-import { SimpleForm } from "@/components/admin/simple-form";
-import { CancelButton } from "@/components/admin/cancel-button";
-import { SaveButton } from "@/components/admin/form";
-import { Card, CardContent } from "@/components/ui/card";
 
+import { PageTitle } from "../misc/redesign/PageTitle";
 import type { CrmDataProvider } from "../providers/types";
-import type { Sale, SalesFormData } from "../types";
+import type { SalesFormData } from "../types";
 import { getSalesErrorNotification } from "./salesErrorNotification";
-import { SalesInputs } from "./SalesInputs";
-
-function EditToolbar() {
-  return (
-    <div className="flex justify-end gap-4">
-      <CancelButton />
-      <SaveButton />
-    </div>
-  );
-}
+import { SalesFormCard } from "./SalesInputs";
 
 export function SalesEdit() {
   const { record } = useEditController();
@@ -72,32 +60,17 @@ export function SalesEdit() {
   };
 
   return (
-    <div className="max-w-lg w-full mx-auto mt-8">
-      <Card>
-        <CardContent>
-          <SimpleForm
-            toolbar={<EditToolbar />}
-            onSubmit={onSubmit as SubmitHandler<any>}
-            record={record}
-          >
-            <SaleEditTitle />
-            <SalesInputs />
-          </SimpleForm>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col gap-6">
+      {record && (
+        <PageTitle
+          title={translate("resources.sales.edit.title", {
+            name: `${record.first_name} ${record.last_name}`,
+          })}
+        />
+      )}
+      <Form onSubmit={onSubmit as SubmitHandler<any>} record={record}>
+        <SalesFormCard />
+      </Form>
     </div>
   );
 }
-
-const SaleEditTitle = () => {
-  const record = useRecordContext<Sale>();
-  const translate = useTranslate();
-  if (!record) return null;
-  return (
-    <h2 className="text-lg font-semibold mb-4">
-      {translate("resources.sales.edit.title", {
-        name: `${record.first_name} ${record.last_name}`,
-      })}
-    </h2>
-  );
-};

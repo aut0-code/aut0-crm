@@ -167,6 +167,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/SettingsMobileRows.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/settings/SettingsListInput.tsx",
           "type": "registry:component"
         },
@@ -620,6 +624,10 @@
         },
         {
           "path": "src/components/atomic-crm/misc/RelativeDate.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/MobileTitle.tsx",
           "type": "registry:component"
         },
         {
