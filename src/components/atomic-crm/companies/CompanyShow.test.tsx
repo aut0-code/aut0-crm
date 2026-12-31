@@ -271,11 +271,15 @@ describe("CompanyShow right column", () => {
       archived_at: "2026-12-01T09:00:00.000Z",
     }));
 
-  const listedDeals = (
+  // The activity panel links to the deals too, and stays mounted for a moment
+  // after the switch to the deals tab.
+  const dealsPanel = (
     screen: Awaited<ReturnType<typeof renderCompany>>,
-    prefix: string,
-  ) =>
-    screen.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
+    count: number,
+  ) => screen.getByRole("tabpanel", { name: `${count} deals`, exact: true });
+
+  const listedDeals = (panel: ReturnType<typeof dealsPanel>, prefix: string) =>
+    panel.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
 
   const expectText = (region: string) =>
     expect.poll(
@@ -414,7 +418,7 @@ describe("CompanyShow right column", () => {
     await screen.getByRole("link", { name: "View all deals (6)" }).click();
 
     await expect
-      .element(screen.getByRole("link", { name: /Deal 6/ }))
+      .element(dealsPanel(screen, 6).getByRole("link", { name: /^Deal 6/ }))
       .toBeVisible();
   });
 
@@ -426,8 +430,9 @@ describe("CompanyShow right column", () => {
 
     await screen.getByRole("link", { name: "View all deals (6)" }).click();
 
-    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(6);
-    expect(listedDeals(screen, "Archived")).toHaveLength(0);
+    const panel = dealsPanel(screen, 6);
+    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(6);
+    expect(listedDeals(panel, "Archived")).toHaveLength(0);
     await expect
       .element(screen.getByRole("tab", { name: "6 deals" }))
       .toBeVisible();
@@ -442,14 +447,15 @@ describe("CompanyShow right column", () => {
       { deals: buildDeals("Deal", 26) },
     );
     await screen.getByRole("link", { name: "View all deals (26)" }).click();
-    await expect.poll(() => listedDeals(screen, "Deal")).toHaveLength(25);
+    const panel = dealsPanel(screen, 26);
+    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(25);
 
     await screen.getByRole("link", { name: "Go to next page" }).click();
 
     await expect
-      .element(screen.getByRole("link", { name: /^Deal 26/ }))
+      .element(panel.getByRole("link", { name: /^Deal 26/ }))
       .toBeVisible();
-    expect(listedDeals(screen, "Deal")).toHaveLength(1);
+    expect(listedDeals(panel, "Deal")).toHaveLength(1);
   });
 
   it("says that a company with only archived deals has none on the deals tab", async () => {
