@@ -26,7 +26,7 @@ const TILE_SIZE = 68;
 
 export const CompanyHeader = ({ record }: { record: Company }) => {
   const translate = useTranslate();
-  const newRecord = { record: { company_id: record.id } };
+  const newRecord = { company_id: record.id };
 
   return (
     <div
@@ -48,7 +48,7 @@ export const CompanyHeader = ({ record }: { record: Company }) => {
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        <AddContactButton state={newRecord} />
+        <AddContactButton defaultValues={newRecord} />
         <Link
           to="/deals/create"
           state={newRecord}
@@ -88,9 +88,11 @@ const CompanySubtitle = ({ record }: { record: Company }) => {
   );
 };
 
-type NewRecordState = { record: { company_id: Identifier } };
-
-const AddContactButton = ({ state }: { state: NewRecordState }) => {
+const AddContactButton = ({
+  defaultValues,
+}: {
+  defaultValues: { company_id: Identifier };
+}) => {
   const translate = useTranslate();
   const hasCreatePage = !useIsMobile();
   const [isOpen, setIsOpen] = useState(false);
@@ -104,7 +106,7 @@ const AddContactButton = ({ state }: { state: NewRecordState }) => {
   return hasCreatePage ? (
     <Link
       to="/contacts/create"
-      state={state}
+      state={{ record: defaultValues }}
       className={cn(buttonVariants({ variant: "outline" }))}
     >
       {content}
@@ -117,7 +119,7 @@ const AddContactButton = ({ state }: { state: NewRecordState }) => {
       <ContactCreateSheet
         open={isOpen}
         onOpenChange={setIsOpen}
-        defaultValues={state.record}
+        defaultValues={defaultValues}
       />
     </>
   );
