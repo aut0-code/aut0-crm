@@ -30,7 +30,6 @@
     "@base-ui/react": "^1.8.0",
     "@fontsource-variable/outfit": "6.0.0",
     "@hello-pangea/dnd": "^18.0.1",
-    "@nivo/bar": "^0.99.0",
     "@streamparser/json-whatwg": "^0.0.22",
     "@supabase/supabase-js": "^2.90.1",
     "@tailwindcss/vite": "^4.2.2",

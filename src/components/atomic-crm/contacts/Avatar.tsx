@@ -4,6 +4,7 @@ import {
   Avatar as ShadcnAvatar,
 } from "@/components/ui/avatar";
 import { useRecordContext } from "ra-core";
+import type { ComponentProps } from "react";
 
 import {
   getAvatarColorIndex,
@@ -24,26 +25,44 @@ export const Avatar = (props: {
 }) => {
   const record = useRecordContext<PersonRecord>(props);
   const src = record?.avatar?.src;
-  const hasPhoto = isUploadedImageSrc(src);
   const name = [record?.first_name, record?.last_name]
     .filter(Boolean)
     .join(" ");
   // If we come from company page, the record is defined (to pass the company as a prop),
   // but neither of those fields are and this lead to an error when creating contact.
-  if (!hasPhoto && !name) {
+  if (!isUploadedImageSrc(src) && !name) {
     return null;
   }
 
-  const size = props.width ?? props.height ?? 40;
+  return (
+    <PersonAvatar
+      name={name}
+      src={src}
+      size={props.width ?? props.height ?? 40}
+      title={props.title}
+    />
+  );
+};
+
+export const PersonAvatar = ({
+  name,
+  src,
+  size,
+  ...props
+}: {
+  name: string;
+  src?: string;
+  size: number;
+} & Pick<ComponentProps<"span">, "title" | "aria-hidden">) => {
   const colorIndex = getAvatarColorIndex(name);
 
   return (
     <ShadcnAvatar
       className="font-semibold after:hidden"
       style={{ width: size, height: size }}
-      title={props.title}
+      {...props}
     >
-      {hasPhoto && <AvatarImage src={src} />}
+      {isUploadedImageSrc(src) && <AvatarImage src={src} />}
       <AvatarFallback
         className="leading-[1.45]"
         style={{

@@ -3,6 +3,7 @@ import {
   InfiniteListBase,
   RecordRepresentation,
   ShowBase,
+  useListContext,
   useShowContext,
   useTranslate,
 } from "ra-core";
@@ -20,7 +21,7 @@ import { Link, useSearchParams } from "react-router";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
-import { NoteCreate, NotesIterator, NotesIteratorMobile } from "../notes";
+import { NotesIteratorMobile, NotesList } from "../notes";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
 import { TagsListEdit } from "./TagsListEdit";
 import { ContactEditSheet } from "./ContactEditSheet";
@@ -30,10 +31,11 @@ import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { ContactTasksList } from "./ContactTasksList";
 import { OutreachDraft, OutreachDraftProvider } from "./OutreachDraft";
 import { useOutreachDraftContext } from "./outreachDraftContext";
-import type { Contact } from "../types";
+import type { Contact, ContactNote } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
 import { ContactHeader } from "./ContactHeader";
+import { ContactNoteComposer } from "./ContactNoteComposer";
 import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
 import { useContactProspect } from "./useContactProspect";
@@ -298,33 +300,39 @@ const ContactRecord = ({ record }: { record: Contact }) => {
         restrictionCodes={outreach?.restrictionCodes ?? []}
       />
       <ContactHeader record={record} />
-      <div className="mb-2 flex flex-wrap gap-8">
-        <div className="min-w-0 flex-[1_1_440px]">
-          <Card>
-            <CardContent>
-              <ProspectStatusBadge prospect={prospect} />
-              <InfiniteListBase
-                resource="contact_notes"
-                filter={{ contact_id: record.id }}
-                sort={{ field: "date", order: "DESC" }}
-                perPage={25}
-                disableSyncWithLocation
-                storeKey={false}
-                empty={
-                  <NoteCreate
-                    reference="contacts"
-                    showStatus
-                    className="mt-4"
-                  />
-                }
-              >
-                <NotesIterator reference="contacts" showStatus />
-              </InfiniteListBase>
-            </CardContent>
-          </Card>
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
+          <InfiniteListBase
+            resource="contact_notes"
+            filter={{ contact_id: record.id }}
+            sort={{ field: "date", order: "DESC" }}
+            perPage={25}
+            disableSyncWithLocation
+            storeKey={false}
+          >
+            <ContactNoteComposer record={record} />
+            <ContactNotesCard prospect={prospect} />
+          </InfiniteListBase>
         </div>
-        <ContactAside />
+        <ContactAside className="min-w-0 flex-[2_1_330px]" />
       </div>
     </div>
+  );
+};
+
+const ContactNotesCard = ({ prospect }: { prospect: Contact["prospect"] }) => {
+  const { data = [] } = useListContext<ContactNote>();
+  if (!prospect && data.length === 0) return null;
+  return (
+    <Card>
+      <CardContent>
+        {prospect && (
+          <div className="mb-4">
+            <ProspectStatusBadge prospect={prospect} />
+          </div>
+        )}
+        <NotesList showStatus />
+      </CardContent>
+    </Card>
   );
 };
