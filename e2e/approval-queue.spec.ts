@@ -268,7 +268,9 @@ test("approver sees pending drafts with every recipient text", async ({
     await openWithKeyboard(page, link);
 
     await expect(page).toHaveURL(new RegExp(`/#/approvals/${draft.draft_id}$`));
-    await expect(page.getByText(`Prepared by ${PREPARER}`)).toBeVisible();
+    await expect(
+      page.getByText(`Version 1 · Prepared by ${PREPARER} ·`),
+    ).toBeVisible();
     const recipients = section(page, "Recipients").getByRole("listitem");
     await expect(recipients).toHaveCount(draft.messages.length);
     for (const [index, message] of draft.messages.entries()) {
