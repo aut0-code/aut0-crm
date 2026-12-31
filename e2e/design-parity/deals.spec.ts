@@ -6,7 +6,7 @@ import {
   seedParityData,
   type Theme,
 } from "./parity";
-import { setUpStorybook } from "./storybook";
+import { regionOf, setUpStorybook } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
 const SCREEN = "deals";
@@ -22,6 +22,7 @@ const SPECIMEN_SCREEN = "states";
 const DRAG_REGION = "dragging-to-a-stage-that-accepts-the-deal";
 const DRAG_STORY_ID =
   "atomic-crm-deals-deal-list--dragging-to-a-stage-that-accepts-the-deal";
+const DRAG_COMPANY = "Bayline Surgical";
 
 test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
@@ -62,6 +63,8 @@ for (const theme of THEMES) {
   }, testInfo) => {
     const options = { browser, testInfo, screen: SPECIMEN_SCREEN, theme };
     const page = await openStory(options, DRAG_STORY_ID, DRAG_REGION);
+    // The card loads its company after the region is already visible.
+    await expect(regionOf(page, DRAG_REGION)).toContainText(DRAG_COMPANY);
 
     await compareRegion({ ...options, page, region: DRAG_REGION });
 
