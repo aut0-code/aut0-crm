@@ -21,7 +21,9 @@ const LANE_FILES = [
   "supabase/config.e2e.toml",
   "supabase/functions/.env",
 ];
-const LANE_SLOTS = [9, 8, 7, 6, 5, 4, 3, 2, 1];
+// check-local-crm.test.ts runs beside this suite and takes slots from 7 and 8 down,
+// so the fallbacks for slot 9 start at the other end.
+const LANE_SLOTS = [9, 1, 2, 3];
 const DOCKER_PORTS_PER_SLOT = 10;
 
 const dockerPortBase = (slot: number) => 54340 + 20 * slot;
@@ -44,14 +46,20 @@ const hold = (port: number, host: string) =>
     listener.listen({ port, host, ipv6Only: host.includes(":") }, resolve);
   });
 
-const isPortFree = (port: number) =>
+const canListen = (port: number, host: string) =>
   new Promise<boolean>((resolve) => {
     const server = createServer();
-    server.once("error", () => resolve(false));
-    server.listen({ port, host: "0.0.0.0" }, () =>
+    // A host without IPv6 fails the "::" probe with another code.
+    server.once("error", ({ code }: NodeJS.ErrnoException) =>
+      resolve(host === "::" && code !== "EADDRINUSE"),
+    );
+    server.listen({ port, host, ipv6Only: host === "::" }, () =>
       server.close(() => resolve(true)),
     );
   });
+
+const isPortFree = async (port: number) =>
+  (await canListen(port, "0.0.0.0")) && (await canListen(port, "::"));
 
 // An outgoing connection of the machine may already use a port of any one slot.
 const findFreeSlot = async () => {

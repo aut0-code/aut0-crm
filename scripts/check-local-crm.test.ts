@@ -44,7 +44,8 @@ const COMMITTED_FILES = [
 ];
 const HOSTED_URL = "https://hosted.example.invalid";
 const RAW_LOG = "raw-log-sentinel";
-// Slot 0 is the QA lane and factory-setup.test.ts uses slot 9.
+// Slot 0 is the QA lane. factory-setup.test.ts uses slot 9, or the first free one
+// from 1 up.
 const LANE_SLOTS = [7, 8, 6, 5, 4, 3, 2, 1];
 const PORTS_BETWEEN_SLOTS = 20;
 const PORTS_PER_STACK = 10;
