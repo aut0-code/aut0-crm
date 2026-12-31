@@ -7,6 +7,7 @@ import { AlertBanner } from "./redesign/AlertBanner";
 import { PageTitle } from "./redesign/PageTitle";
 import { SectionCard } from "./redesign/SectionCard";
 import { TableShell } from "./redesign/TableShell";
+import { DataImportButton } from "../dataImport/DataImportButton";
 import {
   type ImportFromJsonErrorState,
   type ImportFromJsonFailures,
@@ -84,6 +85,10 @@ const ImportFromJsonIdle = ({
       </p>
     </div>
     <ImportFromJsonForm importFile={importFile} translate={translate} />
+    <div className="mt-6 flex flex-col items-start gap-3 border-t pt-6">
+      <p className="text-sm">{translate("crm.import.idle.csv")}</p>
+      <DataImportButton label={translate("crm.data_import.button")} />
+    </div>
   </>
 );
 
