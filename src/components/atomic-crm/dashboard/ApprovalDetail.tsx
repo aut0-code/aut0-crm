@@ -21,9 +21,11 @@ import {
 } from "../companies/useAccountLinks";
 import { MobileBackButton } from "../misc/MobileBackButton";
 import {
+  APPROVAL_QUEUE_QUERY_KEY,
   decideOutreachDraft,
   fetchApprovalDraft,
   getDecisionErrorKey,
+  refreshPendingApprovalCount,
   type ApprovalDecision,
   type ApprovalDraft,
   type ApprovalRecipient,
@@ -50,7 +52,12 @@ export const ApprovalDetail = () => {
     refetch,
   } = useQuery({
     queryKey: ["approval-draft", draftId],
-    queryFn: () => fetchApprovalDraft(draftId).catch(rejectExpiredSession),
+    queryFn: async ({ client }) => {
+      const loaded =
+        await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
+      refreshPendingApprovalCount(client);
+      return loaded;
+    },
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
     staleTime: Infinity,
@@ -225,7 +232,7 @@ const DecisionForm = ({
       if (isSuccess) onReloaded();
     },
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["approval-queue"] }),
+      queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY }),
   });
   const reload = useMutation({
     mutationFn: () => refetch({ throwOnError: true }),

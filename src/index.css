@@ -88,6 +88,8 @@
   --color-sidebar-nav-icon: var(--sidebar-nav-icon);
   --color-sidebar-nav-highlight: var(--sidebar-nav-highlight);
   --color-sidebar-nav-active: var(--sidebar-nav-active);
+  --color-sidebar-badge-bg: var(--sidebar-badge-bg);
+  --color-sidebar-badge-fg: var(--sidebar-badge-fg);
   --color-sidebar-card: var(--sidebar-card);
   --color-sidebar-card-border: var(--sidebar-card-border);
   --color-sidebar-card-muted: var(--sidebar-card-muted);
@@ -185,6 +187,8 @@
   --sidebar-nav-icon: #9fb1c7;
   --sidebar-nav-highlight: #8eb4f5;
   --sidebar-nav-active: rgba(142, 180, 245, 0.18);
+  --sidebar-badge-bg: #ffffff;
+  --sidebar-badge-fg: #1a2e45;
   --sidebar-card: rgba(255, 255, 255, 0.05);
   --sidebar-card-border: rgba(255, 255, 255, 0.14);
   --sidebar-card-muted: #b4c2d4;

@@ -1,4 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
+import type { ComponentProps } from "react";
 import { render } from "vitest-browser-react";
 import { page as browserPage, userEvent } from "vitest/browser";
 
@@ -8,6 +9,7 @@ import type {
   DraftDecision,
   DraftRecipient,
 } from "../providers/supabase/compose-draft";
+import { Layout } from "../layout/Layout";
 import { ContactShow } from "./ContactShow";
 
 type Row = Record<string, unknown>;
@@ -128,6 +130,10 @@ const servePostgrest = async (path: string, body: string) => {
     })),
     crm_outreach_approval_decisions: decisions,
   };
+  if (path === "crm_outreach_approval_state") {
+    const headers = { "Content-Range": `*/${revisions.length ? 1 : 0}` };
+    return new Response(null, { headers });
+  }
   return Response.json(tables[path] ?? []);
 };
 
@@ -171,9 +177,11 @@ const holdFirstSave = () => {
 const openContact = async ({
   width,
   height,
+  layout,
 }: {
   width: number;
   height: number;
+  layout?: ComponentProps<typeof StoryWrapper>["layout"];
 }) => {
   await browserPage.viewport(width, height);
   mockIsMobile.mockReturnValue(width < 768);
@@ -191,6 +199,7 @@ const openContact = async ({
         silent: true,
       })}
       initialEntries={["/?tab=details"]}
+      layout={layout}
     >
       <ContactShow resource="contacts" id={AVERY} />
     </StoryWrapper>,
@@ -707,4 +716,21 @@ describe("OutreachDraft", () => {
       expect(dialog.getByText(retired).elements()).toHaveLength(warnings);
     },
   );
+});
+
+it("counts a new draft in the sidebar as soon as it is saved", async () => {
+  const { screen, compose, dialog, review, save } = await openContact({
+    ...VIEWPORTS[0],
+    layout: Layout,
+  });
+  const approvals = screen.getByRole("link", { name: /^Approvals/ });
+  await expect.element(approvals).toHaveTextContent("Approvals");
+  await compose.click();
+  await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+  await dialog.getByLabelText(/Message/).fill(BODY);
+  await review.click();
+
+  await save.click();
+
+  await expect.element(approvals).toHaveTextContent("Approvals1");
 });

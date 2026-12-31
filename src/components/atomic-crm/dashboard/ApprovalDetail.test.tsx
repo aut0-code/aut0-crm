@@ -23,7 +23,7 @@ const session = vi.hoisted(() => {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
   };
-  return { member: null as Member | null };
+  return { member: null as Member | null, isServerDown: false };
 });
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
@@ -31,12 +31,19 @@ vi.mock("../providers/supabase/supabase", async () => {
     auth: { persistSession: false },
     global: {
       fetch: async (input, init) => {
+        if (session.isServerDown) return new Response(null, { status: 403 });
         const { pathname, search } = new URL(String(input));
         const { status, body } = await commands.requestCrm(
           session.member!.userId,
           `${pathname}${search}`,
           init?.body ? String(init.body) : null,
         );
+        if (init?.method === "HEAD") {
+          const headers = {
+            "Content-Range": `*/${(body as unknown[]).length}`,
+          };
+          return new Response(null, { status, headers });
+        }
         return Response.json(body, { status });
       },
     },
@@ -142,7 +149,13 @@ const expectText = (container: Locator, text: string) =>
     .element(container)
     .toMatchTextContent(text, { normalizeWhitespace: false });
 
+const approvalsLink = () =>
+  page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Approvals/ });
+
 beforeEach(async () => {
+  session.isServerDown = false;
   await commands.resetApprovals();
 }, DATABASE_START_MS);
 
@@ -386,5 +399,105 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
       .element(page.getByText("No drafts are waiting for approval"))
       .toBeVisible();
     await expect.element(region("Decided")).not.toBeInTheDocument();
+  });
+});
+
+it("counts the waiting drafts in the sidebar and updates the count after a decision", async () => {
+  await page.viewport(1440, 1360);
+  const subjects = ["Intro", "Follow-up", "Update"];
+  for (const subject of subjects) await prepare([write(JORDAN, subject)]);
+  await openAs(AVERY, "/");
+  const approvals = approvalsLink();
+
+  await expect.element(approvals).toHaveTextContent("Approvals3");
+  await expect.element(button("Avery Approver Approver")).toBeVisible();
+  await approvals.click();
+  const pending = region("Pending").getByRole("link");
+  await expect.poll(() => pending.elements()).toHaveLength(subjects.length);
+  for (const subject of subjects) {
+    await expect.element(pending.filter({ hasText: subject })).toBeVisible();
+  }
+
+  await pending.filter({ hasText: "Intro" }).click();
+  await button("Approve").click();
+
+  await expectText(region("Decision history"), "Approved");
+  await expect.element(approvals).toHaveTextContent("Approvals2");
+  await approvals.click();
+  await expect.poll(() => pending.elements()).toHaveLength(2);
+});
+
+describe("Sidebar count after another session changes the drafts", () => {
+  const pendingDrafts = () => region("Pending").getByRole("link");
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+  });
+
+  it("matches the Pending list when the Approvals page opens", async () => {
+    const first = await prepare([write(JORDAN, "Intro")]);
+    await openAs(AVERY, "/");
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+    await prepare([write(JORDAN, "Follow-up")]);
+    await prepare([write(JORDAN, "Update")]);
+
+    await approvalsLink().click();
+
+    await expect.poll(() => pendingDrafts().elements()).toHaveLength(3);
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals3");
+
+    await page.getByRole("link", { name: "Today" }).click();
+    await approve(first);
+    await approvalsLink().click();
+
+    await expect.poll(() => pendingDrafts().elements()).toHaveLength(2);
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals2");
+  });
+
+  it("comes back with the Pending list when Retry succeeds", async () => {
+    await prepare([write(JORDAN, "Intro")]);
+    session.isServerDown = true;
+    await openAs(AVERY, "/approvals");
+    await expectText(page.getByRole("alert"), "Approvals could not be loaded.");
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+    session.isServerDown = false;
+
+    await button("Retry").click();
+
+    await expect.poll(() => pendingDrafts().elements()).toHaveLength(1);
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+  });
+
+  it("drops a draft that turns out to be decided when it opens", async () => {
+    const draft = await prepare([write(JORDAN, "Intro")]);
+    await openAs(AVERY, "/approvals");
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+    await approve(draft);
+
+    await pendingDrafts().click();
+
+    await expectText(region("Decision history"), "Approved");
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+  });
+
+  it("updates when the draft is reloaded after a refused decision", async () => {
+    const message = write(JORDAN, "Intro");
+    const { draft_id, revision_id } = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft_id}`);
+    await expect.element(button("Approve")).toBeVisible();
+    await callAs(TAYLOR, "revise_outreach_draft", {
+      p_draft_id: draft_id,
+      p_expected_revision_id: revision_id,
+      p_recipients: [{ ...message, body: "A second synthetic version." }],
+    });
+    await button("Approve").click();
+    await expect.element(button("Load the new version")).toBeVisible();
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals1");
+    await prepare([write(MORGAN, "Update")]);
+
+    await button("Load the new version").click();
+
+    await expect.element(button("Approve")).toBeVisible();
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals2");
   });
 });
