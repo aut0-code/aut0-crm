@@ -62,7 +62,7 @@ export const formatDateLabel = (
   }
 
   const isWithinNextYear =
-    daysAgo <= 0 && isBefore(date, addMonths(startOfDay(now), 12));
+    daysAgo <= 0 && isBefore(date, startOfDay(addMonths(now, 12)));
   return formatAs(
     isSameYear(date, now) || isWithinNextYear ? patterns.day : patterns.year,
   );
