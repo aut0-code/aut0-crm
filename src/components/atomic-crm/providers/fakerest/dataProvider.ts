@@ -24,11 +24,13 @@ import type {
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { getActivityLog } from "../commons/activity";
+import { getCompanyTimelineFilter } from "../commons/companyTimeline";
 import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { getCompanyAvatar } from "../commons/getCompanyAvatar";
 import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
+import { getCompanyTimeline } from "./companyTimeline";
 import { getContactTimeline } from "./contactTimeline";
 import { applyDealSideFilter } from "./dealSideFilter";
 import { getSearchResults } from "./search";
@@ -212,6 +214,18 @@ export const createDataProvider = ({
           {
             ...getContactTimelineFilter(params.filter),
             // The Supabase filter adapter around this provider renames it.
+            "entry_kind@neq": params.filter?.entry_kind_neq,
+          },
+        );
+        const start = (page - 1) * perPage;
+        return { data: all.slice(start, start + perPage), total: all.length };
+      }
+      if (resource === "company_timeline") {
+        const { page, perPage } = params.pagination;
+        const all = await getCompanyTimeline(
+          withSupabaseFilterAdapter(baseDataProvider),
+          {
+            ...getCompanyTimelineFilter(params.filter),
             "entry_kind@neq": params.filter?.entry_kind_neq,
           },
         );
