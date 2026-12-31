@@ -35,6 +35,14 @@ const readDetails = () =>
 const valueOf = (label: string) =>
   readDetails().find(([name]) => name === label)?.[1];
 
+const readEstimate = () =>
+  [...document.querySelectorAll('[data-region="estimated-fees"] dl > div')].map(
+    (figure) => [
+      figure.querySelector("dd")!.textContent,
+      figure.querySelector("dt")!.textContent,
+    ],
+  );
+
 const readNotes = () =>
   [...document.querySelectorAll('[data-region="notes"] ol > li')].map((item) =>
     item.textContent!.trim(),
@@ -272,6 +280,78 @@ describe("DealShow", () => {
     expect(valueOf("Up against")).toBeUndefined();
   });
 
+  it("shows the yearly forecast and the four numbers it comes from", async () => {
+    const screen = await render(<BoardDeal />);
+
+    await expect.element(screen.getByText("About $91K a year")).toBeVisible();
+    await expect
+      .element(screen.getByText("Our forecast, not a contract value."))
+      .toBeVisible();
+    expect(readEstimate()).toEqual([
+      ["60", "cases a month"],
+      ["70%", "expected win rate"],
+      ["$1,200", "average award"],
+      ["15%", "our fee"],
+    ]);
+  });
+
+  it("keeps the decimals of the numbers behind the estimate", async () => {
+    await render(
+      <Terms
+        deal={{
+          cases_per_month: 1250,
+          win_rate_percent: 62.5,
+          average_award: 1200.5,
+          fee_percent: 12.25,
+        }}
+      />,
+    );
+
+    await expect
+      .poll(() => readEstimate().map(([value]) => value))
+      .toEqual(["1,250", "62.5%", "$1,200.50", "12.25%"]);
+  });
+
+  it("shows an older amount as the estimate without the numbers", async () => {
+    const screen = await render(<Terms deal={{ amount: 48000 }} />);
+
+    await expect.element(screen.getByText("About $48K a year")).toBeVisible();
+    expect(readEstimate()).toEqual([]);
+  });
+
+  it("asks for the numbers when there is nothing to estimate", async () => {
+    const screen = await render(<Terms deal={{ amount: null }} />);
+
+    await expect
+      .element(
+        screen.getByText(
+          "Add cases a month, win rate and average award to see a yearly estimate.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Add estimate" }))
+      .toHaveAttribute("href", "/deals/1");
+    await expect
+      .element(screen.getByText(/^About .* a year$/))
+      .not.toBeInTheDocument();
+  });
+
+  it("does not offer to add an estimate to an archived deal", async () => {
+    const screen = await render(
+      <Terms
+        deal={{ amount: null, archived_at: "2026-01-10T09:00:00.000Z" }}
+      />,
+    );
+
+    await expect
+      .element(screen.getByText(/to see a yearly estimate/))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Add estimate" }))
+      .not.toBeInTheDocument();
+  });
+
   it("starts each section at the design's fraction of a pixel, which sets its captured height", async () => {
     const screen = await render(<BoardDeal />);
     const participants = screen
@@ -282,7 +362,12 @@ describe("DealShow", () => {
     await expect.poll(readNotes).toHaveLength(1);
 
     const { regions } = designRegions.deal;
-    for (const region of ["details", "participants", "notes"] as const) {
+    for (const region of [
+      "estimated-fees",
+      "details",
+      "participants",
+      "notes",
+    ] as const) {
       const [, designTop] = regions[region];
       expect(readRegionOffset(region), region).toBeCloseTo(
         fractionOf(designTop),
