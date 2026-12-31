@@ -5,6 +5,7 @@ import {
   seedParityData,
   type Theme,
 } from "./parity";
+import { setUpStorybook } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
 const SCREEN = "deal";
@@ -16,6 +17,9 @@ const OWNED_REGIONS = [
   "participants",
   "notes",
 ];
+const SPECIMEN_SCREEN = "components";
+const SPECIMEN_REGION = "not-enough-to-estimate-yet";
+const SPECIMEN_STORY_ID = "atomic-crm-deals-deal-show--not-enough-to-estimate";
 const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
 const PHONE_BREAKPOINT = 768;
 const SHEET_WIDTH = 600;
@@ -24,6 +28,8 @@ test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
   seedParityData();
 });
+
+const { openStory } = setUpStorybook();
 
 const sheetOf = (page: Page) =>
   page.getByRole("dialog", { name: "Summit Ortho pilot" });
@@ -42,6 +48,7 @@ const openSheet = async (options: Parameters<typeof openScreen>[0]) => {
   const sheet = sheetOf(page);
   await expect(sheet.getByText("Orthopedics")).toBeVisible();
   await expect(sheet.getByText("15% of wins")).toBeVisible();
+  await expect(sheet.getByText("About $91K a year")).toBeVisible();
   await expect(sheet.locator('[data-region="details"]')).toContainText(
     "Meridian Claims Law, NSA disputes",
   );
@@ -71,6 +78,17 @@ for (const theme of THEMES) {
       await page.context().close();
     });
   }
+
+  test(`${theme} ${SPECIMEN_SCREEN}/${SPECIMEN_REGION} matches its reference`, async ({
+    browser,
+  }, testInfo) => {
+    const options = { browser, testInfo, screen: SPECIMEN_SCREEN, theme };
+    const page = await openStory(options, SPECIMEN_STORY_ID, SPECIMEN_REGION);
+
+    await compareRegion({ ...options, page, region: SPECIMEN_REGION });
+
+    await page.context().close();
+  });
 }
 
 test("the deal sheet scrolls nothing sideways at any width", async ({
