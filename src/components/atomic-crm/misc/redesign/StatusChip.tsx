@@ -43,9 +43,10 @@ export const StatusChip = ({
   className,
 }: {
   meaning: ChipMeaning;
-  label: string;
+  label: string | null;
   className?: string;
 }) => {
+  if (!label?.trim()) return null;
   const { tone, marker: Marker } = CHIP_MEANINGS[meaning];
   return (
     <span

@@ -94,6 +94,30 @@ describe("StatusChip", () => {
     },
   );
 
+  it.each([
+    { blank: "an empty", label: "" },
+    { blank: "a whitespace-only", label: " \t\u00a0 " },
+    { blank: "a cleared", label: null },
+  ])("draws no chip for $blank label", async ({ label }) => {
+    const screen = await render(
+      <>
+        {CHIPS.map(({ meaning }) => (
+          <StatusChip key={meaning} meaning={meaning} label={label} />
+        ))}
+      </>,
+    );
+
+    expect(screen.container.childElementCount).toBe(0);
+  });
+
+  it("keeps the chip when spaces surround its text", async () => {
+    const screen = await render(<StatusChip meaning="hot" label="  Hot  " />);
+
+    await expect
+      .element(screen.getByText("Hot", { exact: true }))
+      .toBeVisible();
+  });
+
   it("labels the stored in-contract status In contract", async () => {
     const status = defaultNoteStatuses.find(
       ({ value }) => value === "in-contract",
