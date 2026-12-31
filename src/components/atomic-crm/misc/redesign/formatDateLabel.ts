@@ -61,8 +61,9 @@ export const formatDateLabel = (
     return formatAs(patterns.weekday);
   }
 
+  // Both startOfDay calls matter: a clock change can skip midnight today or `now`'s hour next year.
   const isWithinNextYear =
-    daysAgo <= 0 && isBefore(date, startOfDay(addMonths(now, 12)));
+    daysAgo <= 0 && isBefore(date, startOfDay(addMonths(startOfDay(now), 12)));
   return formatAs(
     isSameYear(date, now) || isWithinNextYear ? patterns.day : patterns.year,
   );

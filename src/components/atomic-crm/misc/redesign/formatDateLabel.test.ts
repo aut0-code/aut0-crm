@@ -85,8 +85,10 @@ describe("formatDateLabel", () => {
     ["America/Havana", "2026-03-08T12:00:00Z", "2027-03-07", "Mar 7"],
     ["America/Havana", "2026-03-08T12:00:00Z", "2027-03-08", "Mar 8, 2027"],
     ["America/Santiago", "2026-09-06T15:00:00Z", "2027-09-06", "Sep 6, 2027"],
+    ["America/Nuuk", "2027-03-25T23:30:00-02:00", "2028-03-24", "Mar 24"],
+    ["America/Nuuk", "2027-03-25T23:30:00-02:00", "2028-03-25", "Mar 25, 2028"],
   ])(
-    "in %s, when clocks skip midnight at %s, labels the day %s as %s",
+    "in %s at %s, labels the day %s as %s across a clock change",
     async (timezone, now, value, expected) => {
       await commands.setTimezone(timezone);
 
