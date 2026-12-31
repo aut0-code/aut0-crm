@@ -26,6 +26,7 @@ vi.mock("../root/config", () => ({
 }));
 
 const EXPIRED = "This link no longer works";
+const PAST_TOKEN_LIFETIME_MS = 3_610_000;
 const OTHER_ADDRESS = "someone.else@aut0.io";
 
 const invitee = {
@@ -94,17 +95,39 @@ const expectToday = async (screen: RenderResult) => {
   await expect.poll(() => window.location.hash).toBe("#/");
 };
 
-const expectExpired = async (screen: RenderResult) => {
+const expectDeadLink = async (screen: RenderResult) => {
   await expect
     .element(screen.getByRole("heading", { name: EXPIRED }))
     .toBeVisible();
   await expect
     .element(screen.getByLabelText("New password"))
     .not.toBeInTheDocument();
+};
+
+const expectExpired = async (screen: RenderResult) => {
+  await expectDeadLink(screen);
+  await expect
+    .element(screen.getByText("Invitation links expire and can be used once."))
+    .toBeVisible();
   await screen.getByRole("link", { name: "Go to sign in" }).click();
   await expect
     .element(screen.getByRole("button", { name: "Sign in", exact: true }))
     .toBeVisible();
+};
+
+const expectExpiredRecovery = async (screen: RenderResult) => {
+  await expectDeadLink(screen);
+  expect(document.body.textContent).toContain(
+    "Password reset links expire and can be used once.",
+  );
+  expect(document.body.textContent).not.toMatch(/invitation/i);
+};
+
+const letAccessTokenExpire = () => {
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(
+    () => now() + PAST_TOKEN_LIFETIME_MS,
+  );
 };
 
 describe("invitation and recovery links", () => {
@@ -117,6 +140,7 @@ describe("invitation and recovery links", () => {
 
   afterEach(async () => {
     await cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
     sessionStorage.clear();
@@ -162,6 +186,14 @@ describe("invitation and recovery links", () => {
         return server.createInvitationLink(invitee);
       },
     },
+    {
+      reason: "the member was disabled and its token has expired",
+      getPath: () => {
+        server.revoke(invitee);
+        server.allowRefresh(invitee);
+        return server.createExpiredInvitationLink(invitee);
+      },
+    },
   ])(
     "explains that a link no longer works when $reason",
     async ({ getPath }) => {
@@ -201,6 +233,39 @@ describe("invitation and recovery links", () => {
 
     await expectToday(reloaded);
   });
+
+  it.each([
+    {
+      type: "invitation",
+      createLink: () => server.createInvitationLink(invitee),
+      heading: "Join aut0 CRM",
+      button: "Save password and continue",
+    },
+    {
+      type: "recovery",
+      createLink: () => server.createRecoveryLink(invitee),
+      heading: "Choose your password",
+      button: "Save",
+    },
+  ])(
+    "keeps the $type usable after reloads once its access token expired",
+    async ({ createLink, heading, button }) => {
+      server.allowRefresh(invitee);
+      const screen = await openApp(createLink());
+      const title = { name: heading };
+      await expect.element(screen.getByRole("heading", title)).toBeVisible();
+      await screen.unmount();
+      letAccessTokenExpire();
+
+      const reloaded = await openApp("/set-password");
+      await expect.element(reloaded.getByRole("heading", title)).toBeVisible();
+      await reloaded.unmount();
+      const reloadedAgain = await openApp("/set-password");
+      await savePassword(reloadedAgain, button);
+
+      await expectToday(reloadedAgain);
+    },
+  );
 
   it("offers a retry while the server cannot be reached", async () => {
     server.goOffline();
@@ -252,6 +317,38 @@ describe("invitation and recovery links", () => {
     await savePassword(screen, "Save");
 
     await expectToday(screen);
+  });
+
+  it("sends the member to a new password reset when recovery dies before the save", async () => {
+    const screen = await openApp(server.createRecoveryLink(invitee));
+    await expect
+      .element(screen.getByRole("heading", { name: "Choose your password" }))
+      .toBeVisible();
+    server.revokeTokens();
+
+    await savePassword(screen, "Save");
+
+    await expectExpiredRecovery(screen);
+    await screen.unmount();
+    const reloaded = await openApp("/set-password");
+    await expectExpiredRecovery(reloaded);
+    await reloaded.getByRole("link", { name: "Request a new link" }).click();
+    await expect
+      .element(reloaded.getByRole("button", { name: "Reset Password" }))
+      .toBeVisible();
+  });
+
+  it("sends the member to a new password reset when recovery can no longer refresh", async () => {
+    const screen = await openApp(server.createRecoveryLink(invitee));
+    await expect
+      .element(screen.getByRole("heading", { name: "Choose your password" }))
+      .toBeVisible();
+    await screen.unmount();
+    letAccessTokenExpire();
+
+    const reloaded = await openApp("/set-password");
+
+    await expectExpiredRecovery(reloaded);
   });
 
   it("explains a dead link in French", async () => {

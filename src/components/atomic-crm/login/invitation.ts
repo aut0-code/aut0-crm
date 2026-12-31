@@ -1,4 +1,5 @@
 import {
+  AuthSessionMissingError,
   createClient,
   isAuthApiError,
   isAuthError,
@@ -10,10 +11,12 @@ import type { Sale } from "../types";
 
 const PENDING_LINK_KEY = "aut0.crm.pending_invitation";
 
-export interface PendingLink {
-  accessToken: string;
-  refreshToken: string;
-  type: "invite" | "recovery";
+type LinkType = "invite" | "recovery";
+
+interface PendingLink {
+  /** Absent once the link is dead: only its type is still worth knowing. */
+  tokens?: { accessToken: string; refreshToken: string };
+  type: LinkType;
 }
 
 export type Invitee = Pick<
@@ -22,12 +25,20 @@ export type Invitee = Pick<
 >;
 
 export type LinkContent =
-  | { status: "expired" }
+  | { status: "expired"; type: LinkType }
   | { status: "recovery" }
   | { status: "invite"; invitee: Invitee };
 
 export const clearPendingLink = (): void =>
   sessionStorage.removeItem(PENDING_LINK_KEY);
+
+const savePendingLink = (link: PendingLink): void =>
+  sessionStorage.setItem(PENDING_LINK_KEY, JSON.stringify(link));
+
+export const readPendingLink = (): PendingLink => {
+  const saved = sessionStorage.getItem(PENDING_LINK_KEY);
+  return saved == null ? { type: "invite" } : JSON.parse(saved);
+};
 
 export const replacePendingLink = (search: string): void => {
   const params = new URLSearchParams(search);
@@ -37,31 +48,36 @@ export const replacePendingLink = (search: string): void => {
     clearPendingLink();
     return;
   }
-  const link: PendingLink = {
-    accessToken,
-    refreshToken,
+  savePendingLink({
+    tokens: { accessToken, refreshToken },
     type: params.get("type") === "invite" ? "invite" : "recovery",
-  };
-  sessionStorage.setItem(PENDING_LINK_KEY, JSON.stringify(link));
+  });
 };
 
-export const readPendingLink = (): PendingLink | undefined => {
-  const saved = sessionStorage.getItem(PENDING_LINK_KEY);
-  return saved == null ? undefined : JSON.parse(saved);
-};
+export const forgetTokens = (): void =>
+  savePendingLink({ type: readPendingLink().type });
+
+const DEAD_SESSION_CODES = [
+  "invalid_jwt",
+  "refresh_token_already_used",
+  "refresh_token_not_found",
+  "session_expired",
+  "user_banned",
+];
 
 export const isRejectedLink = (error: unknown): boolean =>
   isAuthSessionMissingError(error) ||
-  (isAuthApiError(error) &&
-    (error.status === 401 ||
-      error.status === 403 ||
-      error.code?.startsWith("refresh_token_") === true));
+  (isAuthError(error) && DEAD_SESSION_CODES.includes(String(error.code))) ||
+  (isAuthApiError(error) && (error.status === 401 || error.status === 403));
 
-// The shared client would sign the person in before they choose a password.
-export const loadLink = async ({
+/**
+ * Checks the tokens like a save does, refreshing an expired access token. The
+ * shared client would sign the person in before they choose a password.
+ */
+const openSession = async ({
   accessToken,
-  type,
-}: PendingLink): Promise<LinkContent> => {
+  refreshToken,
+}: NonNullable<PendingLink["tokens"]>) => {
   const client = createClient(
     config.supabaseUrl!,
     config.supabasePublishableKey!,
@@ -72,30 +88,65 @@ export const loadLink = async ({
         detectSessionInUrl: false,
         storageKey: PENDING_LINK_KEY,
       },
-      global: { headers: { Authorization: `Bearer ${accessToken}` } },
     },
   );
-
-  const { data, error } = await client.auth.getUser(accessToken);
-  if (isRejectedLink(error)) return { status: "expired" };
+  const { data, error } = await client.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
   if (error) throw error;
-  if (type === "recovery") return { status: "recovery" };
+  if (!data.session) throw new AuthSessionMissingError();
+  return data.session;
+};
 
-  const { data: sale, error: saleError } = await client
+const readInvitedSale = async (accessToken: string, userId: string) => {
+  const client = createClient(
+    config.supabaseUrl!,
+    config.supabasePublishableKey!,
+    { accessToken: async () => accessToken },
+  );
+  const { data, error } = await client
     .from("sales")
     .select("first_name, last_name, avatar, disabled")
-    .eq("user_id", data.user.id)
+    .eq("user_id", userId)
     .maybeSingle<
       Pick<Sale, "first_name" | "last_name" | "avatar" | "disabled">
     >();
-  if (saleError) throw saleError;
-  if (sale == null || sale.disabled) return { status: "expired" };
+  if (error) throw error;
+  return data;
+};
 
-  const { first_name, last_name, avatar } = sale;
-  return {
-    status: "invite",
-    invitee: { first_name, last_name, avatar, email: data.user.email ?? "" },
-  };
+export const loadLink = async (): Promise<LinkContent> => {
+  const { type, tokens } = readPendingLink();
+  if (!tokens) return { status: "expired", type };
+
+  try {
+    const session = await openSession(tokens);
+    // A refresh uses up the old tokens. Another link may have replaced them.
+    if (readPendingLink().tokens?.refreshToken === tokens.refreshToken) {
+      savePendingLink({
+        type,
+        tokens: {
+          accessToken: session.access_token,
+          refreshToken: session.refresh_token,
+        },
+      });
+    }
+    if (type === "recovery") return { status: "recovery" };
+
+    const { user } = session;
+    const sale = await readInvitedSale(session.access_token, user.id);
+    if (sale == null || sale.disabled) return { status: "expired", type };
+
+    const { first_name, last_name, avatar } = sale;
+    return {
+      status: "invite",
+      invitee: { first_name, last_name, avatar, email: user.email ?? "" },
+    };
+  } catch (error: unknown) {
+    if (isRejectedLink(error)) return { status: "expired", type };
+    throw error;
+  }
 };
 
 export const isOutsideGoogleDomain = (email: string): boolean => {

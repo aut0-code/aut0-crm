@@ -29,10 +29,19 @@ const Heading = ({
   </div>
 );
 
+/**
+ * Room for the Google button, its hint and the divider, so that the form sits
+ * where the design puts it: 46px, two 14px lines and the 16px gaps they add.
+ */
+const GOOGLE_BLOCK_ROOM = "md:mb-[134.6px]";
+
 const InviteeCard = ({ invitee }: { invitee: Invitee }) => (
   <div
     data-testid="invitee"
-    className="flex items-center gap-3 rounded-[10px] bg-muted px-3.5 py-3"
+    className={cn(
+      "flex items-center gap-3 rounded-[10px] bg-muted px-3.5 py-3",
+      GOOGLE_BLOCK_ROOM,
+    )}
   >
     <span aria-hidden="true" className="flex shrink-0">
       <Avatar record={invitee} width={AVATAR_SIZE} />
@@ -144,22 +153,56 @@ export const RecoveryForm = (props: PasswordFormProps) => {
   );
 };
 
-export const ExpiredLink = () => {
+const ExpiredLink = ({
+  reason,
+  help,
+  to,
+  action,
+}: {
+  reason: ReactNode;
+  help: ReactNode;
+  to: string;
+  action: ReactNode;
+}) => {
   const translate = useTranslate();
 
   return (
     <>
       <Heading
         title={translate("crm.auth.link_expired_title")}
-        subtitle={translate("crm.auth.link_expired_reason")}
+        subtitle={reason}
       />
-      <p className="text-foreground-soft">
-        {translate("crm.auth.link_expired_help")}
-      </p>
-      <Link to="/login" className={cn(buttonVariants(), ACTION_CLASS)}>
-        {translate("crm.auth.go_to_sign_in")}
+      <p className="text-foreground-soft">{help}</p>
+      <Link to={to} className={cn(buttonVariants(), ACTION_CLASS)}>
+        {action}
       </Link>
     </>
+  );
+};
+
+export const ExpiredInvitationLink = () => {
+  const translate = useTranslate();
+
+  return (
+    <ExpiredLink
+      reason={translate("crm.auth.link_expired_reason")}
+      help={translate("crm.auth.link_expired_help")}
+      to="/login"
+      action={translate("crm.auth.go_to_sign_in")}
+    />
+  );
+};
+
+export const ExpiredRecoveryLink = () => {
+  const translate = useTranslate();
+
+  return (
+    <ExpiredLink
+      reason={translate("crm.auth.recovery_expired_reason")}
+      help={translate("crm.auth.recovery_expired_help")}
+      to="/forgot-password"
+      action={translate("crm.auth.request_new_link")}
+    />
   );
 };
 

@@ -39,7 +39,6 @@ const COMPARED_STYLES = [
   "font-weight",
   "letter-spacing",
 ];
-const FORM_GAP_PX = 16;
 /** Chromium lays out in 1/64 px, and the pack rounds its boxes to 0.01 px. */
 const BOX_TOLERANCE_PX = 0.03;
 
@@ -115,19 +114,6 @@ const formOf = (page: Page) => page.locator('[data-region="form"]');
 const textOf = (page: Page, text: string) =>
   formOf(page).getByText(text, { exact: true });
 
-const reserveGoogleBlock = (page: Page) => {
-  const [, googleTop] = measuredBox("Continue with Google");
-  const [, passwordTop] = measuredBox("New password");
-  return page.getByTestId("invitee").evaluate(
-    (card, height) => {
-      const spacer = document.createElement("div");
-      spacer.style.height = `${height}px`;
-      card.after(spacer);
-    },
-    passwordTop - googleTop - FORM_GAP_PX,
-  );
-};
-
 const expectBox = async (
   element: Locator,
   name: string,
@@ -170,7 +156,6 @@ for (const theme of THEMES) {
       theme,
     });
     await expect(page.getByText(/Google|or choose a password/)).toHaveCount(0);
-    await reserveGoogleBlock(page);
 
     for (const text of [...STYLED_TEXTS, SAVE]) {
       await expectBox(textOf(page, text), text, measuredBox(text));

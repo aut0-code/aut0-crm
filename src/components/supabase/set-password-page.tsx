@@ -4,20 +4,21 @@ import { useSetPassword } from "ra-supabase-core";
 import { useLocation, useNavigate } from "react-router";
 
 import {
-  ExpiredLink,
+  ExpiredInvitationLink,
+  ExpiredRecoveryLink,
   InvitationForm,
   RecoveryForm,
   UnavailableLink,
 } from "@/components/atomic-crm/login/InvitationForm";
 import {
   clearPendingLink,
+  forgetTokens,
   getPasswordRefusal,
   isRejectedLink,
   loadLink,
   readPendingLink,
   replacePendingLink,
   type LinkContent,
-  type PendingLink,
 } from "@/components/atomic-crm/login/invitation";
 import { ListSkeleton } from "@/components/atomic-crm/misc/redesign/ListSkeleton";
 import { Layout } from "@/components/supabase/layout";
@@ -25,16 +26,13 @@ import { Layout } from "@/components/supabase/layout";
 type LinkState =
   LinkContent | { status: "loading" } | { status: "unavailable" };
 
-const useLinkContent = (link: PendingLink | undefined) => {
-  const [state, setState] = useState<LinkState>({
-    status: link ? "loading" : "expired",
-  });
+const useLinkContent = () => {
+  const [state, setState] = useState<LinkState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!link) return;
     let isCurrent = true;
-    loadLink(link)
+    loadLink()
       .catch((): LinkState => ({ status: "unavailable" }))
       .then((nextState) => {
         if (isCurrent) setState(nextState);
@@ -42,15 +40,15 @@ const useLinkContent = (link: PendingLink | undefined) => {
     return () => {
       isCurrent = false;
     };
-  }, [link, attempt]);
+  }, [attempt]);
 
   useEffect(() => {
-    if (state.status === "expired") clearPendingLink();
+    if (state.status === "expired") forgetTokens();
   }, [state.status]);
 
   return {
     state,
-    expire: () => setState({ status: "expired" }),
+    expire: () => setState({ status: "expired", type: readPendingLink().type }),
     retry: () => {
       setState({ status: "loading" });
       setAttempt((count) => count + 1);
@@ -61,8 +59,7 @@ const useLinkContent = (link: PendingLink | undefined) => {
 const LinkSkeleton = () => <ListSkeleton data-slot="skeleton" />;
 
 const OpenedLink = () => {
-  const [link] = useState(readPendingLink);
-  const { state, expire, retry } = useLinkContent(link);
+  const { state, expire, retry } = useLinkContent();
   const redirect = useRedirect();
   const translate = useTranslate();
   const [savePassword, { error, isPending }] = useSetPassword({
@@ -78,19 +75,27 @@ const OpenedLink = () => {
   if (state.status === "loading") return <LinkSkeleton />;
   if (state.status === "unavailable")
     return <UnavailableLink onRetry={retry} />;
-  if (state.status === "expired" || !link) return <ExpiredLink />;
+  if (state.status === "expired")
+    return state.type === "recovery" ? (
+      <ExpiredRecoveryLink />
+    ) : (
+      <ExpiredInvitationLink />
+    );
 
   const formProps = {
     error:
       error &&
       (getPasswordRefusal(error) ?? translate("crm.auth.save_password_failed")),
     isSaving: isPending,
-    onSubmit: (password: string) =>
+    onSubmit: (password: string) => {
+      const { tokens } = readPendingLink();
+      if (!tokens) return expire();
       savePassword({
-        access_token: link.accessToken,
-        refresh_token: link.refreshToken,
+        access_token: tokens.accessToken,
+        refresh_token: tokens.refreshToken,
         password,
-      }),
+      });
+    },
   };
   return state.status === "recovery" ? (
     <RecoveryForm {...formProps} />

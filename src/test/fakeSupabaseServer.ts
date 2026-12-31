@@ -8,7 +8,11 @@ export const FAKE_PASSWORD = "synthetic-password";
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // Without this version, the client ignores the error codes.
+      "X-Supabase-Api-Version": "2024-01-01",
+    },
   });
 
 const encode = (value: object) =>
@@ -29,8 +33,10 @@ const createAccessToken = (userId: string, lifetime = TOKEN_LIFETIME_SECONDS) =>
     .map(encode)
     .join(".");
 
+const LINK_REFRESH_TOKEN = "synthetic-refresh-token";
+
 const createLink = (type: "invite" | "recovery", accessToken: string) =>
-  `/set-password?access_token=${accessToken}&refresh_token=synthetic-refresh-token&type=${type}`;
+  `/set-password?access_token=${accessToken}&refresh_token=${LINK_REFRESH_TOKEN}&type=${type}`;
 
 /**
  * Answers the Auth and membership requests of the real Supabase client. Replace
@@ -40,6 +46,7 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   const sales = members.map((member) => buildSale(member));
   const passThrough = window.fetch.bind(window);
   const revokedUserIds = new Set<string>();
+  const refreshableUserIds = new Map<string, string>();
   let areTokensRevoked = false;
   let passwordRefusal: string | undefined;
   let isReachable = true;
@@ -47,18 +54,37 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   let initState = { is_initialized: 1, has_fixture_sales: false };
   let gate = Promise.resolve();
 
-  const signIn = (sale: Sale | undefined) => {
+  const signIn = (
+    sale: Sale | undefined,
+    refreshToken = LINK_REFRESH_TOKEN,
+  ) => {
     if (sale == null) return reply(400, { code: "invalid_credentials" });
     if (revokedUserIds.has(sale.user_id)) {
       return reply(400, { code: "user_banned" });
     }
     return reply(200, {
       access_token: createAccessToken(sale.user_id),
-      refresh_token: "synthetic-refresh-token",
+      refresh_token: refreshToken,
       token_type: "bearer",
       expires_in: 3600,
       user: { id: sale.user_id, email: sale.email, app_metadata: {} },
     });
+  };
+
+  /** Each refresh token works once, like in Supabase Auth. */
+  const refreshSession = (init?: RequestInit) => {
+    const { refresh_token } = JSON.parse(String(init?.body));
+    const userId = refreshableUserIds.get(refresh_token);
+    if (userId == null || areTokensRevoked) {
+      return reply(400, { code: "refresh_token_not_found" });
+    }
+    refreshableUserIds.delete(refresh_token);
+    const nextToken = crypto.randomUUID();
+    refreshableUserIds.set(nextToken, userId);
+    return signIn(
+      sales.find((sale) => sale.user_id === userId),
+      nextToken,
+    );
   };
 
   const getUser = (init?: RequestInit) => {
@@ -78,7 +104,7 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
     switch (url.pathname) {
       case "/auth/v1/token": {
         if (url.searchParams.get("grant_type") === "refresh_token") {
-          return reply(400, { code: "refresh_token_not_found" });
+          return refreshSession(init);
         }
         const { email } = JSON.parse(String(init?.body));
         return signIn(sales.find((sale) => sale.email === email));
@@ -125,6 +151,10 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
       createLink("invite", createAccessToken(user_id, -1)),
     createRecoveryLink: ({ user_id }: Pick<Sale, "user_id">) =>
       createLink("recovery", createAccessToken(user_id)),
+    /** Lets the session behind this member's link be refreshed. */
+    allowRefresh: ({ user_id }: Pick<Sale, "user_id">) => {
+      refreshableUserIds.set(LINK_REFRESH_TOKEN, user_id);
+    },
     revokeTokens: () => {
       areTokensRevoked = true;
     },

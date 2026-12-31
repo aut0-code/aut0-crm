@@ -21,6 +21,9 @@ const en = {
   link_expired_reason: "Invitation links expire and can be used once.",
   link_expired_help:
     "If you already joined, sign in. If not, ask an administrator to send a new invitation.",
+  recovery_expired_reason: "Password reset links expire and can be used once.",
+  recovery_expired_help: "Request a new link to choose your password.",
+  request_new_link: "Request a new link",
   link_unavailable:
     "The link could not be opened. Check your connection and try again.",
   go_to_sign_in: "Go to sign in",
@@ -50,6 +53,11 @@ const fr = {
     "Les liens d’invitation expirent et ne servent qu’une fois.",
   link_expired_help:
     "Si vous avez déjà rejoint aut0 CRM, connectez-vous. Sinon, demandez à un administrateur de vous envoyer une nouvelle invitation.",
+  recovery_expired_reason:
+    "Les liens de réinitialisation du mot de passe expirent et ne servent qu’une fois.",
+  recovery_expired_help:
+    "Demandez un nouveau lien pour choisir votre mot de passe.",
+  request_new_link: "Demander un nouveau lien",
   link_unavailable:
     "Le lien n’a pas pu être ouvert. Vérifiez votre connexion et réessayez.",
   go_to_sign_in: "Aller à la connexion",
