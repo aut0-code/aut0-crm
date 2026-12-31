@@ -87,9 +87,9 @@ export const SelectInput = (props: SelectInputProps) => {
     disabled,
 
     className,
-    clearable = true,
     emptyText = "",
     emptyValue = "",
+    clearable = true,
     filter: _filter,
     create,
     createLabel,
@@ -264,7 +264,7 @@ export const SelectInput = (props: SelectInputProps) => {
             />
           </FormLabel>
         )}
-        <div className="relative">
+        <div className="relative min-w-0">
           <Select
             value={field.value?.toString() || emptyValue}
             onValueChange={handleChangeWithCreateSupport}
@@ -328,9 +328,9 @@ export type SelectInputProps = ChoicesProps &
   // Source is optional as SelectInput can be used inside a ReferenceInput that already defines the source
   Partial<InputProps> &
   Omit<SupportCreateSuggestionOptions, "handleChange"> & {
-    clearable?: boolean;
     emptyText?: string | ReactElement;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     emptyValue?: any;
+    clearable?: boolean;
     onChange?: (value: string) => void;
   } & Omit<ComponentProps<typeof FormField>, "id" | "name" | "children">;

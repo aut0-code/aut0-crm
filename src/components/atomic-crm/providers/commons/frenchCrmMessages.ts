@@ -242,7 +242,6 @@ export const frenchCrmMessages = {
         tasks: "Tâches",
       },
       channels: {
-        add: "Ajouter un e-mail ou un téléphone",
         empty:
           "Aucun e-mail ni numéro de téléphone. Vous pouvez enregistrer sans.",
         invalid: {
@@ -251,19 +250,18 @@ export const frenchCrmMessages = {
           company:
             "Choisissez une entreprise avant d’ajouter ses coordonnées partagées.",
         },
-        kind: {
-          label: "Type",
-          email: "E-mail",
-          phone: "Téléphone",
+        email: { add: "Ajouter un e-mail", remove: "Supprimer l’e-mail" },
+        phone: {
+          add: "Ajouter un téléphone",
+          remove: "Supprimer le téléphone",
         },
         saved: "E-mails et numéros de téléphone enregistrés",
         scope: {
-          label: "Destinataire",
+          label: "Type",
           direct: "Direct",
           shared: "Cabinet partagé",
         },
         to_add: "Nouveaux e-mails et numéros de téléphone",
-        value: "E-mail ou numéro de téléphone",
       },
       conflict: {
         title:

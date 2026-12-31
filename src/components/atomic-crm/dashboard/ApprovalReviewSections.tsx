@@ -3,6 +3,7 @@ import { useTranslate } from "ra-core";
 import { useId, useState, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { getAvatarColorIndex, getAvatarInitials } from "../misc/redesign";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import type {
@@ -10,7 +11,12 @@ import type {
   ApprovalDraft,
   ApprovalRecipient,
 } from "../providers/supabase/approval-queue";
-import { useDecisionSentence, usePreparedLine } from "./useApprovalSentences";
+import {
+  useDecisionSentence,
+  usePreparedLine,
+  useReviewTitle,
+} from "./useApprovalSentences";
+import { useRecipientStepper } from "./useRecipientStepper";
 
 const PARAGRAPH_BREAK = /\r?\n\r?\n/;
 
@@ -24,9 +30,8 @@ export const ReviewHeader = ({
   const translate = useTranslate();
   const preparedLine = usePreparedLine(draft);
   const describeDecision = useDecisionSentence();
-  const { channel, decision, history, recipients } = draft;
-  const status = decision?.decision ?? "pending";
-  const channelName = translate(`crm.approvals.${channel}`);
+  const title = useReviewTitle(draft);
+  const { channel, decision, history } = draft;
   return (
     <header
       ref={ref}
@@ -35,18 +40,14 @@ export const ReviewHeader = ({
       className="flex flex-col gap-2.5 border-b px-6 py-[22px] focus-visible:-outline-offset-2"
     >
       <div className="flex flex-wrap gap-2">
+        <DecisionChip decision={decision} />
         <StatusChip
-          meaning={status}
-          label={translate(
-            decision
-              ? `crm.approvals.${status}`
-              : "crm.approvals.pending_approval",
-          )}
+          meaning={channel}
+          label={translate(`crm.approvals.${channel}`)}
         />
-        <StatusChip meaning={channel} label={channelName} />
       </div>
       <h2 className="text-[24px] leading-[1.2] font-semibold tracking-[-0.015em]">
-        {(channel === "email" && recipients[0]?.subject) || channelName}
+        {title}
       </h2>
       <p className="text-[14px] whitespace-pre-wrap text-muted-foreground">
         {history.length > 0
@@ -60,7 +61,25 @@ export const ReviewHeader = ({
   );
 };
 
-const DecisionHistory = ({ history }: { history: ApprovalDecision[] }) => {
+export const DecisionChip = ({ decision }: Pick<ApprovalDraft, "decision">) => {
+  const translate = useTranslate();
+  return (
+    <StatusChip
+      meaning={decision?.decision ?? "pending"}
+      label={translate(
+        decision
+          ? `crm.approvals.${decision.decision}`
+          : "crm.approvals.pending_approval",
+      )}
+    />
+  );
+};
+
+export const DecisionHistory = ({
+  history,
+}: {
+  history: ApprovalDecision[];
+}) => {
   const translate = useTranslate();
   const describeDecision = useDecisionSentence();
   const [isOpen, setIsOpen] = useState(false);
@@ -122,19 +141,9 @@ const RecipientRow = ({
 }) => {
   const translate = useTranslate();
   const name = contactName ?? address;
-  const colorIndex = getAvatarColorIndex(name);
   return (
     <li className="flex flex-wrap items-center gap-2.5 border-b px-4 py-[11px]">
-      <span
-        aria-hidden
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold"
-        style={{
-          backgroundColor: `var(--avatar-${colorIndex}-bg)`,
-          color: `var(--avatar-${colorIndex}-fg)`,
-        }}
-      >
-        {getAvatarInitials(name)}
-      </span>
+      <RecipientAvatar name={name} className="size-8 text-[12px]" />
       <span className="flex min-w-0 flex-[1_1_180px] flex-col gap-px">
         <span className="font-medium">{name}</span>
         {contactName && (
@@ -145,26 +154,64 @@ const RecipientRow = ({
         meaning={channelScope}
         label={translate(`crm.approvals.${channelScope}`)}
       />
-      {restrictionCodes.map((code) => (
-        <p
-          key={code}
-          className="flex basis-full gap-x-2 text-[14px] text-destructive"
-        >
-          <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {translate(`resources.contacts.outreach.reasons.${code}`)}
-        </p>
-      ))}
+      <RestrictionReasons codes={restrictionCodes} />
     </li>
   );
 };
 
+export const RecipientAvatar = ({
+  name,
+  className,
+}: {
+  name: string;
+  className: string;
+}) => {
+  const colorIndex = getAvatarColorIndex(name);
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full font-semibold",
+        className,
+      )}
+      style={{
+        backgroundColor: `var(--avatar-${colorIndex}-bg)`,
+        color: `var(--avatar-${colorIndex}-fg)`,
+      }}
+    >
+      {getAvatarInitials(name)}
+    </span>
+  );
+};
+
+export const RestrictionReasons = ({
+  codes,
+}: {
+  codes: ApprovalRecipient["restrictionCodes"];
+}) => {
+  const translate = useTranslate();
+  return codes.map((code) => (
+    <p
+      key={code}
+      className="flex basis-full gap-x-2 text-[14px] text-destructive"
+    >
+      <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
+      {translate(`resources.contacts.outreach.reasons.${code}`)}
+    </p>
+  ));
+};
+
+export const MessageParagraphs = ({ body }: { body: string }) =>
+  body.split(PARAGRAPH_BREAK).map((paragraph, position) => (
+    <p key={position} className="whitespace-pre-wrap">
+      {paragraph}
+    </p>
+  ));
+
 export const MessageStepper = ({ draft }: { draft: ApprovalDraft }) => {
   const translate = useTranslate();
-  const [index, setIndex] = useState(0);
-  const { recipients } = draft;
-  const count = recipients.length;
-  const { contactName, address, subject, body } = recipients[index];
-  const step = (offset: number) => setIndex((index + offset + count) % count);
+  const { recipient, position, count, step } = useRecipientStepper(draft);
+  const { contactName, address, subject, body } = recipient;
   return (
     <section
       aria-label={translate("crm.approvals.message")}
@@ -181,7 +228,7 @@ export const MessageStepper = ({ draft }: { draft: ApprovalDraft }) => {
           <div className="flex items-center gap-1">
             <span className="pr-1.5 text-[13.5px] text-muted-foreground">
               {translate("crm.approvals.recipient_position", {
-                position: index + 1,
+                position,
                 count,
               })}
             </span>
@@ -208,11 +255,7 @@ export const MessageStepper = ({ draft }: { draft: ApprovalDraft }) => {
       </div>
       <div className="flex max-w-[640px] flex-col gap-3 rounded-lg border bg-card px-[22px] py-5 text-[15px] leading-[1.55]">
         {subject && <p className="mb-0.5 font-semibold">{subject}</p>}
-        {body.split(PARAGRAPH_BREAK).map((paragraph, position) => (
-          <p key={position} className="whitespace-pre-wrap">
-            {paragraph}
-          </p>
-        ))}
+        <MessageParagraphs body={body} />
       </div>
     </section>
   );

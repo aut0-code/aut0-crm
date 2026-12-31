@@ -10,6 +10,8 @@ import { Avatar } from "../contacts/Avatar";
 import { AlertBanner } from "../misc/redesign/AlertBanner";
 import { config } from "../root/config";
 import { isOutsideGoogleDomain, type Invitee } from "./invitation";
+import { SignInAlert, SignInDivider } from "./SignInParts";
+import { GoogleSignInButton } from "./SSOAuthButton";
 
 const AVATAR_SIZE = 36;
 const ACTION_CLASS = "h-[46px] w-full leading-none";
@@ -29,20 +31,8 @@ const Heading = ({
   </div>
 );
 
-/**
- * Room for the Google button, its hint and the divider, so that the form sits
- * where the design puts it: 46px, two 14px lines and the 16px gaps they add.
- */
-const GOOGLE_BLOCK_ROOM = "md:mb-[134.6px]";
-
 const InviteeCard = ({ invitee }: { invitee: Invitee }) => (
-  <div
-    data-testid="invitee"
-    className={cn(
-      "flex items-center gap-3 rounded-[10px] bg-muted px-3.5 py-3",
-      GOOGLE_BLOCK_ROOM,
-    )}
-  >
+  <div className="flex items-center gap-3 rounded-[10px] bg-muted px-3.5 py-3">
     <span aria-hidden="true" className="flex shrink-0">
       <Avatar record={invitee} width={AVATAR_SIZE} />
     </span>
@@ -76,7 +66,11 @@ const PasswordForm = ({
   isSaving,
   onSubmit,
   submitLabel,
-}: PasswordFormProps & { submitLabel: ReactNode }) => {
+  submitVariant,
+}: PasswordFormProps & {
+  submitLabel: ReactNode;
+  submitVariant?: "outline";
+}) => {
   const translate = useTranslate();
   const handleSubmit: SubmitHandler<FieldValues> = ({ password }) =>
     onSubmit(password);
@@ -105,7 +99,12 @@ const PasswordForm = ({
           inputClassName="h-11 text-base"
           validate={required()}
         />
-        <Button type="submit" className={ACTION_CLASS} disabled={isSaving}>
+        <Button
+          type="submit"
+          variant={submitVariant}
+          className={ACTION_CLASS}
+          disabled={isSaving}
+        >
           {submitLabel}
         </Button>
       </Form>
@@ -113,30 +112,78 @@ const PasswordForm = ({
   );
 };
 
+const Hint = ({ children }: { children: ReactNode }) => (
+  <p className="text-sm leading-[1.45] text-muted-foreground">{children}</p>
+);
+
+interface InvitationFormProps extends PasswordFormProps {
+  invitee: Invitee;
+  isGoogleMismatch: boolean;
+  onGoogleStart: () => void;
+}
+
 export const InvitationForm = ({
   invitee,
+  isGoogleMismatch,
+  onGoogleStart,
   ...formProps
-}: PasswordFormProps & { invitee: Invitee }) => {
+}: InvitationFormProps) => {
   const translate = useTranslate();
+  const { googleSignInDomain } = config;
+  const isOutsideDomain = isOutsideGoogleDomain(invitee.email);
+  const hasGoogle = Boolean(googleSignInDomain) && !isOutsideDomain;
+
+  const getSubtitle = () => {
+    if (!hasGoogle) return translate("crm.auth.join_subtitle");
+    return isGoogleMismatch
+      ? translate("crm.auth.join_ready")
+      : translate("crm.auth.join_subtitle_google");
+  };
 
   return (
     <>
       <Heading
         title={translate("crm.auth.join_title")}
-        subtitle={translate("crm.auth.join_subtitle")}
+        subtitle={getSubtitle()}
       />
-      {isOutsideGoogleDomain(invitee.email) ? (
-        <p className="text-sm leading-[1.45] text-muted-foreground">
+      {isOutsideDomain ? (
+        <Hint>
           {translate("crm.auth.google_domain_only", {
-            domain: config.googleSignInDomain,
+            domain: googleSignInDomain,
           })}
-        </p>
+        </Hint>
+      ) : isGoogleMismatch ? (
+        <SignInAlert>
+          {translate("crm.auth.google_mismatch", { email: invitee.email })}
+        </SignInAlert>
       ) : (
         <InviteeCard invitee={invitee} />
       )}
+      {googleSignInDomain && hasGoogle ? (
+        <>
+          <GoogleSignInButton
+            loginParams={{
+              googleDomain: googleSignInDomain,
+              isInvitation: true,
+            }}
+            redirect="/set-password"
+            busyLabel={translate("crm.auth.opening_google")}
+            onStart={onGoogleStart}
+          >
+            {translate("crm.auth.continue_google")}
+          </GoogleSignInButton>
+          {isGoogleMismatch ? null : (
+            <Hint>{translate("crm.auth.google_pick_hint")}</Hint>
+          )}
+          <SignInDivider>
+            {translate("crm.auth.password_divider")}
+          </SignInDivider>
+        </>
+      ) : null}
       <PasswordForm
         {...formProps}
         submitLabel={translate("crm.auth.save_password")}
+        submitVariant={hasGoogle ? "outline" : undefined}
       />
     </>
   );

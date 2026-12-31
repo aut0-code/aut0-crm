@@ -2,7 +2,10 @@ import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
 
 import type { Company, Deal, DealNote } from "../types";
+import pack from "../../../../docs/design/crm-redesign/regions.json";
+import { toLayoutStep } from "../misc/redesign/parts.stories";
 import { DealShow } from "./DealShow";
+import { EstimateCard } from "./EstimateCard";
 
 import {
   StoryWrapper,
@@ -152,6 +155,10 @@ export const BoardDeal = () => (
           stage: "in-discussion",
           fee_percent: 15,
           term_months: 12,
+          cases_per_month: 60,
+          win_rate_percent: 70,
+          average_award: 1200,
+          amount: 90720,
           description: "Four surgeons at two locations.",
           contact_ids: [1, 2],
         }),
@@ -170,6 +177,17 @@ export const BoardDeal = () => (
     <ResourceContextProvider value="deals">
       <DealShow open id="1" />
     </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+const [left, top, width] =
+  pack.components.regions["not-enough-to-estimate-yet"].map(toLayoutStep);
+
+export const NotEnoughToEstimate = () => (
+  <StoryWrapper>
+    <div style={{ position: "absolute", left, top, width }}>
+      <EstimateCard deal={buildDeal({ amount: null })} />
+    </div>
   </StoryWrapper>
 );
 

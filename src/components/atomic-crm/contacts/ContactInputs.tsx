@@ -12,10 +12,13 @@ import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
 import { validateRequired } from "../misc/validateRequired";
 import { FormRow, FormSection } from "../misc/redesign/FormSection";
+import { isUploadedImageSrc } from "../misc/redesign/avatarUtils";
 import { isSupabaseBackend } from "../companies/useAccountLinks";
 import { StatusSelector } from "../notes";
 import type { Sale, Contact } from "../types";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
+import { Avatar } from "./Avatar";
+import { ContactTagsInput } from "./ContactTagsInput";
 import {
   contactGender,
   translateContactGenderLabel,
@@ -109,9 +112,10 @@ const ContactPersonInputs = () => {
 };
 
 const ContactAvatarInput = () => {
-  const [firstName, lastName] = useWatch({ name: ["first_name", "last_name"] });
-  const initials =
-    `${firstName?.charAt(0) ?? ""}${lastName?.charAt(0) ?? ""}`.toUpperCase();
+  const [first_name, last_name, avatar] = useWatch({
+    name: ["first_name", "last_name", "avatar"],
+  });
+  const hasPreview = first_name || last_name || isUploadedImageSrc(avatar?.src);
   return (
     <div className="w-fit">
       <ImageEditorField
@@ -119,7 +123,11 @@ const ContactAvatarInput = () => {
         type="avatar"
         width={44}
         height={44}
-        emptyText={initials}
+        preview={
+          hasPreview && (
+            <Avatar record={{ first_name, last_name, avatar }} width={44} />
+          )
+        }
         linkPosition="right"
       />
     </div>
@@ -255,6 +263,7 @@ const ContactEmailAndPhoneInputs = () => {
 
 const ContactContextInputs = () => {
   const translate = useTranslate();
+  const record = useRecordContext<Contact>();
   return (
     <FormSection
       title={translate("crm.forms.contact.context")}
@@ -267,22 +276,26 @@ const ContactContextInputs = () => {
         multiline
         helperText={false}
       />
-      <ReferenceInput
-        reference="sales"
-        source="sales_id"
-        sort={{ field: "last_name", order: "ASC" }}
-        filter={{
-          "disabled@neq": true,
-        }}
-      >
-        <SelectInput
-          label="crm.forms.contact.account_manager"
-          className="xl:w-[calc(50%-8px)]"
-          helperText={false}
-          optionText={saleOptionRenderer}
-          validate={validateRequired}
-        />
-      </ReferenceInput>
+      <FormRow className="items-start">
+        <ReferenceInput
+          reference="sales"
+          source="sales_id"
+          sort={{ field: "last_name", order: "ASC" }}
+          filter={{
+            "disabled@neq": true,
+          }}
+        >
+          <SelectInput
+            label="crm.forms.contact.account_manager"
+            className={record ? FIELD_CLASS : "xl:w-[calc(50%-8px)]"}
+            helperText={false}
+            optionText={saleOptionRenderer}
+            validate={validateRequired}
+            clearable={false}
+          />
+        </ReferenceInput>
+        {record && <ContactTagsInput className={FIELD_CLASS} />}
+      </FormRow>
       <BooleanInput source="has_newsletter" helperText={false} />
     </FormSection>
   );

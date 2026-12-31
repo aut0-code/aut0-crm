@@ -5,6 +5,7 @@ import {
   useListContext,
   useTranslate,
 } from "ra-core";
+import type { ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,12 +21,15 @@ import { SegmentedControl } from "../misc/redesign/SegmentedControl";
 const TYPE_FILTERS = ["all", "provider", "rcm"] as const;
 const SORT_FIELDS = ["name", "created_at", "nb_contacts"];
 
-const TypeSwitch = () => {
+export const TypeSwitch = ({
+  size,
+}: Pick<ComponentProps<typeof SegmentedControl>, "size">) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListContext();
 
   return (
     <SegmentedControl
+      size={size}
       aria-label={translate("crm.companies.types.label")}
       options={TYPE_FILTERS.map((value) => ({
         value,
@@ -42,7 +46,7 @@ const TypeSwitch = () => {
   );
 };
 
-const SearchField = () => {
+export const SearchField = () => {
   const translate = useTranslate();
   const { id, field } = useInput({ source: "q" });
   const label = translate("crm.companies.search");
@@ -53,7 +57,7 @@ const SearchField = () => {
         aria-hidden
         size={16}
         strokeWidth={1.75}
-        className="pointer-events-none absolute top-2.5 left-[11px] text-muted-foreground"
+        className="pointer-events-none absolute inset-y-0 left-[11px] my-auto text-muted-foreground"
       />
       <Input
         {...field}

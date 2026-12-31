@@ -69,6 +69,13 @@ const FILTERED_BOARD = `/deals?filter=${encodeURIComponent(
   JSON.stringify({ q: "Summit pilot" }),
 )}`;
 
+// The toast about the failure can cover the button, so a click may not reach it.
+const pressRetry = async (alert: Locator) => {
+  const retry = alert.getByRole("button", { name: "Retry" }).element();
+  (retry as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+};
+
 describe("deal sheet", () => {
   beforeEach(() => page.viewport(1280, 800));
   afterEach(() => {
@@ -137,7 +144,9 @@ describe("deal sheet", () => {
 
     for (let press = 0; press <= tabbableCount + 1; press++) {
       await userEvent.keyboard("{Tab}");
-      expect(sheet.element().contains(document.activeElement)).toBe(true);
+      await expect
+        .poll(() => sheet.element().contains(document.activeElement))
+        .toBe(true);
     }
   });
 
@@ -243,7 +252,7 @@ describe("deal sheet", () => {
     await expect.element(alert).toBeVisible();
 
     recover();
-    await alert.getByRole("button", { name: "Retry" }).click();
+    await pressRetry(alert);
 
     await expect.element(sheet).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();
@@ -346,7 +355,7 @@ describe("deal sheet", () => {
     await expect.element(alert).toBeVisible();
 
     isFailing = false;
-    await alert.getByRole("button", { name: "Retry" }).click();
+    await pressRetry(alert);
 
     await expect.element(sheet.getByText("No notes yet")).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();

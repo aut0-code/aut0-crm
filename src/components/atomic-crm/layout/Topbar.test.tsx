@@ -1,12 +1,15 @@
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildCompany, StoryWrapper } from "@/test/StoryWrapper";
+import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
 import { Layout } from "./Layout";
 
 const renderApp = (path: string, companyName = "Summit Ortho") =>
   render(
     <StoryWrapper
-      data={{ companies: [buildCompany({ id: 1, name: companyName })] }}
+      data={{
+        companies: [buildCompany({ id: 1, name: companyName })],
+        contacts: [buildContact({ id: 1 })],
+      }}
       initialEntries={[path]}
       layout={Layout}
     >
@@ -35,6 +38,35 @@ describe("Topbar", () => {
     await expect
       .element(page.getByRole("link", { name: /Summit Ortho/ }))
       .toHaveAttribute("href", "/companies/1/show");
+  });
+
+  it("shows Contacts, the contact's name and Edit on a contact's edit form", async () => {
+    await renderApp("/contacts/1");
+
+    await expect
+      .element(breadcrumb().getByText("Edit"))
+      .toHaveAttribute("aria-current", "page");
+    await expect
+      .element(breadcrumb().getByRole("link", { name: "Contacts" }))
+      .toHaveAttribute("href", "/contacts");
+    await expect
+      .element(breadcrumb().getByRole("link", { name: "Ada Lovelace" }))
+      .toHaveAttribute("href", "/contacts/1/show");
+    await expect
+      .element(breadcrumb())
+      .toHaveTextContent("ContactsAda LovelaceEdit");
+  });
+
+  it("shows Contacts and New contact on a new contact", async () => {
+    await renderApp("/contacts/create");
+
+    await expect
+      .element(breadcrumb().getByText("New contact"))
+      .toHaveAttribute("aria-current", "page");
+    await expect
+      .element(breadcrumb().getByRole("link", { name: "Contacts" }))
+      .toHaveAttribute("href", "/contacts");
+    await expect.element(breadcrumb()).toHaveTextContent("ContactsNew contact");
   });
 
   it("shows no trail on a page that sets none", async () => {

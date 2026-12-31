@@ -12,9 +12,9 @@ import { useEffect, useRef, useState } from "react";
 import { useFormContext, useFormState } from "react-hook-form";
 import { toast } from "sonner";
 import { ReferenceField } from "@/components/admin/reference-field";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
+import { AlertBanner } from "../misc/redesign/AlertBanner";
 import {
   EDITABLE_FIELDS,
   type EditableField,
@@ -61,7 +61,6 @@ const mergeLatest = (
 /** A save sends every field, so the ones the user left alone must take the latest values first. */
 export const ProviderConflictAlert = () => {
   const translate = useTranslate();
-  const translateLabel = useTranslateLabel();
   const dataProvider = useDataProvider();
   const opened = useRecordContext<ProviderRecord>();
   const alertRef = useRef<HTMLDivElement>(null);
@@ -111,51 +110,56 @@ export const ProviderConflictAlert = () => {
   };
 
   return (
-    <Alert
+    <AlertBanner
       ref={alertRef}
       tabIndex={-1}
+      tone="warning"
       className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      action={
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          {isPending && (
+            <p>{translate("resources.contacts.conflict.loading")}</p>
+          )}
+          {isError && (
+            <>
+              <p>{translate("resources.contacts.conflict.load_error")}</p>
+              <Button type="button" variant="secondary" onClick={retry}>
+                <RotateCcw />
+                {translate("crm.common.retry")}
+              </Button>
+            </>
+          )}
+          {!isPending && !isError && merge && <MergeSummary merge={merge} />}
+        </div>
+      }
     >
-      <AlertTitle>{translate("resources.contacts.conflict.title")}</AlertTitle>
-      <AlertDescription className="flex flex-col items-start gap-2 [&_p:not(:last-child)]:mb-0">
-        {isPending && <p>{translate("resources.contacts.conflict.loading")}</p>}
-        {isError && (
-          <>
-            <p className="text-destructive">
-              {translate("resources.contacts.conflict.load_error")}
-            </p>
-            <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <RotateCcw />
-              {translate("crm.common.retry")}
-            </Button>
-          </>
-        )}
-        {!isPending && !isError && merge && (
-          <>
-            <p>{translate("resources.contacts.conflict.merged")}</p>
-            {merge.conflictingFields.length > 0 && (
-              <RecordContextProvider value={merge.latest}>
-                <p>{translate("resources.contacts.conflict.both_changed")}</p>
-                <ul className="flex flex-col gap-1 text-foreground">
-                  {merge.conflictingFields.map((field) => (
-                    <li key={field} className="wrap-anywhere">
-                      <span className="font-medium">
-                        {translateLabel({
-                          source: field,
-                          resource: "contacts",
-                        })}
-                        :
-                      </span>{" "}
-                      <SavedValue field={field} />
-                    </li>
-                  ))}
-                </ul>
-              </RecordContextProvider>
-            )}
-          </>
-        )}
-      </AlertDescription>
-    </Alert>
+      {translate("resources.contacts.conflict.title")}
+    </AlertBanner>
+  );
+};
+
+const MergeSummary = ({ merge }: { merge: Merge }) => {
+  const translate = useTranslate();
+  const translateLabel = useTranslateLabel();
+  return (
+    <>
+      <p>{translate("resources.contacts.conflict.merged")}</p>
+      {merge.conflictingFields.length > 0 && (
+        <RecordContextProvider value={merge.latest}>
+          <p>{translate("resources.contacts.conflict.both_changed")}</p>
+          <ul className="flex flex-col gap-1">
+            {merge.conflictingFields.map((field) => (
+              <li key={field} className="wrap-anywhere">
+                <span className="font-medium">
+                  {translateLabel({ source: field, resource: "contacts" })}:
+                </span>{" "}
+                <SavedValue field={field} />
+              </li>
+            ))}
+          </ul>
+        </RecordContextProvider>
+      )}
+    </>
   );
 };
 
