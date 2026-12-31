@@ -19,30 +19,31 @@ const renderLayout = async (locale: "en" | "fr") => {
   );
 };
 
+const REMOVED_COPY = [
+  "Every draft waits for a person to say yes.",
+  "Drafts, replies, follow-ups and agreements for the providers aut0 works with.",
+  "Chaque brouillon attend l’accord d’une personne.",
+  "Brouillons, réponses, relances et contrats pour les prestataires avec lesquels aut0 travaille.",
+];
+
 describe("Layout", () => {
   afterEach(async () => {
     await i18nProvider.changeLocale("en");
   });
 
-  it.each([
-    {
-      locale: "en" as const,
-      headline: "Every draft waits for a person to say yes.",
-      body: "Drafts, replies, follow-ups and agreements for the providers aut0 works with.",
-    },
-    {
-      locale: "fr" as const,
-      headline: "Chaque brouillon attend l’accord d’une personne.",
-      body: "Brouillons, réponses, relances et contrats pour les prestataires avec lesquels aut0 travaille.",
-    },
-  ])(
-    "shows the brand panel copy beside the page content in $locale",
-    async ({ locale, headline, body }) => {
+  it.each(["en", "fr"] as const)(
+    "shows the page content beside a brand panel without text in %s",
+    async (locale) => {
       const screen = await renderLayout(locale);
 
       await expect.element(screen.getByText("Page content")).toBeVisible();
-      await expect.element(screen.getByText(headline)).toBeVisible();
-      await expect.element(screen.getByText(body)).toBeVisible();
+      for (const copy of REMOVED_COPY)
+        expect(screen.getByText(copy).query()).toBeNull();
+      const panel = screen.container.querySelector(
+        '[data-region="brand-panel"]',
+      );
+      expect(panel).toHaveClass("bg-brand-panel-gradient");
+      expect(panel).toBeEmptyDOMElement();
     },
   );
 });
