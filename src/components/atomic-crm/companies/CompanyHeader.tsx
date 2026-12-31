@@ -67,8 +67,9 @@ const CompanySubtitle = ({ record }: { record: Company }) => {
   const translate = useTranslate();
   const { companySectors } = useConfigurationContext();
   const sector =
-    companySectors.find(({ value }) => value === record.sector)?.label ??
-    record.sector;
+    record.company_type !== "rcm" &&
+    (companySectors.find(({ value }) => value === record.sector)?.label ??
+      record.sector);
   const place = companyLocation(record);
   const subtitle = [
     sector && place
