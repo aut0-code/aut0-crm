@@ -5,6 +5,7 @@ import type { Contact, ContactNote } from "../types";
 import { DashboardActivityLog } from "./DashboardActivityLog";
 import { DashboardStepper } from "./DashboardStepper";
 import { DecisionBand } from "./DecisionBand";
+import { TasksList } from "./TasksList";
 import { useTodayLabel } from "./useTodayLabel";
 import { Welcome } from "./Welcome";
 import MobileHeader from "../layout/MobileHeader";
@@ -96,6 +97,7 @@ export const MobileDashboard = () => {
           </p>
         </div>
         <DecisionBand variant="phone" />
+        <TasksList variant="phone-today" />
         {isPending ? (
           oneSecondHasPassed && <LoadingCards />
         ) : (
