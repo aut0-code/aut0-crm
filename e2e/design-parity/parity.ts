@@ -40,6 +40,7 @@ const ROUTES: Record<string, string> = {
   "phone-approval": "/approvals",
   "phone-contacts": "/contacts?perPage=9",
   "phone-deals": "/deals",
+  "sign-in": "/login",
 };
 
 const readPack = (file: string) => readFileSync(path.join(PACK, file));
@@ -155,13 +156,15 @@ export const openBoard = async (options: OpenOptions) => {
   return page;
 };
 
-export const openScreen = async (options: OpenOptions) => {
-  const route = ROUTES[options.screen];
+export const openScreen = async (
+  options: OpenOptions & { signedIn?: boolean; route?: string },
+) => {
+  const { signedIn = true, route = ROUTES[options.screen] } = options;
   if (!route) throw new Error(`Add the route of ${options.screen} to ROUTES`);
   const { baseURL } = options.testInfo.project.use;
   const appUrl = new URL(assertLoopback(baseURL!)).origin;
   const page = await openPage(options);
-  await signIn(page, appUrl);
+  if (signedIn) await signIn(page, appUrl);
   const pending = watchRequests(page);
   await page.goto(`${appUrl}/#${route}`);
   await waitForData(page, pending);

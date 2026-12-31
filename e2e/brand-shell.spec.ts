@@ -63,12 +63,6 @@ const shellBrand = (page: Page, isMobile: boolean) =>
     ? page.getByRole("heading", { level: 1, name: BRAND })
     : page.getByRole("link", { name: BRAND, exact: true });
 
-const expectVisibleBrand = async (page: Page) => {
-  await expect(
-    page.getByText(BRAND, { exact: true }).filter({ visible: true }),
-  ).toHaveCount(1);
-};
-
 const expectLoadedLogo = async (page: Page) => {
   const logo = page.getByRole("img", { name: BRAND });
   await expect(logo).toHaveCount(1);
@@ -153,7 +147,6 @@ test("shows the aut0 identity on the shell", async ({
   expect(darkLogo === lightLogo).toBe(isNavyInBothThemes);
 
   await logOut(page, isMobile);
-  await expectVisibleBrand(page);
   await expectLoadedLogo(page);
 });
 
@@ -238,7 +231,7 @@ test("makes no third-party requests and shows no inherited identity", async ({
   await expectNoInheritedIdentity(page);
 
   await logOut(page, isMobile);
-  await expectVisibleBrand(page);
+  await expectLoadedLogo(page);
   await expectNoInheritedIdentity(page);
 
   const manifest = await (await request.get("/manifest.json")).json();

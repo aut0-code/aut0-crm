@@ -1,4 +1,5 @@
 import { areaMessagesEn } from "./messages";
+import { accessMessages } from "./messages/access";
 import { sideSectionMessages } from "./messages/sideSection";
 import type { MessageSchema } from "./messages/types";
 
@@ -645,6 +646,7 @@ export const englishCrmMessages = {
       reset_password: "Reset Password",
     },
     auth: {
+      ...accessMessages.en,
       access_denied:
         "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
       access_removed: "Your access to this CRM has been removed.",
