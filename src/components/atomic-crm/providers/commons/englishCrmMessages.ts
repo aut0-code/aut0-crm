@@ -399,13 +399,9 @@ export const englishCrmMessages = {
       action: {
         back_to_deal: "Back to deal",
         create: "Create deal",
-        new: "New Deal",
       },
       field_categories: {
         misc: "Misc",
-      },
-      filters: {
-        only_mine: "Only deals I manage",
       },
       archived: {
         action: "Archive",
@@ -413,7 +409,6 @@ export const englishCrmMessages = {
         list_title: "Archived Deals",
         success: "Deal archived",
         title: "Archived Deal",
-        view: "View archived deals",
       },
       inputs: {
         linked_to: "Linked to",
@@ -772,6 +767,7 @@ export const englishCrmMessages = {
           "You can import sales, companies, contacts, companies, notes, and tasks.",
         description_2:
           "Data must be in a JSON file matching the following sample:",
+        csv: "You can also import contacts, companies or deals from a CSV file.",
       },
       status: {
         all_success: "All records were imported successfully.",

@@ -36,11 +36,7 @@ const FRENCH: typeof ENGLISH = {
  * - `relative-day`: the day something happened, as `Today` or `Yesterday` when recent.
  */
 export type DateLabelKind =
-  | "event"
-  | "due"
-  | "day"
-  | "weekday"
-  | "relative-day";
+  "event" | "due" | "day" | "weekday" | "relative-day";
 
 export type DateLabelOptions = {
   now: Date;
