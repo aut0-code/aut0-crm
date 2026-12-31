@@ -504,6 +504,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/notes/useDeleteNote.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/notes/noteModel.ts",
           "type": "registry:component"
         },
@@ -541,6 +545,10 @@
         },
         {
           "path": "src/components/atomic-crm/notes/NoteEditSheet.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/notes/NoteEditForm.tsx",
           "type": "registry:component"
         },
         {
@@ -896,11 +904,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealSection.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealParticipants.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/deals/DealOutcome.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealNotes.tsx",
           "type": "registry:component"
         },
         {
@@ -921,6 +937,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealEdit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealDetails.tsx",
           "type": "registry:component"
         },
         {

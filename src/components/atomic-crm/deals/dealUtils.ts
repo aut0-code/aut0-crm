@@ -31,14 +31,17 @@ export const getDealEstimate = (deal: DealEstimate): number | null => {
     : (deal.amount ?? null);
 };
 
+export const findCategoryLabel = (
+  dealCategories: LabeledValue[],
+  value: string,
+): string => dealCategories.find((c) => c.value === value)?.label ?? value;
+
 export const formatDealCategories = (
   dealCategories: LabeledValue[],
   categories: string[] | null | undefined,
 ): string =>
   (categories ?? [])
-    .map(
-      (value) => dealCategories.find((c) => c.value === value)?.label ?? value,
-    )
+    .map((value) => findCategoryLabel(dealCategories, value))
     .join(", ");
 
 export function getRelativeTimeString(

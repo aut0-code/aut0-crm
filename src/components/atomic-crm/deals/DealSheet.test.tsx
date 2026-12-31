@@ -313,6 +313,29 @@ describe("deal sheet", () => {
       .toBeVisible();
   });
 
+  it("offers Retry when the notes do not load", async () => {
+    const dataProvider = createProvider();
+    let isFailing = true;
+    const getList = ((resource, params) =>
+      resource === "deal_notes" && isFailing
+        ? Promise.reject(new Error("Offline"))
+        : dataProvider.getList(resource, params)) as DataProvider["getList"];
+    const { sheet } = await openAt("/deals/1/show", {
+      ...dataProvider,
+      getList,
+    });
+    const alert = sheet
+      .getByRole("alert")
+      .filter({ hasText: "Error loading notes" });
+    await expect.element(alert).toBeVisible();
+
+    isFailing = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(sheet.getByText("No notes yet")).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
   const LONG_NAME =
     "North Valley Orthopedic Surgery and Sports Medicine Associates – Commercial Insurance Reimbursement Services Agreement Renewal for Greater Metro and Northern Regional Outpatient Clinics";
 
@@ -356,7 +379,7 @@ describe("deal sheet", () => {
     await waitForStillSheet(sheet);
 
     sheet
-      .getByPlaceholder("Add a note")
+      .getByRole("button", { name: "Add note" })
       .element()
       .scrollIntoView({ block: "end" });
 

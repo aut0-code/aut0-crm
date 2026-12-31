@@ -8,7 +8,7 @@ export const DealOutcome = ({ deal }: { deal: Deal }) => {
   if (deal.stage === "won") {
     return (
       <>
-        <div className="flex flex-wrap gap-8 m-4">
+        <div className="flex flex-wrap gap-8">
           <OutcomeDate source="signed_on" value={deal.signed_on} />
           <OutcomeDate source="onboarded_on" value={deal.onboarded_on} />
           <OutcomeDate source="first_used_on" value={deal.first_used_on} />
@@ -69,10 +69,7 @@ const OutcomeDate = ({ source, value }: OutcomeProps) => {
 };
 
 const OutcomeText = ({ source, value }: OutcomeProps) => (
-  <OutcomeField
-    source={source}
-    className="m-4 whitespace-pre-line wrap-anywhere"
-  >
+  <OutcomeField source={source} className="whitespace-pre-line wrap-anywhere">
     <p className="text-sm leading-6">{value}</p>
   </OutcomeField>
 );
