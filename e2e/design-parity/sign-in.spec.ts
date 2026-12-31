@@ -22,7 +22,6 @@ import {
 import { setUpStorybook } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
-const HEADLINE = "Every draft waits for a person to say yes.";
 const ROUTES = ["/login", "/forgot-password"];
 const THEMES = ["light", "dark"] as const;
 const RECOVERY_TIMEOUT_MS = 15_000;
@@ -93,7 +92,9 @@ for (const theme of THEMES) {
     }, testInfo) => {
       const page = await openSignedOut(browser, testInfo, { route, theme });
 
-      await expect(page.getByText(HEADLINE)).toBeVisible();
+      const panel = page.locator('[data-region="brand-panel"]');
+      await expect(panel).toBeVisible();
+      await expect(panel).toBeEmpty();
       await compareRegion({
         page,
         testInfo,
