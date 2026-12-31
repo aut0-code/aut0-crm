@@ -92,7 +92,10 @@ export const SideFilterSelect = ({
           className="w-(--anchor-width) min-w-[180px] p-0"
         >
           <Command label={name} filter={matchLabel}>
-            <CommandInput placeholder={translate("crm.sideSection.search")} />
+            <CommandInput
+              placeholder={translate("crm.sideSection.search")}
+              className="h-full rounded-md px-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+            />
             <CommandList label={name}>
               {choices && (
                 <>
