@@ -1,8 +1,9 @@
 import { memoryStore } from "ra-core";
-import { useLocation } from "react-router";
+import { ScrollRestoration, useLocation } from "react-router";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { buildCompany, StoryWrapper } from "@/test/StoryWrapper";
+import { i18nProvider } from "../providers/commons/i18nProvider";
 import type { Company } from "../types";
 
 const PAGE_SIZE = 25;
@@ -14,16 +15,28 @@ const COMPANIES = [
     id: 1,
     name: "Summit Billing",
     company_type: "rcm",
+    sector: "Billing",
     city: "Denver",
     state_abbr: "CO",
   }),
   buildCompany({
     id: 2,
     name: "Harbor Practice",
+    sector: "Radiology",
+    vendor_arrangement: "outside_vendor",
+    vendor_company_id: 1,
     city: "Boston",
     state_abbr: "MA",
   }),
 ];
+
+const NUMBERED_COMPANIES = Array.from({ length: PAGE_SIZE + 5 }, (_, index) =>
+  buildCompany({
+    id: index + 1,
+    name: `Company ${String(index + 1).padStart(2, "0")}`,
+    company_type: index % 5 === 4 ? "rcm" : "provider",
+  }),
+);
 
 const CurrentPath = () => (
   <output aria-label="Current path">{useLocation().pathname}</output>
@@ -34,7 +47,7 @@ const renderList = ({
   ...props
 }: { companies?: Company[] } & Pick<
   React.ComponentProps<typeof StoryWrapper>,
-  "dataProvider" | "store"
+  "dataProvider" | "i18nProvider" | "layout" | "routing" | "store"
 > = {}) =>
   render(
     <StoryWrapper
@@ -57,7 +70,22 @@ const rowTexts = () =>
     .getByRole("main")
     .getByRole("link")
     .elements()
-    .map((row) => (row as HTMLElement).innerText.split(/\n+/).slice(-2));
+    .map((row) => (row as HTMLElement).innerText.split(/\n+/).slice(1));
+
+const rowNames = () => rowTexts().map(([name]) => name);
+
+type Screen = Awaited<ReturnType<typeof renderList>>;
+
+const typeButton = (screen: Screen, name: string, pressed: boolean) =>
+  screen.getByRole("button", { name, pressed, exact: true });
+
+const openSheet = (screen: Screen) =>
+  screen.getByRole("button", { name: "Add filter" }).click();
+
+const expectNoSidewaysScroll = (screen: Screen) => {
+  const { scrollWidth, clientWidth } = screen.getByRole("main").element();
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+};
 
 describe("CompanyListMobile", () => {
   beforeEach(async () => {
@@ -65,16 +93,48 @@ describe("CompanyListMobile", () => {
     return () => page.viewport(1280, 800);
   });
 
-  it("lists companies by name with their type and place", async () => {
+  it("lists companies by name with their sector, place, type and current vendor", async () => {
     const screen = await renderList();
 
     await expect
       .element(screen.getByRole("heading", { name: "Companies" }))
       .toBeVisible();
     await expect.poll(rowTexts).toEqual([
-      ["Harbor Practice", "Provider · Boston, MA"],
-      ["Summit Billing", "RCM company · Denver, CO"],
+      [
+        "Harbor Practice",
+        "Radiology · Boston, MA",
+        "Provider",
+        "Current vendor",
+        "Summit Billing",
+      ],
+      [
+        "Summit Billing",
+        "Billing · Denver, CO",
+        "RCM company",
+        "Current vendor",
+        "Does not apply",
+      ],
     ]);
+  });
+
+  it("places the switch and rows as the phone contacts board does", async () => {
+    const screen = await renderList();
+    const row = screen.getByRole("link", { name: /^Summit Billing/ });
+    await expect.element(row).toBeVisible();
+
+    const switchBox = screen
+      .getByRole("group", { name: "Company type" })
+      .element()
+      .getBoundingClientRect();
+    const rowBoxes = screen
+      .getByRole("listitem")
+      .elements()
+      .map((item) => item.getBoundingClientRect());
+    expect([switchBox.x, switchBox.y, switchBox.height]).toEqual([16, 80, 52]);
+    expect([rowBoxes[0].x, rowBoxes[0].y, rowBoxes[0].width]).toEqual([
+      0, 149, 390,
+    ]);
+    expect(rowBoxes[0].height).toBeCloseTo(100.31, 0);
   });
 
   it("opens a company, and Back returns to the list", async () => {
@@ -90,18 +150,12 @@ describe("CompanyListMobile", () => {
 
     await expect.element(path).toHaveTextContent("/companies");
     await expect
-      .element(screen.getByRole("link", { name: /Summit Billing/ }))
+      .element(screen.getByRole("link", { name: /^Summit Billing/ }))
       .toBeVisible();
   });
 
   it("loads the next companies when the end of the list is reached", async () => {
-    const companies = Array.from({ length: PAGE_SIZE + 5 }, (_, index) =>
-      buildCompany({
-        id: index + 1,
-        name: `Company ${String(index + 1).padStart(2, "0")}`,
-      }),
-    );
-    const screen = await renderList({ companies });
+    const screen = await renderList({ companies: NUMBERED_COMPANIES });
     await expect.poll(() => rowTexts().length).toBe(PAGE_SIZE);
 
     screen
@@ -109,23 +163,170 @@ describe("CompanyListMobile", () => {
       .element()
       .scrollIntoView();
 
-    await expect.poll(() => rowTexts().length).toBe(companies.length);
+    await expect.poll(() => rowTexts().length).toBe(NUMBERED_COMPANIES.length);
   });
 
-  it("ignores a filter saved on desktop, which phones cannot show or clear", async () => {
+  it("keeps its own filters and sort apart from the desktop list", async () => {
     const store = memoryStore({
       "companies.listParams": {
         filter: { q: "Harbor" },
-        order: "ASC",
+        order: "DESC",
         page: 1,
         perPage: 10,
-        sort: "name",
+        sort: "nb_contacts",
       },
     });
 
     await renderList({ store });
 
-    await expect.poll(() => rowTexts().length).toBe(COMPANIES.length);
+    await expect.poll(rowNames).toEqual(["Harbor Practice", "Summit Billing"]);
+  });
+
+  it("switches between all companies, providers and RCM companies", async () => {
+    const screen = await renderList();
+    await expect.poll(rowNames).toHaveLength(COMPANIES.length);
+
+    await typeButton(screen, "RCM companies", false).click();
+    await expect.poll(rowNames).toEqual(["Summit Billing"]);
+    await typeButton(screen, "Providers", false).click();
+    await expect.poll(rowNames).toEqual(["Harbor Practice"]);
+    await typeButton(screen, "All", false).click();
+
+    await expect.poll(rowNames).toHaveLength(COMPANIES.length);
+  });
+
+  it("searches and filters in the sheet, and Clear filters keeps the type", async () => {
+    const screen = await renderList({
+      companies: [
+        ...COMPANIES,
+        buildCompany({ id: 3, name: "Harbor Dental", size: 250 }),
+      ],
+    });
+    await typeButton(screen, "Providers", false).click();
+    await expect.poll(rowNames).toEqual(["Harbor Dental", "Harbor Practice"]);
+
+    await openSheet(screen);
+    const sheet = screen.getByRole("dialog");
+    await sheet
+      .getByRole("searchbox", { name: "Search companies" })
+      .fill("Practice");
+    await sheet.getByRole("button", { name: "Confirm" }).click();
+    await expect.poll(rowNames).toEqual(["Harbor Practice"]);
+
+    await openSheet(screen);
+    await sheet.getByRole("button", { name: "50 to 249" }).click();
+    await sheet.getByRole("button", { name: "Confirm" }).click();
+    await expect
+      .element(
+        screen.getByRole("heading", {
+          name: "No companies match these filters",
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add filter" }))
+      .toHaveTextContent("2");
+
+    await openSheet(screen);
+    await sheet.getByRole("button", { name: "Clear filters" }).click();
+    await expect.poll(rowNames).toEqual(["Harbor Dental", "Harbor Practice"]);
+    await expect.element(typeButton(screen, "Providers", true)).toBeVisible();
+  });
+
+  it("picks a current vendor in the sheet", async () => {
+    const screen = await renderList();
+    await expect.poll(rowNames).toHaveLength(COMPANIES.length);
+
+    await openSheet(screen);
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Current vendor" })
+      .click();
+    await screen.getByRole("option", { name: "Summit Billing" }).click();
+    await screen
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm" })
+      .click();
+
+    await expect.poll(rowNames).toEqual(["Harbor Practice"]);
+  });
+
+  it.each([
+    ["Back to list", "as soon as it scrolls"],
+    ["browser back", "as soon as it scrolls"],
+    ["Back to list", "after a pause"],
+    ["browser back", "after a pause"],
+  ])(
+    "returns to the same place and type with %s when the row is tapped %s",
+    async (wayBack, tapTime) => {
+      window.location.hash = "#/companies";
+      const store = memoryStore();
+      const savedByRaCore = () =>
+        store.getItem("companies.list.scrollPosition");
+      const screen = await renderList({
+        companies: NUMBERED_COMPANIES.map((company) => ({
+          ...company,
+          company_type: Number(company.id) > 2 ? "rcm" : "provider",
+        })),
+        routing: "hash",
+        store,
+        layout: ({ children }) => (
+          <>
+            <ScrollRestoration />
+            {children}
+          </>
+        ),
+      });
+      await typeButton(screen, "RCM companies", false).click();
+      await expect.poll(() => rowNames()[0]).toBe("Company 03");
+      screen
+        .getByRole("link", { name: /Company 27/ })
+        .element()
+        .scrollIntoView();
+      const row = screen.getByRole("link", { name: /Company 30/ });
+      await expect.element(row).toBeInTheDocument();
+      const scrolled = new Promise((resolve) =>
+        window.addEventListener("scroll", resolve, { once: true }),
+      );
+      row.element().scrollIntoView({ block: "center" });
+      await scrolled;
+      const { scrollY } = window;
+      expect(scrollY).toBeGreaterThan(1000);
+      if (tapTime === "after a pause") {
+        await expect.poll(savedByRaCore).toBe(scrollY);
+      }
+
+      (row.element() as HTMLElement).click();
+      await expect
+        .element(screen.getByRole("heading", { name: "Company 30" }))
+        .toBeVisible();
+      if (tapTime === "as soon as it scrolls") {
+        // ra-core saves 250 ms after the last scroll, so it reads the company page.
+        await expect.poll(savedByRaCore).toBe(0);
+      }
+      if (wayBack === "browser back") window.history.back();
+      else await screen.getByRole("button", { name: wayBack }).click();
+
+      await expect.element(row).toBeInViewport();
+      expect(Math.abs(window.scrollY - scrollY)).toBeLessThanOrEqual(1);
+      await expect
+        .element(typeButton(screen, "RCM companies", true))
+        .toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["en", "RCM companies"],
+    ["fr", "Sociétés RCM"],
+  ])("fits the type switch on a 320 px screen in %s", async (locale, label) => {
+    await page.viewport(320, 844);
+    const screen = await renderList({
+      i18nProvider,
+      store: memoryStore({ locale }),
+    });
+    await expect.element(typeButton(screen, label, false)).toBeVisible();
+
+    expectNoSidewaysScroll(screen);
   });
 
   it("keeps a long name inside a 320 px screen", async () => {
@@ -138,8 +339,7 @@ describe("CompanyListMobile", () => {
 
     await expect.element(screen.getByText(name)).toBeVisible();
 
-    const { scrollWidth, clientWidth } = screen.getByRole("main").element();
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    expectNoSidewaysScroll(screen);
   });
 
   it("says that no company was found when there is none", async () => {
