@@ -5,8 +5,8 @@ import { StoryWrapper, buildCompany, buildDeal } from "@/test/StoryWrapper";
 import { Layout } from "../layout/Layout";
 import { DEFAULT_USER } from "../providers/fakerest/authProvider";
 
-const renderPopulatedBoard = async (layout?: typeof Layout) => {
-  const screen = await render(
+const renderDealsPage = (layout?: typeof Layout) =>
+  render(
     <StoryWrapper
       data={{ companies: [buildCompany()], deals: [buildDeal()] }}
       initialEntries={["/deals"]}
@@ -15,14 +15,9 @@ const renderPopulatedBoard = async (layout?: typeof Layout) => {
       {null}
     </StoryWrapper>,
   );
-  await expect
-    .element(screen.getByRole("button", { name: /^Acme deal/ }))
-    .toBeVisible();
-  return screen;
-};
 
 const uploadDeal = async (
-  screen: Awaited<ReturnType<typeof renderPopulatedBoard>>,
+  screen: Awaited<ReturnType<typeof renderDealsPage>>,
 ) => {
   await screen
     .getByLabelText("CSV File")
@@ -39,7 +34,10 @@ const uploadDeal = async (
 describe("importing a CSV of deals into a board that already has deals", () => {
   it("is offered on the Import data page of the user menu on desktop", async () => {
     await page.viewport(1440, 920);
-    const screen = await renderPopulatedBoard(Layout);
+    const screen = await renderDealsPage(Layout);
+    await expect
+      .element(screen.getByRole("button", { name: /^Acme deal/ }))
+      .toBeVisible();
 
     await screen
       .getByRole("button", { name: new RegExp(DEFAULT_USER.last_name) })
@@ -62,18 +60,35 @@ describe("importing a CSV of deals into a board that already has deals", () => {
       .toBeVisible();
   });
 
-  it("is offered on the deals page on a phone, which has no user menu", async () => {
+  it("is offered in the filter sheet of the deals page on a phone, which has no user menu", async () => {
     await page.viewport(320, 844);
-    const screen = await renderPopulatedBoard();
+    const screen = await renderDealsPage();
+    await expect
+      .element(screen.getByRole("heading", { name: "No deals in this stage" }))
+      .toBeVisible();
 
-    await screen.getByRole("button", { name: "Import CSV" }).click();
+    await screen.getByRole("button", { name: "Filter deals" }).click();
+    const filterSheet = screen.getByRole("dialog", { name: "Filter deals" });
+    const importButton = filterSheet.getByRole("button", {
+      name: "Import CSV",
+    });
+    await expect.element(importButton).toBeVisible();
+    expect(
+      importButton.element().getBoundingClientRect().height,
+    ).toBeGreaterThanOrEqual(44);
+    await importButton.click();
     await expect
       .element(screen.getByRole("heading", { name: "Import deals" }))
       .toBeVisible();
+    await expect.element(filterSheet).not.toBeInTheDocument();
     await uploadDeal(screen);
+    await screen.getByRole("button", { name: "Initial 2" }).click();
 
     await expect
-      .element(screen.getByRole("button", { name: /^Imported deal/ }))
+      .element(screen.getByRole("link", { name: /^Imported deal/ }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: /^Acme deal/ }))
       .toBeVisible();
     const { scrollWidth, clientWidth } = document.documentElement;
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
