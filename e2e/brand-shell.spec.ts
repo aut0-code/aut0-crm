@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test as base } from "./fixtures";
 
 const BRAND = "aut0 CRM";
@@ -9,6 +9,27 @@ const OPERATOR = {
   password: "password",
 };
 
+const MEMBER = {
+  first_name: "Morgan",
+  last_name: "Member",
+  email: "morgan.member@example.invalid",
+  password: OPERATOR.password,
+};
+const SECTIONS = [
+  ["Approvals", "/approvals"],
+  ["Contacts", "/contacts"],
+  ["Companies", "/companies"],
+  ["Deals", "/deals"],
+  ["Today", "/"],
+];
+const MENU_PAGES = [
+  ["Profile", "/profile"],
+  ["Users", "/sales"],
+  ["Settings", "/settings"],
+  ["Import data", "/import"],
+  ["Changelog", "/changelog"],
+];
+
 const LONG_LAST_NAME =
   "Montgomery-Featherstonehaugh-Wolfeschlegelsteinhausenbergerdorff";
 const PAPER = "rgb(252, 252, 250)";
@@ -16,29 +37,31 @@ const NAVY = "rgb(26, 46, 69)";
 const COBALT = "rgb(45, 106, 227)";
 const BRAND_FONT = '"Outfit Variable", ui-sans-serif, system-ui, sans-serif';
 
-const signIn = async (page: Page) => {
-  await page.getByLabel("Email").fill(OPERATOR.email);
+const signIn = async (page: Page, email = OPERATOR.email) => {
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(OPERATOR.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Latest Activity")).toBeVisible();
 };
+
+const openPersonCard = (page: Page) =>
+  page.getByRole("button", { name: "Riley Operator" }).click();
 
 const logOut = async (page: Page, isMobile: boolean) => {
   if (isMobile) {
     await page.goto("/#/settings");
     await page.getByRole("button", { name: "Log out" }).click();
   } else {
-    // toBeVisible() passes for a clipped name, but a trial click needs the text
-    // itself to be on top at its center.
-    await page
-      .locator("header")
-      .getByText("Riley Operator", { exact: true })
-      .click({ trial: true });
-    await page.getByRole("button", { name: "R", exact: true }).click();
+    await openPersonCard(page);
     await page.getByRole("menuitem", { name: "Log out" }).click();
   }
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 };
+
+const shellBrand = (page: Page, isMobile: boolean) =>
+  isMobile
+    ? page.getByRole("heading", { level: 1, name: BRAND })
+    : page.getByRole("link", { name: BRAND, exact: true });
 
 const expectLoadedLogo = async (page: Page) => {
   const logo = page.getByRole("img", { name: BRAND });
@@ -56,6 +79,9 @@ const expectNoInheritedIdentity = async (page: Page) => {
   ).toHaveCount(0);
 };
 
+const contactHeading = (page: Page) =>
+  page.getByRole("heading", { name: "Avery Test", exact: true });
+
 const loadedFonts = (page: Page) =>
   page.evaluate(async () => {
     await document.fonts.ready;
@@ -64,10 +90,8 @@ const loadedFonts = (page: Page) =>
       .map(({ family }) => family.replaceAll('"', ""));
   });
 
-const expectBrandFonts = async (page: Page, headingName: string) => {
-  await expect(
-    page.getByRole("heading", { name: headingName, exact: true }),
-  ).toHaveCSS("font-family", BRAND_FONT);
+const expectBrandFonts = async (page: Page, heading: Locator) => {
+  await expect(heading).toHaveCSS("font-family", BRAND_FONT);
   await expect(
     page.getByRole("button", { name: "Search", exact: true }),
   ).toHaveCSS("font-family", BRAND_FONT);
@@ -112,18 +136,70 @@ test("shows the aut0 identity on the shell", async ({
   await page.goto("/");
   await signIn(page);
 
-  const heading = page.getByRole("heading", { level: 1, name: BRAND });
-  await expect(heading).toBeVisible();
+  await expect(shellBrand(page, isMobile)).toBeVisible();
   const lightLogo = await expectLoadedLogo(page);
 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
-  await expect(heading).toBeVisible();
+  await expect(shellBrand(page, isMobile)).toBeVisible();
   const darkLogo = await expectLoadedLogo(page);
-  expect(darkLogo).not.toBe(lightLogo);
+  const isNavyInBothThemes = !isMobile;
+  expect(darkLogo === lightLogo).toBe(isNavyInBothThemes);
 
   await logOut(page, isMobile);
   await expectLoadedLogo(page);
+});
+
+test("opens every section from the sidebar and the person card menu at 1280 by 800", async ({
+  page,
+  isMobile,
+  createSales,
+  seedWorkspace,
+}) => {
+  test.skip(isMobile, "Phones keep the bottom navigation");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await seedWorkspace();
+  await createSales({ ...MEMBER, administrator: false });
+  await page.goto("/");
+  await signIn(page);
+
+  const links = page.getByRole("navigation", { name: "Main" });
+  for (const [name, hash] of SECTIONS) {
+    const link = links.getByRole("link", { name, exact: true });
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`#${hash}(\\?.*)?$`));
+    await expect(link).toHaveAttribute("aria-current", "page");
+  }
+  await links.getByRole("link", { name: "Today" }).click();
+  await expect(page.getByText("Latest Activity")).toBeVisible();
+
+  await expect(
+    page.getByRole("button", { name: "Riley Operator Administrator" }),
+  ).toBeInViewport({ ratio: 1 });
+  await openPersonCard(page);
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Profile",
+    "Users",
+    "Settings",
+    "Import data",
+    "Changelog",
+    "Log out",
+  ]);
+  for (const [name, hash] of MENU_PAGES) {
+    await page.getByRole("menuitem", { name }).click();
+    await expect(page).toHaveURL(new RegExp(`#${hash}(\\?.*)?$`));
+    await openPersonCard(page);
+  }
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+
+  await signIn(page, MEMBER.email);
+  await page.getByRole("button", { name: "Morgan Member Member" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Profile",
+    "Import data",
+    "Changelog",
+    "Log out",
+  ]);
 });
 
 test("makes no third-party requests and shows no inherited identity", async ({
@@ -167,7 +243,10 @@ test("makes no third-party requests and shows no inherited identity", async ({
   ).toEqual([]);
 });
 
-test("shows the aut0 setup step on an empty workspace", async ({ page }) => {
+test("shows the aut0 setup step on an empty workspace", async ({
+  page,
+  isMobile,
+}) => {
   await page.goto("/");
   await page.getByLabel("First name").fill(OPERATOR.first_name);
   await page.getByLabel("Last name").fill(OPERATOR.last_name);
@@ -176,13 +255,12 @@ test("shows the aut0 setup step on an empty workspace", async ({ page }) => {
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page.getByText(`Install ${BRAND}`)).toBeVisible();
-  await expect(
-    page.getByRole("heading", { level: 1, name: BRAND }),
-  ).toBeVisible();
+  await expect(shellBrand(page, isMobile)).toBeVisible();
 });
 
 test("renders aut0 tokens and Outfit headings and controls", async ({
   page,
+  isMobile,
   seedWorkspace,
 }) => {
   const contact = await seedWorkspace();
@@ -193,11 +271,11 @@ test("renders aut0 tokens and Outfit headings and controls", async ({
   await expect(page.locator("body")).toHaveCSS("background-color", PAPER);
   await expect(page.locator("body")).toHaveCSS("color", NAVY);
   await expect(page.locator("body")).toHaveCSS("font-family", BRAND_FONT);
-  await expectBrandFonts(page, BRAND);
+  await expectBrandFonts(page, shellBrand(page, isMobile));
 
   await page.goto(`/#/contacts/${contact.id}/show`);
   await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
-  await expectBrandFonts(page, "Avery Test");
+  await expectBrandFonts(page, contactHeading(page));
   expect([...new Set(await loadedFonts(page))]).toEqual(["Outfit Variable"]);
 });
 
@@ -215,7 +293,7 @@ test("falls back to local fonts when the bundled font files fail to load", async
   await page.goto(`/#/contacts/${contact.id}/show`);
 
   await expect(page.getByText("Synthetic brand shell note")).toBeVisible();
-  await expectBrandFonts(page, "Avery Test");
+  await expectBrandFonts(page, contactHeading(page));
   expect(await loadedFonts(page)).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

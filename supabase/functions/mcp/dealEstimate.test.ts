@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import {
   applyMigrations,
@@ -309,6 +311,83 @@ describe("deals opened and merged from participants", () => {
     });
   });
 
+  it("takes the merged deal's typed estimate over a lone input", async () => {
+    const merged = await mergeBoIntoAda(
+      { average_award: 1200 },
+      { amount: 500 },
+    );
+
+    expect(merged).toMatchObject({ average_award: null, amount: 500 });
+  });
+
+  it("keeps a worked-out estimate of zero", async () => {
+    const worthless = { ...INPUTS, win_rate_percent: 0 };
+
+    expect(await mergeBoIntoAda(worthless, { amount: 500 })).toMatchObject({
+      ...worthless,
+      amount: 0,
+    });
+    expect(
+      await mergeBoIntoAda({ average_award: 900 }, worthless),
+    ).toMatchObject({ ...worthless, amount: 0 });
+  });
+
+  it("keeps its own inputs when neither deal has an estimate", async () => {
+    const merged = await mergeBoIntoAda(
+      { average_award: 1200, amount: 0 },
+      { average_award: 900, cases_per_month: 60 },
+    );
+
+    expect(merged).toMatchObject({
+      average_award: 1200,
+      cases_per_month: null,
+      amount: 0,
+    });
+  });
+
+  it("works out the estimate when the merged deal supplies the missing fee", async () => {
+    const { fee_percent, ...inputs } = INPUTS;
+
+    expect(await mergeBoIntoAda(inputs, { fee_percent })).toMatchObject({
+      ...INPUTS,
+      amount: 90720,
+    });
+    expect(await mergeBoIntoAda({ fee_percent }, inputs)).toMatchObject({
+      ...INPUTS,
+      amount: 90720,
+    });
+  });
+
+  it.each([
+    ["kept", "merged"],
+    ["merged", "kept"],
+  ])(
+    "keeps the amount typed on the %s deal when the %s deal supplies the fee",
+    async (typedOn) => {
+      const typed = { ...INPUTS, fee_percent: null, amount: 50000 };
+      const priced = { fee_percent: 15, term_months: 24 };
+      const filled = { ...priced, amount: 50000 };
+
+      const merged = await (typedOn === "kept"
+        ? mergeBoIntoAda(typed, priced)
+        : mergeBoIntoAda(priced, typed));
+
+      expect(merged).toMatchObject(filled);
+      expect(
+        await updateDeal(merged.id as number, { name: "Renamed" }),
+      ).toMatchObject(filled);
+    },
+  );
+
+  it("keeps a typed amount and its inputs when neither deal has a fee", async () => {
+    const typed = { ...INPUTS, fee_percent: null, amount: 50000 };
+
+    expect(await mergeBoIntoAda(typed, { term_months: 24 })).toMatchObject({
+      ...typed,
+      term_months: 24,
+    });
+  });
+
   it("opens a deal from interest, and one from a split, without a fee or estimate", async () => {
     const unpriced = {
       fee_percent: null,
@@ -343,4 +422,31 @@ describe("deals opened and merged from participants", () => {
     expect(split).toEqual([expect.objectContaining(unpriced)]);
     expect((await readDeal(id)).amount).toBe(90720);
   });
+});
+
+it("defines the merge the same way in the schema file and the migrations", async () => {
+  const schema = readFileSync(
+    path.resolve(import.meta.dirname, "../../schemas/02_functions.sql"),
+    "utf8",
+  );
+  const [definition] =
+    schema.match(
+      /create or replace function public\.link_deal_participant\([\s\S]*?\n\$\$;/,
+    ) ?? [];
+  expect(definition).toBeDefined();
+  const readDefinition = async () =>
+    (
+      await database.query<{ definition: string }>(
+        `select pg_get_functiondef(
+          'public.link_deal_participant(text, bigint, bigint, bigint)'::regprocedure
+        ) as definition`,
+      )
+    ).rows[0].definition;
+  const migrated = await readDefinition();
+
+  await database.exec(`begin; ${definition}`);
+  const declared = await readDefinition();
+  await database.exec("rollback");
+
+  expect(declared).toBe(migrated);
 });

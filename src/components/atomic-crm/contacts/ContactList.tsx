@@ -95,9 +95,9 @@ const ContactListLayoutDesktop = () => {
   }
 
   return (
-    <div className="flex flex-row gap-8">
+    <div className="flex flex-wrap gap-8">
       <ContactListFilter key={clearCount} />
-      <div className="w-full flex flex-col gap-4">
+      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
         <ProspectCohortSwitch />
         <Card className="py-0">
           <ContactListContent onClearFilters={clearAllFilters} />

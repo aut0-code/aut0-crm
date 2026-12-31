@@ -8,7 +8,7 @@ import {
   StoryWrapper,
 } from "@/test/StoryWrapper";
 import { ContactShow } from "../contacts/ContactShow";
-import Header from "./Header";
+import { Layout } from "./Layout";
 
 const mockIsMobile = vi.hoisted(() => vi.fn(() => false));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: mockIsMobile }));
@@ -62,7 +62,7 @@ const contrast = (a: string, b: string) => {
 
 const OPERATOR = "Riley Operator";
 
-const renderHeader = (fullName: string, theme = "light") =>
+const renderShell = (fullName: string, theme = "light") =>
   render(
     <StoryWrapper
       store={memoryStore({ theme })}
@@ -71,7 +71,9 @@ const renderHeader = (fullName: string, theme = "light") =>
         getIdentity: async () => ({ id: 0, fullName }),
       }}
     >
-      <Header />
+      <Layout>
+        <h1>Practice overview</h1>
+      </Layout>
     </StoryWrapper>,
   );
 
@@ -92,43 +94,32 @@ describe("brand shell", () => {
     await page.viewport(1280, 800);
   });
 
-  it("sets headings and controls in navy Outfit on paper, with a local fallback", async () => {
-    const screen = await render(
-      <StoryWrapper>
-        <Header />
-      </StoryWrapper>,
-    );
-    const title = screen.getByRole("heading", { level: 1 });
-    const activeTab = screen.getByRole("link", { name: "Dashboard" });
-    await expect.element(activeTab).toHaveAttribute("aria-current", "page");
+  it("sets headings in navy Outfit on paper, with a local fallback", async () => {
+    const screen = await renderShell(OPERATOR);
+    const heading = screen.getByRole("heading", { level: 1 });
+    const today = screen.getByRole("link", { name: "Today" });
+    await expect.element(today).toHaveAttribute("aria-current", "page");
 
-    expect(getComputedStyle(title.element())).toMatchObject({
+    expect(getComputedStyle(heading.element())).toMatchObject({
       fontFamily: BRAND_FONT,
       color: NAVY,
     });
-    expect(getComputedStyle(activeTab.element())).toMatchObject({
-      fontFamily: BRAND_FONT,
-      borderBottomColor: COBALT,
-    });
+    expect(getComputedStyle(today.element()).fontFamily).toBe(BRAND_FONT);
     expect(getComputedStyle(document.body).backgroundColor).toBe(PAPER);
   });
 
-  it("outlines a header link in cobalt when it takes keyboard focus", async () => {
-    const screen = await render(
-      <StoryWrapper>
-        <Header />
-      </StoryWrapper>,
-    );
-    const contacts = screen.getByRole("link", { name: "Contacts" });
-    await expect.element(contacts).toBeVisible();
+  it("outlines a sidebar link in cobalt when it takes keyboard focus", async () => {
+    const screen = await renderShell(OPERATOR);
+    const approvals = screen.getByRole("link", { name: "Approvals" });
+    await expect.element(approvals).toBeVisible();
 
     await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
 
-    await expect.element(contacts).toHaveFocus();
+    await expect.element(approvals).toHaveFocus();
     await expect
-      .poll(() => getComputedStyle(contacts.element()))
+      .poll(() => getComputedStyle(approvals.element()))
       .toMatchObject({ outlineStyle: "solid", outlineColor: COBALT });
   });
 
@@ -158,10 +149,16 @@ describe("brand shell", () => {
     expect(search.element().getBoundingClientRect().right).toBeLessThan(390);
   });
 
-  it.each(["light", "dark"])(
-    "shows the signed-in name in the %s header",
-    async (theme) => {
-      const screen = await renderHeader(OPERATOR, theme);
+  it.each([
+    ["light", 1280],
+    ["dark", 1280],
+    ["light", 768],
+  ])(
+    "shows the signed-in name in the %s sidebar at %i px",
+    async (theme, width) => {
+      await page.viewport(width, 800);
+
+      const screen = await renderShell(OPERATOR, theme);
 
       const name = screen.getByText(OPERATOR);
       await expect.element(name).toBeInTheDocument();
@@ -170,35 +167,43 @@ describe("brand shell", () => {
     },
   );
 
-  it.each([1279, 768])(
-    "shows the signed-in name in the user menu at %i px",
-    async (width) => {
-      await page.viewport(width, 800);
-      const screen = await renderHeader(OPERATOR);
-
-      await screen.getByRole("button", { name: "R", exact: true }).click();
-
-      const name = screen.getByRole("menu").getByText(OPERATOR);
-      await expect.element(name).toBeInTheDocument();
-      await expect.poll(() => isPaintedInFull(name.element())).toBe(true);
-    },
-  );
-
-  it.each([1280, 768])(
-    "keeps the header controls on screen beside a long name at %i px",
+  it.each([1920, 1280, 768])(
+    "keeps the shell controls on screen beside a long name at %i px",
     async (width) => {
       await page.viewport(width, 800);
 
-      const screen = await renderHeader(`Riley ${UNBROKEN_NAME}`);
+      const screen = await renderShell(`Riley ${UNBROKEN_NAME}`);
 
-      const avatar = screen.getByRole("button", { name: "R", exact: true });
-      await expect.element(avatar).toBeInViewport({ ratio: 1 });
       await expect
-        .element(screen.getByRole("heading", { level: 1 }))
+        .element(screen.getByRole("button", { name: /^Riley/ }))
+        .toBeInViewport({ ratio: 1 });
+      await expect
+        .element(screen.getByRole("button", { name: "Search" }))
+        .toBeInViewport({ ratio: 1 });
+      await expect
+        .element(screen.getByRole("button", { name: "Refresh" }))
         .toBeInViewport({ ratio: 1 });
       expect(document.documentElement.scrollWidth).toBe(width);
     },
   );
+
+  it("keeps the full-height sidebar in place while the page scrolls", async () => {
+    const screen = await render(
+      <StoryWrapper>
+        <Layout>
+          <div style={{ height: 3000 }} />
+        </Layout>
+      </StoryWrapper>,
+    );
+    const sidebar = screen.getByRole("complementary");
+    await expect.element(sidebar).toBeVisible();
+
+    window.scrollTo(0, 1500);
+
+    await expect.poll(() => window.scrollY).toBe(1500);
+    const { top, height } = sidebar.element().getBoundingClientRect();
+    expect({ top, height }).toEqual({ top: 0, height: 800 });
+  });
 
   it.each(["light", "dark"])(
     "keeps text readable on every %s surface",

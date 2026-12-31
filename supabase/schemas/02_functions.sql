@@ -2471,6 +2471,9 @@ declare
   v_deal public.deals;
   v_from public.deals;
   v_estimate public.deals;
+  v_deal_has_estimate boolean;
+  v_from_has_estimate boolean;
+  v_fee_percent numeric;
 begin
   select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
   if v_claim.replayed then
@@ -2560,18 +2563,35 @@ begin
     end if;
     perform crm_private.move_deal_activity(v_from.id, v_deal.id, null);
     update public.deal_notes as note set deal_id = v_deal.id where note.deal_id = v_from.id;
+    v_deal_has_estimate := nullif(v_deal.amount, 0) is not null
+      or num_nulls(v_deal.cases_per_month, v_deal.win_rate_percent, v_deal.average_award, v_deal.fee_percent) = 0;
+    v_from_has_estimate := nullif(v_from.amount, 0) is not null
+      or num_nulls(v_from.cases_per_month, v_from.win_rate_percent, v_from.average_award, v_from.fee_percent) = 0;
     v_estimate := case
-      when num_nonnulls(
-        nullif(v_deal.amount, 0), v_deal.cases_per_month, v_deal.win_rate_percent, v_deal.average_award
-      ) > 0 then v_deal
+      when v_deal_has_estimate then v_deal
+      when v_from_has_estimate then v_from
+      when num_nonnulls(v_deal.cases_per_month, v_deal.win_rate_percent, v_deal.average_award) > 0 then v_deal
       else v_from
     end;
+    v_fee_percent := coalesce(v_deal.fee_percent, v_from.fee_percent);
+    -- set_deal_estimate replaces the amount once all four inputs are set, so a typed amount that gains
+    -- a fee gives up its other inputs.
+    if nullif(v_estimate.amount, 0) is not null
+      and v_estimate.fee_percent is null
+      and num_nulls(
+        v_fee_percent, v_estimate.cases_per_month, v_estimate.win_rate_percent, v_estimate.average_award
+      ) = 0
+    then
+      v_estimate.cases_per_month := null;
+      v_estimate.win_rate_percent := null;
+      v_estimate.average_award := null;
+    end if;
     update public.deals as deal
     set amount = v_estimate.amount,
       cases_per_month = v_estimate.cases_per_month,
       win_rate_percent = v_estimate.win_rate_percent,
       average_award = v_estimate.average_award,
-      fee_percent = coalesce(deal.fee_percent, v_from.fee_percent),
+      fee_percent = v_fee_percent,
       term_months = coalesce(deal.term_months, v_from.term_months),
       expected_closing_date = coalesce(deal.expected_closing_date, v_from.expected_closing_date),
       onboarded_on = coalesce(deal.onboarded_on, v_from.onboarded_on),

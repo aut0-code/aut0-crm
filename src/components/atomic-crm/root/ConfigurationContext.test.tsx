@@ -6,7 +6,7 @@ import { render, type RenderResult } from "vitest-browser-react";
 import { StoryWrapper } from "@/test/StoryWrapper";
 
 import { MobileDashboard } from "../dashboard/MobileDashboard";
-import Header from "../layout/Header";
+import { Sidebar } from "../layout/Sidebar";
 import { LoginPage } from "../login/LoginPage";
 import {
   CONFIGURATION_STORE_KEY,
@@ -59,38 +59,50 @@ const getVisibleLogoNames = () =>
     .filter((img) => BRAND_NAME.test(img.alt) && img.checkVisibility())
     .map((img) => img.alt);
 
-const getVisibleBrands = (screen: RenderResult) =>
-  screen
+const getVisibleBrands = (screen: RenderResult) => [
+  ...screen
     .getByText(BRAND_NAME)
     .elements()
     .filter((element) => element.checkVisibility())
-    .map((element) => element.textContent);
+    .map((element) => element.textContent),
+  ...screen
+    .getByRole("link", { name: BRAND_NAME })
+    .elements()
+    .map((element) => element.getAttribute("aria-label")),
+];
 
 const Currency = () => <p>Currency {useConfigurationContext().currency}</p>;
 
-const WorkspaceHeader = () => {
+const WorkspaceSidebar = () => {
   useConfigurationLoader();
   return (
     <>
-      <Header />
+      <Sidebar />
       <Currency />
     </>
   );
 };
 
+const BOTH_LOGOS = [
+  defaultConfiguration.darkModeLogo,
+  defaultConfiguration.lightModeLogo,
+];
+
 describe("inherited stock branding", () => {
   it.each([
     {
-      screenName: "desktop header",
+      screenName: "desktop sidebar",
       viewport: DESKTOP,
-      children: <Header />,
+      children: <Sidebar />,
       titles: ["aut0 CRM"],
+      logos: [defaultConfiguration.darkModeLogo],
     },
     {
       screenName: "mobile dashboard",
       viewport: MOBILE,
       children: <MobileDashboard />,
       titles: ["aut0 CRM"],
+      logos: BOTH_LOGOS,
     },
     // The sign-in design shows the logo without the title beside it.
     {
@@ -98,16 +110,18 @@ describe("inherited stock branding", () => {
       viewport: DESKTOP,
       children: <LoginPage />,
       titles: [],
+      logos: BOTH_LOGOS,
     },
     {
       screenName: "mobile login",
       viewport: MOBILE,
       children: <LoginPage />,
       titles: [],
+      logos: BOTH_LOGOS,
     },
   ])(
     "shows the aut0 brand on the $screenName when the browser cached the old defaults",
-    async ({ viewport, children, titles }) => {
+    async ({ viewport, children, titles, logos }) => {
       await page.viewport(...viewport);
 
       const screen = await renderWithCachedConfiguration(
@@ -117,18 +131,17 @@ describe("inherited stock branding", () => {
 
       await expect.poll(getVisibleLogoNames).toEqual(["aut0 CRM"]);
       expect(getVisibleBrands(screen)).toEqual(titles);
-      const logos = getLogoSources();
-      expect(logos).toContain(defaultConfiguration.darkModeLogo);
-      expect(logos).toContain(defaultConfiguration.lightModeLogo);
-      expect(logos).not.toContain(inheritedConfiguration.darkModeLogo);
-      expect(logos).not.toContain(inheritedConfiguration.lightModeLogo);
+      const shown = getLogoSources();
+      expect(shown).toEqual(expect.arrayContaining(logos));
+      expect(shown).not.toContain(inheritedConfiguration.darkModeLogo);
+      expect(shown).not.toContain(inheritedConfiguration.lightModeLogo);
     },
   );
 
   it("shows the aut0 logos when the browser cached the a0 monogram", async () => {
-    await page.viewport(...DESKTOP);
+    await page.viewport(...MOBILE);
 
-    await renderWithCachedConfiguration(<Header />, {
+    await renderWithCachedConfiguration(<MobileDashboard />, {
       ...defaultConfiguration,
       darkModeLogo: previousMonogramLogo("%23fff"),
       lightModeLogo: previousMonogramLogo("%2314213d"),
@@ -136,12 +149,7 @@ describe("inherited stock branding", () => {
 
     await expect
       .poll(getLogoSources)
-      .toEqual(
-        expect.arrayContaining([
-          defaultConfiguration.darkModeLogo,
-          defaultConfiguration.lightModeLogo,
-        ]),
-      );
+      .toEqual(expect.arrayContaining(BOTH_LOGOS));
   });
 
   it("shows the aut0 brand and keeps other settings when the workspace saved the old defaults", async () => {
@@ -155,14 +163,12 @@ describe("inherited stock branding", () => {
           ],
         }}
       >
-        <WorkspaceHeader />
+        <WorkspaceSidebar />
       </StoryWrapper>,
     );
 
     await expect.element(screen.getByText("Currency EUR")).toBeVisible();
-    await expect
-      .element(screen.getByRole("heading", { level: 1 }))
-      .toHaveTextContent("aut0 CRM");
+    await expect.poll(() => getVisibleBrands(screen)).toEqual(["aut0 CRM"]);
     expect(getLogoSources()).not.toContain(inheritedConfiguration.darkModeLogo);
   });
 
@@ -204,9 +210,9 @@ describe("inherited stock branding", () => {
   ])(
     "keeps a deliberate workspace customization: $customized",
     async ({ cached, shown }) => {
-      await page.viewport(...DESKTOP);
+      await page.viewport(...MOBILE);
 
-      const screen = await renderWithCachedConfiguration(<Header />, {
+      const screen = await renderWithCachedConfiguration(<MobileDashboard />, {
         ...inheritedConfiguration,
         ...cached,
       });
@@ -219,4 +225,35 @@ describe("inherited stock branding", () => {
       expect(logos).toContain(shown.lightModeLogo);
     },
   );
+
+  it.each(["Avery Practice", "Wolfeschlegelsteinhausenbergerdorff Practice"])(
+    "shows the customized title %s and logo in the desktop sidebar",
+    async (title) => {
+      await page.viewport(...DESKTOP);
+
+      const screen = await renderWithCachedConfiguration(<Sidebar />, {
+        ...defaultConfiguration,
+        title,
+        darkModeLogo: customLogo("white"),
+      });
+
+      const home = screen.getByRole("link", { name: title });
+      await expect.element(home.getByText(title)).toBeVisible();
+      expect(getLogoSources()).toContain(customLogo("white"));
+      const { scrollWidth, clientWidth } = home.element();
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    },
+  );
+
+  it("shows CRM next to the logo in the desktop sidebar for the stock title", async () => {
+    await page.viewport(...DESKTOP);
+
+    const screen = await renderWithCachedConfiguration(
+      <Sidebar />,
+      defaultConfiguration,
+    );
+
+    const home = screen.getByRole("link", { name: "aut0 CRM" });
+    await expect.element(home.getByText("CRM", { exact: true })).toBeVisible();
+  });
 });
