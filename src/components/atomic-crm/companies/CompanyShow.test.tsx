@@ -126,6 +126,24 @@ describe("CompanyShow on desktop", () => {
     mockIsMobile.mockReturnValue(false);
   });
 
+  it("titles the page with the company name in its only level 1 heading", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{ companies: [buildCompany({ id: 1, name: "Summit Ortho" })] }}
+      >
+        <CompanyShow resource="companies" id={1} />
+      </StoryWrapper>,
+    );
+    await expect
+      .element(screen.getByRole("tab", { name: "Activity" }))
+      .toBeVisible();
+
+    const headings = screen.getByRole("heading", { level: 1 });
+
+    expect(headings.elements()).toHaveLength(1);
+    await expect.element(headings).toHaveTextContent("Summit Ortho");
+  });
+
   it("lists a deal that only has the fields the database requires", async () => {
     const screen = await render(
       <StoryWrapper

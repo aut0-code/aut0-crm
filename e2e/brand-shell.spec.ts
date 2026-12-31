@@ -366,6 +366,9 @@ test("reaches the shell by keyboard in reading order on a record page", async ({
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   await signIn(page);
+  const pageTitle = page.getByRole("heading", { level: 1 });
+  await expect(pageTitle).toHaveCount(1);
+  await expect(pageTitle).toHaveText("Today");
   await page.goto("/#/companies");
   await page.getByRole("link", { name: "Brand Shell Practice" }).click();
 
@@ -375,9 +378,10 @@ test("reaches the shell by keyboard in reading order on a record page", async ({
   await expect(page).toHaveTitle(BRAND);
   await expect(page.getByRole("banner")).toHaveCount(1);
   await expect(page.getByRole("main")).toHaveCount(1);
-  await expect(
-    page.locator('[data-region="sidebar"] h1, [data-region="topbar"] h1'),
-  ).toHaveCount(0);
+  await expect(pageTitle).toHaveCount(1);
+  await expect(page.getByRole("main").locator(pageTitle)).toHaveText(
+    "Brand Shell Practice",
+  );
 
   const links = page.getByRole("navigation", { name: "Main" });
   const controls = [
