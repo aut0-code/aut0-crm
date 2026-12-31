@@ -102,7 +102,7 @@ describe("inherited stock branding", () => {
       viewport: MOBILE,
       children: <MobileDashboard />,
       titles: ["aut0 CRM"],
-      logos: BOTH_LOGOS,
+      logos: [defaultConfiguration.darkModeLogo],
     },
     // The sign-in design shows the logo without the title beside it.
     {
@@ -141,7 +141,7 @@ describe("inherited stock branding", () => {
   it("shows the aut0 logos when the browser cached the a0 monogram", async () => {
     await page.viewport(...MOBILE);
 
-    await renderWithCachedConfiguration(<MobileDashboard />, {
+    await renderWithCachedConfiguration(<LoginPage />, {
       ...defaultConfiguration,
       darkModeLogo: previousMonogramLogo("%23fff"),
       lightModeLogo: previousMonogramLogo("%2314213d"),
@@ -182,8 +182,7 @@ describe("inherited stock branding", () => {
       },
       shown: {
         title: "Atomic CRM for Avery Practice",
-        darkModeLogo: customLogo("white"),
-        lightModeLogo: customLogo("black"),
+        logo: customLogo("white"),
       },
     },
     {
@@ -191,8 +190,7 @@ describe("inherited stock branding", () => {
       cached: { title: "Avery Practice" },
       shown: {
         title: "Avery Practice",
-        darkModeLogo: defaultConfiguration.darkModeLogo,
-        lightModeLogo: defaultConfiguration.lightModeLogo,
+        logo: defaultConfiguration.darkModeLogo,
       },
     },
     {
@@ -203,8 +201,7 @@ describe("inherited stock branding", () => {
       },
       shown: {
         title: "aut0 CRM",
-        darkModeLogo: customLogo("white"),
-        lightModeLogo: customLogo("black"),
+        logo: customLogo("white"),
       },
     },
   ])(
@@ -220,9 +217,27 @@ describe("inherited stock branding", () => {
       await expect
         .element(screen.getByRole("heading", { level: 1 }))
         .toHaveTextContent(shown.title);
-      const logos = getLogoSources();
-      expect(logos).toContain(shown.darkModeLogo);
-      expect(logos).toContain(shown.lightModeLogo);
+      expect(getLogoSources()).toEqual([shown.logo]);
+    },
+  );
+
+  it.each([
+    { title: "aut0 CRM", isShown: false },
+    { title: "Avery Practice", isShown: true },
+  ])(
+    "shows the title $title beside the phone logo: $isShown",
+    async ({ title, isShown }) => {
+      await page.viewport(...MOBILE);
+
+      const screen = await renderWithCachedConfiguration(<MobileDashboard />, {
+        ...defaultConfiguration,
+        title,
+      });
+
+      const heading = screen.getByRole("heading", { level: 1, name: title });
+      await expect.element(heading).toBeInTheDocument();
+      const { width } = heading.element().getBoundingClientRect();
+      expect(width > 1).toBe(isShown);
     },
   );
 

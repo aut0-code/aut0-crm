@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="minimum-scale=1, initial-scale=1, width=device-width"
+      content="minimum-scale=1, initial-scale=1, width=device-width, viewport-fit=cover"
     />
     <meta name="theme-color" content="#1a2e45" />
     <meta name="google" content="notranslate" />
@@ -35,7 +35,8 @@
     <style>
       body {
         margin: 0;
-        padding: 0;
+        /* viewport-fit=cover also draws under the notch of a rotated phone */
+        padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
       }
 
       /* Prevent accidental double-tap zoom on interactive elements */

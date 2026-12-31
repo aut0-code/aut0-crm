@@ -744,6 +744,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/useApprovalBadge.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/Topbar.tsx",
           "type": "registry:component"
         },

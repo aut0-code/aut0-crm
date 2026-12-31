@@ -86,7 +86,7 @@ export const MorePage = () => {
 
   return (
     <>
-      <MobileHeader>
+      <MobileHeader hasSearch={false}>
         <h1 className="text-[21px] font-semibold tracking-[-0.01em]">
           {translate("crm.layout.more")}
         </h1>

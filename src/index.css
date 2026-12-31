@@ -54,6 +54,7 @@
   --color-selected-border: var(--selected-border);
   --color-track: var(--track);
   --color-field-halo: var(--field-halo);
+  --color-nav-badge: var(--nav-badge);
   --color-chip-blue-bg: var(--chip-blue-bg);
   --color-chip-blue-fg: var(--chip-blue-fg);
   --color-chip-blue-border: var(--chip-blue-border);
@@ -207,8 +208,9 @@
   --band-action-bg: #ffffff;
   --band-action-fg: #1a2e45;
   --band-skeleton: rgba(255, 255, 255, 0.14);
-  /* The design keeps this halo cobalt in both themes, so it cannot derive from --ring. */
+  /* The design keeps these two cobalt in both themes, so they cannot derive from --ring and --link. */
   --field-halo: rgba(45, 106, 227, 0.2);
+  --nav-badge: #2558c4;
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);

@@ -49,8 +49,8 @@ const openPersonCard = (page: Page) =>
 
 const logOut = async (page: Page, isMobile: boolean) => {
   if (isMobile) {
-    await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Log out" }).click();
+    await page.getByRole("link", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: /^Sign out/ }).click();
   } else {
     await openPersonCard(page);
     await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -143,8 +143,7 @@ test("shows the aut0 identity on the shell", async ({
   await page.reload();
   await expect(shellBrand(page, isMobile)).toBeVisible();
   const darkLogo = await expectLoadedLogo(page);
-  const isNavyInBothThemes = !isMobile;
-  expect(darkLogo === lightLogo).toBe(isNavyInBothThemes);
+  expect(darkLogo).toBe(lightLogo);
 
   await logOut(page, isMobile);
   await expectLoadedLogo(page);
