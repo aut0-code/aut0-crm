@@ -75,9 +75,9 @@ const CompanyShowContentMobile = () => {
   return (
     <>
       <MobileHeader>
-        <MobileBackButton to="/" />
+        <MobileBackButton />
         <div className="flex flex-1">
-          <Link to="/">
+          <Link to="/companies">
             <h1 className="text-xl font-semibold">
               {translate("resources.companies.forcedCaseName")}
             </h1>

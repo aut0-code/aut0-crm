@@ -22,6 +22,13 @@ const SECTIONS = [
   ["Deals", "/deals"],
   ["Today", "/"],
 ];
+const MORE_PAGES = [
+  ["Follow-ups", "/tasks"],
+  ["Companies", "/companies"],
+  ["Deals", "/deals"],
+  ["Profile", "/profile"],
+  ["Settings", "/settings"],
+];
 const MENU_PAGES = [
   ["Profile", "/profile"],
   ["Users", "/sales"],
@@ -49,8 +56,8 @@ const openPersonCard = (page: Page) =>
 
 const logOut = async (page: Page, isMobile: boolean) => {
   if (isMobile) {
-    await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Log out" }).click();
+    await page.getByRole("link", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: /^Sign out/ }).click();
   } else {
     await openPersonCard(page);
     await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -143,8 +150,7 @@ test("shows the aut0 identity on the shell", async ({
   await page.reload();
   await expect(shellBrand(page, isMobile)).toBeVisible();
   const darkLogo = await expectLoadedLogo(page);
-  const isNavyInBothThemes = !isMobile;
-  expect(darkLogo === lightLogo).toBe(isNavyInBothThemes);
+  expect(darkLogo).toBe(lightLogo);
 
   await logOut(page, isMobile);
   await expectLoadedLogo(page);
@@ -200,6 +206,41 @@ test("opens every section from the sidebar and the person card menu at 1280 by 8
     "Changelog",
     "Log out",
   ]);
+});
+
+test("opens every section from the More page on phones", async ({
+  page,
+  isMobile,
+  seedWorkspace,
+}) => {
+  test.skip(!isMobile, "The sidebar has these sections on desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedWorkspace();
+  await page.goto("/");
+  await signIn(page);
+
+  const more = page.getByRole("link", { name: "More", exact: true });
+  const main = page.getByRole("main");
+  for (const [name, hash] of MORE_PAGES) {
+    await more.click();
+    await main.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`#${hash}(\\?.*)?$`));
+    await expect(more).toHaveAttribute("aria-current", "page");
+  }
+
+  await more.click();
+  await main
+    .getByRole("link", { name: /^Companies\s*1 provider, 0 RCM companies$/ })
+    .click();
+  await main.getByRole("link", { name: /Brand Shell Practice/ }).click();
+  await expect(
+    main.getByRole("heading", { name: "Brand Shell Practice" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page).toHaveURL(/#\/companies$/);
+  await expect(
+    main.getByRole("link", { name: /Brand Shell Practice/ }),
+  ).toBeVisible();
 });
 
 test("makes no third-party requests and shows no inherited identity", async ({

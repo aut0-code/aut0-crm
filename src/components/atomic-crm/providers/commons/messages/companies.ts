@@ -2,6 +2,7 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Companies",
+  load_error: "Companies could not be loaded.",
   filters: {
     title: "Filter companies",
     label: "Companies tools",
@@ -19,6 +20,7 @@ const en = {
 
 const fr = {
   title: "Entreprises",
+  load_error: "Impossible de charger les entreprises.",
   filters: {
     title: "Filtrer les entreprises",
     label: "Outils des entreprises",
