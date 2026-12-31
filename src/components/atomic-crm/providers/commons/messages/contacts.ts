@@ -86,6 +86,11 @@ const en = {
     add_follow_up: "Add follow-up",
     more_actions: "More contact actions",
   },
+  phone: {
+    back: "Back to contacts",
+    position: "%{title},",
+    follow_ups: "Follow-ups %{count}",
+  },
   note_composer: {
     status: "Status: %{status}",
     attach_file: "Attach a file",
@@ -259,6 +264,11 @@ const fr = {
     call: "Appeler",
     add_follow_up: "Ajouter une relance",
     more_actions: "Autres actions du contact",
+  },
+  phone: {
+    back: "Retour aux contacts",
+    position: "%{title},",
+    follow_ups: "Relances %{count}",
   },
   note_composer: {
     status: "Statut : %{status}",

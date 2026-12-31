@@ -230,7 +230,7 @@ const EntryItem = ({
       body={body}
       chip={
         (chip || sourceUrl) && (
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {chip && (
               <StatusChip
                 meaning={chip.meaning}

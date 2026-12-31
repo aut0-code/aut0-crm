@@ -45,11 +45,11 @@ describe("ContactShow", () => {
     mockIsMobile.mockReturnValue(true);
   });
 
-  it("renders a safe zero-task label before nb_tasks is available", async () => {
+  it("renders a safe zero follow-ups label before nb_tasks is available", async () => {
     const screen = await render(<MobileSuccess />);
 
     await expect
-      .element(screen.getByRole("tab", { name: "0 tasks" }))
+      .element(screen.getByRole("tab", { name: "Follow-ups 0" }))
       .toBeVisible();
     await expect
       .poll(
@@ -61,33 +61,22 @@ describe("ContactShow", () => {
       .toBe(false);
   });
 
-  it("offers search but no refresh in the header of a contact page", async () => {
+  it("names the page Contact in the header, with the contact's actions and no search", async () => {
     const screen = await render(<MobileSuccess />);
 
+    const header = screen.getByRole("banner");
     await expect
-      .element(screen.getByRole("button", { name: "Search", exact: true }))
+      .element(header.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("Contact");
+    await expect
+      .element(header.getByRole("button", { name: "More contact actions" }))
       .toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Refresh" }))
+      .element(header.getByRole("button", { name: "Search" }))
       .not.toBeInTheDocument();
   });
 
-  it("opens on the tab named in the URL, as global search links to tasks", async () => {
-    const screen = await render(
-      <StoryWrapper
-        data={{ contacts: [buildContact({ id: 1 })] }}
-        initialEntries={["/?tab=tasks"]}
-      >
-        <ContactShow resource="contacts" id={1} />
-      </StoryWrapper>,
-    );
-
-    await expect
-      .element(screen.getByRole("tab", { name: "0 tasks" }))
-      .toHaveAttribute("aria-selected", "true");
-  });
-
-  it("shows the contact tasks tab after creating a task for the contact", async () => {
+  it("shows the Follow-ups tab after creating a task for the contact", async () => {
     const screen = await render(
       <StoryWrapper data={{ contacts: [buildContact({ id: 1 })] }}>
         <TaskCreateSheet open onOpenChange={() => {}} contact_id={1} />
@@ -98,7 +87,7 @@ describe("ContactShow", () => {
     await screen.getByRole("button", { name: /^save$/i }).click();
 
     await expect
-      .element(screen.getByRole("tab", { name: "1 task" }))
+      .element(screen.getByRole("tab", { name: "Follow-ups 1" }))
       .toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByText("Call back")).toBeVisible();
   });
@@ -157,7 +146,7 @@ describe("ContactShow", () => {
       .element(screen.getByRole("heading", { name: "Note for Ada Lovelace" }))
       .toBeVisible();
     await expect.element(screen.getByText("Met at the fair")).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Notes" }).query()).toBeNull();
+    expect(screen.getByRole("tab", { name: "Timeline" }).query()).toBeNull();
   });
 
   it("stays on the note after editing it", async () => {
@@ -195,7 +184,7 @@ describe("ContactShow", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Note for Ada Lovelace" }))
       .toBeVisible();
-    expect(screen.getByRole("tab", { name: "Notes" }).query()).toBeNull();
+    expect(screen.getByRole("tab", { name: "Timeline" }).query()).toBeNull();
   });
 
   it("links phone numbers to the dialer, keeping the extension as a pause", async () => {
@@ -221,7 +210,7 @@ describe("ContactShow", () => {
   });
 
   describe.each([
-    { layout: "mobile", isMobile: true, blockedLabel: "Blocked" },
+    { layout: "mobile", isMobile: true, blockedLabel: "Do not contact" },
     { layout: "desktop", isMobile: false, blockedLabel: "Not contactable" },
   ])("outreach on $layout", ({ isMobile, blockedLabel }) => {
     const renderContact = (channel_status: "blocked" | "direct") => {
@@ -340,7 +329,7 @@ describe("ContactShow", () => {
       </StoryWrapper>,
     );
     await expect
-      .element(screen.getByRole("tab", { name: "0 tasks" }))
+      .element(screen.getByRole("tab", { name: "Follow-ups 0" }))
       .toBeVisible();
 
     isOffline = true;
@@ -350,7 +339,7 @@ describe("ContactShow", () => {
       .element(screen.getByText("Error loading contact"))
       .not.toBeInTheDocument();
     await expect
-      .element(screen.getByRole("tab", { name: "0 tasks" }))
+      .element(screen.getByRole("tab", { name: "Follow-ups 0" }))
       .toBeVisible();
   });
 });

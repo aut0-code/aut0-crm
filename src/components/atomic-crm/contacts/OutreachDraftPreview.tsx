@@ -20,13 +20,12 @@ export type DraftAddress = Pick<
 type BlockListProps = { messages: string[]; className?: string };
 
 const useRestrictionMessages = (
-  { outreach, isChecking, isError }: OutreachStatus,
+  { outreach, isTrusted }: OutreachStatus,
   { channel, channel_scope, company_id, recipient_address }: DraftAddress,
 ) => {
   const translate = useTranslate();
   const translateOutreach = (key: string) =>
     translate(`resources.contacts.outreach.${key}`);
-  const isUnchecked = !outreach || isChecking || isError;
   const restrictions = outreach
     ? getRecipientRestrictions(outreach, {
         scope: channel_scope,
@@ -36,7 +35,7 @@ const useRestrictionMessages = (
       })
     : [];
   return [
-    ...(isUnchecked ? [translateOutreach("drafts.blocks.unchecked")] : []),
+    ...(isTrusted ? [] : [translateOutreach("drafts.blocks.unchecked")]),
     ...(outreach?.restrictionCodes ?? []).map((code) =>
       translateOutreach(`reasons.${code}`),
     ),

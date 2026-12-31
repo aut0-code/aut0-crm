@@ -100,6 +100,11 @@ const expectSections = async (page: Page) => {
   }
 };
 
+const openEditForm = async (page: Page) => {
+  await page.getByRole("button", { name: "More contact actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit contact" }).click();
+};
+
 const openContacts = (browser: Browser, testInfo: TestInfo) =>
   openScreen({ browser, testInfo, screen: "contacts", theme: "light" });
 
@@ -157,8 +162,7 @@ test.describe("on the running app", () => {
         ...{ browser, testInfo, screen: SCREEN, theme },
         route: `${route}/show`,
       });
-      await page.getByRole("button", { name: "More contact actions" }).click();
-      await page.getByRole("menuitem", { name: "Edit contact" }).click();
+      await openEditForm(page);
 
       await expectSections(page);
       const heading = page.getByRole("heading", { level: 2, name: "Person" });
@@ -209,7 +213,7 @@ test.describe("on the running app", () => {
       route: `${route}/show`,
     });
 
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await openEditForm(page);
 
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });

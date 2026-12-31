@@ -142,6 +142,11 @@ const expectControlsToFit = async () => {
   }
 };
 
+const openEditSheet = async (screen: Awaited<ReturnType<typeof render>>) => {
+  await screen.getByRole("button", { name: "More contact actions" }).click();
+  await screen.getByRole("menuitem", { name: "Edit contact" }).click();
+};
+
 describe("ContactEdit", () => {
   describe("desktop", () => {
     beforeAll(() => {
@@ -446,7 +451,7 @@ describe("ContactEdit", () => {
     it("shows empty email and phone inputs when the contact has none on mobile", async () => {
       const screen = await render(<ContactEditMobileBasic silent />);
 
-      await screen.getByRole("button", { name: /edit/i }).click();
+      await openEditSheet(screen);
       // The form should display one empty email placeholder input
       await expect
         .element(screen.getByPlaceholder("Email"))
@@ -468,7 +473,7 @@ describe("ContactEdit", () => {
           }}
         />,
       );
-      await screen.getByRole("button", { name: /edit/i }).click();
+      await openEditSheet(screen);
 
       // Wait for the form to load
       await expect
@@ -502,7 +507,7 @@ describe("ContactEdit", () => {
           silent
         />,
       );
-      await screen.getByRole("button", { name: /edit/i }).click();
+      await openEditSheet(screen);
 
       // Wait for the edit sheet form to render before interacting
       const emailInput = screen.getByPlaceholder("Email");
@@ -532,7 +537,7 @@ describe("ContactEdit", () => {
           dataProvider={{ update: updateMock }}
         />,
       );
-      await screen.getByRole("button", { name: /edit/i }).click();
+      await openEditSheet(screen);
 
       // Wait for existing values to appear
       const emailInput = screen.getByPlaceholder("Email");
@@ -588,7 +593,7 @@ describe("ContactEdit", () => {
       async (width) => {
         await page.viewport(width, 844);
         const screen = await renderLongValues("/contacts/1/show");
-        await screen.getByRole("button", { name: /edit/i }).click();
+        await openEditSheet(screen);
 
         await expectControlsToFit();
         const scroller = screen

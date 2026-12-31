@@ -62,7 +62,9 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
       .getByRole("main")
       .getByRole("heading", { name: "Jane Smith", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("CEO at Smith Corp")).toBeVisible();
+  await expect(
+    page.getByText(isMobile ? "CEO, Smith Corp" : "CEO at Smith Corp"),
+  ).toBeVisible();
 
   await menu.goToDashboard();
   await page.waitForLoadState("networkidle");

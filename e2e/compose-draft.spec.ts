@@ -170,18 +170,12 @@ const showDrafts = async (page: Page) => {
   ).toBeVisible();
 };
 
-/** On desktop the first one is in the contact header. */
-const composeInDrafts = (page: Page) =>
-  page
-    .getByRole("button", { name: "Compose draft" })
-    .nth(isPhone(page) ? 0 : 1);
-
+/** The first one is beside Call: in the contact header, or above the tabs on a phone. */
 const composeButton = (page: Page) =>
-  isPhone(page)
-    ? composeInDrafts(page)
-    : page
-        .locator('[data-region="header"]')
-        .getByRole("button", { name: "Compose draft" });
+  page.getByRole("button", { name: "Compose draft" }).first();
+
+const composeInDrafts = (page: Page) =>
+  page.getByRole("button", { name: "Compose draft" }).nth(1);
 
 const reloadDrafts = async (page: Page) => {
   await page.reload();
@@ -363,6 +357,13 @@ for (const viewport of VIEWPORTS) {
       ]) {
         await openProvider(page, provider);
         await expect(page.getByText(restriction).last()).toBeVisible();
+        if (provider === workspace.casey) {
+          await expect(composeButton(page)).toBeDisabled();
+          await expect(
+            page.getByRole("button", { name: "Call", exact: true }),
+          ).toBeDisabled();
+          await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+        }
         await composeInDrafts(page).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(restriction)).toBeVisible();
