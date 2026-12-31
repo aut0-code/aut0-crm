@@ -33,6 +33,7 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
 import { CurrentVendorCard } from "./CurrentVendorCard";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
+import { ProvidersUsingCard } from "./ProvidersUsingCard";
 import { sizes } from "./sizes";
 import { useCompanyDeals } from "./useCompanyDeals";
 import { useGetSalesName } from "../sales/useGetSalesName";
@@ -273,6 +274,7 @@ export const CompanyRightColumn = ({
   >
     <CompanyDealsCard record={record} />
     <CurrentVendorCard company={record} />
+    <ProvidersUsingCard company={record} />
     <CompanyDetailsCard record={record} />
     <CompanyAboutCard record={record} />
   </div>
@@ -446,7 +448,7 @@ const CompanyDetailsCard = ({ record }: { record: Company }) => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
   const accountManager = useGetSalesName(record.sales_id ?? undefined);
-  const address = formatAddress(record);
+  const address = record.company_type !== "rcm" && formatAddress(record);
 
   return (
     <SectionCard

@@ -176,19 +176,24 @@ export const openScreen = async (
   return page;
 };
 
-export const findSummitRoute = async (browser: Browser, testInfo: TestInfo) => {
+export const findCompanyRoute = async (
+  browser: Browser,
+  testInfo: TestInfo,
+  name: RegExp,
+) => {
   const page = await openScreen({
     browser,
     testInfo,
     screen: "companies",
     theme: "light",
   });
-  const href = await page
-    .getByRole("link", { name: /Summit Ortho/ })
-    .getAttribute("href");
+  const href = await page.getByRole("link", { name }).getAttribute("href");
   await page.context().close();
   return href!.replace(/^#/, "");
 };
+
+export const findSummitRoute = (browser: Browser, testInfo: TestInfo) =>
+  findCompanyRoute(browser, testInfo, /Summit Ortho/);
 
 /** Rounds outwards, as Playwright does for an element screenshot. */
 const toClip = ([x, y, width, height]: Box) => {
