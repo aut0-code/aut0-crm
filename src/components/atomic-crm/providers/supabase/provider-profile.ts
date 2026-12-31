@@ -5,6 +5,7 @@ import {
   type UpdateParams,
 } from "ra-core";
 
+import type { Task } from "../../types";
 import { readRows, type LinkedCompany } from "./account-roster";
 import { getSupabaseClient } from "./supabase";
 
@@ -199,6 +200,22 @@ const runTaskCommand = async (
 export const isClosedTaskError = (error: unknown) =>
   error instanceof Error && error.message === CLOSED_TASK_MESSAGE_KEY;
 
+const saveOpenTask = async (
+  taskId: Identifier,
+  changes: Partial<Task>,
+): Promise<Task> => {
+  const [saved] = await readRows<Task>(
+    getSupabaseClient()
+      .from("tasks")
+      .update(changes)
+      .eq("id", taskId)
+      .is("done_date", null)
+      .select("*"),
+  );
+  if (!saved) throw new HttpError(CLOSED_TASK_MESSAGE_KEY, 400);
+  return saved;
+};
+
 export const updateTask = async (
   { data, previousData, ...params }: UpdateParams,
   updateRow: DataProvider["update"],
@@ -210,27 +227,28 @@ export const updateTask = async (
   if (done_date === null && previousData.done_date != null) {
     throw new HttpError(CLOSED_TASK_MESSAGE_KEY, 400);
   }
+  if (!isRescheduled && !isCompleted) {
+    return updateRow("tasks", { ...params, data: fields, previousData });
+  }
 
-  // First, so that a refusal leaves the other fields unsaved too.
-  if (isRescheduled) {
-    await runTaskCommand(params.id, {
-      operation: "reschedule_task",
-      payload: { due_date },
-    });
-  }
-  if (isCompleted) {
-    await runTaskCommand(params.id, { operation: "complete_task" });
-  }
-  const saved = await updateRow("tasks", {
-    ...params,
-    data: fields,
-    previousData,
-  });
-  return {
-    data: {
-      ...saved.data,
-      ...(isRescheduled && { due_date }),
-      ...(isCompleted && { done_date }),
-    },
+  const changes: Partial<Task> = {
+    ...Object.fromEntries(
+      Object.entries(fields).filter(
+        ([field, value]) => value !== previousData[field],
+      ),
+    ),
+    ...(isRescheduled && { due_date }),
+    ...(isCompleted && { done_date }),
   };
+  // Each command commits on its own, so a later failure would leave half the edit saved.
+  if (Object.keys(changes).length > 1) {
+    return { data: await saveOpenTask(params.id, changes) };
+  }
+  await runTaskCommand(
+    params.id,
+    isRescheduled
+      ? { operation: "reschedule_task", payload: { due_date } }
+      : { operation: "complete_task" },
+  );
+  return { data: { ...previousData, ...changes } };
 };

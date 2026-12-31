@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { commands } from "vitest/browser";
 
 import type { Task } from "../../types";
 import { getDataProvider } from "./dataProvider";
@@ -253,6 +254,8 @@ describe("updating a follow-up", () => {
     hint: "crm_followup_not_open",
   };
 
+  const OPEN_ROW = "tasks?id=eq.7&done_date=is.null&select=*";
+
   type SentRequest = { method: string; path: string; body: Row };
 
   let sent: SentRequest[];
@@ -265,8 +268,12 @@ describe("updating a follow-up", () => {
       "fetch",
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body ?? "{}"));
-        const path = new URL(String(input)).pathname.replace("/rest/v1/", "");
+        const { pathname, search } = new URL(String(input));
+        const path = `${pathname}${search}`.replace("/rest/v1/", "");
         sent = [...sent, { method: String(init?.method), path, body }];
+        if (path === OPEN_ROW) {
+          return Response.json(refusal ? [] : [{ ...OPEN_TASK, ...body }]);
+        }
         if (path !== "rpc/execute_crm_command") {
           return Response.json({ ...OPEN_TASK, ...body });
         }
@@ -307,25 +314,40 @@ describe("updating a follow-up", () => {
     expect(data).toEqual({ ...OPEN_TASK, due_date: LATER });
   });
 
-  it("reschedules before it saves the other edited fields", async () => {
-    const { data } = await updateTask({
-      ...OPEN_TASK,
-      text: "Send the brief",
-      due_date: LATER,
-    });
+  it.each([
+    {
+      edit: "a new date and text",
+      changes: { due_date: LATER, text: "Send the brief" },
+    },
+    {
+      edit: "a completion and text",
+      changes: { done_date: DONE_AT, text: "Send the brief" },
+    },
+    {
+      edit: "a new date and a completion",
+      changes: { due_date: LATER, done_date: DONE_AT },
+    },
+  ])(
+    "saves $edit in one write to a follow-up that is still open",
+    async ({ changes }) => {
+      const { data } = await updateTask({ ...OPEN_TASK, ...changes });
 
-    expect(sent).toEqual([
-      command("reschedule_task", { task_id: 7, due_date: LATER }),
-      { method: "PATCH", path: "tasks", body: { text: "Send the brief" } },
-    ]);
-    expect(data).toMatchObject({ text: "Send the brief", due_date: LATER });
-  });
+      expect(sent).toEqual([
+        { method: "PATCH", path: OPEN_ROW, body: changes },
+      ]);
+      expect(data).toEqual({ ...OPEN_TASK, ...changes });
+    },
+  );
 
   it("sends no command when only the text changes", async () => {
     await updateTask({ ...OPEN_TASK, text: "Send the brief" });
 
     expect(sent).toEqual([
-      { method: "PATCH", path: "tasks", body: { text: "Send the brief" } },
+      {
+        method: "PATCH",
+        path: "tasks?id=eq.7",
+        body: { text: "Send the brief" },
+      },
     ]);
   });
 
@@ -338,8 +360,16 @@ describe("updating a follow-up", () => {
   });
 
   it.each([
-    { change: "reschedule", data: { due_date: LATER, text: "Late edit" } },
-    { change: "complete", data: { done_date: DONE_AT, text: "Late edit" } },
+    { change: "reschedule", data: { due_date: LATER } },
+    { change: "complete", data: { done_date: DONE_AT } },
+    {
+      change: "reschedule and edit",
+      data: { due_date: LATER, text: "Late edit" },
+    },
+    {
+      change: "complete and edit",
+      data: { done_date: DONE_AT, text: "Late edit" },
+    },
   ])(
     "saves nothing when the server refuses to $change a closed follow-up",
     async ({ data }) => {
@@ -349,7 +379,7 @@ describe("updating a follow-up", () => {
 
       expect(isClosedTaskError(error)).toBe(true);
       expect(error).toMatchObject({ status: 400 });
-      expect(sent.map(({ method }) => method)).toEqual(["POST"]);
+      expect(sent).toHaveLength(1);
     },
   );
 
@@ -374,5 +404,87 @@ describe("updating a follow-up", () => {
 
     expect(error).toMatchObject({ status: 401, message: "JWT expired" });
     expect(isClosedTaskError(error)).toBe(false);
+  });
+
+  describe("in the real tasks table, when row writes fail", () => {
+    const TAYLOR = "00000000-0000-4000-8000-000000003821";
+    const TEXT = "Failed edit";
+
+    const readSaved = () =>
+      commands.readSavedRows(
+        `select id::int, text, done_date,
+           to_char(due_date at time zone 'UTC', 'YYYY-MM-DD') as due_on
+         from public.tasks where text in ('${TEXT}', 'Changed')`,
+      );
+
+    beforeEach(async () => {
+      const { status } = await commands.requestCrm(
+        TAYLOR,
+        "/rest/v1/rpc/execute_crm_command",
+        JSON.stringify({
+          p_request_key: crypto.randomUUID(),
+          p_operation: "create_task",
+          p_payload: {
+            contact_id: 3821,
+            text: TEXT,
+            due_date: OPEN_TASK.due_date,
+          },
+        }),
+      );
+      expect(status).toBe(200);
+      vi.stubGlobal(
+        "fetch",
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const { pathname } = new URL(String(input));
+          if (!pathname.includes("/rpc/")) {
+            return Response.json({ message: "unavailable" }, { status: 503 });
+          }
+          const { status, body } = await commands.requestCrm(
+            TAYLOR,
+            pathname,
+            String(init?.body),
+          );
+          return Response.json(body, { status });
+        },
+      );
+      return () =>
+        commands.readSavedRows(
+          `delete from public.tasks where text in ('${TEXT}', 'Changed')`,
+        );
+    }, 120_000);
+
+    it.each([
+      { edit: "date", changes: { due_date: LATER } },
+      { edit: "completion", changes: { done_date: DONE_AT } },
+    ])(
+      "leaves the whole follow-up as it was when a $edit and text edit fails",
+      async ({ changes }) => {
+        const before = await readSaved();
+        const [{ id }] = before as Task[];
+        const task = { ...OPEN_TASK, id, contact_id: 3821, text: TEXT };
+
+        const error = await updateTask(
+          { ...task, ...changes, text: "Changed" },
+          task,
+        ).catch((reason) => reason);
+
+        expect(error).toMatchObject({ status: 503 });
+        expect(await readSaved()).toEqual(before);
+        expect(before).toMatchObject([
+          { text: TEXT, due_on: "2026-12-01", done_date: null },
+        ]);
+      },
+    );
+
+    it("still saves a new date on its own", async () => {
+      const [{ id }] = (await readSaved()) as Task[];
+      const task = { ...OPEN_TASK, id, contact_id: 3821, text: TEXT };
+
+      await updateTask({ ...task, due_date: LATER }, task);
+
+      expect(await readSaved()).toMatchObject([
+        { text: TEXT, due_on: "2027-01-08", done_date: null },
+      ]);
+    });
   });
 });
