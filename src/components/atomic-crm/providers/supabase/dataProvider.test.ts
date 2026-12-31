@@ -377,3 +377,91 @@ describe("companies whose vendor is not known", () => {
     });
   });
 });
+
+describe("companies of one vendor", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  const requestedFilters = async (
+    filter: Record<string, unknown>,
+    vendorIds: number[],
+  ) => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const isVendorLookup = new URL(String(input)).searchParams.has("name");
+      const rows = isVendorLookup ? vendorIds.map((id) => ({ id })) : [];
+      return new Response(JSON.stringify(rows), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": `*/${rows.length}`,
+        },
+      });
+    });
+    await getDataProvider().getList("companies", {
+      filter,
+      pagination: { page: 1, perPage: 25 },
+      sort: { field: "name", order: "ASC" },
+    });
+    return fetchMock.mock.calls.map(([input]) => {
+      const {
+        order: _order,
+        offset: _offset,
+        limit: _limit,
+        select: _select,
+        ...filters
+      } = Object.fromEntries(new URL(String(input)).searchParams);
+      return filters;
+    });
+  };
+
+  it("asks for practices with the name or a link to a company of that name", async () => {
+    expect(
+      await requestedFilters(
+        { vendor_name: "Synthetic RCM", q: "spine" },
+        [1, 9],
+      ),
+    ).toEqual([
+      { name: "eq.Synthetic RCM", company_type: "eq.rcm" },
+      {
+        and: '(or(vendor_name.eq."Synthetic RCM",vendor_company_id.in.(1,9)))',
+        or: "(name.ilike.*spine*,phone_number.ilike.*spine*,website.ilike.*spine*,zipcode.ilike.*spine*,city.ilike.*spine*,state_abbr.ilike.*spine*)",
+      },
+    ]);
+  });
+
+  it("quotes a name that holds PostgREST syntax", async () => {
+    const [, filters] = await requestedFilters(
+      { vendor_name: 'Halo, "The" (West) \\ Co.' },
+      [1],
+    );
+
+    expect(filters).toEqual({
+      and: '(or(vendor_name.eq."Halo, \\"The\\" (West) \\\\ Co.",vendor_company_id.in.(1)))',
+    });
+  });
+
+  it("asks for the name alone when no company in the CRM has it", async () => {
+    const [, filters] = await requestedFilters(
+      { vendor_name: "Halo Billing" },
+      [],
+    );
+
+    expect(filters).toEqual({ vendor_name: "eq.Halo Billing" });
+  });
+
+  it("keeps both conditions when an address asks for a vendor and Not known", async () => {
+    const [, filters] = await requestedFilters(
+      { vendor_name: "Synthetic RCM", vendor_arrangement: "not_known" },
+      [1],
+    );
+
+    expect(filters).toEqual({
+      and: '(company_type.eq.provider,or(vendor_arrangement.is.null,vendor_arrangement.eq.not_known),or(vendor_name.eq."Synthetic RCM",vendor_company_id.in.(1)))',
+    });
+  });
+});

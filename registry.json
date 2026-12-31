@@ -292,6 +292,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/companyVendorFilter.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/authProvider.ts",
           "type": "registry:component"
         },
@@ -317,6 +321,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/fakerest/contactTimeline.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/fakerest/companyVendorFilter.ts",
           "type": "registry:component"
         },
         {
@@ -1169,6 +1177,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/useCompanyRoster.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/useAllRecords.ts",
           "type": "registry:component"
         },
         {

@@ -2,7 +2,6 @@ import { Building2, Link2, User, Users } from "lucide-react";
 import {
   useCanAccess,
   useGetIdentity,
-  useGetList,
   useListContext,
   useTranslate,
 } from "ra-core";
@@ -16,21 +15,26 @@ import {
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Sale } from "../types";
 import { sizes } from "./sizes";
-
-const ALL_RECORDS = { page: 1, perPage: 1000 };
+import { useAllRecords } from "./useAllRecords";
 
 const useVendorChoices = () => {
-  const { data: companies } = useGetList<Company>("companies", {
-    filter: { "vendor_name@not.is": null },
-    pagination: ALL_RECORDS,
-    sort: { field: "vendor_name", order: "ASC" },
-    meta: { columns: ["id", "vendor_name"] },
+  const practices = useAllRecords<Company>("companies", {
+    filter: { vendor_arrangement: "outside_vendor" },
+    columns: ["id", "vendor_name", "vendor_company_id"],
   });
-  if (!companies) return undefined;
+  const vendors = useAllRecords<Company>("companies", {
+    filter: { company_type: "rcm" },
+    columns: ["id", "name"],
+  });
+  if (!practices || !vendors) return undefined;
 
-  const names = new Set(
-    companies.flatMap(({ vendor_name }) => vendor_name ?? []),
+  const linkedIds = new Set(
+    practices.map(({ vendor_company_id }) => vendor_company_id),
   );
+  const names = new Set([
+    ...practices.flatMap(({ vendor_name }) => vendor_name || []),
+    ...vendors.filter(({ id }) => linkedIds.has(id)).map(({ name }) => name),
+  ]);
   return [...names]
     .sort((a, b) => a.localeCompare(b))
     .map((name) => ({ id: name, label: name }));
@@ -41,32 +45,28 @@ const useOtherCompanyManagers = () => {
   const { filterValues } = useListContext();
   const { canAccess } = useCanAccess({ resource: "sales", action: "list" });
   const enabled = canAccess === true && identity?.id != null;
-  const { data: people = [] } = useGetList<Sale>(
+  const people = useAllRecords<Sale>(
     "sales",
-    {
-      filter: { "disabled@neq": true, "id@neq": identity?.id },
-      pagination: ALL_RECORDS,
-      sort: { field: "last_name", order: "ASC" },
-    },
+    { filter: { "disabled@neq": true, "id@neq": identity?.id } },
     { enabled },
   );
-  const { data: companies = [] } = useGetList<Company>(
+  const companies = useAllRecords<Company>(
     "companies",
     {
       filter: { "sales_id@neq": identity?.id },
-      pagination: ALL_RECORDS,
-      sort: { field: "id", order: "ASC" },
-      meta: { columns: ["id", "sales_id"] },
+      columns: ["id", "sales_id"],
     },
     { enabled },
   );
 
-  if (!enabled) return [];
+  if (!enabled || !people) return [];
   const managerIds = new Set([
     filterValues.sales_id,
-    ...companies.map(({ sales_id }) => sales_id),
+    ...(companies ?? []).map(({ sales_id }) => sales_id),
   ]);
-  return people.filter(({ id }) => managerIds.has(id));
+  return people
+    .filter(({ id }) => managerIds.has(id))
+    .sort((a, b) => a.last_name.localeCompare(b.last_name));
 };
 
 export const CompanyListFilter = () => {

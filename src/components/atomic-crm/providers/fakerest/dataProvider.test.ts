@@ -272,6 +272,79 @@ describe("fakerest dataProvider", () => {
     });
   });
 
+  describe("companies of one vendor", () => {
+    const linked = {
+      company_type: "provider",
+      vendor_arrangement: "outside_vendor",
+      vendor_company_id: 1,
+    };
+    const dataProvider = createDataProvider({
+      db: {
+        companies: [
+          { id: 1, name: "Synthetic RCM", company_type: "rcm" },
+          { id: 2, name: "Aspen Spine", ...linked },
+          {
+            id: 3,
+            name: "Boulder Spine",
+            ...linked,
+            vendor_name: "Synthetic RCM",
+          },
+          {
+            id: 4,
+            name: "Cedar Dental",
+            ...linked,
+            vendor_company_id: null,
+            vendor_name: "Synthetic RCM",
+          },
+          {
+            id: 5,
+            name: "Denver Spine",
+            ...linked,
+            vendor_company_id: null,
+            vendor_name: "Halo Billing",
+          },
+        ],
+      } as unknown as Db,
+      latency: 0,
+      silent: true,
+    });
+    const listIds = async (filter: Record<string, unknown>, perPage = 25) => {
+      const { data, total } = await dataProvider.getList("companies", {
+        filter,
+        pagination: { page: 1, perPage },
+        sort: { field: "id", order: "ASC" },
+      });
+      return { ids: data.map(({ id }) => id), total };
+    };
+
+    it("returns practices linked to the vendor as well as those with its name", async () => {
+      expect(await listIds({ vendor_name: "Synthetic RCM" })).toEqual({
+        ids: [2, 3, 4],
+        total: 3,
+      });
+    });
+
+    it("combines with the search and counts across pages", async () => {
+      expect(
+        await listIds({ vendor_name: "Synthetic RCM", q: "spine" }, 1),
+      ).toEqual({ ids: [2], total: 2 });
+    });
+
+    it("matches a vendor that is not in the CRM by its name", async () => {
+      expect(await listIds({ vendor_name: "Halo Billing" })).toEqual({
+        ids: [5],
+        total: 1,
+      });
+    });
+
+    it("returns nothing for an unknown vendor", async () => {
+      expect(await listIds({ vendor_name: "Nobody" })).toEqual({
+        ids: [],
+        total: 0,
+      });
+    });
+  });
+
   describe("company logo", () => {
     const createProvider = () =>
       createDataProvider({

@@ -25,6 +25,7 @@ import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
 import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
+import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
@@ -413,8 +414,8 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
   },
   {
     resource: "companies",
-    beforeGetList: async (params) => {
-      return applyNotKnownVendor(
+    beforeGetList: async (params, dataProvider) => {
+      return applyCompanyVendorFilter(
         applyFullTextSearch([
           "name",
           "phone_number",
@@ -423,6 +424,7 @@ const lifeCycleCallbacks: ResourceCallbacks[] = [
           "city",
           "state_abbr",
         ])(params),
+        dataProvider,
       );
     },
     beforeCreate: async (params) => {
@@ -506,20 +508,6 @@ const applyFullTextSearch = (columns: string[]) => (params: GetListParams) => {
             [`${column}@ilike`]: q,
           };
       }, {}),
-    },
-  };
-};
-
-const applyNotKnownVendor = (params: GetListParams): GetListParams => {
-  if (params.filter?.vendor_arrangement !== "not_known") return params;
-  const { vendor_arrangement, ...filter } = params.filter;
-  return {
-    ...params,
-    filter: {
-      ...filter,
-      // ra-data-postgrest turns an "@or" nested in an "@and" into invalid syntax,
-      // and sends a value whose key has a blank operator as it is.
-      "and@": `(company_type.eq.provider,or(vendor_arrangement.is.null,vendor_arrangement.eq.${vendor_arrangement}))`,
     },
   };
 };

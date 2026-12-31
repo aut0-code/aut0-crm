@@ -11,10 +11,12 @@ import {
 } from "@/test/StoryWrapper";
 import { Sidebar } from "../layout/Sidebar";
 import { i18nProvider } from "../providers/commons/i18nProvider";
+import type { Company, Sale } from "../types";
 
 const ME = 0;
 const SAM = 1;
 const GROK = 2;
+const TAYLOR = 3;
 
 const COMPANIES = [
   buildCompany({
@@ -104,13 +106,20 @@ const PageLayout = ({ children }: { children: ReactNode }) => (
 const renderCompanies = ({
   filter = {},
   canListSales = true,
-}: { filter?: Record<string, unknown>; canListSales?: boolean } = {}) =>
+  companies = COMPANIES,
+  sales = SALES,
+}: {
+  filter?: Record<string, unknown>;
+  canListSales?: boolean;
+  companies?: Company[];
+  sales?: Sale[];
+} = {}) =>
   render(
     <StoryWrapper
       initialEntries={[
         `/companies?${new URLSearchParams({ filter: JSON.stringify(filter) })}`,
       ]}
-      data={{ companies: COMPANIES, sales: SALES }}
+      data={{ companies, sales }}
       authProvider={{
         ...createTestAuthProvider(),
         canAccess: async ({ resource }) => resource !== "sales" || canListSales,
@@ -140,13 +149,25 @@ const chooseFrom = async (group: string, option: string) => {
   await page.getByRole("option", { name: option, exact: true }).click();
 };
 
-const expectCompanies = (names: string[]) =>
+const expectCompanies = (names: string[], allNames = ALL_NAMES) =>
   expect
     .poll(() => {
       const list = page.getByRole("main").element().textContent!;
-      return ALL_NAMES.filter((name) => list.includes(name));
+      return allNames.filter((name) => list.includes(name));
     })
     .toEqual(names);
+
+const expectVendorChoices = async (vendors: string[]) => {
+  await buttonOf("Current vendor").click();
+  await expect
+    .poll(() =>
+      page
+        .getByRole("option")
+        .elements()
+        .map((option) => option.textContent),
+    )
+    .toEqual(vendors);
+};
 
 const expectAddressFilter = (filter: Record<string, unknown>) =>
   expect
@@ -227,19 +248,104 @@ describe("CompanyListFilter", () => {
   it("lists each vendor once and filters by the chosen one", async () => {
     await renderCompanies();
 
-    await buttonOf("Current vendor").click();
-    await expect
-      .poll(() =>
-        page
-          .getByRole("option")
-          .elements()
-          .map((option) => option.textContent),
-      )
-      .toEqual(["Clearpath RCM", "Halo Billing"]);
+    await expectVendorChoices(["Clearpath RCM", "Halo Billing"]);
     await page.getByRole("option", { name: "Halo Billing" }).click();
 
     await expectCompanies(["Denver Hearing", "Golden Eye Care"]);
   });
+
+  it("offers a vendor recorded only as a link to its company, and finds every practice that uses it", async () => {
+    const linked = {
+      vendor_arrangement: "outside_vendor",
+      vendor_company_id: 1,
+    } as const;
+    const companies = [
+      buildCompany({ id: 1, name: "Synthetic RCM", company_type: "rcm" }),
+      buildCompany({ id: 2, name: "Aspen Dental", ...linked }),
+      buildCompany({
+        id: 3,
+        name: "Boulder Spine",
+        ...linked,
+        vendor_name: "Synthetic RCM",
+      }),
+      buildCompany({
+        id: 4,
+        name: "Cedar Clinic",
+        ...linked,
+        vendor_name: "Synthetic Denver",
+      }),
+      buildCompany({
+        id: 5,
+        name: "Denver Hearing",
+        vendor_arrangement: "outside_vendor",
+        vendor_name: "Halo Billing",
+      }),
+      buildCompany({ id: 6, name: "Unused RCM", company_type: "rcm" }),
+      buildCompany({ id: 7, name: "Link Only RCM", company_type: "rcm" }),
+      buildCompany({
+        id: 8,
+        name: "Estes Family Care",
+        ...linked,
+        vendor_company_id: 7,
+      }),
+    ];
+    await renderCompanies({ companies });
+
+    await expectVendorChoices([
+      "Halo Billing",
+      "Link Only RCM",
+      "Synthetic Denver",
+      "Synthetic RCM",
+    ]);
+    await page
+      .getByRole("option", { name: "Synthetic RCM", exact: true })
+      .click();
+
+    await expectCompanies(
+      ["Aspen Dental", "Boulder Spine", "Cedar Clinic"],
+      [
+        "Aspen Dental",
+        "Boulder Spine",
+        "Cedar Clinic",
+        "Denver Hearing",
+        "Estes Family Care",
+      ],
+    );
+  });
+
+  it.each([1000, 1001])(
+    "offers every vendor and account manager of %i companies",
+    async (count) => {
+      const companies = [
+        ...Array.from({ length: count - 1 }, (_, index) =>
+          buildCompany({
+            id: index + 1,
+            name: `Practice ${index + 1}`,
+            sales_id: SAM,
+            vendor_arrangement: "outside_vendor",
+            vendor_name: "Alpha Billing",
+          }),
+        ),
+        buildCompany({
+          id: count,
+          name: "Zulu Practice",
+          sales_id: TAYLOR,
+          vendor_arrangement: "outside_vendor",
+          vendor_name: "Zulu Billing",
+        }),
+      ];
+      const taylor = buildSale({
+        id: TAYLOR,
+        first_name: "Taylor",
+        last_name: "Reed",
+      });
+      await renderCompanies({ companies, sales: [...SALES, taylor] });
+
+      await expect.element(buttonOf("Taylor Reed")).toBeVisible();
+      await expect.element(buttonOf("Sam Patel")).toBeVisible();
+      await expectVendorChoices(["Alpha Billing", "Zulu Billing"]);
+    },
+  );
 
   it("filters by sector", async () => {
     await renderCompanies();
