@@ -502,7 +502,11 @@ for (const viewport of VIEWPORTS) {
 
       await prospectRow(page, "Casey", workspace).click();
       await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
-      await expect(page.getByText("Blocked", { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(isMobile(page) ? "Blocked" : "Not contactable", {
+          exact: true,
+        }),
+      ).toBeVisible();
       if (isMobile(page)) {
         await page.getByRole("tab", { name: "Details" }).click();
       }
