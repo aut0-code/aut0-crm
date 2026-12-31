@@ -31,6 +31,8 @@ test("contacts opens as Riley Chen with the records of the reference images", as
   await expect(contacts.nth(1)).toContainText("Priya Nair");
   await expect(contacts.nth(2)).toContainText("Marcus Webb");
   await expect(page.getByText("1-9 of 214")).toBeVisible();
+  // A row under the pointer is tinted, and the reference images show none.
+  await expect(page.locator("#main-content :hover")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Riley Chen" }).click();
   await expect(page.getByRole("menu").getByText("Riley Chen")).toBeVisible();

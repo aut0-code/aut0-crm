@@ -82,6 +82,8 @@ const signIn = async (page: Page, appUrl: string) => {
   const submit = page.getByRole("button", { name: "Sign in", exact: true });
   await submit.click();
   await expect(submit).toBeHidden({ timeout: APP_TIMEOUT_MS });
+  // The click leaves the pointer where the next screen may show a hover style.
+  await page.mouse.move(0, 0);
 };
 
 type OpenOptions = {
