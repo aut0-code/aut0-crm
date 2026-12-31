@@ -35,18 +35,10 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
   const newChannels = page.getByRole("group", {
     name: "New emails and phone numbers",
   });
-  for (const [index, { kind, value }] of [
-    { kind: "Email", value: "jane@smithcorp.com" },
-    { kind: "Phone", value: "+1234567890" },
-  ].entries()) {
-    await newChannels
-      .getByRole("button", { name: "Add email or phone" })
-      .click();
-    const channel = newChannels.getByRole("listitem").nth(index);
-    await channel.getByRole("radio", { name: "Direct" }).click();
-    await channel.getByRole("radio", { name: kind }).click();
-    await channel.getByLabel("Email or phone number").fill(value);
-  }
+  await newChannels.getByRole("button", { name: "Add email" }).click();
+  await newChannels.getByLabel("Email address").fill("jane@smithcorp.com");
+  await newChannels.getByRole("button", { name: "Add phone" }).click();
+  await newChannels.getByLabel("Phone number").fill("+1234567890");
 
   await page
     .getByLabel("LinkedIn")

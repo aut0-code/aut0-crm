@@ -1,5 +1,5 @@
 import { useFieldValue, useTranslate } from "ra-core";
-import { createRef, useCallback, useState } from "react";
+import { createRef, useCallback, useState, type ReactNode } from "react";
 import type { ReactCropperElement } from "react-cropper";
 import { Cropper } from "react-cropper";
 import { useDropzone } from "react-dropzone";
@@ -49,10 +49,12 @@ const ImageEditorField = (props: ImageEditorFieldProps) => {
           }}
         >
           {props.type === "avatar" ? (
-            <Avatar style={{ width, height }}>
-              <AvatarImage src={imageUrl} />
-              <AvatarFallback>{emptyText}</AvatarFallback>
-            </Avatar>
+            props.preview || (
+              <Avatar style={{ width, height }}>
+                <AvatarImage src={imageUrl} />
+                <AvatarFallback>{emptyText}</AvatarFallback>
+              </Avatar>
+            )
           ) : (
             <img
               src={imageUrl}
@@ -212,6 +214,7 @@ export interface ImageEditorFieldProps {
   backgroundImageColor?: string;
   className?: string;
   emptyText?: string;
+  preview?: ReactNode;
 }
 
 export interface ImageEditorDialogProps extends ImageEditorFieldProps {
