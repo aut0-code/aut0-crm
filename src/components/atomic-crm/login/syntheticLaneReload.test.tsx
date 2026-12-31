@@ -125,6 +125,10 @@ describe("a signed-out browser that has opened a fixture-only synthetic lane", (
         .element(screen.getByRole("button", { name: "Create account" }))
         .toBeVisible();
       expect(window.location.hash).toBe("#/sign-up");
+      // A save still due here would land in the next test, after its reset.
+      if (viewport === MOBILE) {
+        await expect.poll(readSavedInitialization).toBe(false);
+      }
     },
   );
 
