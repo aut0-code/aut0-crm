@@ -16,6 +16,14 @@ import {
   Won,
 } from "./DealShow.stories";
 
+// The stage buttons, part of the sheet's height, only show with the Supabase backend.
+vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://localhost:54321",
+    supabasePublishableKey: "test-key",
+  };
+});
+
 const readDetails = () =>
   [...document.querySelectorAll('[data-region="details"] dl > div')].map(
     (row) => [
