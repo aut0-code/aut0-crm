@@ -32,6 +32,12 @@ import { useContactLabel } from "./useContactLabel";
 
 const AVATAR_SIZE = 42;
 
+const TAB_BAR_HEIGHT = 73;
+const PAGINATION_OBSERVER_OPTIONS: IntersectionObserverInit = {
+  rootMargin: `0px 0px -${TAB_BAR_HEIGHT}px 0px`,
+  threshold: 1,
+};
+
 export const ContactListContent = ({
   onClearFilters,
 }: {
@@ -171,7 +177,7 @@ export const ContactListContentMobile = ({
           </RecordContextProvider>
         ))}
       </ul>
-      {!error && <InfinitePagination />}
+      {!error && <InfinitePagination options={PAGINATION_OBSERVER_OPTIONS} />}
     </div>
   );
 };

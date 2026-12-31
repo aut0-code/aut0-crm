@@ -1,6 +1,7 @@
 import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
 
+import { MobileNavigation } from "../layout/MobileNavigation";
 import { ContactListMobile } from "./ContactList";
 
 import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
@@ -92,6 +93,31 @@ export const MobileProspects = () => (
   <StoryWrapper data={{ companies: boardCompanies, contacts: boardContacts }}>
     <ResourceContextProvider value="contacts">
       <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const SIX_ROW_PAGE = 6;
+
+const olderContacts = Array.from({ length: SIX_ROW_PAGE }, (_, index) => ({
+  ...boardContacts[0],
+  id: boardContacts.length + index + 1,
+  first_name: "Older",
+  last_name: `Contact ${index + 1}`,
+  last_seen: new Date(2026, 10, 14 - index).toISOString(),
+}));
+
+export const MobileSixRowPage = () => (
+  <StoryWrapper
+    data={{
+      companies: boardCompanies,
+      contacts: [...boardContacts, ...olderContacts],
+    }}
+    initialEntries={[`/?perPage=${SIX_ROW_PAGE}`]}
+  >
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+      <MobileNavigation />
     </ResourceContextProvider>
   </StoryWrapper>
 );

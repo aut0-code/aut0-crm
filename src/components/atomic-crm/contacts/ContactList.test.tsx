@@ -34,9 +34,11 @@ import {
   MobileLongText,
   MobileNoMatch,
   MobileProspects,
+  MobileSixRowPage,
   MobileSparseContacts,
   MobileSuccess,
   MobileWithNameSearch,
+  SIX_ROW_PAGE,
 } from "./ContactList.mobile.stories";
 
 afterEach(() => {
@@ -864,6 +866,20 @@ describe("ContactList", () => {
       expect(avatar.getBoundingClientRect().width).toBe(42);
     });
 
+    it("loads the next page only once the end of the list clears the tab bar", async () => {
+      vi.setSystemTime(BOARD_NOW);
+      const screen = await render(<MobileSixRowPage />);
+      await expect.element(screen.getByText("Northgate Imaging")).toBeVisible();
+
+      await waitForNextPageRequest();
+      expect(readMobileRows(screen)).toHaveLength(SIX_ROW_PAGE);
+
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await expect
+        .poll(() => readMobileRows(screen))
+        .toHaveLength(2 * SIX_ROW_PAGE);
+    });
+
     it("keeps the avatar and both chips on contacts without a name or a configured status", async () => {
       const screen = await render(<MobileSparseContacts />);
       await expect.element(screen.getByText("Contact #1")).toBeVisible();
@@ -1151,6 +1167,9 @@ const pickSideFilter = async (screen: Screen, name: string, option: string) => {
 // FilterLiveForm applies an edit 500 ms after the last keystroke.
 const waitForFilterDebounce = () =>
   new Promise((resolve) => setTimeout(resolve, 800));
+
+const waitForNextPageRequest = () =>
+  new Promise((resolve) => setTimeout(resolve, 500));
 
 const outreachLinksIn = (screen: Screen) =>
   Array.from(

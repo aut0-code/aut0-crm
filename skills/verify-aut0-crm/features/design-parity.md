@@ -4,7 +4,7 @@
 
 - `docs/design/crm-redesign/**`: the reference images, `parity-data.json`, `regions.json` and `compare.mjs`
 - `scripts/fixtures/seedDesignParity.ts`, `scripts/fixtures/designParityRows.ts`
-- `src/components/atomic-crm/contacts/ContactList.tsx`
+- `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`
 - `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyAside.tsx`, `CompanyRoster.tsx`, `CurrentVendorCard.tsx`
 
 ## How to get to it
@@ -94,6 +94,8 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
      node docs/design/crm-redesign/compare.mjs test-results/design-parity-actual.png \
        docs/design/crm-redesign/reference/regions/<screen>/<region>.png test-results/design-parity-diff.png
    ```
+
+   The `phone-contacts` reference shows a first page of six contacts, so open it at `#/contacts?perPage=6` for `app-bar`, `list` and the whole screen. For dark, set `colorScheme` to `"dark"` in the script. For the whole screen, omit `<region>` in the first command and compare `test-results/design-parity-screen.png` with `reference/<theme>/phone-contacts.png`. Plain `#/contacts` loads 25 contacts, so the top 20 px of a seventh row show above the tab bar. That is the normal first page, not a style defect.
 
    `MATCH` means the region is identical to the design within the tolerance of `compare.mjs`. `DIFFERENT` gives the reason, and `test-results/design-parity-diff.png` marks the changed pixels in red. `MISSING` means that no ticket has built this region yet. Until a redesign ticket ships its region, `MISSING` or `DIFFERENT` is expected and does not fail this journey. Do not raise the tolerance, mask an area or replace a reference image.
 
