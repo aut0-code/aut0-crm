@@ -1,8 +1,19 @@
 import { useEffect, useState } from "react";
-import { useRedirect, useTranslate } from "ra-core";
+import {
+  useEvent,
+  useLogin,
+  useNotify,
+  useRedirect,
+  useTranslate,
+} from "ra-core";
 import { useSetPassword } from "ra-supabase-core";
+import type { Session } from "@supabase/supabase-js";
 import { useLocation, useNavigate } from "react-router";
 
+import {
+  openInvitationLink,
+  type OpenedLink as OpenedLinkContent,
+} from "@/components/atomic-crm/login/googleInvitation";
 import {
   ExpiredInvitationLink,
   ExpiredRecoveryLink,
@@ -15,32 +26,37 @@ import {
   forgetTokens,
   getPasswordRefusal,
   isRejectedLink,
-  loadLink,
   readPendingLink,
   replacePendingLink,
-  type LinkContent,
 } from "@/components/atomic-crm/login/invitation";
 import { ListSkeleton } from "@/components/atomic-crm/misc/redesign/ListSkeleton";
 import { Layout } from "@/components/supabase/layout";
 
 type LinkState =
-  LinkContent | { status: "loading" } | { status: "unavailable" };
+  OpenedLinkContent | { status: "loading" } | { status: "unavailable" };
 
 const useLinkContent = () => {
   const [state, setState] = useState<LinkState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const login = useLogin();
+  const notify = useNotify();
+  const signIn = useEvent((session: Session) => login({ session }, "/"));
+  const showState = useEvent((nextState: LinkState) => {
+    setState(nextState);
+    if (nextState.status === "invite" && nextState.google === "failed") {
+      notify("ra.auth.sign_in_error", { type: "error" });
+    }
+  });
 
   useEffect(() => {
-    let isCurrent = true;
-    loadLink()
+    const controller = new AbortController();
+    openInvitationLink(signIn, controller.signal)
       .catch((): LinkState => ({ status: "unavailable" }))
       .then((nextState) => {
-        if (isCurrent) setState(nextState);
+        if (!controller.signal.aborted) showState(nextState);
       });
-    return () => {
-      isCurrent = false;
-    };
-  }, [attempt]);
+    return () => controller.abort();
+  }, [attempt, showState, signIn]);
 
   useEffect(() => {
     if (state.status === "expired") forgetTokens();
@@ -48,6 +64,12 @@ const useLinkContent = () => {
 
   return {
     state,
+    forgetMismatch: () =>
+      setState((current) =>
+        current.status === "invite"
+          ? { ...current, google: undefined }
+          : current,
+      ),
     expire: () => setState({ status: "expired", type: readPendingLink().type }),
     retry: () => {
       setState({ status: "loading" });
@@ -59,7 +81,7 @@ const useLinkContent = () => {
 const LinkSkeleton = () => <ListSkeleton data-slot="skeleton" />;
 
 const OpenedLink = () => {
-  const { state, expire, retry } = useLinkContent();
+  const { state, expire, forgetMismatch, retry } = useLinkContent();
   const redirect = useRedirect();
   const translate = useTranslate();
   const [savePassword, { error, isPending }] = useSetPassword({
@@ -72,7 +94,8 @@ const OpenedLink = () => {
     },
   });
 
-  if (state.status === "loading") return <LinkSkeleton />;
+  if (state.status === "loading" || state.status === "joined")
+    return <LinkSkeleton />;
   if (state.status === "unavailable")
     return <UnavailableLink onRetry={retry} />;
   if (state.status === "expired")
@@ -100,7 +123,12 @@ const OpenedLink = () => {
   return state.status === "recovery" ? (
     <RecoveryForm {...formProps} />
   ) : (
-    <InvitationForm {...formProps} invitee={state.invitee} />
+    <InvitationForm
+      {...formProps}
+      invitee={state.invitee}
+      isGoogleMismatch={state.google === "mismatch"}
+      onGoogleStart={forgetMismatch}
+    />
   );
 };
 

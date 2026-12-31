@@ -51,6 +51,8 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   let passwordRefusal: string | undefined;
   let isReachable = true;
   let logoutStatus = 204;
+  let googleAccount: Sale | undefined;
+  const signedOutUserIds: string[] = [];
   let initState = { is_initialized: 1, has_fixture_sales: false };
   let gate = Promise.resolve();
 
@@ -87,9 +89,29 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
     );
   };
 
-  const getUser = (init?: RequestInit) => {
+  const readClaims = (init?: RequestInit) => {
     const token = new Headers(init?.headers).get("Authorization") ?? "";
-    const { sub, exp } = JSON.parse(atob(token.split(".")[1]));
+    return JSON.parse(atob(token.split(".")[1]));
+  };
+
+  const exchangeCode = (init?: RequestInit) => {
+    const { auth_code, code_verifier } = JSON.parse(String(init?.body));
+    if (!auth_code || !code_verifier || googleAccount == null) {
+      return reply(400, { code: "bad_code_verifier" });
+    }
+    return signIn(googleAccount, crypto.randomUUID());
+  };
+
+  const signOut = (init?: RequestInit) => {
+    if (logoutStatus !== 204) {
+      return reply(logoutStatus, { message: "Sign-out failed" });
+    }
+    signedOutUserIds.push(readClaims(init).sub);
+    return new Response(null, { status: logoutStatus });
+  };
+
+  const getUser = (init?: RequestInit) => {
+    const { sub, exp } = readClaims(init);
     if (areTokensRevoked || exp * 1000 <= Date.now()) {
       return reply(403, { code: "bad_jwt" });
     }
@@ -103,18 +125,16 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
   const respond = async (url: URL, init?: RequestInit) => {
     switch (url.pathname) {
       case "/auth/v1/token": {
-        if (url.searchParams.get("grant_type") === "refresh_token") {
-          return refreshSession(init);
-        }
+        const grantType = url.searchParams.get("grant_type");
+        if (grantType === "refresh_token") return refreshSession(init);
+        if (grantType === "pkce") return exchangeCode(init);
         const { email } = JSON.parse(String(init?.body));
         return signIn(sales.find((sale) => sale.email === email));
       }
       case "/auth/v1/user":
         return getUser(init);
       case "/auth/v1/logout":
-        return logoutStatus === 204
-          ? new Response(null, { status: logoutStatus })
-          : reply(logoutStatus, { message: "Sign-out failed" });
+        return signOut(init);
       case "/rest/v1/init_state":
         return reply(200, [initState]);
       case "/rest/v1/sales": {
@@ -167,6 +187,11 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
     setInitState: (state: typeof initState) => {
       initState = state;
     },
+    /** Google signs in this member when its code comes back. */
+    pickGoogleAccount: ({ user_id }: Pick<Sale, "user_id">) => {
+      googleAccount = sales.find((sale) => sale.user_id === user_id);
+    },
+    signedOutUserIds,
     failLogout: (status: number) => {
       logoutStatus = status;
     },

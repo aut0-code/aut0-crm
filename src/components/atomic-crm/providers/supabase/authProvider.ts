@@ -1,6 +1,7 @@
 import type { AuthProvider } from "ra-core";
 import { supabaseAuthProvider } from "ra-supabase-core";
 
+import { startGoogleInvitation } from "../../login/googleInvitation";
 import { config, type RuntimeConfig } from "../../root/config";
 import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
@@ -325,7 +326,10 @@ export const getAuthProvider = (): AuthProvider => {
       }
       if (params.googleDomain) {
         const { origin, pathname } = window.location;
-        const { error } = await getSupabaseClient().auth.signInWithOAuth({
+        const { auth } = params.isInvitation
+          ? startGoogleInvitation()
+          : getSupabaseClient();
+        const { error } = await auth.signInWithOAuth({
           provider: "google",
           options: {
             // Supabase Auth appends the session as a fragment, so this has none.
@@ -334,6 +338,15 @@ export const getAuthProvider = (): AuthProvider => {
             queryParams: { hd: params.googleDomain, prompt: "select_account" },
           },
         });
+        if (error) {
+          throw error;
+        }
+        return;
+      }
+      if (params.session) {
+        const { error } = await getSupabaseClient().auth.setSession(
+          params.session,
+        );
         if (error) {
           throw error;
         }

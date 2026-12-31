@@ -13,10 +13,15 @@ const PENDING_LINK_KEY = "aut0.crm.pending_invitation";
 
 type LinkType = "invite" | "recovery";
 
+export type GoogleReturn =
+  | { result: "code"; code: string }
+  | { result: "refused" | "cancelled" | "failed" };
+
 interface PendingLink {
   /** Absent once the link is dead: only its type is still worth knowing. */
   tokens?: { accessToken: string; refreshToken: string };
   type: LinkType;
+  google?: "started" | GoogleReturn;
 }
 
 export type Invitee = Pick<
@@ -27,12 +32,12 @@ export type Invitee = Pick<
 export type LinkContent =
   | { status: "expired"; type: LinkType }
   | { status: "recovery" }
-  | { status: "invite"; invitee: Invitee };
+  | { status: "invite"; invitee: Invitee; userId: string };
 
 export const clearPendingLink = (): void =>
   sessionStorage.removeItem(PENDING_LINK_KEY);
 
-const savePendingLink = (link: PendingLink): void =>
+export const savePendingLink = (link: PendingLink): void =>
   sessionStorage.setItem(PENDING_LINK_KEY, JSON.stringify(link));
 
 export const readPendingLink = (): PendingLink => {
@@ -123,9 +128,10 @@ export const loadLink = async (): Promise<LinkContent> => {
   try {
     const session = await openSession(tokens);
     // A refresh uses up the old tokens. Another link may have replaced them.
-    if (readPendingLink().tokens?.refreshToken === tokens.refreshToken) {
+    const pendingLink = readPendingLink();
+    if (pendingLink.tokens?.refreshToken === tokens.refreshToken) {
       savePendingLink({
-        type,
+        ...pendingLink,
         tokens: {
           accessToken: session.access_token,
           refreshToken: session.refresh_token,
@@ -141,6 +147,7 @@ export const loadLink = async (): Promise<LinkContent> => {
     const { first_name, last_name, avatar } = sale;
     return {
       status: "invite",
+      userId: user.id,
       invitee: { first_name, last_name, avatar, email: user.email ?? "" },
     };
   } catch (error: unknown) {
