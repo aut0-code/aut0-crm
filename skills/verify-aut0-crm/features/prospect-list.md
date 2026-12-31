@@ -4,6 +4,7 @@
 
 - `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`, `ContactListFilter.tsx`
 - `src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx`, `ProspectFilters.tsx`, `ProspectStatusBadge.tsx`
+- `src/components/atomic-crm/layout/Sidebar.tsx`, `src/components/atomic-crm/layout/side-section/`
 - `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactPersonalInfo.tsx`, `useContactProspect.ts`
 - `src/components/atomic-crm/providers/supabase/prospect-list.ts`
 - `e2e/prospect-list.spec.ts`
@@ -49,10 +50,10 @@ SEED
 
 Avery and Blake are in the working cohort. Casey is restricted and sits in a separate practice, because a restriction also blocks the channels of the contact's practice.
 
-Run every step at 1280×800 and 390×844. On mobile, the filters are in the sheet behind the filter button in the header, and **Confirm** closes it.
+Run every step at 1280×800 and 390×844. On desktop, the filters are in the side menu under **Filter contacts**. Practice and Specialty open a list to search and pick from. On mobile, the filters are in the sheet behind the filter button in the header, and **Confirm** closes it.
 
 1. Open `http://127.0.0.1:<app_port>/#/contacts`. **All** is pressed and the list reads `3 prospects`. Avery shows `Direct`, Blake `Shared` and Casey `Blocked`, each with its own icon and text.
-2. Apply one filter at a time and press **Priority**, then **All**. The filter stays on and the count and rows match this table. Remove the filter before the next one.
+2. Apply one filter at a time and press **Priority**, then **All**. The filter stays on and the count and rows match this table. Remove the filter before the next one. On desktop, **Clear 1** appears beside the **Filter contacts** heading while a filter is on, and removes it. Above the list there is only **All**, **Priority**, the search box and the sort menu.
 
    | Filter | All | Priority |
    | --- | --- | --- |
@@ -63,9 +64,9 @@ Run every step at 1280×800 and 390×844. On mobile, the filters are in the shee
    | Not contactable | 1 | 0 |
 
 3. With Not contactable and Priority on, the list says `No contacts found` and the switch and filters stay on screen.
-4. Repeat Priority, Practice, Specialty and Contactable with only the keyboard. Focus stays visible.
+4. Repeat Priority, Practice, Specialty and Contactable with only the keyboard, in the side menu on desktop and in the sheet on mobile. Focus stays visible.
 5. At 1280×800, block requests to `/rest/v1/contact_outreach_eligibility` in the browser and reload. After a few automatic retries, the list shows `Error loading contacts` and **Retry**. Unblock them and press **Retry**: the three prospects come back.
-6. Filter by Specialty Dermatology and press **Priority**: only Avery is listed. Open Avery, then return with **Contacts** in the navigation (on mobile, the back arrow in the header). **Priority** is still pressed, the filter is still on and the list reads `1 prospect`. Open Avery again and return with the browser's Back button: same result.
+6. Filter by Specialty Dermatology and press **Priority**: only Avery is listed. Open Avery, then return with **Contacts** in the navigation (on mobile, the back arrow in the header). **Priority** is still pressed, the filter is still on (in the side menu on desktop, above the list on mobile) and the list reads `1 prospect`. Open Avery again and return with the browser's Back button: same result.
 7. Get a list without results: at 1280×800, type `UnmatchedQuery` in the search box; at 390×844, enter `No such specialty` as Specialty and confirm. The list says `No contacts found`. Press **Clear search and filters**, once with the pointer and once with the keyboard. **All** is pressed, the search box and filters are empty and the three prospects are back.
 8. With no filter, Avery's row has an **Email** link to `mailto:avery-<marker>@example.invalid` and Blake's a **Call** link to `tel:+15550100100`. Casey's row has neither. Do not activate the links.
 9. Open Casey (on mobile, then the **Details** tab). The page shows `Blocked` and the phone number `+1 555 010 0199` as plain text, without a `tel:` or `mailto:` link. At 1280×800, press **Edit contact**: the panel beside the form has no such link either.

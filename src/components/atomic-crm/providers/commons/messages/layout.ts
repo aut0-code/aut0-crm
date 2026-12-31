@@ -14,6 +14,14 @@ const en = {
     member: "Member",
   },
   more: "More",
+  more_page: {
+    follow_ups: "Follow-ups",
+    follow_ups_count: "%{overdue} overdue, %{today} today",
+    deals_count: "%{smart_count} open",
+    settings_hint: "Theme and preferences",
+    sign_out: "Sign out",
+    sign_out_hint: "End this session",
+  },
   date: {
     yesterday: "Yesterday",
     yesterday_inline: "yesterday",
@@ -34,6 +42,14 @@ const fr = {
     member: "Membre",
   },
   more: "Plus",
+  more_page: {
+    follow_ups: "Relances",
+    follow_ups_count: "%{overdue} en retard, %{today} aujourd’hui",
+    deals_count: "%{smart_count} ouverte |||| %{smart_count} ouvertes",
+    settings_hint: "Thème et préférences",
+    sign_out: "Se déconnecter",
+    sign_out_hint: "Terminer cette session",
+  },
   date: {
     yesterday: "Hier",
     yesterday_inline: "hier",

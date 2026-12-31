@@ -22,6 +22,7 @@ import { MobileDashboard } from "../dashboard/MobileDashboard";
 import deals from "../deals";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
+import { MorePage } from "../layout/MorePage";
 import { SignupPage } from "../login/SignupPage";
 import { ConfirmationRequired } from "../login/ConfirmationRequired";
 import { ImportPage } from "../misc/ImportPage";
@@ -327,6 +328,8 @@ const MobileAdmin = ({
           <Route path={OAuthConsentPage.path} element={<OAuthConsentPage />} />
         </CustomRoutes>
         <CustomRoutes>
+          <Route path={MorePage.path} element={<MorePage />} />
+          <Route path={ProfilePage.path} element={<ProfilePage />} />
           <Route
             path={SettingsPageMobile.path}
             element={<SettingsPageMobile />}

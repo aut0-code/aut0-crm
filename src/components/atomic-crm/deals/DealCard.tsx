@@ -1,14 +1,28 @@
-import { Draggable } from "@hello-pangea/dnd";
-import { useRedirect, useTranslate, RecordContextProvider } from "ra-core";
+import {
+  Draggable,
+  type DraggableProvided,
+  type DraggableStateSnapshot,
+} from "@hello-pangea/dnd";
+import {
+  RecordContextProvider,
+  useLocaleState,
+  useRedirect,
+  useTranslate,
+} from "ra-core";
 import { ReferenceField } from "@/components/admin/reference-field";
-import { NumberField } from "@/components/admin/number-field";
-import { Card, CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
-import { CompanyAvatar } from "../companies/CompanyAvatar";
+import { useDateLabel } from "../misc/redesign";
+import { AgreementProgressMini } from "../misc/redesign/AgreementProgress";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
-import { formatDealCategories, getDealEstimate } from "./dealUtils";
-import { useDealParticipants } from "./useDealParticipants";
+import {
+  formatEstimate,
+  getAfterSigning,
+  getProgressStep,
+  PROGRESS_STEPS,
+} from "./dealBoard";
+import { getDealEstimate } from "./dealUtils";
 
 export const DealCard = ({ deal, index }: { deal: Deal; index: number }) => {
   if (!deal) return null;
@@ -27,13 +41,11 @@ export const DealCardContent = ({
   snapshot,
   deal,
 }: {
-  provided?: any;
-  snapshot?: any;
+  provided?: DraggableProvided;
+  snapshot?: DraggableStateSnapshot;
   deal: Deal;
 }) => {
-  const { dealCategories, currency } = useConfigurationContext();
   const redirect = useRedirect();
-  const hasEstimate = getDealEstimate(deal) != null;
   const handleClick = () => {
     redirect(`/deals/${deal.id}/show`, undefined, undefined, undefined, {
       _scrollToTop: false,
@@ -42,79 +54,138 @@ export const DealCardContent = ({
 
   return (
     <div
-      className="cursor-pointer"
       {...provided?.draggableProps}
       {...provided?.dragHandleProps}
       ref={provided?.innerRef}
       onClick={handleClick}
+      className={cn(
+        "flex cursor-pointer flex-col gap-[11px] rounded-[10px] border bg-card p-[14px] text-[13.5px] leading-[1.45] wrap-anywhere text-foreground outline-offset-2 outline-ring transition-shadow duration-150 focus-visible:outline-2 motion-reduce:transition-none",
+        snapshot?.isDragging
+          ? "shadow-lifted"
+          : "shadow-xs hover:shadow-resting",
+      )}
     >
       <RecordContextProvider value={deal}>
-        <Card
-          className={`py-3 transition-all duration-200 ${
-            snapshot?.isDragging
-              ? "opacity-90 transform rotate-1 shadow-lg"
-              : "shadow-sm hover:shadow-md"
-          }`}
-        >
-          <CardContent className="px-3 flex flex-col">
-            <div className="flex-1 flex">
-              <p className="flex-1 text-sm font-medium mb-2">
-                <ReferenceField
-                  source="company_id"
-                  reference="companies"
-                  link={false}
-                />
-                {deal.company_id != null && " - "}
-                {deal.name}
-              </p>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[15px] leading-[1.3] font-medium">
+            {deal.name}
+          </span>
+          {deal.company_id != null && (
+            <span className="min-h-[1.45em] text-muted-foreground">
               <ReferenceField
                 source="company_id"
                 reference="companies"
                 link={false}
-              >
-                <CompanyAvatar width={20} height={20} />
-              </ReferenceField>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {hasEstimate && (
-                <NumberField
-                  source="amount"
-                  options={{
-                    notation: "compact",
-                    style: "currency",
-                    currency,
-                    currencyDisplay: "narrowSymbol",
-                    minimumSignificantDigits: 3,
-                  }}
-                />
-              )}
-              {hasEstimate && deal.categories?.length ? ", " : ""}
-              {formatDealCategories(dealCategories, deal.categories)}
-            </p>
-            <ParticipantCount deal={deal} />
-          </CardContent>
-        </Card>
+              />
+            </span>
+          )}
+        </div>
+        <DealProgress deal={deal} />
+        <div className="flex flex-wrap justify-between gap-x-2.5 gap-y-1 text-foreground-soft">
+          <DealFee deal={deal} />
+          <DealTiming deal={deal} />
+        </div>
+        {deal.stage !== "lost" && <DealEstimateLine deal={deal} />}
+        <DealFollowUp deal={deal} />
       </RecordContextProvider>
     </div>
   );
 };
 
-const ParticipantCount = ({ deal }: { deal: Deal }) => {
+const DealProgress = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();
-  const { data, error } = useDealParticipants(deal);
-  if (error) {
+  const step = getProgressStep(deal);
+  if (!step) return null;
+
+  const current = PROGRESS_STEPS.indexOf(step);
+  return (
+    <AgreementProgressMini
+      stepCount={PROGRESS_STEPS.length}
+      current={current}
+      label={translate("crm.deals.card.progress", {
+        step: translate(`crm.deals.card.steps.${step}`),
+        current: current + 1,
+        total: PROGRESS_STEPS.length,
+      })}
+      className="rounded-none border-0 bg-transparent p-0"
+    />
+  );
+};
+
+const DealFee = ({ deal: { fee_percent } }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const [locale = "en"] = useLocaleState();
+  return (
+    <span className="font-semibold text-foreground">
+      {fee_percent == null
+        ? translate("crm.deals.card.fee_not_set")
+        : translate("crm.deals.card.fee", {
+            fee: fee_percent.toLocaleString(locale, {
+              maximumFractionDigits: 2,
+            }),
+          })}
+    </span>
+  );
+};
+
+const DealTiming = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  const { stage, signed_on, lost_reason, expected_closing_date } = deal;
+
+  if (stage === "lost") return lost_reason && <span>{lost_reason}</span>;
+  if (stage === "won") {
     return (
-      <p className="text-xs text-destructive">
-        {translate("resources.deals.participants.load_error")}
-      </p>
+      signed_on && (
+        <span>
+          {translate("crm.deals.card.signed", {
+            date: formatDate(signed_on, { kind: "day" }),
+          })}
+        </span>
+      )
     );
   }
   return (
-    <p className="min-h-4 text-xs text-muted-foreground">
-      {data &&
-        translate("resources.deals.participants.count", {
-          smart_count: data.length,
-        })}
-    </p>
+    expected_closing_date && (
+      <span>{formatDate(expected_closing_date, { kind: "day" })}</span>
+    )
+  );
+};
+
+const DealEstimateLine = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const [locale = "en"] = useLocaleState();
+  const { currency } = useConfigurationContext();
+  const estimate = getDealEstimate(deal);
+  return (
+    <span className="text-muted-foreground">
+      {estimate == null
+        ? translate("crm.deals.card.no_estimate")
+        : translate("crm.deals.card.estimate", {
+            amount: formatEstimate(estimate, currency, locale),
+          })}
+    </span>
+  );
+};
+
+const FOLLOW_UP_KEYS = {
+  "needs-onboarding": "crm.deals.card.next_onboarding",
+  "waiting-first-use": "crm.deals.card.waiting_first_use",
+  "in-use": "crm.deals.card.in_use_since",
+} as const;
+
+const DealFollowUp = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  const afterSigning = getAfterSigning(deal);
+  if (!afterSigning) return null;
+
+  return (
+    <span className="text-chip-green-fg">
+      {translate(FOLLOW_UP_KEYS[afterSigning], {
+        date:
+          deal.first_used_on && formatDate(deal.first_used_on, { kind: "day" }),
+      })}
+    </span>
   );
 };

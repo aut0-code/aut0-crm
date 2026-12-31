@@ -188,6 +188,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/sales/useOtherAccountManagers.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/sales/useGetSalesName.ts",
           "type": "registry:component"
         },
@@ -760,6 +764,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/MorePage.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/MobileNavigation.tsx",
           "type": "registry:component"
         },
@@ -841,6 +849,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/dealUtils.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/dealBoard.ts",
           "type": "registry:component"
         },
         {

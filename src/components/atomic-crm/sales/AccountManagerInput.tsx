@@ -1,20 +1,13 @@
-import {
-  useCanAccess,
-  useGetIdentity,
-  useGetList,
-  useTranslate,
-} from "ra-core";
+import { useTranslate } from "ra-core";
 import { AutocompleteInput } from "@/components/admin/autocomplete-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { ToggleFilterButton } from "@/components/admin/toggle-filter-button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
-import type { Sale } from "../types";
-
-const MAX_DISPLAYED_SALES = 10;
-
-const saleOptionRenderer = (choice: Sale) =>
-  `${choice.first_name} ${choice.last_name}`;
+import {
+  getSaleName,
+  useOtherAccountManagers,
+} from "./useOtherAccountManagers";
 
 export const AccountManagerInput = ({
   source = "sales_id",
@@ -36,7 +29,7 @@ export const AccountManagerInput = ({
         helperText={false}
         clearable
         modal={isMobile}
-        optionText={saleOptionRenderer}
+        optionText={getSaleName}
         placeholder={translate("crm.common.account_manager")}
       />
     </ReferenceInput>
@@ -50,19 +43,7 @@ export const AccountManagerFilter = ({
   className?: string;
   size?: "default" | "sm" | "lg" | "icon" | null;
 }) => {
-  const { identity } = useGetIdentity();
-  const { canAccess } = useCanAccess({ resource: "sales", action: "list" });
-  const { data: sales } = useGetList<Sale>(
-    "sales",
-    {
-      pagination: { page: 1, perPage: MAX_DISPLAYED_SALES },
-      sort: { field: "last_name", order: "ASC" },
-      filter: { "disabled@neq": true, "id@neq": identity?.id },
-    },
-    { enabled: canAccess === true && identity?.id != null },
-  );
-
-  if (!canAccess || !sales?.length) return null;
+  const sales = useOtherAccountManagers();
 
   return (
     <>
@@ -70,9 +51,7 @@ export const AccountManagerFilter = ({
         <ToggleFilterButton
           key={sale.id}
           className={className}
-          label={
-            <span className="min-w-0 truncate">{saleOptionRenderer(sale)}</span>
-          }
+          label={<span className="min-w-0 truncate">{getSaleName(sale)}</span>}
           size={size}
           value={{ sales_id: sale.id }}
         />

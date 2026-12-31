@@ -495,7 +495,6 @@ export const frenchCrmMessages = {
       },
       participants: {
         title: "Participants",
-        count: "%{smart_count} participant |||| %{smart_count} participants",
         empty: "Aucun participant pour l'instant.",
         load_error: "Impossible de charger les participants.",
         select_label: "Ajouter une personne de ce cabinet",
