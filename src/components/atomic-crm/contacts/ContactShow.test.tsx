@@ -388,7 +388,7 @@ describe("contact header", () => {
       </StoryWrapper>,
     );
     await expect
-      .element(screen.getByRole("button", { name: "Add follow-up" }))
+      .element(screen.getByRole("button", { name: "Add follow-up" }).first())
       .toBeVisible();
     return { screen, dataProvider: dataProvider! };
   };
@@ -459,18 +459,6 @@ describe("contact header", () => {
     await expect.element(items.last()).toHaveAttribute("aria-current", "page");
   });
 
-  it("keeps the background, tags and tasks below the reach and draft cards", async () => {
-    const { screen } = await renderRecord();
-
-    await expect.element(screen.getByText("Followed by you")).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Add tag" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Add task" }))
-      .toBeVisible();
-  });
-
   it("opens the edit form from More contact actions", async () => {
     const { screen } = await chooseAction("Edit contact");
 
@@ -537,7 +525,7 @@ describe("contact header", () => {
   it("adds a task from Add follow-up", async () => {
     const { screen, dataProvider } = await renderRecord();
 
-    await screen.getByRole("button", { name: "Add follow-up" }).click();
+    await screen.getByRole("button", { name: "Add follow-up" }).first().click();
 
     const dialog = screen.getByRole("dialog", { name: /Ada Lovelace/ });
     await dialog.getByLabelText(/Description/).fill("Confirm the office line");
@@ -656,6 +644,17 @@ describe("contact header", () => {
       await expect.element(draft).toMatchTextContent("Hello Ada");
       await expect.element(draft).toMatchTextContent(EMAIL);
       await expect.element(dialog).not.toBeInTheDocument();
+    });
+
+    it("orders Reach, Outreach drafts, Follow-ups then Details in the right column", async () => {
+      const { screen } = await renderReachable();
+      const aside = screen.container.querySelector(
+        '[data-region="reach"]',
+      )!.parentElement!;
+
+      expect(
+        [...aside.children].map((card) => card.getAttribute("data-region")),
+      ).toEqual(["reach", "outreach-drafts", "follow-ups", "details"]);
     });
 
     const regionText = (region: string) =>

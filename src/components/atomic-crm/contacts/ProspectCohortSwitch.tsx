@@ -2,18 +2,46 @@ import { useListContext, useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
+import { SegmentedControl } from "../misc/redesign/SegmentedControl";
+
+const COHORTS = ["all", "priority"] as const;
+type Cohort = (typeof COHORTS)[number];
+
+const useCohort = () => {
+  const { filterValues, displayedFilters, setFilters } = useListContext();
+  const { prospect_cohort, ...otherFilters } = filterValues ?? {};
+  const cohort: Cohort = prospect_cohort === "priority" ? "priority" : "all";
+  const setCohort = (next: Cohort) =>
+    setFilters(
+      next === "priority"
+        ? { ...otherFilters, prospect_cohort: next }
+        : otherFilters,
+      displayedFilters,
+    );
+  return { cohort, setCohort };
+};
+
+export const DesktopCohortSwitch = () => {
+  const translate = useTranslate();
+  const { cohort, setCohort } = useCohort();
+
+  return (
+    <SegmentedControl
+      aria-label={translate("resources.contacts.prospects.cohort")}
+      options={COHORTS.map((value) => ({
+        value,
+        label: translate(`resources.contacts.prospects.${value}`),
+      }))}
+      value={cohort}
+      onChange={setCohort}
+    />
+  );
+};
+
 export const ProspectCohortSwitch = () => {
   const translate = useTranslate();
-  const {
-    filterValues,
-    displayedFilters,
-    setFilters,
-    total,
-    error,
-    isPending,
-    isPlaceholderData,
-  } = useListContext();
-  const { prospect_cohort: cohort, ...otherFilters } = filterValues ?? {};
+  const { total, error, isPending, isPlaceholderData } = useListContext();
+  const { cohort, setCohort } = useCohort();
   const isPriority = cohort === "priority";
 
   return (
@@ -27,7 +55,7 @@ export const ProspectCohortSwitch = () => {
           size="sm"
           variant={isPriority ? "outline" : "default"}
           aria-pressed={!isPriority}
-          onClick={() => setFilters(otherFilters, displayedFilters)}
+          onClick={() => setCohort("all")}
         >
           {translate("resources.contacts.prospects.all")}
         </Button>
@@ -35,12 +63,7 @@ export const ProspectCohortSwitch = () => {
           size="sm"
           variant={isPriority ? "default" : "outline"}
           aria-pressed={isPriority}
-          onClick={() =>
-            setFilters(
-              { ...otherFilters, prospect_cohort: "priority" },
-              displayedFilters,
-            )
-          }
+          onClick={() => setCohort("priority")}
         >
           {translate("resources.contacts.prospects.priority")}
         </Button>

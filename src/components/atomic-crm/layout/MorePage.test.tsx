@@ -31,6 +31,7 @@ const TASKS = [
   buildTask(5, new Date(2027, 0, 1, 10)),
   buildTask(6, new Date(2026, 11, 28, 10), { done_date: NOW.toISOString() }),
   buildTask(7, new Date(2026, 11, 28, 10), { sales_id: 1 }),
+  buildTask(8, NOW, { due_date: null }),
 ];
 
 const DEALS = [

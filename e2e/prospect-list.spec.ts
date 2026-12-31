@@ -135,17 +135,28 @@ const prospectRow = (page: Page, name: ProspectName, { marker }: Workspace) =>
 const tableRow = (page: Page, name: ProspectName, { marker }: Workspace) =>
   page.getByRole("row", { name: `${name} Prospect-${marker}` });
 
+const countRows = async (table: "contacts" | "companies") => {
+  const { count, error } = await adminSupabase
+    .from(table)
+    .select("id", { count: "exact", head: true });
+  if (error) throw new Error(`Failed to count ${table}: ${error.message}`);
+  return count!;
+};
+
+const expectFilteredCount = async (page: Page, count: number) => {
+  const label = isMobile(page)
+    ? `${count} ${count === 1 ? "prospect" : "prospects"}`
+    : `${count} of ${await countRows("contacts")} people`;
+  await expect(page.getByText(label, { exact: true })).toBeVisible();
+};
+
 const expectProspects = async (
   page: Page,
   names: ProspectName[],
   workspace: Workspace,
 ) => {
   const count = names.length;
-  await expect(
-    page.getByText(`${count} ${count === 1 ? "prospect" : "prospects"}`, {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expectFilteredCount(page, count);
   await expect(
     page.getByRole("link", { name: `Prospect-${workspace.marker}` }),
   ).toHaveCount(count);
@@ -289,7 +300,7 @@ test("keeps the filters in the side menu, where Clear counts and removes them", 
 
   await expectProspects(page, ["Avery", "Blake", "Casey"], workspace);
   await expect(clear).toBeHidden();
-  await expect(main.getByPlaceholder("Search name, company...")).toHaveValue(
+  await expect(main.getByPlaceholder("Search contacts")).toHaveValue(
     workspace.marker,
   );
 });
@@ -434,14 +445,10 @@ for (const viewport of VIEWPORTS) {
       if (isMobile(page)) {
         await setFilter(page, () => fillSpecialty(page, "No such specialty"));
       } else {
-        await page
-          .getByPlaceholder("Search name, company...")
-          .fill("UnmatchedQuery");
+        await page.getByPlaceholder("Search contacts").fill("UnmatchedQuery");
       }
       await expect(page.getByText("No contacts found")).toBeVisible();
-      await expect(
-        page.getByText("0 prospects", { exact: true }),
-      ).toBeVisible();
+      await expectFilteredCount(page, 0);
 
       const clear = page.getByRole("button", {
         name: "Clear search and filters",
@@ -459,10 +466,19 @@ for (const viewport of VIEWPORTS) {
       for (const { first_name } of data!) {
         await expect(prospectRow(page, first_name, workspace)).toBeVisible();
       }
-      if (!isMobile(page)) {
+      const people = await countRows("contacts");
+      if (isMobile(page)) {
         await expect(
-          page.getByPlaceholder("Search name, company..."),
-        ).toHaveValue("");
+          page.getByText(`${people} prospects`, { exact: true }),
+        ).toBeVisible();
+      } else {
+        const companies = await countRows("companies");
+        await expect(
+          page.getByText(`${people} people at ${companies} companies`, {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(page.getByPlaceholder("Search contacts")).toHaveValue("");
       }
     });
 

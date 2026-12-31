@@ -1,5 +1,5 @@
 import { Pencil, Plus } from "lucide-react";
-import { useGetOne, useTranslate } from "ra-core";
+import { useTranslate } from "ra-core";
 import { Link } from "react-router";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { StatusChip } from "../misc/redesign/StatusChip";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
 import { useGetSalesName } from "../sales/useGetSalesName";
 import type { Company } from "../types";
+import { useVendorName } from "./companyWording";
 
 export const CurrentVendorCard = ({ company }: { company: Company }) => {
   if (company.company_type === "rcm") return null;
@@ -89,22 +90,12 @@ const KnownVendorCard = ({ company }: { company: Company }) => {
 };
 
 const VendorName = ({ company }: { company: Company }) => {
-  const translate = useTranslate();
-  const { vendor_arrangement, vendor_company_id, vendor_name } = company;
-  const isTracked = vendor_company_id != null;
-  const { data: vendorCompany } = useGetOne<Company>(
-    "companies",
-    { id: vendor_company_id ?? undefined },
-    { enabled: isTracked && !vendor_name },
-  );
-  const name =
-    vendor_name ||
-    vendorCompany?.name ||
-    translate(`resources.companies.vendor_arrangements.${vendor_arrangement}`);
+  const { vendor_company_id } = company;
+  const name = useVendorName(company);
 
   return (
     <span className="text-[16px] font-semibold">
-      {isTracked ? (
+      {vendor_company_id != null ? (
         <Link
           to={`/companies/${vendor_company_id}/show`}
           className="text-link hover:underline"

@@ -15,6 +15,8 @@ const OWNED_REGIONS = [
   "note-composer",
   "reach",
   "outreach-drafts",
+  "follow-ups",
+  "details",
   "topbar",
 ];
 const THEMES: Theme[] = ["light", "dark"];
@@ -60,10 +62,20 @@ const openLena = async (browser: Browser, testInfo: TestInfo, theme: Theme) => {
   await expect(
     drafts.getByRole("button", { name: "Following up on our call" }),
   ).toBeVisible();
+  const followUps = regionOf(page, "follow-ups");
+  await expect(
+    followUps.getByRole("checkbox", {
+      name: "Mark done: Walk through the offer brief",
+    }),
+  ).toBeVisible();
+  const details = regionOf(page, "details");
+  await expect(details).toContainText("Meridian Claims Law");
+  await expect(details).toContainText("Owner operator");
+  await expect(details).toContainText("Summit Ortho pilot");
   await expect(
     regionOf(page, "topbar").locator('[aria-current="page"]'),
   ).toHaveText("Lena Ortiz");
-  return { page, header, composer, reach, drafts };
+  return { page, header, composer, reach, drafts, followUps, details };
 };
 
 test("contact names Lena Ortiz and offers her actions and a note", async ({
@@ -105,6 +117,38 @@ test("contact labels Lena Ortiz's channels and opens her draft", async ({
     .click();
   await drafts.getByRole("link", { name: "Open in Approvals" }).click();
   await expect(page).toHaveURL(/#\/approvals\/\d+$/);
+  await page.context().close();
+});
+
+test("contact lists Lena Ortiz's follow-ups and details", async ({
+  browser,
+}, testInfo) => {
+  const { page, followUps, details } = await openLena(
+    browser,
+    testInfo,
+    "light",
+  );
+
+  await expect(followUps.getByRole("listitem")).toHaveText([
+    "Walk through the offer brief2:00 PM",
+    "Send sample case summaryJan 4",
+  ]);
+  await expect(details.getByRole("term")).toHaveText([
+    "Account manager",
+    "Practice location",
+    "Current vendor",
+    "Tags",
+    "Deal",
+    "First seen",
+  ]);
+  await expect(details.getByRole("definition")).toHaveText([
+    "Riley Chen",
+    "Denver, CO",
+    "Meridian Claims Law",
+    "Owner operatorColorado",
+    "Summit Ortho pilot",
+    "Dec 12",
+  ]);
   await page.context().close();
 });
 

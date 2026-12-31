@@ -8,6 +8,9 @@ import type { Deal, DealStage } from "../types";
 import { formatEstimate, summarizeEstimates, type DropRule } from "./dealBoard";
 import { DealCard } from "./DealCard";
 
+export const ACCEPTING_DROP_TARGET =
+  "border-dashed border-brand bg-chip-blue-bg";
+
 interface DealColumnProps {
   stage: DealStage;
   deals: Deal[];
@@ -37,7 +40,7 @@ export const DealColumn = ({
             dropRule === "refuses" && "opacity-50",
             dropRule === "accepts" &&
               snapshot.isDraggingOver &&
-              "border-dashed border-brand bg-chip-blue-bg",
+              ACCEPTING_DROP_TARGET,
           )}
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">

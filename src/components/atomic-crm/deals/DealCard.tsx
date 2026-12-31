@@ -47,7 +47,7 @@ export const DealCardContent = ({
   deal,
 }: {
   provided?: DraggableProvided;
-  snapshot?: DraggableStateSnapshot;
+  snapshot?: Pick<DraggableStateSnapshot, "isDragging">;
   deal: Deal;
 }) => {
   const redirect = useRedirect();

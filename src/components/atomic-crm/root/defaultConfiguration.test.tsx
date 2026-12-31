@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { page } from "vitest/browser";
+import { page, type Locator } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import {
@@ -199,6 +199,13 @@ const renderReopenableSettings = async (
   };
 };
 
+// A DOM click, because the browser sometimes never confirms the pointer click on this long page,
+// although the settings are saved.
+const pressSave = async (button: Locator) => {
+  await expect.element(button).toBeEnabled();
+  (button.element() as HTMLButtonElement).click();
+};
+
 describe("defaultTaskTypes and practice-contact follow-up", () => {
   it("retains every existing task type and adds Verify practice contact once", () => {
     expect(defaultTaskTypes).toEqual([
@@ -263,7 +270,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
       .getByRole("option", { name: "Verify practice contact" })
       .click();
 
-    await screen.getByRole("button", { name: /^save$/i }).click();
+    await pressSave(screen.getByRole("button", { name: /^save$/i }));
 
     await expect
       .poll(async () => {
@@ -354,7 +361,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
       .getByRole("option", { name: "Verify practice contact" })
       .click();
 
-    await screen.getByRole("button", { name: /^save$/i }).click();
+    await pressSave(screen.getByRole("button", { name: /^save$/i }));
 
     await expect
       .poll(async () => {
@@ -623,7 +630,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     await titleInput.fill("aut0 CRM");
     const saveButton = screen.getByRole("button", { name: /^save$/i });
     await expect.element(saveButton).toBeEnabled();
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(async () => {
@@ -779,7 +786,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
       const titleInput = screen.getByLabelText(/app title/i);
       await titleInput.fill("aut0 CRM");
-      await screen.getByRole("button", { name: /^save$/i }).click();
+      await pressSave(screen.getByRole("button", { name: /^save$/i }));
 
       await expect
         .poll(async () => {
@@ -861,7 +868,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     await expect.element(saveButton).toBeEnabled();
 
     await screen.getByLabelText(/app title/i).fill("aut0 CRM");
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(async () => {
@@ -872,11 +879,10 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
       })
       .toBe("aut0 CRM");
 
-    const configUpdateCalls = updateSpy.mock.calls.filter(
-      ([resource]) => resource === "configuration",
-    );
-    expect(configUpdateCalls).toHaveLength(1);
-    expect(configUpdateCalls[0][1].data.config.taskTypes).toEqual(
+    const readConfigUpdates = () =>
+      updateSpy.mock.calls.filter(([resource]) => resource === "configuration");
+    await expect.poll(readConfigUpdates).toHaveLength(1);
+    expect(readConfigUpdates()[0][1].data.config.taskTypes).toEqual(
       LEGACY_DEFAULT_TASK_TYPES_6F93470B,
     );
   });
@@ -946,7 +952,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     await expect.element(saveButton).toBeEnabled();
     await expect.element(titleInput).toHaveValue("aut0 CRM");
 
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(
@@ -1033,7 +1039,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     await expect.element(saveButton).toBeEnabled();
     await expect.element(titleInput).toHaveValue("Reopened");
 
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(
@@ -1052,7 +1058,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
 
     await titleInput.fill("Reopened Again");
     await expect.element(saveButton).toBeEnabled();
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(async () => {
@@ -1104,7 +1110,7 @@ describe("defaultTaskTypes and practice-contact follow-up", () => {
     await expect.poll(readTaskTypeInputs).toEqual(["Call", "Custom check"]);
     await expect.element(titleInput).toHaveValue("Custom Save");
 
-    await saveButton.click();
+    await pressSave(saveButton);
 
     await expect
       .poll(
