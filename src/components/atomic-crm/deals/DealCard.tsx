@@ -59,7 +59,7 @@ export const DealCardContent = ({
       ref={provided?.innerRef}
       onClick={handleClick}
       className={cn(
-        "flex cursor-pointer flex-col gap-[11px] rounded-[10px] border bg-card p-[14px] text-[13.5px] leading-[1.45] wrap-anywhere text-foreground outline-offset-2 outline-ring transition-shadow duration-150 focus-visible:outline-2 motion-reduce:transition-none",
+        "flex scroll-my-2 cursor-pointer flex-col gap-[11px] rounded-[10px] border bg-card p-[14px] text-[13.5px] leading-[1.45] wrap-anywhere text-foreground outline-offset-2 outline-ring transition-shadow duration-150 focus-visible:outline-2 motion-reduce:transition-none",
         snapshot?.isDragging
           ? "shadow-lifted"
           : "shadow-xs hover:shadow-resting",

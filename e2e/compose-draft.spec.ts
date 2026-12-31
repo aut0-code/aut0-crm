@@ -195,6 +195,21 @@ const openProvider = async (page: Page, { id }: Provider) => {
 const draftCard = (page: Page, version: number) =>
   page.getByRole("article", { name: `v${version}`, exact: true });
 
+const openDraft = async (page: Page, version: number) => {
+  const card = draftCard(page, version);
+  await expect(card).toBeVisible();
+  const closed = card.getByRole("button", { expanded: false });
+  if (!isPhone(page) && (await closed.count())) await closed.click();
+  return card;
+};
+
+const editDraft = async (page: Page, version: number) => {
+  const card = await openDraft(page, version);
+  await card
+    .getByRole("button", { name: `Edit draft v${version}`, exact: true })
+    .click();
+};
+
 const writeText = async (page: Page, { subject, body }: Text) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Subject").fill(subject);
@@ -319,7 +334,7 @@ for (const viewport of VIEWPORTS) {
 
       for (const { provider, text } of drafts) {
         await openProvider(page, provider);
-        const card = draftCard(page, 1);
+        const card = await openDraft(page, 1);
         await expectExactDraft(card, provider, text);
         await expect(card.getByText(PENDING)).toBeVisible();
         await expect(card.getByText(DELIVERY_OFF)).toBeVisible();
@@ -345,6 +360,7 @@ for (const viewport of VIEWPORTS) {
         { provider: workspace.avery, restriction: UNRESOLVED },
       ]) {
         await openProvider(page, provider);
+        await expect(page.getByText(restriction).last()).toBeVisible();
         await composeInDrafts(page).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(restriction)).toBeVisible();
@@ -352,7 +368,8 @@ for (const viewport of VIEWPORTS) {
         await expect(dialog.getByText(restriction)).toBeVisible();
         await page.getByRole("button", { name: "Save draft" }).click();
 
-        await expect(draftCard(page, 1).getByText(restriction)).toBeVisible();
+        const card = await openDraft(page, 1);
+        await expect(card.getByText(restriction)).toBeVisible();
         await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
         expect(await readSavedDraft(provider)).toMatchObject({
           isApproved: false,
@@ -374,7 +391,7 @@ for (const viewport of VIEWPORTS) {
         draftCard(page, 1).getByText("Approved", { exact: true }),
       ).toBeVisible();
 
-      await page.getByRole("button", { name: "Edit draft v1" }).click();
+      await editDraft(page, 1);
       await writeText(page, revised);
       await expect(
         page.getByRole("dialog").getByText(APPROVAL_LOST),
@@ -383,7 +400,7 @@ for (const viewport of VIEWPORTS) {
       await expect(draftCard(page, 2)).toBeVisible();
       await reloadDrafts(page);
 
-      const card = draftCard(page, 2);
+      const card = await openDraft(page, 2);
       await expectExactDraft(card, devon, revised);
       await expect(card.getByText(PENDING)).toBeVisible();
       await expect(card.getByText(APPROVAL_LOST)).toBeVisible();
@@ -407,7 +424,7 @@ for (const viewport of VIEWPORTS) {
       const draft = await seedDraft(operator, devon, writeFor("Devon"));
       await signIn(page, emails.operator);
       await openProvider(page, devon);
-      await page.getByRole("button", { name: "Edit draft v1" }).click();
+      await editDraft(page, 1);
       await writeText(page, refused);
       unwrap(
         await operator.rpc("revise_outreach_draft", {
@@ -452,7 +469,7 @@ for (const viewport of VIEWPORTS) {
       await expect(draftCard(page, 1)).toBeVisible();
       await expect(decisive).toHaveCount(0);
 
-      await page.getByRole("button", { name: "Edit draft v1" }).click();
+      await editDraft(page, 1);
       await expect(
         page.getByRole("button", { name: "Review draft" }),
       ).toBeVisible();

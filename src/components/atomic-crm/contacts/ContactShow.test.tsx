@@ -1,9 +1,4 @@
-import {
-  ResourceContextProvider,
-  ShowBase,
-  useDataProvider,
-  type DataProvider,
-} from "ra-core";
+import { useDataProvider, type DataProvider } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 import { render } from "vitest-browser-react";
@@ -15,10 +10,10 @@ import {
   createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
+import { Topbar } from "../layout/Topbar";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
 import { config } from "../root/config";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
-import { ContactAside } from "./ContactAside";
 import { ContactEditSheet } from "./ContactEditSheet";
 import { ContactShow } from "./ContactShow";
 import { MobileSuccess } from "./ContactShow.mobile.stories";
@@ -359,47 +354,6 @@ describe("ContactShow", () => {
       .element(screen.getByRole("tab", { name: "0 tasks" }))
       .toBeVisible();
   });
-
-  it("updates the contact status from the aside", async () => {
-    mockIsMobile.mockReturnValue(false);
-
-    let dataProvider: DataProvider | null = null;
-    const contact = buildContact({ status: "warm" });
-
-    const DataProviderListener = () => {
-      dataProvider = useDataProvider();
-      return null;
-    };
-
-    const screen = await render(
-      <StoryWrapper data={{ contacts: [contact] }}>
-        <DataProviderListener />
-        <ResourceContextProvider value="contacts">
-          <ShowBase id={contact.id}>
-            <ContactAside />
-          </ShowBase>
-        </ResourceContextProvider>
-      </StoryWrapper>,
-    );
-
-    await expect
-      .element(screen.getByRole("combobox"))
-      .toHaveTextContent("Warm");
-
-    await screen.getByRole("combobox").click();
-    await screen.getByRole("option", { name: /hot/i }).click();
-
-    await expect
-      .poll(async () => {
-        const { data } = await dataProvider!.getOne("contacts", {
-          id: contact.id,
-        });
-        return data.status;
-      })
-      .toBe("hot");
-
-    await expect.element(screen.getByRole("combobox")).toHaveTextContent("Hot");
-  });
 });
 
 describe("contact header", () => {
@@ -474,6 +428,47 @@ describe("contact header", () => {
     await expect
       .element(screen.getByRole("link", { name: "Harbor" }))
       .toHaveAttribute("href", "/companies/1/show");
+  });
+
+  it("shows Contacts then the contact's full name in the top bar", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          contacts: [
+            buildContact({ id: 1, first_name: "Avery", last_name: "Test" }),
+          ],
+        }}
+        layout={({ children }) => (
+          <>
+            <Topbar />
+            {children}
+          </>
+        )}
+      >
+        <ContactShow resource="contacts" id={1} />
+      </StoryWrapper>,
+    );
+
+    const items = screen
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("listitem");
+    await expect
+      .element(items.first().getByRole("link", { name: "Contacts" }))
+      .toHaveAttribute("href", "/contacts");
+    await expect.element(items.last()).toHaveTextContent("Avery Test");
+    await expect.element(items.last()).toHaveAttribute("aria-current", "page");
+  });
+
+  it("keeps the background, tags and tasks below the reach and draft cards", async () => {
+    const { screen } = await renderRecord();
+
+    await expect.element(screen.getByText("Followed by you")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add tag" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add task" }))
+      .toBeVisible();
   });
 
   it("opens the edit form from More contact actions", async () => {
@@ -657,9 +652,63 @@ describe("contact header", () => {
       await dialog.getByRole("button", { name: "Save draft" }).click();
 
       const draft = screen.getByRole("article", { name: "v1" });
+      await draft.getByRole("button", { name: "Hello Ada Version 1" }).click();
       await expect.element(draft).toMatchTextContent("Hello Ada");
       await expect.element(draft).toMatchTextContent(EMAIL);
       await expect.element(dialog).not.toBeInTheDocument();
+    });
+
+    const regionText = (region: string) =>
+      document.querySelector(`[data-region="${region}"]`)?.textContent;
+
+    it("shows one muted line in Reach when the contact has no channel", async () => {
+      servedViews = { contact_outreach_eligibility: [] };
+
+      const screen = await render(
+        <StoryWrapper
+          data={{ contacts: [buildContact({ id: 1, email_jsonb: [] })] }}
+        >
+          <ContactShow resource="contacts" id={1} />
+        </StoryWrapper>,
+      );
+
+      await waitForOutreachCheck(screen);
+      await expect
+        .poll(() => regionText("reach"))
+        .toBe("ReachNo email or phone number on file.");
+      await expect
+        .poll(() => regionText("outreach-drafts"))
+        .toBe(
+          "Outreach draftsAdd an email address or phone number to compose a draft.",
+        );
+    });
+
+    it("shows one muted line in Outreach drafts when there is no draft", async () => {
+      await renderReachable();
+
+      await expect
+        .poll(() => regionText("outreach-drafts"))
+        .toBe("Outreach draftsCompose draftNo outreach draft yet.");
+    });
+
+    it("labels a shared channel Read by several people", async () => {
+      const office = "office@example.com";
+      servedViews = {
+        contact_outreach_eligibility: [
+          eligibleEmail,
+          { ...eligibleEmail, scope: "shared", company_id: 1, value: office },
+        ],
+      };
+
+      const { screen } = await renderReachable();
+
+      await expect
+        .element(screen.getByRole("group", { name: office }))
+        .toHaveTextContent(`${office}Shared officeRead by several people`);
+      expect(getOutreachHrefs(screen.container)).toContain(`mailto:${EMAIL}`);
+      expect(getOutreachHrefs(screen.container)).not.toContain(
+        `mailto:${office}`,
+      );
     });
 
     it("links Call to the dialer for a contact who may be reached", async () => {

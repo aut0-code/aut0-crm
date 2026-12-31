@@ -45,8 +45,9 @@ export const InfinitePagination = ({
   const observerElem = useRef(null);
   const handleObserver = useEvent<[IntersectionObserverEntry[]], void>(
     (entries) => {
-      const [target] = entries;
-      if (target.isIntersecting && hasNextPage && !isFetchingNextPage) {
+      // One call can carry several changes, oldest first: only the last is current.
+      const target = entries.at(-1);
+      if (target?.isIntersecting && hasNextPage && !isFetchingNextPage) {
         setHasRequestedNextPage(true);
         fetchNextPage();
       }

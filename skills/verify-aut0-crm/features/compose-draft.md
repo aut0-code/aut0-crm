@@ -70,23 +70,23 @@ SEED
 
 Avery and Blake are two doctors who share the Harbor inbox. Casey asked not to be contacted and works in a separate practice, because a restriction also blocks the channels of the contact's practice. Devon and Emery are reachable, each in their own practice. The empty `avatar` keeps the database from looking one up on a remote host.
 
-Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. Both show **Personal info**, then **Outreach drafts**. Seed again for the second size, so that each run starts without drafts.
+Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. At 1280×800 the column shows **Reach**, then **Outreach drafts**. At 390×844 the tab shows **Personal info**, then **Outreach drafts**. At 1280×800 a saved draft is one row with its subject, state and version: press the row to open it before you read the draft or press **Edit draft**. At 390×844 it is always open. Seed again for the second size, so that each run starts without drafts.
 
 ### Restrictions
 
 1. As the operator, open Devon. The email is a `mailto:` link and the phone number a `tel:` link. There is no restriction.
 2. Open Casey. The page says `Do not contact: this person asked not to be contacted.` The email and phone number are plain text, and the page has no `mailto:` or `tel:` link.
-3. Open Avery, then Blake. Under `Shared by the practice`, both show `office-<marker>@example.invalid` as plain text with `Unresolved shared address: a reply cannot be matched to one person.` Neither page has a `mailto:` link.
+3. Open Avery, then Blake. Both show `office-<marker>@example.invalid` as plain text with `Unresolved shared address: a reply cannot be matched to one person.` At 1280×800 it also has the labels `Shared office` and `Read by several people`. At 390×844 it is under `Shared by the practice`. Neither page has a `mailto:` link.
 4. Block requests to `/rest/v1/email_reply_matches` in the browser and reload Devon. After a few automatic retries, the page says that the contact restrictions could not be loaded and offers **Retry**. The email and phone number are plain text. Unblock the requests and press **Retry** with the keyboard: both links come back.
 5. Sign out, then sign in with the agent account that the seed printed. Open Devon, Casey and Avery. Each page says `Agent sessions cannot contact people. A teammate has to do it.` and has no `mailto:` or `tel:` link.
 
 ### Drafts
 
 6. Sign in as the operator and open Devon. **Outreach drafts** says `No outreach draft yet.` Press **Compose draft**, keep the email address, and write a subject and a message for Devon. **Review draft** shows the exact address, subject and message. Press **Save draft**.
-7. Do the same for Emery with other text. Reload both records. Each shows `v1` and `Pending approval` with its own address, subject and message. **Why delivery is blocked** lists the pending approval and `Delivery is off`.
-8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction from steps 2 and 3.
+7. Do the same for Emery with other text. Reload both records. Each shows `v1` (`Version 1` on the row at 1280×800) and `Pending approval`. The open draft has its own address, subject and message. **Why delivery is blocked** lists the pending approval and `Delivery is off`.
+8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction: the sentence from step 2 for Casey, and `Unresolved shared address: a reply cannot be matched to one person.` for Avery. At 1280×800, Casey's **Compose draft** in the header is unavailable, so press the one in **Outreach drafts**.
 9. Approve Devon's draft as the separate approver with the script below, then reload Devon. The draft is `v1` and `Approved`, and delivery is still off.
-10. Press **Edit draft**, change the message and review it. The review says that the approval of v1 no longer applies. Press **Save as v2** and reload: the draft is `v2` and `Pending approval`, and still says that the approval of v1 no longer applies.
+10. Open the draft and press **Edit draft**, change the message and review it. The review says that the approval of v1 no longer applies. Press **Save as v2** and reload: the draft is `v2` and `Pending approval`, and still says that the approval of v1 no longer applies.
 11. Sign in with the agent account and open Devon. The section says that agent sessions cannot approve or send drafts. Look at the page, the edit step and the review step: no button sends or approves a draft. No step as the operator had one either.
 
 For step 9, take the id of the contact and the approver account from the seed output:
@@ -142,4 +142,4 @@ To count the links on a page, run `document.querySelectorAll('a[href^="mailto:"]
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of Personal info for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/compose-draft.spec.ts` in a separate test instance from the observation session. `--project=compose-draft --no-deps` runs that spec alone.
+Keep sanitized screenshots of Reach on desktop and Personal info on mobile for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/compose-draft.spec.ts` in a separate test instance from the observation session. `--project=compose-draft --no-deps` runs that spec alone.

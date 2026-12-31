@@ -165,7 +165,10 @@ describe("ContactEdit", () => {
       await expect.element(onRecord).toBeVisible();
       const recordTone = toneOf(onRecord.element());
 
-      await screen.getByRole("link", { name: "Edit contact" }).click();
+      await screen
+        .getByRole("button", { name: "More contact actions" })
+        .click();
+      await screen.getByRole("menuitem", { name: "Edit contact" }).click();
 
       const inForm = screen
         .getByRole("button", { name: "Change" })

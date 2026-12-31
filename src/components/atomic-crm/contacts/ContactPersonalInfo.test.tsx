@@ -1,5 +1,5 @@
 import { render } from "vitest-browser-react";
-import { page as browserPage } from "vitest/browser";
+import { page as browserPage, userEvent } from "vitest/browser";
 
 import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
 import {
@@ -43,6 +43,9 @@ const EMAIL = "avery@example.invalid";
 const PHONE = "+1 555 010 0100";
 const OFFICE = "office@example.invalid";
 const HARBOR = 10;
+const MAIN_LINE = "(555) 010-0140";
+const UNRESOLVED =
+  "Unresolved shared address: a reply cannot be matched to one person.";
 const READS_BEFORE_ERROR = 4;
 
 const VIEWPORTS = [
@@ -66,6 +69,7 @@ const officeChannel = {
   company_id: HARBOR,
   value: OFFICE,
 };
+const mainLine = { ...officeChannel, kind: "phone", value: MAIN_LINE };
 
 const serveViews = (views: Record<string, object[]> = {}) => {
   const rows: Record<string, object[]> = {
@@ -104,7 +108,13 @@ const renderContact = async (
   const crm = createDataProvider({
     db: createCrmDb({
       contacts: [contact],
-      companies: [buildCompany({ id: HARBOR, name: "Harbor" })],
+      companies: [
+        buildCompany({
+          id: HARBOR,
+          name: "Harbor",
+          phone_number: MAIN_LINE,
+        }),
+      ],
     }),
     silent: true,
   });
@@ -179,10 +189,9 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     });
 
     await expect.element(screen.getByText(OFFICE)).toBeVisible();
-    await expect
-      .element(screen.getByText(/unresolved shared address/i))
-      .toBeVisible();
+    await expect.element(screen.getByText(UNRESOLVED)).toBeVisible();
     expect(outreachHrefs()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Copy" }).query()).toBeNull();
   });
 
   it("lists a practice inbox once when the record also has it", async () => {
@@ -256,9 +265,6 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     await expect
       .element(screen.getByRole("group", { name: OFFICE }))
       .toMatchTextContent(`${OFFICE}Shared office`);
-    await expect
-      .element(screen.getByText("Contactable", { exact: true }))
-      .toBeVisible();
     await expect.poll(outreachHrefs).toEqual(["tel:+15550100177"]);
   });
 
@@ -272,9 +278,6 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
 
     await expect
       .element(screen.getByText("No email or phone number on file."))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("Not contactable", { exact: true }))
       .toBeVisible();
   });
 
@@ -340,4 +343,190 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     },
     20000,
   );
+});
+
+it("says on a phone whether the contact can be contacted", async () => {
+  serveViews();
+  signIn({});
+  const { screen } = await renderContact(VIEWPORTS[1]);
+
+  await expect
+    .element(screen.getByText("Contactable", { exact: true }))
+    .toBeVisible();
+});
+
+describe("Reach", () => {
+  const desktop = VIEWPORTS[0];
+  const reach = () => document.querySelector('[data-region="reach"]')!;
+
+  beforeEach(() => {
+    serveViews();
+    signIn({});
+    return () => vi.restoreAllMocks();
+  });
+
+  it("copies an allowed email from Reach", async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    const { screen } = await renderContact(desktop);
+
+    await screen.getByRole("button", { name: "Copy" }).click();
+
+    expect(writeText).toHaveBeenCalledWith(EMAIL);
+  });
+
+  it("lists emails, phones, then the shared channels, with who each reaches", async () => {
+    serveViews({
+      contact_outreach_eligibility: [officeChannel, ...directChannels],
+    });
+    const { screen } = await renderContact(desktop);
+
+    await expect.element(screen.getByText(OFFICE)).toBeVisible();
+
+    const rows = Array.from(
+      reach().querySelectorAll('[role="group"]'),
+      (row) => row.textContent,
+    );
+    expect(rows).toEqual([
+      `${EMAIL}DirectWork`,
+      `${PHONE}DirectWork`,
+      `${OFFICE}Shared officeRead by several people`,
+    ]);
+  });
+
+  it.each([
+    { contact: "without another channel", channels: [] },
+    { contact: "with only a phone number", channels: [directChannels[1]] },
+    {
+      contact: "whose own email is restricted",
+      channels: [
+        {
+          ...directChannels[0],
+          is_eligible: false,
+          denial: "channel_restricted",
+        },
+      ],
+    },
+  ])(
+    "says why a shared inbox has no link for a contact $contact",
+    async ({ channels }) => {
+      serveViews({
+        contact_outreach_eligibility: [...channels, officeChannel],
+      });
+      const { screen } = await renderContact(desktop, {
+        email_jsonb: [],
+        phone_jsonb: [],
+      });
+
+      await expect
+        .element(screen.getByRole("group", { name: OFFICE }))
+        .toHaveTextContent(
+          `${OFFICE}Shared officeRead by several people${UNRESOLVED}`,
+        );
+    },
+  );
+
+  it("offers the practice's main line behind the contact's own number", async () => {
+    const otherLine = { ...mainLine, value: "(555) 010-0141" };
+    serveViews({
+      contact_outreach_eligibility: [...directChannels, mainLine, otherLine],
+    });
+    const { screen, outreachHrefs } = await renderContact(desktop);
+    const line = screen.getByRole("group", { name: MAIN_LINE });
+    const toggle = screen.getByRole("button", { name: "Practice main line" });
+
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(screen.getByRole("group", { name: otherLine.value }))
+      .toMatchTextContent("Shared officeRead by several people");
+    await expect.element(line).not.toBeInTheDocument();
+    expect(outreachHrefs()).toEqual([
+      `mailto:${EMAIL}`,
+      "tel:+15550100100",
+      "tel:5550100140",
+      "tel:5550100141",
+    ]);
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(line.getByRole("link", { name: MAIN_LINE }))
+      .toBeVisible();
+    await userEvent.keyboard("{Tab}{Tab}");
+    expect(document.activeElement?.getAttribute("href")).toBe("tel:5550100140");
+  });
+
+  it("shows the main line as plain text to an agent session", async () => {
+    signIn({ actor_type: "agent", crm_role: "agent" });
+    serveViews({ contact_outreach_eligibility: [...directChannels, mainLine] });
+    const { screen, outreachHrefs } = await renderContact(desktop);
+
+    await screen.getByRole("button", { name: "Practice main line" }).click();
+
+    await expect.element(screen.getByText(MAIN_LINE)).toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("links the practice's main line for a contact without a number", async () => {
+    serveViews({ contact_outreach_eligibility: [directChannels[0], mainLine] });
+    const { outreachHrefs } = await renderContact(desktop, { phone_jsonb: [] });
+
+    await expect
+      .poll(outreachHrefs)
+      .toEqual([`mailto:${EMAIL}`, "tel:5550100140"]);
+  });
+
+  it.each([
+    { restricted: PHONE, hrefs: [`mailto:${EMAIL}`, "tel:5550100140"] },
+    { restricted: MAIN_LINE, hrefs: [`mailto:${EMAIL}`, "tel:+15550100100"] },
+  ])(
+    "keeps the practice's main line when $restricted is restricted",
+    async ({ restricted, hrefs }) => {
+      serveViews({
+        contact_outreach_eligibility: [...directChannels, mainLine].map(
+          (channel) =>
+            channel.value === restricted
+              ? { ...channel, is_eligible: false, denial: "channel_restricted" }
+              : channel,
+        ),
+      });
+      const { screen, outreachHrefs } = await renderContact(desktop);
+
+      await expect.poll(outreachHrefs).toEqual(hrefs);
+      await expect
+        .element(screen.getByRole("group", { name: MAIN_LINE }))
+        .toBeVisible();
+    },
+  );
+
+  it("names every restriction of a shared address that is also restricted", async () => {
+    serveViews({
+      contact_outreach_eligibility: [
+        { ...officeChannel, is_eligible: false, denial: "channel_restricted" },
+      ],
+    });
+    const { screen, outreachHrefs } = await renderContact(desktop, {
+      email_jsonb: [],
+      phone_jsonb: [],
+    });
+
+    const office = screen.getByRole("group", { name: OFFICE });
+    await expect.element(office).toMatchTextContent(/also reaches someone/);
+    await expect
+      .element(office)
+      .toMatchTextContent(/Unresolved shared address/);
+    expect(outreachHrefs()).toEqual([]);
+  });
+
+  it("links the LinkedIn profile", async () => {
+    const profile = "https://www.linkedin.com/in/avery-test";
+    const { screen } = await renderContact(desktop, { linkedin_url: profile });
+
+    await expect
+      .element(screen.getByRole("link", { name: "LinkedIn" }))
+      .toHaveAttribute("href", profile);
+  });
 });
