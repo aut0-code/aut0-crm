@@ -1,7 +1,7 @@
 import { FormProvider, useForm } from "react-hook-form"
 import { Plus } from "lucide-react"
 import { SaveContextProvider } from "ra-core"
-import { page } from "vitest/browser"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { SaveButton } from "@/components/admin/form"
 import tokensCss from "../../../docs/design/crm-redesign/tokens.css?raw"
@@ -87,6 +87,8 @@ describe.each(THEMES)("%s theme", (theme) => {
 
   beforeEach(async () => {
     await page.viewport(1280, 800)
+    // A click in an earlier test leaves the pointer where the next button renders, which draws it hovered.
+    await userEvent.unhover(document.body)
     setTheme(theme)
   })
 
