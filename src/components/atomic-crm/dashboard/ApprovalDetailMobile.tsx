@@ -70,6 +70,7 @@ const DraftReviewMobile = ({ draft, refetch }: DraftReviewProps) => {
     <article className="flex flex-col gap-4 text-[15px] leading-[1.45]">
       <PhoneReviewHeader ref={summaryRef} draft={draft} />
       <RecipientReader key={draft.revisionId} draft={draft} />
+      <OnlyEarlierDecision draft={draft} />
       <DraftDecision
         draft={draft}
         refetch={refetch}
@@ -113,6 +114,20 @@ const PhoneReviewHeader = ({
         <DecisionHistory key={draftId} history={history} />
       )}
     </header>
+  );
+};
+
+const OnlyEarlierDecision = ({
+  draft: { decision, history },
+}: {
+  draft: ApprovalDraft;
+}) => {
+  const describeDecision = useDecisionSentence();
+  if (decision || history.length !== 1) return null;
+  return (
+    <p className="text-[14px] whitespace-pre-wrap text-muted-foreground">
+      {describeDecision(history[0], false)}
+    </p>
   );
 };
 

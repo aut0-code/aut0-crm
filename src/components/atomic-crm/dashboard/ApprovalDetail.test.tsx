@@ -659,23 +659,32 @@ describe.each(VIEWPORTS)(
       await expect.element(history).not.toBeInTheDocument();
     });
 
-    it("offers no history to open after a single earlier decision", async () => {
+    it("shows a single earlier decision in full, with no history to open", async () => {
       const first = await prepare([write(JORDAN, "First")]);
       await decide(first, "rejected", "Shorten the opening.");
       await revise(first, [write(JORDAN, "Second")]);
 
       await openAs(AVERY, `/approvals/${first.draft_id}`);
 
+      const earlierDecision = page.getByText(
+        /Version 1 was rejected at [^.]+: "Shorten the opening\."$/,
+      );
+      await expect.element(earlierDecision).toBeVisible();
+      await expect.element(button("Show history")).not.toBeInTheDocument();
+      if (!isPhone) return;
       await expect
         .element(
-          page.getByText(
-            isPhone
-              ? /^Version 2, prepared by Taylor Teammate at [^.]+$/
-              : /Version 1 was rejected at .*"Shorten the/,
-          ),
+          page.getByText(/^Version 2, prepared by Taylor Teammate at [^.]+$/),
         )
         .toBeVisible();
-      await expect.element(button("Show history")).not.toBeInTheDocument();
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      const { top, bottom } = earlierDecision.element().getBoundingClientRect();
+      expect(top).toBeGreaterThan(
+        region("Message").element().getBoundingClientRect().bottom,
+      );
+      expect(bottom).toBeLessThan(
+        button("Approve").element().getBoundingClientRect().top,
+      );
     });
 
     it("names a text message in the header and shows no subject", async () => {
