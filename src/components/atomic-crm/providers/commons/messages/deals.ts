@@ -73,6 +73,19 @@ const en = {
       missing:
         "Add cases a month, win rate and average award to see a yearly estimate.",
       add: "Add estimate",
+      edit: "Edit estimate",
+      dialog: {
+        description: "A forecast for planning. It is not part of the contract.",
+        cases_per_month: "Cases a month",
+        win_rate_percent: "Expected win rate, %",
+        average_award: "Average award, %{currency}",
+        fee_percent: "Fee, % of wins",
+        not_enough: "Not enough to estimate yet",
+        save: "Save estimate",
+        confirm_remove:
+          "Remove the yearly estimate? This also clears the deal's fee.",
+        remove: "Remove estimate",
+      },
     },
     notes: {
       empty_description: "Add the first note about this deal.",
@@ -188,6 +201,20 @@ const fr = {
       missing:
         "Ajoutez les dossiers par mois, le taux de réussite et l'indemnité moyenne pour voir une estimation annuelle.",
       add: "Ajouter une estimation",
+      edit: "Modifier l'estimation",
+      dialog: {
+        description:
+          "Une prévision pour planifier. Elle ne fait pas partie du contrat.",
+        cases_per_month: "Dossiers par mois",
+        win_rate_percent: "Taux de réussite attendu, %",
+        average_award: "Indemnité moyenne, %{currency}",
+        fee_percent: "Honoraires, % des dossiers gagnés",
+        not_enough: "Pas encore assez d'éléments pour estimer",
+        save: "Enregistrer l'estimation",
+        confirm_remove:
+          "Supprimer l'estimation annuelle ? Les honoraires de l'affaire seront aussi effacés.",
+        remove: "Supprimer l'estimation",
+      },
     },
     notes: {
       empty_description: "Ajoutez la première note sur cette affaire.",
