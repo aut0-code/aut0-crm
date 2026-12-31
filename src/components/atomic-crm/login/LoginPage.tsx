@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Form, required, useLogin, useNotify, useTranslate } from "ra-core";
 import type { SubmitHandler, FieldValues } from "react-hook-form";
-import { AlertCircleIcon } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { TextInput } from "@/components/admin/text-input";
 import { Layout } from "@/components/supabase/layout";
 import { config } from "../root/config";
-import { SSOAuthButton } from "./SSOAuthButton";
+import { GoogleSignInButton, SSOAuthButton } from "./SSOAuthButton";
 import {
   disableEmailPasswordAuthentication,
   googleWorkplaceDomain,
@@ -83,9 +82,13 @@ export const LoginPage = (props: { redirectTo?: string }) => {
     navigate(location.pathname, { replace: true });
   }, [googleRefused, location.pathname, navigate]);
 
-  const handleSubmit: SubmitHandler<FieldValues> = (values) => {
+  const clearAlert = () => {
     setSignInFailed(false);
     setGoogleRefused(false);
+  };
+
+  const handleSubmit: SubmitHandler<FieldValues> = (values) => {
+    clearAlert();
     setLoading(true);
     login(values, redirectTo)
       .then(() => {
@@ -97,80 +100,114 @@ export const LoginPage = (props: { redirectTo?: string }) => {
       });
   };
 
+  const hasGoogle = Boolean(config.googleSignInDomain || googleWorkplaceDomain);
+
   return (
     <Layout>
-      <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {translate("ra.auth.sign_in")}
-        </h1>
-      </div>
-      {signInFailed || googleRefused ? (
-        <Alert variant="destructive">
-          <AlertCircleIcon />
-          <AlertDescription>
-            {googleRefused
-              ? translate("crm.auth.google_refused", {
-                  _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
-                })
-              : translate("crm.auth.access_denied", {
-                  _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
-                })}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {disableEmailPasswordAuthentication ? null : (
-        <Form className="space-y-8" onSubmit={handleSubmit}>
-          <TextInput
-            label="ra.auth.email"
-            source="email"
-            type="email"
-            validate={required()}
-          />
-          <TextInput
-            label="ra.auth.password"
-            source="password"
-            type="password"
-            validate={required()}
-          />
-          <div className="flex flex-col gap-4">
-            <Button type="submit" className="cursor-pointer" disabled={loading}>
-              {translate("ra.auth.sign_in")}
-            </Button>
+      <div data-region="form" className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5 pb-1.5">
+          <h1 className="text-[30px] leading-[1.12] font-semibold tracking-[-0.02em] md:text-[36px]">
+            {translate("crm.auth.sign_in_title")}
+          </h1>
+          <p className="text-foreground-soft">
+            {translate("crm.auth.sign_in_subtitle")}
+          </p>
+        </div>
+        {signInFailed || googleRefused ? (
+          <div
+            role="alert"
+            className="flex gap-2.5 rounded-lg border border-chip-red-border bg-chip-red-bg px-3.5 py-3 text-[14.5px] leading-[1.45] text-chip-red-fg"
+          >
+            <CircleAlert
+              aria-hidden="true"
+              size={18}
+              strokeWidth={1.75}
+              className="shrink-0"
+            />
+            <span className="flex-1">
+              {googleRefused
+                ? translate("crm.auth.google_refused", {
+                    _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
+                  })
+                : translate("crm.auth.access_denied", {
+                    _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
+                  })}
+            </span>
           </div>
-        </Form>
-      )}
-      {googleWorkplaceDomain ? (
-        <SSOAuthButton
-          className="w-full"
-          loginParams={{ ssoDomain: googleWorkplaceDomain }}
-        >
-          {translate("crm.auth.sign_in_google_workspace", {
-            _: "Sign in with Google Workplace",
-          })}
-        </SSOAuthButton>
-      ) : null}
-      {config.googleSignInDomain ? (
-        <SSOAuthButton
-          variant="outline"
-          className="w-full"
-          loginParams={{ googleDomain: config.googleSignInDomain }}
-          redirect="/login"
-        >
-          {translate("crm.auth.sign_in_google", {
-            _: "Sign in with Google",
-          })}
-        </SSOAuthButton>
-      ) : null}
-      {disableEmailPasswordAuthentication ? null : (
-        <Link
-          to={"/forgot-password"}
-          className="block text-sm text-center hover:underline"
-        >
-          {translate("ra-supabase.auth.forgot_password", {
-            _: "Forgot password?",
-          })}
-        </Link>
-      )}
+        ) : null}
+        {config.googleSignInDomain ? (
+          <GoogleSignInButton
+            domain={config.googleSignInDomain}
+            redirect="/login"
+            busyLabel={translate("crm.auth.opening_google")}
+            onStart={clearAlert}
+          >
+            {translate("crm.auth.sign_in_google", {
+              _: "Sign in with Google",
+            })}
+          </GoogleSignInButton>
+        ) : null}
+        {googleWorkplaceDomain ? (
+          <SSOAuthButton
+            className="h-[46px] w-full"
+            loginParams={{ ssoDomain: googleWorkplaceDomain }}
+          >
+            {translate("crm.auth.sign_in_google_workspace", {
+              _: "Sign in with Google Workplace",
+            })}
+          </SSOAuthButton>
+        ) : null}
+        {disableEmailPasswordAuthentication ? null : (
+          <>
+            {hasGoogle ? (
+              <div className="flex items-center gap-3 text-sm leading-[1.45] text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                {translate("crm.auth.email_divider")}
+                <span className="h-px flex-1 bg-border" />
+              </div>
+            ) : null}
+            <Form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+              <TextInput
+                label={<>{translate("ra.auth.email")}</>}
+                source="email"
+                type="email"
+                autoComplete="email"
+                placeholder={translate("crm.auth.email_placeholder")}
+                inputClassName="h-11 text-base"
+                validate={required()}
+              />
+              <TextInput
+                label={<>{translate("ra.auth.password")}</>}
+                source="password"
+                type="password"
+                autoComplete="current-password"
+                inputClassName="h-11 text-base"
+                validate={required()}
+              />
+              <Button
+                type="submit"
+                className="h-[46px] w-full leading-none"
+                disabled={loading}
+              >
+                {translate("ra.auth.sign_in")}
+              </Button>
+            </Form>
+            <div className="flex justify-center">
+              <Link
+                to="/forgot-password"
+                className="text-sm leading-[1.45] font-medium text-link hover:text-brand"
+              >
+                {translate("ra-supabase.auth.forgot_password", {
+                  _: "Forgot password?",
+                })}
+              </Link>
+            </div>
+          </>
+        )}
+        <p className="text-sm leading-[1.45] text-muted-foreground">
+          {translate("crm.auth.invitation_note")}
+        </p>
+      </div>
     </Layout>
   );
 };
