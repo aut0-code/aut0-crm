@@ -174,7 +174,7 @@ const setFilter = async (page: Page, select: () => Promise<void>) => {
   await select();
   if (isMobile(page)) {
     await page.getByRole("button", { name: "Confirm" }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   }
 };
 
