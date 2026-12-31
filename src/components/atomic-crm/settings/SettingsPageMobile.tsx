@@ -110,7 +110,7 @@ export const SettingsPageMobile = () => {
         </h1>
       </MobileHeader>
       <MobileContent>
-        <div className="flex flex-col min-h-[calc(100dvh-4.5rem-6rem)]">
+        <div className="flex flex-col min-h-[calc(100dvh-5rem-6rem)]">
           <div className="space-y-6">
             <ProfileSection />
             <AccessSettings />

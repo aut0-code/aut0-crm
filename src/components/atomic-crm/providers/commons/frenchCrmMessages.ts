@@ -38,6 +38,10 @@ export const frenchCrmMessages = {
         vendor_learned_on: "Date de l'information",
         vendor_recorded_by: "Enregistré par",
       },
+      empty: {
+        description: "Il semble que la liste de vos entreprises soit vide.",
+        title: "Aucune entreprise trouvée",
+      },
       import: {
         title: "Importer des entreprises",
       },
@@ -728,7 +732,6 @@ export const frenchCrmMessages = {
         progress: "%{step}/3 terminé",
         whats_next: "Et ensuite ?",
       },
-      upcoming_tasks: "Tâches à venir",
     },
     data_import: {
       button: "Importer un fichier CSV",

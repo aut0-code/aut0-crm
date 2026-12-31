@@ -1,48 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
+import { differenceInCalendarDays } from "date-fns";
+import { RefreshCw } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile } from "@/hooks/use-mobile";
-import { LoadError } from "../companies/AccountLinks";
-import {
-  isSupabaseBackend,
-  useRejectExpiredSession,
-} from "../companies/useAccountLinks";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { RelativeDate } from "../misc/RelativeDate";
+import { AlertBanner, ListSkeleton, useDateLabel } from "../misc/redesign";
+import { StatusChip } from "../misc/redesign/StatusChip";
 import {
-  APPROVAL_QUEUE_QUERY_KEY,
-  fetchApprovalQueue,
   QUEUE_SECTION_LIMIT,
-  refreshPendingApprovalCount,
   type ApprovalDecision,
-  type ApprovalQueueData,
   type ApprovalQueueItem,
 } from "../providers/supabase/approval-queue";
+import { useApprovalQueue } from "./useApprovalQueue";
 
-const EMPTY_QUEUE: ApprovalQueueData = { pending: [], decided: [] };
+const SHOWN_ADDRESS_COUNT = 2;
 
 export const ApprovalQueue = () => {
   const translate = useTranslate();
-  const rejectExpiredSession = useRejectExpiredSession();
-  const hasBackend = isSupabaseBackend();
-  const { data, error, refetch } = useQuery({
-    queryKey: APPROVAL_QUEUE_QUERY_KEY,
-    queryFn: async ({ client }) => {
-      const loaded = await fetchApprovalQueue().catch(rejectExpiredSession);
-      refreshPendingApprovalCount(client);
-      return loaded;
-    },
-    enabled: hasBackend,
-    // The Supabase client already retries dropped requests.
-    retry: false,
-    meta: { persist: false },
-  });
-  const queue = hasBackend ? data : EMPTY_QUEUE;
+  const { queue, error, refetch } = useApprovalQueue();
 
   return (
     <ApprovalPage title={translate("crm.approvals.title")}>
@@ -81,59 +62,127 @@ const QueueSection = ({
   title: string;
   empty?: string;
   items: ApprovalQueueItem[];
+}) => (
+  <section aria-label={title} className="flex flex-col gap-3">
+    <h2 className="text-xl font-semibold">{title}</h2>
+    {items.length === 0 ? (
+      <p className="text-muted-foreground">{empty}</p>
+    ) : (
+      <ul className="flex flex-col gap-3">
+        {items.map((item) => (
+          <li key={item.draftId}>
+            <Link
+              to={`${ApprovalQueue.path}/${item.draftId}`}
+              className="flex flex-col gap-1 rounded-xl bg-card p-4 text-card-foreground ring-1 ring-foreground/10 wrap-anywhere hover:bg-muted"
+            >
+              <QueueItemText item={item} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    )}
+    <QueueLimit count={items.length} />
+  </section>
+);
+
+export const QueueLimit = ({
+  count,
+  className,
+}: {
+  count: number;
+  className?: string;
 }) => {
   const translate = useTranslate();
+  if (count < QUEUE_SECTION_LIMIT) return null;
   return (
-    <section aria-label={title} className="flex flex-col gap-3">
-      <h2 className="text-xl font-semibold">{title}</h2>
-      {items.length === 0 ? (
-        <p className="text-muted-foreground">{empty}</p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {items.map((item) => (
-            <li key={item.draftId}>
-              <QueueItem item={item} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {items.length >= QUEUE_SECTION_LIMIT && (
-        <p className="text-sm text-muted-foreground">
-          {translate("crm.approvals.limit", {
-            limit: QUEUE_SECTION_LIMIT,
-          })}
-        </p>
-      )}
-    </section>
+    <p className={cn("text-sm text-muted-foreground", className)}>
+      {translate("crm.approvals.limit", { limit: QUEUE_SECTION_LIMIT })}
+    </p>
   );
 };
 
-const QueueItem = ({ item }: { item: ApprovalQueueItem }) => {
+export const QueueItemText = ({
+  item,
+  isOpen = false,
+}: {
+  item: ApprovalQueueItem;
+  isOpen?: boolean;
+}) => {
   const translate = useTranslate();
-  const hiddenCount = item.recipientCount - item.addressPreview.length;
+  const { subject, recipientCount, addressPreview, decision } = item;
+  const addresses = addressPreview.slice(0, SHOWN_ADDRESS_COUNT);
+  const hiddenCount = recipientCount - addresses.length;
   return (
-    <Link
-      to={`${ApprovalQueue.path}/${item.draftId}`}
-      className="flex flex-col gap-1 rounded-xl bg-card p-4 text-sm text-card-foreground ring-1 ring-foreground/10 wrap-anywhere hover:bg-muted"
-    >
-      {item.subject && (
-        <span className="text-base font-medium text-primary">
-          {item.subject}
-        </span>
-      )}
-      <span>
-        <RecipientCount count={item.recipientCount} />
-        {": "}
-        {item.addressPreview.join(", ")}
-        {hiddenCount > 0 &&
-          ` ${translate("crm.approvals.more_recipients", {
-            count: hiddenCount,
-          })}`}
+    <>
+      <span
+        className={cn("text-[15px]", isOpen ? "font-semibold" : "font-medium")}
+      >
+        {subject || translate("crm.approvals.text")}
       </span>
-      <PreparedBy version={item} />
-      {item.decision && <DecisionSummary decision={item.decision} />}
-    </Link>
+      <span className="text-[14px] text-foreground-soft">
+        {translate("crm.approvals.queue_recipients", {
+          smart_count: recipientCount,
+          addresses: [
+            addresses.join(", "),
+            hiddenCount > 0 &&
+              translate("crm.approvals.more_recipients", {
+                count: hiddenCount,
+              }),
+          ]
+            .filter(Boolean)
+            .join(" "),
+        })}
+      </span>
+      <span className="text-[13px] text-muted-foreground">
+        {decision ? (
+          <DecidedLine decision={decision} />
+        ) : (
+          <PreparedLine item={item} />
+        )}
+      </span>
+      {decision && (
+        <StatusChip
+          meaning={decision.decision}
+          label={translate(`crm.approvals.${decision.decision}`)}
+          className="self-start"
+        />
+      )}
+    </>
   );
+};
+
+const PreparedLine = ({
+  item: { versionNumber, preparer, preparedAt },
+}: {
+  item: ApprovalQueueItem;
+}) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  const daysAgo = differenceInCalendarDays(new Date(), preparedAt);
+  const key =
+    daysAgo === 0
+      ? "prepared_today"
+      : daysAgo === 1
+        ? "prepared_yesterday"
+        : "prepared_on";
+  return translate(`crm.approvals.${key}`, {
+    number: versionNumber,
+    name: preparer,
+    date: formatDate(preparedAt, { inline: true }),
+  });
+};
+
+const DecidedLine = ({
+  decision: { decision, approver, decidedAt },
+}: {
+  decision: ApprovalDecision;
+}) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  return translate(`crm.approvals.${decision}_by`, {
+    name: approver,
+    date: formatDate(decidedAt, { inline: true }),
+  });
 };
 
 export const ApprovalPage = ({
@@ -142,34 +191,21 @@ export const ApprovalPage = ({
   children,
 }: {
   title: string;
-  back?: { mobile: ReactNode; desktop: ReactNode };
+  back?: ReactNode;
   children: ReactNode;
-}) => {
-  const isMobile = useIsMobile();
-  const heading = (className: string) => (
-    <h1 className={`${className} font-semibold`}>{title}</h1>
-  );
-  if (isMobile) {
-    return (
-      <>
-        <MobileHeader>
-          {back?.mobile}
-          <div className="flex flex-1 min-w-0">{heading("text-xl")}</div>
-        </MobileHeader>
-        <MobileContent>
-          <div className="flex flex-col gap-6">{children}</div>
-        </MobileContent>
-      </>
-    );
-  }
-  return (
-    <div className="mx-auto my-4 flex max-w-3xl flex-col gap-6">
-      {back?.desktop}
-      {heading("text-3xl")}
-      {children}
-    </div>
-  );
-};
+}) => (
+  <>
+    <MobileHeader>
+      {back}
+      <div className="flex min-w-0 flex-1">
+        <h1 className="text-xl font-semibold">{title}</h1>
+      </div>
+    </MobileHeader>
+    <MobileContent>
+      <div className="flex flex-col gap-6">{children}</div>
+    </MobileContent>
+  </>
+);
 
 export const ApprovalLoadStatus = ({
   error,
@@ -185,23 +221,26 @@ export const ApprovalLoadStatus = ({
   return (
     <div ref={containerRef} tabIndex={-1}>
       {error ? (
-        <LoadError
-          message={message}
-          onRetry={() => {
-            // Retry disappears once used, which would lose the keyboard focus.
-            containerRef.current?.focus();
-            onRetry();
-          }}
-        />
-      ) : (
-        <div
-          role="status"
-          aria-label={translate("crm.common.loading")}
-          className="flex flex-col gap-3"
+        <AlertBanner
+          tone="error"
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                // Retry disappears once used, which would lose the keyboard focus.
+                containerRef.current?.focus();
+                onRetry();
+              }}
+            >
+              <RefreshCw />
+              {translate("crm.common.retry")}
+            </Button>
+          }
         >
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-        </div>
+          {message}
+        </AlertBanner>
+      ) : (
+        <ListSkeleton aria-label={translate("crm.common.loading")} />
       )}
     </div>
   );
