@@ -10,12 +10,10 @@ import {
   CompanyRosterStatus,
   MembershipRole,
 } from "./CompanyRoster";
-import { isSupabaseBackend } from "./useAccountLinks";
 import type { RosterContact } from "./useCompanyRoster";
 
 export const CompanyContactsMobile = ({ record }: { record: Company }) => {
   const translate = useTranslate();
-  if (!isSupabaseBackend() && !record.nb_contacts) return null;
 
   return (
     <AsideSection

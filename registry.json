@@ -243,6 +243,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/routerProvider.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/offlineCache.ts",
           "type": "registry:component"
         },
@@ -935,10 +939,6 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/deals/OnlyMineInput.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
           "type": "registry:component"
         },
@@ -1411,6 +1411,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/CompanyTypePill.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/CompanyTable.tsx",
           "type": "registry:component"
         },
@@ -1440,6 +1444,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyHeader.tsx",
           "type": "registry:component"
         },
         {

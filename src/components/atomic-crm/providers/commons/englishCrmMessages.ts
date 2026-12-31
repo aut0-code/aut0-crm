@@ -59,9 +59,6 @@ export const englishCrmMessages = {
       added_on: "Added on %{date}",
       followed_by: "Followed by %{name}",
       followed_by_you: "Followed by you",
-      no_contacts: "No contact",
-      nb_contacts: "%{smart_count} contact |||| %{smart_count} contacts",
-      nb_deals: "%{smart_count} deal |||| %{smart_count} deals",
       sizes: {
         one_employee: "1 employee",
         two_to_nine_employees: "2-9 employees",
@@ -275,6 +272,9 @@ export const englishCrmMessages = {
         load_error:
           "Contact restrictions could not be loaded, so the contact links are off.",
         practice_channels: "Shared by the practice",
+        reach: "Reach",
+        main_line: "Practice main line",
+        read_by_several: "Read by several people",
         reasons: {
           requested: "Do not contact: this person asked not to be contacted.",
           dispute: "Do not contact: there is a dispute with this person.",
@@ -301,6 +301,8 @@ export const englishCrmMessages = {
           edit: "Edit draft",
           edit_version: "Edit draft v%{version}",
           version: "v%{version}",
+          version_label: "Version %{version}",
+          open_in_approvals: "Open in Approvals",
           state: {
             pending: "Pending approval",
             approved: "Approved",
@@ -394,13 +396,9 @@ export const englishCrmMessages = {
       action: {
         back_to_deal: "Back to deal",
         create: "Create deal",
-        new: "New Deal",
       },
       field_categories: {
         misc: "Misc",
-      },
-      filters: {
-        only_mine: "Only deals I manage",
       },
       archived: {
         action: "Archive",
@@ -408,7 +406,6 @@ export const englishCrmMessages = {
         list_title: "Archived Deals",
         success: "Deal archived",
         title: "Archived Deal",
-        view: "View archived deals",
       },
       inputs: {
         linked_to: "Linked to",
@@ -767,6 +764,7 @@ export const englishCrmMessages = {
           "You can import sales, companies, contacts, companies, notes, and tasks.",
         description_2:
           "Data must be in a JSON file matching the following sample:",
+        csv: "You can also import contacts, companies or deals from a CSV file.",
       },
       status: {
         all_success: "All records were imported successfully.",

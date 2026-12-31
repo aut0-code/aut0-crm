@@ -1,33 +1,27 @@
 import { ListPagination } from "@/components/admin/list-pagination";
 import { ReferenceManyField } from "@/components/admin/reference-many-field";
 import { SortButton } from "@/components/admin/sort-button";
-import { buttonVariants } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus } from "lucide-react";
 import {
   ShowBase,
   type ShowBaseProps,
   useListContext,
   useLocaleState,
-  useRecordContext,
   useShowContext,
   useTranslate,
 } from "ra-core";
-import { Link, Link as RouterLink, useMatch, useNavigate } from "react-router";
+import { Link, useMatch, useNavigate } from "react-router";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { cn } from "@/lib/utils";
 import { ActivityLog } from "../activity/ActivityLog";
 import { findDealLabel, formatDealCategories } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopbarBreadcrumb } from "../layout/Topbar";
 import { MobileBackButton } from "../misc/MobileBackButton";
+import { UnderlineTabs } from "../misc/redesign/UnderlineTabs";
 import { formatRelativeDate } from "../misc/RelativeDate";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
-import { AccountLinks } from "./AccountLinks";
 import {
   AdditionalInfo,
   AddressInfo,
@@ -38,13 +32,14 @@ import {
   DealEstimate,
   DealFee,
 } from "./CompanyAside";
-import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyContactsMobile } from "./CompanyContactsMobile";
+import { CompanyHeader } from "./CompanyHeader";
 import {
   CompanyContactsTable,
   CompanyRoster,
   CompanyRosterStatus,
 } from "./CompanyRoster";
+import { isSupabaseBackend } from "./useAccountLinks";
 import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
 import { useCompanyRoster } from "./useCompanyRoster";
 
@@ -63,6 +58,7 @@ export const CompanyShow = (props: ShowBaseProps = {}) => {
 const CompanyShowContentMobile = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Company>();
+  const currentTab = useCurrentTab();
   if (isPending || !record) return null;
 
   return (
@@ -70,31 +66,37 @@ const CompanyShowContentMobile = () => {
       <MobileHeader>
         <MobileBackButton />
         <div className="flex flex-1">
-          <Link to="/companies">
-            <h1 className="text-xl font-semibold">
-              {translate("resources.companies.forcedCaseName")}
-            </h1>
+          <Link to="/companies" className="text-xl font-semibold">
+            {translate("resources.companies.forcedCaseName")}
           </Link>
         </div>
       </MobileHeader>
 
       <MobileContent>
-        <div className="mb-6">
-          <div className="flex items-center mb-4">
-            <CompanyAvatar />
-            <div className="mx-3 flex-1">
-              <h2 className="text-2xl font-bold">{record.name}</h2>
-            </div>
+        <div className="flex flex-col gap-6">
+          <CompanyHeader record={record} />
+          <CompanyTabs record={record} currentTab={currentTab} />
+          <div>
+            {currentTab === "overview" && (
+              <>
+                <CompanyInfo record={record} />
+                {(isSupabaseBackend() || Boolean(record.nb_contacts)) && (
+                  <CompanyContactsMobile record={record} />
+                )}
+                <AddressInfo record={record} />
+                <ContextInfo record={record} />
+                <AdditionalInfo record={record} />
+              </>
+            )}
+            {currentTab === "contacts" && (
+              <CompanyContactsMobile record={record} />
+            )}
+            {currentTab === "deals" && <CompanyDealsPanel record={record} />}
+            {currentTab === "activity" && (
+              <ActivityLog companyId={record.id} context="company" />
+            )}
           </div>
         </div>
-        <CompanyInfo record={record} />
-        <CompanyContactsMobile record={record} />
-        <div className="mb-6 empty:hidden">
-          <AccountLinks companyId={record.id} />
-        </div>
-        <AddressInfo record={record} />
-        <ContextInfo record={record} />
-        <AdditionalInfo record={record} />
       </MobileContent>
     </>
   );
@@ -103,30 +105,11 @@ const CompanyShowContentMobile = () => {
 const CompanyShowContent = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Company>();
-  const { data: roster } = useCompanyRoster(record?.id);
-  const { total: activeDealCount } = useCompanyDeals(record?.id);
-  const navigate = useNavigate();
-
-  // Get tab from URL or default to "activity"
-  const tabMatch = useMatch("/companies/:id/show/:tab");
-  const currentTab = tabMatch?.params?.tab || "activity";
-
-  const handleTabChange = (value: string) => {
-    if (value === currentTab) return;
-    if (value === "activity") {
-      navigate(`/companies/${record?.id}/show`);
-      return;
-    }
-    navigate(`/companies/${record?.id}/show/${value}`);
-  };
-
+  const currentTab = useCurrentTab();
   if (isPending || !record) return null;
 
-  const contactCount = roster?.length ?? record.nb_contacts ?? 0;
-  const dealCount = activeDealCount ?? record.nb_deals ?? 0;
-
   return (
-    <div className="mt-2 flex flex-wrap items-start gap-6 pb-2">
+    <div className="flex flex-col gap-6 pb-2">
       <TopbarBreadcrumb
         links={[
           {
@@ -136,104 +119,120 @@ const CompanyShowContent = () => {
         ]}
         current={record.name}
       />
-      <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
-        <Card>
-          <CardContent>
-            <div className="flex mb-3">
-              <CompanyAvatar />
-              <h1 className="text-xl font-semibold ml-2 flex-1">
-                {record.name}
-              </h1>
-            </div>
-            <Tabs value={currentTab} onValueChange={handleTabChange}>
-              <TabsList className="grid w-full grid-cols-3">
-                <TabsTrigger value="activity">
-                  {translate("crm.common.activity")}
-                </TabsTrigger>
-                <TabsTrigger value="contacts">
-                  {contactCount === 0
-                    ? translate("resources.companies.no_contacts")
-                    : translate("resources.companies.nb_contacts", {
-                        smart_count: contactCount,
-                      })}
-                </TabsTrigger>
-                {dealCount > 0 ? (
-                  <TabsTrigger value="deals">
-                    {translate("resources.companies.nb_deals", {
-                      smart_count: dealCount,
-                    })}
-                  </TabsTrigger>
-                ) : null}
-              </TabsList>
-              <TabsContent value="activity" className="pt-2">
-                <ActivityLog companyId={record.id} context="company" />
-              </TabsContent>
-              <TabsContent value="contacts">
-                <CompanyRoster companyId={record.id}>
-                  <div className="flex flex-col gap-4">
-                    <div className="flex flex-row justify-end space-x-2 mt-1">
-                      {contactCount > 0 && (
-                        <SortButton
-                          fields={["last_name", "first_name", "last_seen"]}
-                        />
-                      )}
-                      <CreateRelatedContactButton />
-                    </div>
-                    <div>
-                      <CompanyRosterStatus />
-                      <CompanyContactsTable companyName={record.name} />
-                    </div>
-                  </div>
-                </CompanyRoster>
-              </TabsContent>
-              <TabsContent value="deals">
-                <ReferenceManyField
-                  reference="deals"
-                  target="company_id"
-                  filter={ACTIVE_DEALS_FILTER}
-                  perPage={DEALS_PER_PAGE}
-                  sort={{ field: "name", order: "ASC" }}
-                  empty={
-                    <p className="text-sm text-muted-foreground">
-                      {translate("crm.companies.deals.empty")}
-                    </p>
-                  }
-                  pagination={
-                    dealCount > DEALS_PER_PAGE ? <ListPagination /> : null
-                  }
-                >
-                  <DealsIterator />
-                </ReferenceManyField>
-              </TabsContent>
-            </Tabs>
-          </CardContent>
-        </Card>
-        <AccountLinks companyId={record.id} />
+      <CompanyHeader record={record} />
+      <CompanyTabs record={record} currentTab={currentTab} />
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="min-w-0 flex-[3_1_520px]">
+          {(currentTab === "overview" || currentTab === "activity") && (
+            <ActivityLog companyId={record.id} context="company" />
+          )}
+          {currentTab === "contacts" && (
+            <CompanyContactsPanel record={record} />
+          )}
+          {currentTab === "deals" && <CompanyDealsPanel record={record} />}
+        </div>
+        {currentTab === "overview" ? (
+          <CompanyRightColumn record={record} />
+        ) : (
+          <CompanyAside />
+        )}
       </div>
-      {currentTab === "activity" ? (
-        <CompanyRightColumn record={record} />
-      ) : (
-        <CompanyAside />
-      )}
     </div>
   );
 };
 
-const CreateRelatedContactButton = () => {
+const COMPANY_TABS = ["overview", "contacts", "deals", "activity"] as const;
+type CompanyTab = (typeof COMPANY_TABS)[number];
+
+const useCurrentTab = (): CompanyTab => {
+  const requestedTab = useMatch("/companies/:id/show/:tab")?.params.tab;
+  return COMPANY_TABS.find((tab) => tab === requestedTab) ?? "overview";
+};
+
+const useContactCount = (record: Company) => {
+  const { data: roster } = useCompanyRoster(record.id);
+  return roster?.length ?? record.nb_contacts ?? 0;
+};
+
+const useDealCount = (record: Company) => {
+  const { total } = useCompanyDeals(record.id);
+  return total ?? record.nb_deals ?? 0;
+};
+
+const CompanyTabs = ({
+  record,
+  currentTab,
+}: {
+  record: Company;
+  currentTab: CompanyTab;
+}) => {
   const translate = useTranslate();
-  const company = useRecordContext<Company>();
+  const navigate = useNavigate();
+  const counts: Partial<Record<CompanyTab, number>> = {
+    contacts: useContactCount(record),
+    deals: useDealCount(record),
+  };
+
+  const handleChange = (tab: CompanyTab) => {
+    if (tab === currentTab) return;
+    const showPath = `/companies/${record.id}/show`;
+    navigate(tab === "overview" ? showPath : `${showPath}/${tab}`);
+  };
+
   return (
-    <RouterLink
-      to="/contacts/create"
-      state={company ? { record: { company_id: company.id } } : undefined}
-      className={cn(
-        buttonVariants({ variant: "outline", size: "sm" }),
-        "h-9 flex items-center gap-2",
-      )}
+    <UnderlineTabs
+      data-region="tabs"
+      className="flex-wrap gap-y-0 max-sm:gap-x-4"
+      tabs={COMPANY_TABS.map((value) => ({
+        value,
+        label: translate(`crm.companies.show.tabs.${value}`, {
+          count: counts[value],
+        }),
+      }))}
+      value={currentTab}
+      onChange={handleChange}
+    />
+  );
+};
+
+const CompanyContactsPanel = ({ record }: { record: Company }) => {
+  const contactCount = useContactCount(record);
+  return (
+    <CompanyRoster companyId={record.id}>
+      <div className="flex flex-col gap-4">
+        {contactCount > 0 && (
+          <div className="flex justify-end">
+            <SortButton fields={["last_name", "first_name", "last_seen"]} />
+          </div>
+        )}
+        <div>
+          <CompanyRosterStatus />
+          <CompanyContactsTable companyName={record.name} />
+        </div>
+      </div>
+    </CompanyRoster>
+  );
+};
+
+const CompanyDealsPanel = ({ record }: { record: Company }) => {
+  const translate = useTranslate();
+  const dealCount = useDealCount(record);
+  return (
+    <ReferenceManyField
+      reference="deals"
+      target="company_id"
+      filter={ACTIVE_DEALS_FILTER}
+      perPage={DEALS_PER_PAGE}
+      sort={{ field: "name", order: "ASC" }}
+      empty={
+        <p className="text-sm text-muted-foreground">
+          {translate("crm.companies.deals.empty")}
+        </p>
+      }
+      pagination={dealCount > DEALS_PER_PAGE ? <ListPagination /> : null}
     >
-      <UserPlus className="h-4 w-4" />
-      {translate("resources.contacts.action.add")}
-    </RouterLink>
+      <DealsIterator />
+    </ReferenceManyField>
   );
 };
 
@@ -248,7 +247,7 @@ const DealsIterator = () => {
       <div>
         {deals.map((deal) => (
           <div key={deal.id} className="p-0 text-sm">
-            <RouterLink
+            <Link
               to={`/deals/${deal.id}/show`}
               className="flex items-center justify-between hover:bg-muted py-2 px-4 transition-colors"
             >
@@ -274,7 +273,7 @@ const DealsIterator = () => {
                   })}{" "}
                 </div>
               </div>
-            </RouterLink>
+            </Link>
           </div>
         ))}
       </div>

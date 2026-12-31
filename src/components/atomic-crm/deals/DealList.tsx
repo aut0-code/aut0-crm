@@ -1,103 +1,63 @@
-import type { ReactNode } from "react";
-import type { InputProps } from "ra-core";
+import isEqual from "lodash/isEqual";
+import { Plus, RefreshCw } from "lucide-react";
 import {
-  useCanAccess,
+  ListBase,
   useGetIdentity,
   useListContext,
+  useListFilterContext,
   useTranslate,
+  type Identifier,
 } from "ra-core";
-import { RefreshCw } from "lucide-react";
 import { useRef } from "react";
-import { matchPath, useLocation } from "react-router";
-import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
-import { AutocompleteInput } from "@/components/admin/autocomplete-input";
-import { CreateButton } from "@/components/admin/create-button";
+import { Link, matchPath, useLocation } from "react-router";
 import { ExportButton } from "@/components/admin/export-button";
-import { List } from "@/components/admin/list";
-import { ReferenceInput } from "@/components/admin/reference-input";
-import { FilterButton } from "@/components/admin/filter-form";
-import { SearchInput } from "@/components/admin/search-input";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
-import { DataImportButton } from "../dataImport/DataImportButton";
-import { useConfigurationContext } from "../root/ConfigurationContext";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
-import { TopToolbar } from "../layout/TopToolbar";
+import { DataImportButton } from "../dataImport/DataImportButton";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
-import { AccountManagerInput } from "../sales/AccountManagerInput";
+import { PageTitle } from "../misc/redesign/PageTitle";
+import { SegmentedControl } from "../misc/redesign/SegmentedControl";
+import type { Deal } from "../types";
+import { countOpenDeals } from "./dealBoard";
 import { DealArchivedList } from "./DealArchivedList";
 import { DealCreate } from "./DealCreate";
 import { DealEdit } from "./DealEdit";
 import { DealEmpty } from "./DealEmpty";
 import { DealListContent } from "./DealListContent";
 import { DealShow } from "./DealShow";
-import { OnlyMineInput } from "./OnlyMineInput";
 
 const DealList = () => {
   const { identity } = useGetIdentity();
-  const { dealCategories } = useConfigurationContext();
   const translate = useTranslate();
   const isMobile = useIsMobile();
-  const { canAccess: canAccessSalesList, isPending } = useCanAccess({
-    resource: "sales",
-    action: "list",
-  });
 
   if (!identity) return null;
 
-  const dealFilters = [
-    <SearchInput source="q" alwaysOn />,
-    <ReferenceInput source="company_id" reference="companies">
-      <AutocompleteInput
-        label={false}
-        placeholder={translate("resources.deals.fields.company_id")}
-      />
-    </ReferenceInput>,
-    <WrapperField
-      source="categories@ov"
-      label="resources.deals.fields.categories"
-    >
-      <AutocompleteArrayInput
-        source="categories@ov"
-        label={false}
-        placeholder={translate("resources.deals.fields.categories")}
-        // deals having any of the selected categories
-        parse={(values: string[]) =>
-          values?.length
-            ? `{${values.map((value) => `"${value}"`).join(",")}}`
-            : undefined
-        }
-        format={(value?: string) => value?.match(/[^{}",]+/g) ?? []}
-        choices={dealCategories}
-        optionText="label"
-        optionValue="value"
-      />
-    </WrapperField>,
-    ...(isPending
-      ? []
-      : [
-          canAccessSalesList ? (
-            <AccountManagerInput source="sales_id" alwaysOn />
-          ) : (
-            <OnlyMineInput source="sales_id" alwaysOn />
-          ),
-        ]),
-  ];
-
   const list = (
-    <List
+    // The store key leaves behind values saved by filters the page no longer shows
+    <ListBase
       perPage={100}
       filter={{ "archived_at@is": null }}
-      title={false}
       sort={{ field: "index", order: "DESC" }}
-      filters={dealFilters}
-      actions={<DealActions />}
-      pagination={null}
+      storeKey="deals.board"
     >
-      <DealLayout />
-    </List>
+      <div className="flex flex-col gap-6">
+        {isMobile ? (
+          <div className="flex flex-wrap gap-2">
+            <DataImportButton resource="deals" />
+            <DealActions />
+          </div>
+        ) : (
+          <DealTitle />
+        )}
+        <DealFilters viewerId={identity.id} />
+        <DealLayout />
+      </div>
+    </ListBase>
   );
   if (!isMobile) return list;
   return (
@@ -109,6 +69,76 @@ const DealList = () => {
       </MobileHeader>
       <MobileContent>{list}</MobileContent>
     </>
+  );
+};
+
+const DealTitle = () => {
+  const translate = useTranslate();
+  const { data, total } = useListContext<Deal>();
+
+  const getSubtitle = () => {
+    if (!data || total == null) return null;
+    const count = translate("resources.deals.deal_count", {
+      smart_count: total,
+    });
+    if (total > data.length) return count;
+    const open = translate("crm.deals.list.open", {
+      smart_count: countOpenDeals(data),
+    });
+    return translate("crm.deals.list.summary", { count, open });
+  };
+
+  return (
+    <PageTitle
+      data-region="title"
+      title={translate("crm.deals.title")}
+      subtitle={getSubtitle()}
+      actions={<DealActions />}
+    />
+  );
+};
+
+const DealActions = () => {
+  const translate = useTranslate();
+  return (
+    <>
+      <ExportButton />
+      <Link to="/deals/create" className={cn(buttonVariants())}>
+        <Plus />
+        {translate("crm.deals.list.new")}
+      </Link>
+    </>
+  );
+};
+
+const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
+  const translate = useTranslate();
+  const { filterValues, setFilters } = useListFilterContext();
+  const mine = { sales_id: viewerId };
+
+  // A link can carry a filter that has no control here. Neither option is then
+  // selected, and pressing one drops that filter.
+  const getSelected = () => {
+    if (isEqual(filterValues, {})) return "all";
+    if (isEqual(filterValues, mine)) return "mine";
+    return "other";
+  };
+
+  return (
+    <div
+      data-region="filters"
+      className="flex flex-wrap items-center gap-[10px]"
+    >
+      <SegmentedControl
+        options={[
+          { value: "all", label: translate("crm.deals.list.all") },
+          { value: "mine", label: translate("crm.deals.list.mine") },
+        ]}
+        value={getSelected()}
+        onChange={(owner) => setFilters(owner === "mine" ? mine : {})}
+      />
+      <DealArchivedList />
+    </div>
   );
 };
 
@@ -163,36 +193,17 @@ const DealLayoutContent = ({
     return (
       <DealEmpty>
         <DealShow open={!!matchShow} id={matchShow?.params.id} />
-        <DealArchivedList />
       </DealEmpty>
     );
 
   return (
     <>
       <DealListContent />
-      <DealArchivedList />
       <DealCreate open={!!matchCreate} />
       <DealEdit open={!!matchEdit && !matchCreate} id={matchEdit?.params.id} />
       <DealShow open={!!matchShow} id={matchShow?.params.id} />
     </>
   );
 };
-
-const DealActions = () => (
-  <TopToolbar className="max-md:flex-wrap">
-    <FilterButton />
-    <DataImportButton resource="deals" />
-    <ExportButton />
-    <CreateButton label="resources.deals.action.new" />
-  </TopToolbar>
-);
-
-/**
- *
- * Used so that label of filters can be inferred for the select display,
- * but not be displayed when showing the input.
- */
-const WrapperField = ({ children }: InputProps & { children: ReactNode }) =>
-  children;
 
 export default DealList;
