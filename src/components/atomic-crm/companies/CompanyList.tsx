@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
+import { useClearAllFilters } from "../misc/useClearAllFilters";
 import type { Company, CompanyType } from "../types";
 import { CompanyEmpty, CompanyNoMatch } from "./CompanyEmpty";
 import { CompanyListBar } from "./CompanyListBar";
@@ -79,20 +80,24 @@ const CompanyListTitle = () => {
 };
 
 const CompanyListContent = () => {
-  const { data, error, filterValues, isPending, total } = useListContext();
+  const { data, error, filterValues, isPending, isPlaceholderData, total } =
+    useListContext();
+  const { clearCount, clearAllFilters } = useClearAllFilters();
   const hasFilters = Object.keys(filterValues).length > 0;
+  // While new filters load, `total` still counts the matches of the previous ones.
+  const isLoading = isPending || (isPlaceholderData && total === 0);
 
-  if (total === 0 && !hasFilters) return <CompanyEmpty />;
+  if (!isLoading && total === 0 && !hasFilters) return <CompanyEmpty />;
 
   return (
     <>
-      <CompanyListBar />
-      {isPending ? (
+      <CompanyListBar clearCount={clearCount} />
+      {isLoading ? (
         <ListSkeleton />
       ) : error && !data ? (
         <CompanyLoadError />
       ) : total === 0 ? (
-        <CompanyNoMatch />
+        <CompanyNoMatch onClear={clearAllFilters} />
       ) : (
         <>
           <CompanyTable />

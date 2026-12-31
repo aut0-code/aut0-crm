@@ -1,5 +1,5 @@
 import { Building2, ListFilter } from "lucide-react";
-import { useListContext, useTranslate } from "ra-core";
+import { useTranslate } from "ra-core";
 
 import { CreateButton } from "@/components/admin/create-button";
 import { Button } from "@/components/ui/button";
@@ -28,16 +28,15 @@ export const CompanyEmpty = () => {
   );
 };
 
-export const CompanyNoMatch = () => {
+export const CompanyNoMatch = ({ onClear }: { onClear: () => void }) => {
   const translate = useTranslate();
-  const { setFilters } = useListContext();
   return (
     <EmptyState
       icon={ListFilter}
       title={translate("crm.companies.no_match.title")}
       description={translate("crm.companies.no_match.description")}
       actions={
-        <Button variant="outline" onClick={() => setFilters({})}>
+        <Button variant="outline" onClick={onClear}>
           {translate("crm.companies.no_match.clear")}
         </Button>
       }

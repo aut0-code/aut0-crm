@@ -1,9 +1,16 @@
+import type { DataProvider } from "ra-core";
 import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 
-import { buildCompany, buildSale, StoryWrapper } from "@/test/StoryWrapper";
+import {
+  buildCompany,
+  buildSale,
+  createCrmDb,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
 import { Layout } from "../layout/Layout";
+import { createDataProvider } from "../providers/fakerest";
 import type { Company } from "../types";
 
 const COMPANIES = [
@@ -46,6 +53,8 @@ const PROVIDERS = [
 ];
 const RCM_COMPANIES = ["Frontier RCM", "Granite RCM"];
 
+const LIST_PAGE_SIZE = 25;
+
 const Page = ({ children }: { children: ReactNode }) => <main>{children}</main>;
 
 const renderCompanies = ({
@@ -66,6 +75,38 @@ const renderCompanies = ({
       {null}
     </StoryWrapper>,
   );
+
+/** Holds back the list without filters until the test releases it. */
+const holdUnfilteredList = (companies: Company[]) => {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const { getList } = createDataProvider({
+    db: createCrmDb({ companies }),
+    latency: 0,
+    silent: true,
+  });
+  const onHold = vi.fn();
+  const heldGetList = (async (resource, params) => {
+    const isUnfilteredList =
+      resource === "companies" &&
+      params.pagination?.perPage === LIST_PAGE_SIZE &&
+      Object.keys(params.filter).length === 0;
+    if (isUnfilteredList) {
+      onHold();
+      await released;
+    }
+    return getList(resource, params);
+  }) as DataProvider["getList"];
+  return { getList: heldGetList, onHold, release };
+};
+
+const RCM_FILTER = `?${new URLSearchParams({ filter: '{"company_type":"rcm"}' })}`;
+
+// The search applies 500 ms after the last keystroke.
+const waitForSearchDebounce = () =>
+  new Promise((resolve) => setTimeout(resolve, 800));
+
+const searchField = () =>
+  page.getByRole("searchbox", { name: "Search companies" });
 
 const table = () => page.getByRole("table", { name: "Companies" });
 
@@ -124,9 +165,7 @@ describe("CompanyList", () => {
   it("keeps the search when the type changes", async () => {
     await renderCompanies();
 
-    await page
-      .getByRole("searchbox", { name: "Search companies" })
-      .fill("Frontier");
+    await searchField().fill("Frontier");
     await expectRows(["Frontier RCM"]);
     await button("Providers").click();
 
@@ -135,9 +174,86 @@ describe("CompanyList", () => {
       .toBeVisible();
     await button("Clear filters").click();
     await expectRows([...PROVIDERS, ...RCM_COMPANIES]);
+    await expect.element(searchField()).toHaveValue("");
+  });
+
+  it("clears a search typed just before pressing Clear filters", async () => {
+    await renderCompanies();
+    await searchField().fill("Frontier");
+    await expectRows(["Frontier RCM"]);
+    await button("Providers").click();
+    await expect.element(button("Clear filters")).toBeVisible();
+
+    await searchField().fill("Cedar");
+    await button("Clear filters").click();
+    await waitForSearchDebounce();
+
+    await expectRows([...PROVIDERS, ...RCM_COMPANIES]);
+    await expect.element(searchField()).toHaveValue("");
+  });
+
+  it("applies a search typed just before changing the type", async () => {
+    await renderCompanies();
+    await expectRows([...PROVIDERS, ...RCM_COMPANIES]);
+
+    await searchField().fill("Granite");
+    await button("RCM companies").click();
+    await waitForSearchDebounce();
+
+    await expectRows(["Granite RCM"]);
+    await expect.element(searchField()).toHaveValue("Granite");
+  });
+
+  it("keeps the type switch and claims nothing while another type loads", async () => {
+    const companies = [buildCompany({ id: 1, name: "Aspen Dental" })];
+    const { getList, onHold, release } = holdUnfilteredList(companies);
+    await renderCompanies({
+      companies,
+      search: RCM_FILTER,
+      dataProvider: { getList },
+    });
     await expect
-      .element(page.getByRole("searchbox", { name: "Search companies" }))
-      .toHaveValue("");
+      .element(page.getByText("No companies match these filters"))
+      .toBeVisible();
+
+    await button("All").click();
+    await expect.poll(() => onHold.mock.calls.length).toBeGreaterThan(0);
+
+    await expect.element(button("All")).toHaveAttribute("aria-pressed", "true");
+    await expect.element(button("Providers")).toBeVisible();
+    await expect
+      .element(page.getByText("No companies yet"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("No companies match these filters"))
+      .not.toBeInTheDocument();
+    release();
+    await expectRows(["Aspen Dental"]);
+  });
+
+  it("says there are no companies once an unfiltered list has loaded empty", async () => {
+    await renderCompanies({ companies: [], search: RCM_FILTER });
+    await expect.element(button("Clear filters")).toBeVisible();
+
+    await button("All").click();
+
+    await expect
+      .element(page.getByRole("heading", { name: "No companies yet" }))
+      .toBeVisible();
+  });
+
+  it("imports companies from the person card menu when the list has companies", async () => {
+    await renderCompanies({ layout: Layout });
+    await expectRows([...PROVIDERS, ...RCM_COMPANIES]);
+
+    await page.getByRole("button", { name: /^Jane Doe/ }).click();
+    await page.getByRole("menuitem", { name: "Import companies" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Import companies" });
+    await expect.element(dialog).toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Start import" }))
+      .toBeInTheDocument();
   });
 
   it.each([

@@ -105,11 +105,11 @@ const SortMenu = () => {
   );
 };
 
-export const CompanyListBar = () => (
+export const CompanyListBar = ({ clearCount }: { clearCount: number }) => (
   <div data-region="filters" className="flex flex-wrap items-center gap-2.5">
     <TypeSwitch />
     <div className="max-w-[260px] flex-[1_1_200px]">
-      <FilterLiveForm>
+      <FilterLiveForm key={clearCount}>
         <SearchField />
       </FilterLiveForm>
     </div>

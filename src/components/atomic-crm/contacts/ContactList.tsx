@@ -1,6 +1,5 @@
 import jsonExport from "jsonexport/dist";
-import { useEffect, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect } from "react";
 import {
   downloadCSV,
   FilterLiveForm,
@@ -38,6 +37,7 @@ import {
 import { ProspectCohortSwitch } from "./ProspectCohortSwitch";
 import { TopToolbar } from "../layout/TopToolbar";
 import { InfinitePagination } from "../misc/InfinitePagination";
+import { useClearAllFilters } from "../misc/useClearAllFilters";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
 
@@ -65,19 +65,6 @@ export const ContactList = () => {
       <ContactListLayoutDesktop />
     </List>
   );
-};
-
-const useClearAllFilters = () => {
-  const { setFilters } = useListContext();
-  const [clearCount, setClearCount] = useState(0);
-
-  const clearAllFilters = () => {
-    // FilterLiveForm applies a pending edit when it unmounts. Remount the filters
-    // first, so that the edit cannot land after the clear.
-    flushSync(() => setClearCount((count) => count + 1));
-    setFilters({}, []);
-  };
-  return { clearCount, clearAllFilters };
 };
 
 const ContactListLayoutDesktop = () => {
