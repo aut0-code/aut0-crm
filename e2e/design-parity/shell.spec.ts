@@ -1,21 +1,12 @@
-import { type Browser, expect, test, type TestInfo } from "@playwright/test";
-import { compareRegion, openScreen, seedParityData } from "./parity";
+import { expect, test } from "@playwright/test";
+import {
+  compareRegion,
+  findSummitRoute,
+  openScreen,
+  seedParityData,
+} from "./parity";
 
 const SEED_TIMEOUT_MS = 120_000;
-
-const findSummitRoute = async (browser: Browser, testInfo: TestInfo) => {
-  const page = await openScreen({
-    browser,
-    testInfo,
-    screen: "companies",
-    theme: "light",
-  });
-  const href = await page
-    .getByRole("link", { name: /Summit Ortho/ })
-    .getAttribute("href");
-  await page.context().close();
-  return href!.replace(/^#/, "");
-};
 
 test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
