@@ -86,7 +86,7 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
   }
 
   await expect(
-    page.getByText(isMobile ? "Me" : "You added a note", { exact: false }),
+    page.getByText(isMobile ? "Me" : "John Doe added a note", { exact: false }),
   ).toBeVisible();
   await expect(page.getByText("This is a note about Jane.")).toBeVisible();
 

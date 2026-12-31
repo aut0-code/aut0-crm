@@ -299,6 +299,28 @@ describe("contact timeline", () => {
     expect(url.searchParams.has("entry_group")).toBe(false);
   });
 
+  it("leaves the entry for the contact being added out of the query", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("[]", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Range": "*/0",
+        },
+      }),
+    );
+
+    await getDataProvider().getList("contact_timeline", {
+      filter: { contact_id: 42, "entry_kind@neq": "contact_added" },
+      pagination,
+      sort,
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get("contact_id")).toBe("eq.42");
+    expect(url.searchParams.get("entry_kind")).toBe("neq.contact_added");
+  });
+
   it("asks for the contact whose id is zero", async () => {
     fetchMock.mockResolvedValue(
       new Response("[]", {

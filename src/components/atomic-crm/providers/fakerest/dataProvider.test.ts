@@ -535,6 +535,19 @@ describe("fakerest dataProvider", () => {
       ]);
     });
 
+    it("leaves an excluded kind out before it counts and pages", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        contact_id: 1,
+        "entry_kind@neq": "contact_added",
+      });
+
+      expect(data.map(({ id }) => id)).toEqual([
+        "contact_note.1.1",
+        "deal.5.1",
+      ]);
+      expect(total).toBe(2);
+    });
+
     it("filters by group", async () => {
       const dataProvider = createProvider();
 
