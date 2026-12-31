@@ -13,7 +13,7 @@ import {
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const LANE_FILES = [
   "scripts/factory-setup.sh",
@@ -21,10 +21,11 @@ const LANE_FILES = [
   "supabase/config.e2e.toml",
   "supabase/functions/.env",
 ];
-// Slot 9 publishes Docker ports 54520-54529 and previews on 5184.
-const LANE_SLOT = "9";
-const API_PORT = 54521;
-const APP_PORT = 5184;
+const LANE_SLOTS = [9, 8, 7, 6, 5, 4, 3, 2, 1];
+const DOCKER_PORTS_PER_SLOT = 10;
+
+const dockerPortBase = (slot: number) => 54340 + 20 * slot;
+const previewPort = (slot: number) => 5175 + slot;
 
 // Stands in for Vite: loads the config the build was given, then reports it.
 const LOAD_BUILD_CONFIG = `
@@ -32,6 +33,7 @@ const { default: config } = await import(process.argv[2]);
 console.log(JSON.stringify({ ...config, nodeEnv: process.env.NODE_ENV }));
 `;
 
+let laneSlot: number;
 let lane: string;
 let listener: Server | undefined;
 
@@ -41,6 +43,30 @@ const hold = (port: number, host: string) =>
     listener.once("error", reject);
     listener.listen({ port, host, ipv6Only: host.includes(":") }, resolve);
   });
+
+const isPortFree = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const server = createServer();
+    server.once("error", () => resolve(false));
+    server.listen({ port, host: "0.0.0.0" }, () =>
+      server.close(() => resolve(true)),
+    );
+  });
+
+// An outgoing connection of the machine may already use a port of any one slot.
+const findFreeSlot = async () => {
+  for (const slot of LANE_SLOTS) {
+    const ports = Array.from(
+      { length: DOCKER_PORTS_PER_SLOT },
+      (_, index) => dockerPortBase(slot) + index,
+    );
+    const free = await Promise.all(
+      [...ports, previewPort(slot)].map(isPortFree),
+    );
+    if (free.every(Boolean)) return slot;
+  }
+  throw new Error("Every lane slot has a port in use");
+};
 
 // Docker answers as a healthy empty daemon. npm and npx record that setup got
 // past its guards, and an npm build also records the Vite config it would use.
@@ -54,12 +80,16 @@ const runSetup = (env: Record<string, string> = {}) => {
         path.dirname(process.execPath),
         process.env.PATH,
       ].join(path.delimiter),
-      FACTORY_LANE_SLOT: LANE_SLOT,
+      FACTORY_LANE_SLOT: String(laneSlot),
       ...env,
     },
   });
   return { status, stderr, installed: existsSync(path.join(lane, "writes")) };
 };
+
+beforeAll(async () => {
+  laneSlot = await findFreeSlot();
+});
 
 beforeEach(() => {
   lane = mkdtempSync(path.join(tmpdir(), "factory-setup-"));
@@ -117,23 +147,24 @@ describe.runIf(process.platform === "linux")("factory-setup.sh", () => {
   it.each(["127.0.0.1", "127.0.0.2", "0.0.0.0", "::1"])(
     "stops before install when a Docker port is held on %s",
     async (host) => {
-      await hold(API_PORT, host);
+      const apiPort = dockerPortBase(laneSlot) + 1;
+      await hold(apiPort, host);
 
       const result = runSetup();
 
       expect(result).toMatchObject({ status: 1, installed: false });
-      expect(result.stderr).toContain(`Port ${API_PORT} is unavailable`);
+      expect(result.stderr).toContain(`Port ${apiPort} is unavailable`);
     },
   );
 
   it("checks the preview port only on the address it serves", async () => {
-    await hold(APP_PORT, "127.0.0.2");
+    await hold(previewPort(laneSlot), "127.0.0.2");
 
     expect(runSetup()).toMatchObject({ status: 0, installed: true });
   });
 
   it("stops before install when the preview port is held", async () => {
-    await hold(APP_PORT, "127.0.0.1");
+    await hold(previewPort(laneSlot), "127.0.0.1");
 
     expect(runSetup()).toMatchObject({ status: 1, installed: false });
   });
