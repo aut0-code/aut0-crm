@@ -1,19 +1,20 @@
+import { useTranslate } from "ra-core";
+
+import { TasksList } from "../dashboard/TasksList";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
-import { TasksListContent } from "./TasksListContent";
-import { useTranslate } from "ra-core";
 
 export const MobileTasksList = () => {
   const translate = useTranslate();
   return (
     <>
       <MobileHeader>
-        <h1 className="text-xl font-semibold">
-          {translate("resources.tasks.name", { smart_count: 2 })}
+        <h1 className="text-[21px] font-semibold tracking-[-0.01em]">
+          {translate("crm.today.follow_ups.title")}
         </h1>
       </MobileHeader>
       <MobileContent>
-        <TasksListContent />
+        <TasksList variant="phone-page" />
       </MobileContent>
     </>
   );

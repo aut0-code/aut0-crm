@@ -48,7 +48,7 @@ stop-app-e2e:
 	kill $$(lsof -t -i:5175)
 
 start-app-e2e-ci: config-e2e ## serve the built app (dist/, from `make build` or the CI artifact) pointing to the e2e supabase instance
-	npx serve -l 5175 -L -s dist &
+	npx vite preview --host --port 5175 --strictPort &
 
 start: start-supabase start-app ## start the stack locally
 

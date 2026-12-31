@@ -4,15 +4,12 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { Ban } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, useState } from "react";
 import { useParams } from "react-router";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -28,18 +25,18 @@ import {
   getDecisionErrorKey,
   type ApprovalDecision,
   type ApprovalDraft,
-  type ApprovalRecipient,
   type DecisionErrorKey,
 } from "../providers/supabase/approval-queue";
 import {
   ApprovalLoadStatus,
   ApprovalPage,
   ApprovalQueue,
-  DecisionBadge,
-  DecisionSummary,
-  PreparedBy,
-  RecipientCount,
 } from "./ApprovalQueue";
+import {
+  MessageStepper,
+  RecipientList,
+  ReviewHeader,
+} from "./ApprovalReviewSections";
 
 export const ApprovalDetail = () => {
   const translate = useTranslate();
@@ -109,63 +106,24 @@ const DraftReview = ({
   draft: ApprovalDraft;
   refetch: RefetchDraft;
 }) => {
-  const translate = useTranslate();
-  const summaryRef = useRef<HTMLDivElement>(null);
-  const recipientsTitle = translate("crm.approvals.recipients");
-  const historyTitle = translate("crm.approvals.history");
+  const summaryRef = useRef<HTMLElement>(null);
   return (
-    <>
-      <div
-        ref={summaryRef}
-        tabIndex={-1}
-        className="flex flex-col gap-2 text-sm"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <DecisionBadge decision={draft.decision?.decision} />
-          <Badge variant="outline">
-            {draft.channel === "email"
-              ? translate("crm.approvals.email")
-              : translate("crm.approvals.text")}
-          </Badge>
-          <RecipientCount count={draft.recipientCount} />
-        </div>
-        <PreparedBy version={draft} />
-      </div>
-      <section aria-label={recipientsTitle} className="flex flex-col gap-3">
-        <h2 className="text-xl font-semibold">{recipientsTitle}</h2>
-        <ul className="flex flex-col gap-3">
-          {draft.recipients.map((recipient) => (
-            <li key={recipient.id}>
-              <RecipientMessage recipient={recipient} />
-            </li>
-          ))}
-        </ul>
-      </section>
+    <article
+      data-region="review"
+      className="overflow-hidden rounded-xl border bg-card text-[14.5px] leading-[1.45] text-card-foreground wrap-anywhere"
+    >
+      <ReviewHeader ref={summaryRef} draft={draft} />
+      <RecipientList draft={draft} />
+      <MessageStepper key={`message-${draft.revisionId}`} draft={draft} />
       {draft.canDecide && (
         <DecisionForm
-          key={draft.revisionId}
+          key={`decision-${draft.revisionId}`}
           draft={draft}
           refetch={refetch}
           onReloaded={() => summaryRef.current?.focus()}
         />
       )}
-      <section aria-label={historyTitle} className="flex flex-col gap-3">
-        <h2 className="text-xl font-semibold">{historyTitle}</h2>
-        {draft.history.length === 0 ? (
-          <p className="text-muted-foreground">
-            {translate("crm.approvals.no_history")}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3 text-sm wrap-anywhere">
-            {draft.history.map((decision) => (
-              <li key={decision.id}>
-                <DecisionSummary decision={decision} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </>
+    </article>
   );
 };
 
@@ -227,7 +185,7 @@ const DecisionForm = ({
   );
 
   return (
-    <section aria-label={title} className="flex flex-col gap-3">
+    <section aria-label={title} className="flex flex-col gap-3 px-6 pt-5 pb-6">
       <h2 className="text-xl font-semibold">{title}</h2>
       {problem && (
         <Alert variant="destructive" ref={focusOnMount} tabIndex={-1}>
@@ -301,36 +259,5 @@ const DecisionForm = ({
         </>
       )}
     </section>
-  );
-};
-
-const RecipientMessage = ({ recipient }: { recipient: ApprovalRecipient }) => {
-  const translate = useTranslate();
-  return (
-    <Card size="sm">
-      <CardContent className="flex flex-col gap-3 wrap-anywhere">
-        <div className="flex flex-wrap items-center gap-2">
-          {recipient.contactName && (
-            <span className="font-medium">{recipient.contactName}</span>
-          )}
-          <span className="text-muted-foreground">{recipient.address}</span>
-          <Badge variant="secondary">
-            {recipient.channelScope === "direct"
-              ? translate("crm.approvals.direct")
-              : translate("crm.approvals.shared")}
-          </Badge>
-        </div>
-        {recipient.restrictionCodes.map((code) => (
-          <p key={code} className="flex gap-x-2 text-sm text-destructive">
-            <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {translate(`resources.contacts.outreach.reasons.${code}`)}
-          </p>
-        ))}
-        {recipient.subject && (
-          <h3 className="text-base font-semibold">{recipient.subject}</h3>
-        )}
-        <p className="whitespace-pre-wrap">{recipient.body}</p>
-      </CardContent>
-    </Card>
   );
 };

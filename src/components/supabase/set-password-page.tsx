@@ -1,115 +1,124 @@
-import { useState } from "react";
-import { Form, required, useNotify, useTranslate } from "ra-core";
-import { useSetPassword, useSupabaseAccessToken } from "ra-supabase-core";
-import { Button } from "@/components/ui/button";
-import { TextInput } from "@/components/admin/text-input";
+import { useEffect, useState } from "react";
+import { useRedirect, useTranslate } from "ra-core";
+import { useSetPassword } from "ra-supabase-core";
+import { useLocation, useNavigate } from "react-router";
+
+import {
+  ExpiredInvitationLink,
+  ExpiredRecoveryLink,
+  InvitationForm,
+  RecoveryForm,
+  UnavailableLink,
+} from "@/components/atomic-crm/login/InvitationForm";
+import {
+  clearPendingLink,
+  forgetTokens,
+  getPasswordRefusal,
+  isRejectedLink,
+  loadLink,
+  readPendingLink,
+  replacePendingLink,
+  type LinkContent,
+} from "@/components/atomic-crm/login/invitation";
+import { ListSkeleton } from "@/components/atomic-crm/misc/redesign/ListSkeleton";
 import { Layout } from "@/components/supabase/layout";
 
-interface SetPasswordFormData {
-  password: string;
-  confirmPassword: string;
-}
+type LinkState =
+  LinkContent | { status: "loading" } | { status: "unavailable" };
 
-export const SetPasswordPage = () => {
-  const [loading, setLoading] = useState(false);
+const useLinkContent = () => {
+  const [state, setState] = useState<LinkState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
-  const access_token = useSupabaseAccessToken();
-  const refresh_token = useSupabaseAccessToken({
-    parameterName: "refresh_token",
+  useEffect(() => {
+    let isCurrent = true;
+    loadLink()
+      .catch((): LinkState => ({ status: "unavailable" }))
+      .then((nextState) => {
+        if (isCurrent) setState(nextState);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [attempt]);
+
+  useEffect(() => {
+    if (state.status === "expired") forgetTokens();
+  }, [state.status]);
+
+  return {
+    state,
+    expire: () => setState({ status: "expired", type: readPendingLink().type }),
+    retry: () => {
+      setState({ status: "loading" });
+      setAttempt((count) => count + 1);
+    },
+  };
+};
+
+const LinkSkeleton = () => <ListSkeleton data-slot="skeleton" />;
+
+const OpenedLink = () => {
+  const { state, expire, retry } = useLinkContent();
+  const redirect = useRedirect();
+  const translate = useTranslate();
+  const [savePassword, { error, isPending }] = useSetPassword({
+    onSuccess: () => {
+      clearPendingLink();
+      redirect("/");
+    },
+    onError: (error) => {
+      if (isRejectedLink(error)) expire();
+    },
   });
 
-  const notify = useNotify();
-  const translate = useTranslate();
-  const [, { mutateAsync: setPassword }] = useSetPassword();
-
-  const validate = (values: SetPasswordFormData) => {
-    if (values.password !== values.confirmPassword) {
-      return {
-        password: "ra-supabase.validation.password_mismatch",
-        confirmPassword: "ra-supabase.validation.password_mismatch",
-      };
-    }
-    return {};
-  };
-
-  if (!access_token || !refresh_token) {
-    if (process.env.NODE_ENV === "development") {
-      console.error("Missing access_token or refresh_token for set password");
-    }
-    return (
-      <Layout>
-        <p>{translate("ra-supabase.auth.missing_tokens")}</p>
-      </Layout>
+  if (state.status === "loading") return <LinkSkeleton />;
+  if (state.status === "unavailable")
+    return <UnavailableLink onRetry={retry} />;
+  if (state.status === "expired")
+    return state.type === "recovery" ? (
+      <ExpiredRecoveryLink />
+    ) : (
+      <ExpiredInvitationLink />
     );
-  }
 
-  const submit = async (values: SetPasswordFormData) => {
-    try {
-      setLoading(true);
-      await setPassword({
-        access_token,
-        refresh_token,
-        password: values.password,
+  const formProps = {
+    error:
+      error &&
+      (getPasswordRefusal(error) ?? translate("crm.auth.save_password_failed")),
+    isSaving: isPending,
+    onSubmit: (password: string) => {
+      const { tokens } = readPendingLink();
+      if (!tokens) return expire();
+      savePassword({
+        access_token: tokens.accessToken,
+        refresh_token: tokens.refreshToken,
+        password,
       });
-    } catch (error: any) {
-      notify(
-        typeof error === "string"
-          ? error
-          : typeof error === "undefined" || !error.message
-            ? "ra.auth.sign_in_error"
-            : error.message,
-        {
-          type: "warning",
-          messageArgs: {
-            _:
-              typeof error === "string"
-                ? error
-                : error && error.message
-                  ? error.message
-                  : undefined,
-          },
-        },
-      );
-    } finally {
-      setLoading(false);
-    }
+    },
   };
+  return state.status === "recovery" ? (
+    <RecoveryForm {...formProps} />
+  ) : (
+    <InvitationForm {...formProps} invitee={state.invitee} />
+  );
+};
+
+export const SetPasswordPage = () => {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!search) return;
+    replacePendingLink(search);
+    navigate(pathname, { replace: true });
+  }, [navigate, pathname, search]);
 
   return (
     <Layout>
-      <div className="flex flex-col space-y-2 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {translate("ra-supabase.set_password.new_password", {
-            _: "Choose your password",
-          })}
-        </h1>
+      <div data-region="form" className="flex flex-col gap-4">
+        {search ? <LinkSkeleton /> : <OpenedLink />}
       </div>
-      <Form
-        className="space-y-8"
-        onSubmit={submit as any}
-        validate={validate as any}
-      >
-        <TextInput
-          label={translate("ra.auth.password", {
-            _: "Password",
-          })}
-          autoComplete="new-password"
-          source="password"
-          type="password"
-          validate={required()}
-        />
-        <TextInput
-          label={translate("crm.auth.confirm_password", {
-            _: "Confirm password",
-          })}
-          source="confirmPassword"
-          type="password"
-          validate={required()}
-        />
-        <Button type="submit" className="cursor-pointer" disabled={loading}>
-          {translate("ra.action.save")}
-        </Button>
-      </Form>
     </Layout>
   );
 };

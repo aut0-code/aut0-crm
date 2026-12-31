@@ -54,7 +54,6 @@ export const frenchCrmMessages = {
       action: {
         create: "Créer une entreprise",
         edit: "Modifier l'entreprise",
-        new: "Nouvelle entreprise",
         show: "Afficher l'entreprise",
       },
       added_on: "Ajoutée le %{date}",
@@ -128,10 +127,7 @@ export const frenchCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Informations complémentaires",
-        identity: "Identité",
-        misc: "Divers",
         personal_info: "Informations personnelles",
-        position: "Poste",
       },
       fields: {
         first_name: "Prénom",
@@ -623,7 +619,6 @@ export const frenchCrmMessages = {
         edit_for: "Modifier la tâche pour %{name}",
       },
       empty: "Aucune tâche pour l'instant",
-      empty_list_hint: "Les tâches ajoutées à vos contacts apparaîtront ici.",
       filters: {
         later: "Plus tard",
         overdue: "En retard",

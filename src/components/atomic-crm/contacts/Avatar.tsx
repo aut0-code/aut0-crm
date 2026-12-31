@@ -14,13 +14,15 @@ import type { Contact } from "../types";
 
 const LETTERS_RATIO = 0.36;
 
+type PersonRecord = Pick<Contact, "first_name" | "last_name" | "avatar">;
+
 export const Avatar = (props: {
-  record?: Contact;
+  record?: PersonRecord;
   width?: number;
   height?: number;
   title?: string;
 }) => {
-  const record = useRecordContext<Contact>(props);
+  const record = useRecordContext<PersonRecord>(props);
   const src = record?.avatar?.src;
   const hasPhoto = isUploadedImageSrc(src);
   const name = [record?.first_name, record?.last_name]

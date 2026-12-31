@@ -23,11 +23,13 @@ export const NoteInputs = ({
   showStatus,
   selectReference,
   reference,
+  autoFocus,
 }: {
   defaultStatus?: string;
   showStatus?: boolean;
   selectReference?: boolean;
   reference?: "contacts" | "deals";
+  autoFocus?: boolean;
 }) => {
   const { noteStatuses } = useConfigurationContext();
   const translate = useTranslate();
@@ -101,6 +103,7 @@ export const NoteInputs = ({
         helperText={false}
         placeholder={translate("resources.notes.inputs.add_note")}
         rows={2}
+        autoFocus={autoFocus}
         inputClassName={cn(
           "transition-[min-height] duration-300 ease-in-out",
           isExpanded && "min-h-[20rem]",

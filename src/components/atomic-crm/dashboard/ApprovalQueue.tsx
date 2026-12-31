@@ -1,15 +1,12 @@
-import { differenceInCalendarDays } from "date-fns";
 import { RefreshCw } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
-import { RelativeDate } from "../misc/RelativeDate";
 import { AlertBanner, ListSkeleton, useDateLabel } from "../misc/redesign";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import {
@@ -18,6 +15,7 @@ import {
   type ApprovalQueueItem,
 } from "../providers/supabase/approval-queue";
 import { useApprovalQueue } from "./useApprovalQueue";
+import { usePreparedLine } from "./useApprovalSentences";
 
 const SHOWN_ADDRESS_COUNT = 2;
 
@@ -151,26 +149,8 @@ export const QueueItemText = ({
   );
 };
 
-const PreparedLine = ({
-  item: { versionNumber, preparer, preparedAt },
-}: {
-  item: ApprovalQueueItem;
-}) => {
-  const translate = useTranslate();
-  const formatDate = useDateLabel();
-  const daysAgo = differenceInCalendarDays(new Date(), preparedAt);
-  const key =
-    daysAgo === 0
-      ? "prepared_today"
-      : daysAgo === 1
-        ? "prepared_yesterday"
-        : "prepared_on";
-  return translate(`crm.approvals.${key}`, {
-    number: versionNumber,
-    name: preparer,
-    date: formatDate(preparedAt, { inline: true }),
-  });
-};
+const PreparedLine = ({ item }: { item: ApprovalQueueItem }) =>
+  usePreparedLine(item);
 
 const DecidedLine = ({
   decision: { decision, approver, decidedAt },
@@ -243,83 +223,5 @@ export const ApprovalLoadStatus = ({
         <ListSkeleton aria-label={translate("crm.common.loading")} />
       )}
     </div>
-  );
-};
-
-export const RecipientCount = ({ count }: { count: number }) =>
-  useTranslate()("crm.approvals.recipient_count", {
-    smart_count: count,
-  });
-
-export const Version = ({ number }: { number: number }) =>
-  useTranslate()("crm.approvals.version", { number });
-
-export const PreparedBy = ({
-  version: { versionNumber, preparer, preparedAt },
-}: {
-  version: Pick<ApprovalQueueItem, "versionNumber" | "preparer" | "preparedAt">;
-}) => {
-  const translate = useTranslate();
-  return (
-    <span className="text-muted-foreground">
-      <Version number={versionNumber} />
-      {" · "}
-      {translate("crm.approvals.prepared_by", {
-        name: preparer,
-      })}
-      {" · "}
-      <time dateTime={preparedAt}>
-        <RelativeDate date={preparedAt} />
-      </time>
-    </span>
-  );
-};
-
-export const DecisionBadge = ({
-  decision,
-}: {
-  decision: ApprovalDecision["decision"] | undefined;
-}) => {
-  const translate = useTranslate();
-  if (decision === "approved") {
-    return <Badge>{translate("crm.approvals.approved")}</Badge>;
-  }
-  return decision === "rejected" ? (
-    <Badge variant="destructive">{translate("crm.approvals.rejected")}</Badge>
-  ) : (
-    <Badge variant="outline">{translate("crm.approvals.pending")}</Badge>
-  );
-};
-
-export const DecisionSummary = ({
-  decision: { decision, versionNumber, approver, decidedAt, reason },
-}: {
-  decision: ApprovalDecision;
-}) => {
-  const translate = useTranslate();
-  return (
-    <span className="mt-2 flex flex-col gap-1">
-      <span className="flex flex-wrap items-center gap-2">
-        <DecisionBadge decision={decision} />
-        <span>
-          <Version number={versionNumber} />
-          {" · "}
-          {translate("crm.approvals.decided_by", {
-            name: approver,
-          })}
-          {" · "}
-          <time dateTime={decidedAt}>
-            <RelativeDate date={decidedAt} />
-          </time>
-        </span>
-      </span>
-      {reason && (
-        <span className="whitespace-pre-wrap">
-          {translate("crm.approvals.reason", {
-            reason,
-          })}
-        </span>
-      )}
-    </span>
   );
 };

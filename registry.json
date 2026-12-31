@@ -56,10 +56,6 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/tasks/TasksListContent.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/tasks/TasksListByDueDate.tsx",
           "type": "registry:component"
         },
@@ -85,6 +81,10 @@
         },
         {
           "path": "src/components/atomic-crm/tasks/Task.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/tasks/PhoneFollowUpRow.tsx",
           "type": "registry:component"
         },
         {
@@ -516,6 +516,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/notes/useDeleteNote.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/notes/noteModel.ts",
           "type": "registry:component"
         },
@@ -556,6 +560,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/notes/NoteEditForm.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/notes/NoteCreateSheet.tsx",
           "type": "registry:component"
         },
@@ -581,6 +589,10 @@
         },
         {
           "path": "src/components/atomic-crm/misc/useImportFromJson.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/useClearAllFilters.ts",
           "type": "registry:component"
         },
         {
@@ -740,6 +752,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/invitation.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/authConfig.ts",
           "type": "registry:component"
         },
@@ -761,6 +777,10 @@
         },
         {
           "path": "src/components/atomic-crm/login/LoginPage.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/InvitationForm.tsx",
           "type": "registry:component"
         },
         {
@@ -908,11 +928,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealSection.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealParticipants.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/deals/DealOutcome.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealNotes.tsx",
           "type": "registry:component"
         },
         {
@@ -936,6 +964,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/DealDetails.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealCreate.tsx",
           "type": "registry:component"
         },
@@ -949,10 +981,6 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealArchivedList.tsx",
-          "type": "registry:component"
-        },
-        {
-          "path": "src/components/atomic-crm/deals/ContactList.tsx",
           "type": "registry:component"
         },
         {
@@ -1012,6 +1040,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useApprovalSentences.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useApprovalQueue.ts",
           "type": "registry:component"
         },
@@ -1037,6 +1069,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/LatestNotes.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/InterestedReplies.tsx",
           "type": "registry:component"
         },
         {
@@ -1069,6 +1105,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalsSplit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ApprovalReviewSections.tsx",
           "type": "registry:component"
         },
         {
@@ -1300,7 +1340,7 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/companies/GridList.tsx",
+          "path": "src/components/atomic-crm/companies/companyWording.ts",
           "type": "registry:component"
         },
         {
@@ -1309,6 +1349,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyVendorInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyTable.tsx",
           "type": "registry:component"
         },
         {
@@ -1325,6 +1369,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyListFilter.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyListBar.tsx",
           "type": "registry:component"
         },
         {
@@ -1349,10 +1397,6 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyContactsMobile.tsx",
-          "type": "registry:component"
-        },
-        {
-          "path": "src/components/atomic-crm/companies/CompanyCard.tsx",
           "type": "registry:component"
         },
         {
