@@ -1,7 +1,6 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { type AddressInfo, createServer } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
-import { compareRegion, openBoard, openPage, type Theme } from "./parity";
+import { compareRegion, openBoard, type Theme } from "./parity";
+import { regionOf, setUpStorybook } from "./storybook";
 
 const SCREEN = "components";
 const USER_MENU = "user-menu-opens-above-the-sidebar-card";
@@ -20,13 +19,8 @@ const OWNED_REGIONS = [
 ];
 const THEMES: Theme[] = ["light", "dark"];
 
-const HOST = "127.0.0.1";
-const STORY_PATH = "iframe.html?id=ui-foundation--controls&viewMode=story";
-const STORYBOOK_TIMEOUT_MS = 120_000;
-const STORY_TIMEOUT_MS = 30_000;
-
-const regionOf = (page: Page, region: string) =>
-  page.locator(`[data-region="${region}"]`);
+const STORY_ID = "ui-foundation--controls";
+const READY_REGION = "primary";
 
 const SHOW_STATE: Record<string, (page: Page) => Promise<void>> = {
   focus: (page) => regionOf(page, "focus").focus(),
@@ -50,18 +44,7 @@ const showState = async (page: Page, region: string) => {
   );
 };
 
-let storybook: ChildProcess;
-let storybookUrl: string;
-
-const openStory = async (options: Parameters<typeof openPage>[0]) => {
-  const page = await openPage(options);
-  await page.goto(`${storybookUrl}/${STORY_PATH}`);
-  await expect(regionOf(page, "primary")).toBeVisible({
-    timeout: STORY_TIMEOUT_MS,
-  });
-  await page.evaluate(() => document.fonts.ready);
-  return page;
-};
+const { openStory } = setUpStorybook();
 
 const outlineOf = (page: Page) =>
   regionOf(page, "focus").evaluate((element) => {
@@ -69,55 +52,13 @@ const outlineOf = (page: Page) =>
     return { outline, outlineOffset };
   });
 
-/** A fixed port could belong to the Storybook of another checkout. */
-const findFreePort = () =>
-  new Promise<number>((resolve) => {
-    const server = createServer().listen(0, HOST, () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
-
-test.beforeAll(async () => {
-  test.setTimeout(STORYBOOK_TIMEOUT_MS);
-  const port = await findFreePort();
-  storybookUrl = `http://${HOST}:${port}`;
-  let output = "";
-  storybook = spawn(
-    "npx",
-    [
-      ...["--no-install", "storybook", "dev", "--ci", "--exact-port"],
-      ...["--host", HOST, "--port", `${port}`],
-      ...["--disable-telemetry", "--no-version-updates"],
-    ],
-    // Its own process group lets afterAll stop the server that npx starts.
-    { detached: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const record = (chunk: Buffer) => (output += chunk);
-  storybook.stdout!.on("data", record);
-  storybook.stderr!.on("data", record);
-  const isReady = async () => {
-    if (storybook.exitCode !== null)
-      throw new Error(`Storybook stopped:\n${output}`);
-    return fetch(`${storybookUrl}/index.json`).then(
-      ({ ok }) => ok,
-      () => false,
-    );
-  };
-  await expect.poll(isReady, { timeout: STORYBOOK_TIMEOUT_MS }).toBe(true);
-});
-
-test.afterAll(() => {
-  if (storybook.exitCode === null) process.kill(-storybook.pid!);
-});
-
 for (const theme of THEMES) {
   for (const region of OWNED_REGIONS) {
     test(`${theme} ${SCREEN}/${region} matches its reference`, async ({
       browser,
     }, testInfo) => {
       const options = { browser, testInfo, screen: SCREEN, theme };
-      const page = await openStory(options);
+      const page = await openStory(options, STORY_ID, READY_REGION);
       await showState(page, region);
 
       await compareRegion({ ...options, page, region });
@@ -132,7 +73,7 @@ for (const theme of THEMES) {
   }, testInfo) => {
     const options = { browser, testInfo, screen: SCREEN, theme };
     const board = await openBoard(options);
-    const page = await openStory(options);
+    const page = await openStory(options, STORY_ID, READY_REGION);
     await showState(page, "focus");
 
     expect(await outlineOf(page)).toEqual(await outlineOf(board));

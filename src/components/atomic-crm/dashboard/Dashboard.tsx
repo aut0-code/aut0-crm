@@ -1,4 +1,4 @@
-import { useGetList } from "ra-core";
+import { useGetList, useTranslate } from "ra-core";
 
 import { config } from "../root/config";
 import type { Contact, ContactNote } from "../types";
@@ -10,12 +10,16 @@ import { RecentlyOpened } from "./RecentlyOpened";
 import { TasksList } from "./TasksList";
 import { Welcome } from "./Welcome";
 
-export const Dashboard = () => (
-  <>
-    <RecentlyOpened />
-    <DashboardContent />
-  </>
-);
+export const Dashboard = () => {
+  const translate = useTranslate();
+  return (
+    <>
+      <h1 className="sr-only">{translate("crm.layout.nav.today")}</h1>
+      <RecentlyOpened />
+      <DashboardContent />
+    </>
+  );
+};
 
 const DashboardContent = () => {
   const {
