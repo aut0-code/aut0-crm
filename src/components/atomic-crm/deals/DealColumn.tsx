@@ -26,7 +26,7 @@ export const DealColumn = ({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex-1 pb-8 max-md:min-w-64"
+      className="flex-1 pb-8 max-lg:min-w-64"
     >
       <div className="flex flex-col items-center">
         <h3 id={headingId} className="text-base font-medium">

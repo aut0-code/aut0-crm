@@ -6,6 +6,11 @@
 - `src/components/atomic-crm/root/defaultConfiguration.ts`
 - `src/components/atomic-crm/root/logos/**`
 - `src/components/atomic-crm/layout/Header.tsx`
+- `src/components/atomic-crm/layout/Layout.tsx`
+- `src/components/atomic-crm/layout/PersonCard.tsx`
+- `src/components/atomic-crm/layout/Sidebar.tsx`
+- `src/components/atomic-crm/layout/Topbar.tsx`
+- `src/components/admin/user-menu.tsx`
 - `src/components/atomic-crm/dashboard/MobileDashboard.tsx`
 - `src/components/atomic-crm/login/**`
 - `index.html`, `public/manifest.json`
@@ -17,10 +22,34 @@ Setup: a fresh isolated lane from the skill's Launch section, serving the produc
 
 1. Start recording browser requests, then open `http://127.0.0.1:5175/`. The sign-up screen and the browser tab read `aut0 CRM`. Sign up a synthetic operator with a unique address at example.invalid. The setup steps show `Install aut0 CRM`.
 2. Create the company Brand Shell Practice with no website and the contact Avery Test with no email address, then add one note to Avery. An email address or a website makes the avatars look up a remote image, which is outside this journey.
-3. The app uses hash routes. Open `http://127.0.0.1:5175/#/` and `http://127.0.0.1:5175/#/contacts/<id>/show` at 1280×800 and 390×844. The header shows `aut0 CRM` with the a0 monogram in light and dark themes, and the browser tab reads `aut0 CRM`. On mobile the contact header shows the contact's name, so check the product title there on the dashboard. No `Atomic CRM` text is visible on any screen.
-4. Tab through the header and the navigation at both sizes. Focus stays visible, and Dashboard, Contacts and search still open. On desktop the user menu also opens. On mobile there is no user menu: the Settings link in the bottom navigation opens `/#/settings`.
+3. The app uses hash routes. Open `http://127.0.0.1:5175/#/` and `http://127.0.0.1:5175/#/contacts/<id>/show` at 1280×800 and 390×844. On desktop the navy sidebar shows the white aut0 logo with `CRM`, in light and dark themes. On mobile the header shows the aut0 logo and `aut0 CRM`. The browser tab reads `aut0 CRM`. On mobile the contact header shows the contact's name, so check the product title there on the dashboard. No `Atomic CRM` text is visible on any screen.
+4. Tab through the header and the navigation at both sizes. Focus stays visible, and Today (Dashboard on mobile), Contacts and search still open. On desktop the person card also opens the user menu. On mobile there is no user menu: the Settings link in the bottom navigation opens `/#/settings`.
 5. List the origins of the recorded requests. The only host is 127.0.0.1.
 6. Log out from the user menu on desktop and from `/#/settings` on mobile. The login screen shows `aut0 CRM` at both sizes, with no `Atomic CRM` text.
+7. At 1280×800, sign in again as the operator, who is an administrator. Open Approvals, Contacts, Companies, Deals and Today from the sidebar. The address is `/#/approvals`, `/#/contacts`, `/#/companies`, `/#/deals` and `/#/`, and the open section has the highlighted row. Open Avery Test: Contacts stays highlighted. Scroll the page: the sidebar stays in place.
+8. The person card at the bottom of the sidebar shows the operator's full name and `Administrator`. Click it: the menu opens above the card with Profile, Users, Settings, Import data, Changelog and Log out, in that order. Open each of the first five, then log out.
+9. Add an ordinary member straight in the lane database, because the app's invitation screen sends mail. On a shifted lane slot, export `VITE_SUPABASE_URL` with that lane's API first.
+
+   ```sh
+   node --env-file=.env.e2e --input-type=module <<'MEMBER'
+   import { createClient } from "@supabase/supabase-js";
+   const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key } = process.env;
+   if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+   const db = createClient(url, key, { auth: { persistSession: false } });
+   const id = crypto.randomUUID();
+   const email = `member-${id.slice(0, 8)}@example.invalid`;
+   const password = "synthetic-password";
+   const invitation = await db.from("user_invitations").insert({ user_id: id });
+   if (invitation.error) throw invitation.error;
+   const user = await db.auth.admin.createUser({ id, email, password, email_confirm: true, user_metadata: { first_name: "Morgan", last_name: "Member" } });
+   if (user.error) throw user.error;
+   const sale = await db.from("sales").select("email, administrator").eq("user_id", id).single();
+   if (sale.error) throw sale.error;
+   console.log({ ...sale.data, password });
+   MEMBER
+   ```
+
+   The command prints `administrator: false`. Sign in as that member at 1280×800. The person card shows `Morgan Member` and `Member`. Its menu has Profile, Import data, Changelog and Log out, with no Users and no Settings.
 
 ## Teardown and evidence
 
