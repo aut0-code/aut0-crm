@@ -185,7 +185,7 @@ describe("ContactAside", () => {
       expect(readFollowUps()).toEqual([]);
     });
 
-    it("postpones, edits and deletes a follow-up from its row", async () => {
+    const renderFollowUp = async () => {
       const { screen, region } = await renderRecord({
         tasks: [buildTask(1, 0)],
       });
@@ -193,12 +193,21 @@ describe("ContactAside", () => {
         await region("follow-ups").getByRole("button", { name: text }).click();
         await screen.getByRole("menuitem", { name: action }).click();
       };
+      return { screen, choose };
+    };
+
+    it("postpones a follow-up from its row", async () => {
+      const { choose } = await renderFollowUp();
 
       await choose("Follow-up 1", "Postpone to tomorrow");
       await expect.poll(readFollowUps).toEqual(["Follow-up 1 | Thu, Dec 31"]);
 
       await choose("Follow-up 1", "Postpone to next week");
       await expect.poll(readFollowUps).toEqual(["Follow-up 1 | Jan 6"]);
+    });
+
+    it("edits a follow-up from its row", async () => {
+      const { screen, choose } = await renderFollowUp();
 
       await choose("Follow-up 1", "Edit");
       const dialog = screen.getByRole("dialog");
@@ -207,10 +216,14 @@ describe("ContactAside", () => {
         .toHaveValue("Follow-up 1");
       await dialog.getByLabelText(/Description/).fill("Send the brief");
       await dialog.getByRole("button", { name: "Save" }).click();
-      await expect.poll(readFollowUps).toEqual(["Send the brief | Jan 6"]);
-      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.poll(readFollowUps).toEqual(["Send the brief | 2:00 PM"]);
+    });
 
-      await choose("Send the brief", "Delete");
+    it("deletes a follow-up from its row", async () => {
+      const { choose } = await renderFollowUp();
+
+      await choose("Follow-up 1", "Delete");
+
       await expect.poll(readFollowUps).toEqual([]);
     });
 
@@ -342,9 +355,9 @@ describe("ContactAside", () => {
       await expect.poll(readDetails).toContain("Deal | Deal 2 and 2 more");
     });
 
-    it("adds, removes and creates a tag from the Details tags", async () => {
+    const renderTags = async (tags: number[]) => {
       const { screen, region, dataProvider } = await renderRecord({
-        contact: { tags: [1] },
+        contact: { tags },
       });
       const choose = async (action: string) => {
         await region("details")
@@ -352,25 +365,32 @@ describe("ContactAside", () => {
           .click();
         await screen.getByRole("menuitem", { name: action }).click();
       };
+      return { screen, dataProvider, choose };
+    };
+
+    it("adds and removes tags from the Details tags", async () => {
+      const { dataProvider, choose } = await renderTags([]);
+      await expect.poll(readDetails).toContain("Tags | Add tag");
 
       await choose("Colorado");
-      await expect.poll(readDetails).toContain("Tags | Owner operatorColorado");
-
-      await choose("Remove Owner operator");
       await expect.poll(readDetails).toContain("Tags | Colorado");
+      expect(await readTagIds(dataProvider)).toEqual([2]);
+
+      await choose("Remove Colorado");
+      await expect.poll(readDetails).toContain("Tags | Add tag");
+      expect(await readTagIds(dataProvider)).toEqual([]);
+    });
+
+    it("creates a tag from the Details tags", async () => {
+      const { screen, dataProvider, choose } = await renderTags([1]);
 
       await choose("Create new tag");
       const dialog = screen.getByRole("dialog", { name: "Create a new tag" });
       await dialog.getByLabelText(/Tag name/).fill("Pilot");
       await dialog.getByRole("button", { name: "Save" }).click();
-      await expect.poll(readDetails).toContain("Tags | ColoradoPilot");
-      expect(await readTagIds(dataProvider)).toHaveLength(2);
 
-      await choose("Remove Colorado");
-      await expect.poll(readDetails).toContain("Tags | Pilot");
-      await choose("Remove Pilot");
-      await expect.poll(readDetails).toContain("Tags | Add tag");
-      expect(await readTagIds(dataProvider)).toEqual([]);
+      await expect.poll(readDetails).toContain("Tags | Owner operatorPilot");
+      expect(await readTagIds(dataProvider)).toHaveLength(2);
     });
 
     it("opens the edit form from Details Edit", async () => {

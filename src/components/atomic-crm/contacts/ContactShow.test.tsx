@@ -388,7 +388,7 @@ describe("contact header", () => {
       </StoryWrapper>,
     );
     await expect
-      .element(screen.getByRole("button", { name: "Add follow-up" }))
+      .element(screen.getByRole("button", { name: "Add follow-up" }).first())
       .toBeVisible();
     return { screen, dataProvider: dataProvider! };
   };
