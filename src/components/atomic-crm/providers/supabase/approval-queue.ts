@@ -1,4 +1,5 @@
 import type { PostgrestError } from "@supabase/supabase-js";
+import type { QueryClient } from "@tanstack/react-query";
 import { HttpError, type Identifier } from "ra-core";
 
 import type { Contact, Sale } from "../../types";
@@ -226,6 +227,11 @@ export const fetchPendingApprovalCount = async (): Promise<number> => {
   });
   if (error) throw new HttpError(error.message, status, error);
   return count ?? 0;
+};
+
+/** The sidebar outlives route changes, so opening a page does not reload its count. */
+export const refreshPendingApprovalCount = (client: QueryClient): void => {
+  void client.invalidateQueries({ queryKey: PENDING_APPROVAL_COUNT_QUERY_KEY });
 };
 
 export const formatApprovalCount = (count = 0): string | null => {

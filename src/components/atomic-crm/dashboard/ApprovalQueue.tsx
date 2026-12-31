@@ -18,6 +18,7 @@ import {
   APPROVAL_QUEUE_QUERY_KEY,
   fetchApprovalQueue,
   QUEUE_SECTION_LIMIT,
+  refreshPendingApprovalCount,
   type ApprovalDecision,
   type ApprovalQueueData,
   type ApprovalQueueItem,
@@ -31,7 +32,11 @@ export const ApprovalQueue = () => {
   const hasBackend = isSupabaseBackend();
   const { data, error, refetch } = useQuery({
     queryKey: APPROVAL_QUEUE_QUERY_KEY,
-    queryFn: () => fetchApprovalQueue().catch(rejectExpiredSession),
+    queryFn: async ({ client }) => {
+      const loaded = await fetchApprovalQueue().catch(rejectExpiredSession);
+      refreshPendingApprovalCount(client);
+      return loaded;
+    },
     enabled: hasBackend,
     // The Supabase client already retries dropped requests.
     retry: false,

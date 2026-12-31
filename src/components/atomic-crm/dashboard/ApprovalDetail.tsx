@@ -25,6 +25,7 @@ import {
   decideOutreachDraft,
   fetchApprovalDraft,
   getDecisionErrorKey,
+  refreshPendingApprovalCount,
   type ApprovalDecision,
   type ApprovalDraft,
   type ApprovalRecipient,
@@ -51,7 +52,12 @@ export const ApprovalDetail = () => {
     refetch,
   } = useQuery({
     queryKey: ["approval-draft", draftId],
-    queryFn: () => fetchApprovalDraft(draftId).catch(rejectExpiredSession),
+    queryFn: async ({ client }) => {
+      const loaded =
+        await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
+      refreshPendingApprovalCount(client);
+      return loaded;
+    },
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
     staleTime: Infinity,
