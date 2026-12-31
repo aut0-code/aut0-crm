@@ -37,6 +37,12 @@ vi.mock("../providers/supabase/supabase", async () => {
           `${pathname}${search}`,
           init?.body ? String(init.body) : null,
         );
+        if (init?.method === "HEAD") {
+          const headers = {
+            "Content-Range": `*/${(body as unknown[]).length}`,
+          };
+          return new Response(null, { status, headers });
+        }
         return Response.json(body, { status });
       },
     },
@@ -387,4 +393,31 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
       .toBeVisible();
     await expect.element(region("Decided")).not.toBeInTheDocument();
   });
+});
+
+it("counts the waiting drafts in the sidebar and updates the count after a decision", async () => {
+  await page.viewport(1440, 1360);
+  const subjects = ["Intro", "Follow-up", "Update"];
+  for (const subject of subjects) await prepare([write(JORDAN, subject)]);
+  await openAs(AVERY, "/");
+  const approvals = page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Approvals/ });
+
+  await expect.element(approvals).toHaveTextContent("Approvals3");
+  await expect.element(button("Avery Approver Approver")).toBeVisible();
+  await approvals.click();
+  const pending = region("Pending").getByRole("link");
+  await expect.poll(() => pending.elements()).toHaveLength(subjects.length);
+  for (const subject of subjects) {
+    await expect.element(pending.filter({ hasText: subject })).toBeVisible();
+  }
+
+  await pending.filter({ hasText: "Intro" }).click();
+  await button("Approve").click();
+
+  await expectText(region("Decision history"), "Approved");
+  await expect.element(approvals).toHaveTextContent("Approvals2");
+  await approvals.click();
+  await expect.poll(() => pending.elements()).toHaveLength(2);
 });

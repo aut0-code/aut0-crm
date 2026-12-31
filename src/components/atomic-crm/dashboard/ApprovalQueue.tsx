@@ -15,6 +15,7 @@ import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { RelativeDate } from "../misc/RelativeDate";
 import {
+  APPROVAL_QUEUE_QUERY_KEY,
   fetchApprovalQueue,
   QUEUE_SECTION_LIMIT,
   type ApprovalDecision,
@@ -29,7 +30,7 @@ export const ApprovalQueue = () => {
   const rejectExpiredSession = useRejectExpiredSession();
   const hasBackend = isSupabaseBackend();
   const { data, error, refetch } = useQuery({
-    queryKey: ["approval-queue"],
+    queryKey: APPROVAL_QUEUE_QUERY_KEY,
     queryFn: () => fetchApprovalQueue().catch(rejectExpiredSession),
     enabled: hasBackend,
     // The Supabase client already retries dropped requests.

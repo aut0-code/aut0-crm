@@ -21,6 +21,7 @@ import {
 } from "../companies/useAccountLinks";
 import { MobileBackButton } from "../misc/MobileBackButton";
 import {
+  APPROVAL_QUEUE_QUERY_KEY,
   decideOutreachDraft,
   fetchApprovalDraft,
   getDecisionErrorKey,
@@ -225,7 +226,7 @@ const DecisionForm = ({
       if (isSuccess) onReloaded();
     },
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["approval-queue"] }),
+      queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY }),
   });
   const reload = useMutation({
     mutationFn: () => refetch({ throwOnError: true }),

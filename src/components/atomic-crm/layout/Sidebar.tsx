@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
   Handshake,
@@ -10,7 +11,16 @@ import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { cn } from "@/lib/utils";
 
+import {
+  isSupabaseBackend,
+  useRejectExpiredSession,
+} from "../companies/useAccountLinks";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
+import {
+  fetchPendingApprovalCount,
+  formatApprovalCount,
+  PENDING_APPROVAL_COUNT_QUERY_KEY,
+} from "../providers/supabase/approval-queue";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { defaultTitle } from "../root/defaultConfiguration";
 import { PersonCard } from "./PersonCard";
@@ -50,8 +60,21 @@ const SECTIONS: Section[] = [
   },
 ];
 
+const useApprovalBadge = () => {
+  const rejectExpiredSession = useRejectExpiredSession();
+  const { data, isError } = useQuery({
+    queryKey: PENDING_APPROVAL_COUNT_QUERY_KEY,
+    queryFn: () => fetchPendingApprovalCount().catch(rejectExpiredSession),
+    enabled: isSupabaseBackend(),
+    retry: false,
+    meta: { persist: false },
+  });
+  return isError ? null : formatApprovalCount(data);
+};
+
 export const Sidebar = () => {
   const translate = useTranslate();
+  const approvalBadge = useApprovalBadge();
   const { darkModeLogo, title } = useConfigurationContext();
 
   return (
@@ -78,7 +101,11 @@ export const Sidebar = () => {
         className="flex flex-col gap-[3px]"
       >
         {SECTIONS.map((section) => (
-          <SectionLink key={section.to} {...section} />
+          <SectionLink
+            key={section.to}
+            {...section}
+            badge={section.to === ApprovalQueue.path ? approvalBadge : null}
+          />
         ))}
       </nav>
       <div className="flex-1" />
@@ -87,7 +114,13 @@ export const Sidebar = () => {
   );
 };
 
-const SectionLink = ({ to, pattern, label, Icon }: Section) => {
+const SectionLink = ({
+  to,
+  pattern,
+  label,
+  Icon,
+  badge,
+}: Section & { badge: string | null }) => {
   const translate = useTranslate();
   const isActive = matchPath(pattern, useLocation().pathname) !== null;
 
@@ -109,7 +142,12 @@ const SectionLink = ({ to, pattern, label, Icon }: Section) => {
           isActive ? "text-sidebar-nav-highlight" : "text-sidebar-nav-icon",
         )}
       />
-      {translate(label, { smart_count: 2 })}
+      <span className="flex-1">{translate(label, { smart_count: 2 })}</span>
+      {badge && (
+        <span className="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-sidebar-badge-bg px-1.5 text-[12.5px] font-semibold text-sidebar-badge-fg">
+          {badge}
+        </span>
+      )}
     </Link>
   );
 };

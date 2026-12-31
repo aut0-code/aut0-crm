@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNotify, type Identifier } from "ra-core";
 
 import { useRejectExpiredSession } from "../companies/useAccountLinks";
+import { APPROVAL_QUEUE_QUERY_KEY } from "../providers/supabase/approval-queue";
 import {
   createOutreachDraft,
   fetchContactDrafts,
@@ -31,8 +32,10 @@ export const useSaveDraft = (
   const notify = useNotify();
   const rejectExpiredSession = useRejectExpiredSession();
   // A refused save refreshes the list too: another session may have saved a newer version.
-  const refreshDrafts = () =>
-    queryClient.invalidateQueries({ queryKey: [DRAFTS_KEY] });
+  const refreshDrafts = () => {
+    void queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
+    return queryClient.invalidateQueries({ queryKey: [DRAFTS_KEY] });
+  };
   return useMutation({
     mutationFn: ({ channel, ...content }: DraftContent) => {
       const recipient = { ...content, contact_id: contactId };

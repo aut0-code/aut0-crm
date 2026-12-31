@@ -111,7 +111,13 @@ type QueueRevisionRow = RevisionRow & {
 
 type Names = Map<Identifier, string>;
 
+export const APPROVAL_QUEUE_QUERY_KEY = ["approval-queue"] as const;
+export const PENDING_APPROVAL_COUNT_QUERY_KEY = [
+  ...APPROVAL_QUEUE_QUERY_KEY,
+  "pending-count",
+] as const;
 export const QUEUE_SECTION_LIMIT = 50;
+const MAX_SHOWN_COUNT = 99;
 const ADDRESS_PREVIEW_COUNT = 3;
 
 const DECISION_ERROR_KEYS: Record<string, DecisionErrorKey> = {
@@ -204,19 +210,41 @@ const sortNewestFirst = (
       Number(b.draftId) - Number(a.draftId),
   );
 
+const selectPendingStates = (
+  columns: string,
+  options?: { count: "exact"; head: true },
+) =>
+  getSupabaseClient()
+    .from("crm_outreach_approval_state")
+    .select(columns, options)
+    .is("decision_id", null);
+
+export const fetchPendingApprovalCount = async (): Promise<number> => {
+  const { count, error, status } = await selectPendingStates("draft_id", {
+    count: "exact",
+    head: true,
+  });
+  if (error) throw new HttpError(error.message, status, error);
+  return count ?? 0;
+};
+
+export const formatApprovalCount = (count = 0): string | null => {
+  if (count === 0) return null;
+  return count > MAX_SHOWN_COUNT ? `${MAX_SHOWN_COUNT}+` : String(count);
+};
+
 export const fetchApprovalQueue = async (): Promise<ApprovalQueueData> => {
   const supabase = getSupabaseClient();
-  const readCurrentRevisions = () =>
-    supabase.from("crm_outreach_approval_state").select("current_revision_id");
   const states = await Promise.all([
     readRows<{ current_revision_id: Identifier }>(
-      readCurrentRevisions()
-        .is("decision_id", null)
+      selectPendingStates("current_revision_id")
         .order("current_revision_id", { ascending: false })
         .limit(QUEUE_SECTION_LIMIT),
     ),
     readRows<{ current_revision_id: Identifier }>(
-      readCurrentRevisions()
+      supabase
+        .from("crm_outreach_approval_state")
+        .select("current_revision_id")
         .not("decision_id", "is", null)
         .order("decided_at", { ascending: false })
         .limit(QUEUE_SECTION_LIMIT),

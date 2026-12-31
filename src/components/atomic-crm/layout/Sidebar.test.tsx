@@ -1,8 +1,23 @@
+import { focusManager } from "@tanstack/react-query";
 import type { UserIdentity } from "ra-core";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createTestAuthProvider, StoryWrapper } from "@/test/StoryWrapper";
+import { config } from "../root/config";
 import { Sidebar } from "./Sidebar";
+
+const { fetchMock } = vi.hoisted(() => {
+  window._atomicCrmConfig = {};
+  return { fetchMock: vi.fn<() => Promise<Response>>() };
+});
+vi.mock("../providers/supabase/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://crm.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: { fetch: fetchMock },
+  });
+  return { getSupabaseClient: () => client };
+});
 
 const OPERATOR = "Riley Chen";
 const LINK_HEIGHT = 44;
@@ -139,5 +154,113 @@ describe("Sidebar", () => {
     await expect
       .poll(menuItemNames)
       .toEqual(["Profile", "Import data", "Changelog", "Log out"]);
+  });
+});
+
+describe("Approvals waiting count", () => {
+  const approvalsLink = () => page.getByRole("link", { name: /^Approvals/ });
+  const answerCount = (count: number) =>
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(null, { headers: { "Content-Range": `*/${count}` } }),
+    );
+  const refuseCount = () =>
+    fetchMock.mockImplementation(
+      async () => new Response(null, { status: 403 }),
+    );
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+    config.supabaseUrl = "http://crm.invalid";
+    fetchMock.mockReset();
+    return () => {
+      delete config.supabaseUrl;
+      focusManager.setFocused(undefined);
+      document.documentElement.classList.remove("dark");
+    };
+  });
+
+  it.each([
+    [3, "3"],
+    [100, "99+"],
+  ])("shows %i waiting drafts as %s", async (count, label) => {
+    answerCount(count);
+
+    await renderSidebar();
+
+    await expect
+      .element(approvalsLink().getByText(label, { exact: true }))
+      .toBeVisible();
+  });
+
+  it("draws the badge as on the board in both themes", async () => {
+    answerCount(3);
+    await renderSidebar();
+    const badge = approvalsLink().getByText("3", { exact: true });
+    await expect.element(badge).toBeVisible();
+
+    for (const theme of ["light", "dark"]) {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      const { width, height } = badge.element().getBoundingClientRect();
+      const { backgroundColor, color, fontSize, fontWeight } = getComputedStyle(
+        badge.element(),
+      );
+      expect({
+        width,
+        height,
+        backgroundColor,
+        color,
+        fontSize,
+        fontWeight,
+      }).toEqual({
+        width: 22,
+        height: 22,
+        backgroundColor: "rgb(255, 255, 255)",
+        color: "rgb(26, 46, 69)",
+        fontSize: "12.5px",
+        fontWeight: "600",
+      });
+    }
+  });
+
+  it("shows no badge until the count has loaded", async () => {
+    let answer = (_response: Response) => {};
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await renderSidebar();
+    await expect.poll(() => fetchMock.mock.calls).toHaveLength(1);
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+
+    answer(new Response(null, { headers: { "Content-Range": "*/3" } }));
+
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals3");
+  });
+
+  it.each([
+    ["no draft is waiting any more", () => answerCount(0)],
+    ["refreshing the count fails", refuseCount],
+  ])("removes the badge when %s", async (_change, answer) => {
+    answerCount(3);
+    await renderSidebar();
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals3");
+    answer();
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+  });
+
+  it("asks for no count without a Supabase backend", async () => {
+    delete config.supabaseUrl;
+
+    await renderSidebar();
+
+    await expect.element(approvalsLink()).toHaveTextContent("Approvals");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
