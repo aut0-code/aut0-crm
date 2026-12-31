@@ -1,5 +1,8 @@
 import { ChevronLeft, Plus, RefreshCw } from "lucide-react";
+import jsonExport from "jsonexport/dist";
 import {
+  downloadCSV,
+  type Exporter,
   ListBase,
   useCreatePath,
   useGetIdentity,
@@ -16,11 +19,16 @@ import { cn } from "@/lib/utils";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import { useClearAllFilters } from "../misc/useClearAllFilters";
-import type { Company, CompanyType } from "../types";
+import type { Company, CompanyType, Sale } from "../types";
 import { CompanyEmpty, CompanyNoMatch } from "./CompanyEmpty";
 import { CompanyListBar } from "./CompanyListBar";
 import { CompanyListFilter } from "./CompanyListFilter";
 import { CompanyTable } from "./CompanyTable";
+import {
+  companyLocation,
+  VENDOR_LABELS,
+  vendorWording,
+} from "./companyWording";
 
 const NO_BREAK_SPACE = "\u00a0";
 
@@ -44,9 +52,46 @@ const useCompanyTotal = (type: CompanyType) =>
     filter: { company_type: type },
   }).total;
 
+const useCompanyExporter = (): Exporter<Company> => {
+  const translate = useTranslate();
+  return async (companies, fetchRelatedRecords) => {
+    const [vendors, sales] = await Promise.all([
+      fetchRelatedRecords<Company>(companies, "vendor_company_id", "companies"),
+      fetchRelatedRecords<Sale>(companies, "sales_id", "sales"),
+    ]);
+
+    const vendorOf = (company: Company) => {
+      const wording = vendorWording(company);
+      const label = translate(VENDOR_LABELS[wording]);
+      if (wording !== "outside_vendor") return label;
+      return (
+        company.vendor_name ||
+        vendors[company.vendor_company_id!]?.name ||
+        label
+      );
+    };
+    const managerOf = ({ sales_id }: Company) => {
+      const manager = sales[sales_id!];
+      return manager && `${manager.first_name} ${manager.last_name}`;
+    };
+
+    const rows = companies.map((company) => ({
+      ...company,
+      type: translate(
+        `resources.companies.company_types.${company.company_type ?? "provider"}`,
+      ),
+      location: companyLocation(company),
+      current_vendor: vendorOf(company),
+      account_manager: managerOf(company),
+    }));
+    downloadCSV(await jsonExport(rows), "companies");
+  };
+};
+
 const CompanyListTitle = () => {
   const translate = useTranslate();
   const createPath = useCreatePath();
+  const exporter = useCompanyExporter();
   const providers = useCompanyTotal("provider");
   const rcm = useCompanyTotal("rcm");
   const hasTotals = providers !== undefined && rcm !== undefined;
@@ -65,7 +110,7 @@ const CompanyListTitle = () => {
       }
       actions={
         <>
-          <ExportButton />
+          <ExportButton exporter={exporter} />
           <Link
             className={cn(buttonVariants())}
             to={createPath({ resource: "companies", type: "create" })}

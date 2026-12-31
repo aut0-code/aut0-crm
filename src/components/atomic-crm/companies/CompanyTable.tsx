@@ -15,6 +15,11 @@ import { TableShell } from "../misc/redesign/TableShell";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, CompanyType } from "../types";
 import { CompanyAvatar } from "./CompanyAvatar";
+import {
+  companyLocation,
+  VENDOR_LABELS,
+  vendorWording,
+} from "./companyWording";
 
 const TILE_SIZE = 36;
 
@@ -50,33 +55,20 @@ const TypePill = ({ type }: { type: CompanyType }) => {
 
 const CurrentVendor = ({ company }: { company: Company }) => {
   const translate = useTranslate();
-  const { company_type, vendor_arrangement, vendor_name } = company;
+  const wording = vendorWording(company);
+  const label = translate(VENDOR_LABELS[wording]);
 
-  if (company_type === "rcm") {
-    return (
-      <span className="text-muted-foreground">
-        {translate("crm.companies.table.vendor_does_not_apply")}
-      </span>
-    );
+  if (wording === "in_house") return label;
+  if (wording !== "outside_vendor") {
+    return <span className="text-muted-foreground">{label}</span>;
   }
-  if (!vendor_arrangement || vendor_arrangement === "not_known") {
-    return (
-      <span className="text-muted-foreground">
-        {translate("resources.companies.vendor_arrangements.not_known")}
-      </span>
-    );
-  }
-  const arrangement = translate(
-    `resources.companies.vendor_arrangements.${vendor_arrangement}`,
-  );
-  if (vendor_arrangement === "in_house") return arrangement;
   return (
-    vendor_name || (
+    company.vendor_name || (
       <ReferenceField
         source="vendor_company_id"
         reference="companies"
         link={false}
-        empty={arrangement}
+        empty={label}
       />
     )
   );
@@ -124,9 +116,7 @@ const CompanyRow = ({ company }: { company: Company }) => {
       <td>
         <TypePill type={company.company_type ?? "provider"} />
       </td>
-      <td className="truncate">
-        {[company.city, company.state_abbr].filter(Boolean).join(", ")}
-      </td>
+      <td className="truncate">{companyLocation(company)}</td>
       <td className="truncate">
         <CurrentVendor company={company} />
       </td>

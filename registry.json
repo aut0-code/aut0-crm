@@ -1312,6 +1312,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/companyWording.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/CurrentVendorCard.tsx",
           "type": "registry:component"
         },
