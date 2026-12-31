@@ -5,6 +5,7 @@ import {
   RecordContextProvider,
   useEditContext,
   useGetOne,
+  useTranslate,
   type MutationMode,
 } from "ra-core";
 
@@ -14,6 +15,7 @@ import { ContactAside } from "./ContactAside";
 import { ContactInputs } from "./ContactInputs";
 import { ContactLoadStatus } from "./ContactLoadStatus";
 import { FormToolbar } from "../layout/FormToolbar";
+import { PageTitle } from "../misc/redesign/PageTitle";
 import {
   cleanupContactForEdit,
   defaultEmailJsonb,
@@ -56,22 +58,29 @@ const normalizeContactArrayFields = (record: Contact) => ({
 
 const ContactEditContent = () => {
   const { isPending, record } = useEditContext<Contact>();
+  const translate = useTranslate();
   if (isPending || !record) return null;
   return (
-    <div className="mt-2 flex flex-wrap gap-8">
-      <Form
-        className="flex flex-1 flex-col gap-4"
-        record={normalizeContactArrayFields(record)}
-      >
-        <Card>
-          <CardContent>
-            <ContactInputs />
-            <FormToolbar />
-          </CardContent>
-        </Card>
-      </Form>
+    <div className="flex flex-col gap-6">
+      <PageTitle
+        data-region="title"
+        title={translate("crm.forms.edit_contact")}
+      />
+      <div className="flex flex-wrap gap-8">
+        <Form
+          className="flex flex-1 flex-col gap-4"
+          record={normalizeContactArrayFields(record)}
+        >
+          <Card>
+            <CardContent>
+              <ContactInputs />
+              <FormToolbar />
+            </CardContent>
+          </Card>
+        </Form>
 
-      <ContactEditAside record={record} />
+        <ContactEditAside record={record} />
+      </div>
     </div>
   );
 };

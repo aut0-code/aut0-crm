@@ -2,6 +2,7 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Contacts",
+  unnamed: "Contact #%{id}",
   side: {
     title: "Filter contacts",
     label: "Contacts tools",
@@ -15,6 +16,7 @@ const en = {
 
 const fr = {
   title: "Contacts",
+  unnamed: "Contact n° %{id}",
   side: {
     title: "Filtrer les contacts",
     label: "Outils des contacts",
