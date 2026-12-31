@@ -335,6 +335,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/fakerest/yearlyEstimate.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/fakerest/search.ts",
           "type": "registry:component"
         },
@@ -927,6 +931,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/estimateInput.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/dealUtils.ts",
           "type": "registry:component"
         },
@@ -936,6 +944,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/OnlyMineInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/EstimateDialog.tsx",
           "type": "registry:component"
         },
         {

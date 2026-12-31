@@ -31,6 +31,7 @@ import { mergeContacts } from "../commons/mergeContacts";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getContactTimeline } from "./contactTimeline";
 import { getSearchResults } from "./search";
+import { withYearlyEstimate } from "./yearlyEstimate";
 import type { CrmDataProvider } from "../types";
 import {
   authProvider as defaultAuthProvider,
@@ -649,7 +650,7 @@ export const createDataProvider = ({
           return {
             ...params,
             data: {
-              ...params.data,
+              ...withYearlyEstimate(params.data),
               created_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
             },
@@ -666,7 +667,7 @@ export const createDataProvider = ({
           return {
             ...params,
             data: {
-              ...params.data,
+              ...withYearlyEstimate(params.data, params.previousData),
               updated_at: new Date().toISOString(),
             },
           };
