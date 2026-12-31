@@ -33,6 +33,9 @@ const SEED_TIMEOUT_MS = 120_000;
 const LOAD_TIMEOUT_MS = 30_000;
 const STILL_MS = 500;
 const CONTACTS = "/contacts?perPage=9";
+const HOT_CONTACTS = `${CONTACTS}&filter=${encodeURIComponent(
+  JSON.stringify({ status: "hot" }),
+)}`;
 const INVITEE_EMAIL = "sam.rivera@example.com";
 const INVITEE_DOMAIN = "example.com";
 const OPENED_IN_ORDER = [
@@ -170,15 +173,13 @@ const waitForRestrictionCheckAndTimeline = async (
 // The next three press Enter: a click would leave the pointer on the page, and
 // the picture would show a hover style.
 const openLena = async (options: Options) => {
-  const page = await openScreen({ ...options, route: CONTACTS });
-  const section = regionOf(page, "side-section");
-  await section
-    .getByRole("button", { name: "Hot", exact: true })
-    .press("Enter");
-  await expect(page).toHaveURL(/status/);
+  // The record keeps the list it was opened from in the sidebar. Filtering here
+  // would leave the unfiltered rows on screen until the filtered ones arrive.
+  const page = await openScreen({ ...options, route: HOT_CONTACTS });
   await contactLink(page, "Lena Ortiz").press("Enter");
-  await expect(section.getByRole("link")).toContainText(
-    ["Lena Ortiz", "Priya Nair", "Marcus Webb", "Back to the list"],
+  // Unlike toContainText, toHaveText rejects the longer, unfiltered list.
+  await expect(regionOf(page, "side-section").getByRole("link")).toHaveText(
+    [/Lena Ortiz/, /Priya Nair/, /Marcus Webb/, "Back to the list"],
     { timeout: LOAD_TIMEOUT_MS },
   );
   // The Outreach drafts card has a second Compose draft button.

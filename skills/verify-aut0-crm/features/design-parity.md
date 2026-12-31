@@ -112,6 +112,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
    const [baseURL, ...only] = process.argv.slice(2);
    const testInfo = { project: { use: { baseURL } } };
    const contacts = "/contacts?perPage=9";
+   const hotContacts = `${contacts}&filter=${encodeURIComponent(JSON.stringify({ status: "hot" }))}`;
    const visible = (locator) => locator.first().waitFor({ timeout: 30_000 });
    const contact = (page, name) => page.locator('main a[href*="/contacts/"][href$="/show"]', { hasText: name }).first();
    const go = (page, hash) => page.goto(new URL(hash, page.url()).href);
@@ -128,11 +129,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
    const company = (name) => async (options) => at(await findCompanyRoute(options.browser, testInfo, name))(options);
    // Enter leaves no pointer on the page. A click would show a hover style in the picture.
    const lena = (isPhone) => async (options) => {
-     const page = await at(contacts)(options);
-     if (!isPhone) {
-       await page.locator('[data-region="side-section"]').getByRole("button", { name: "Hot", exact: true }).press("Enter");
-       await page.waitForURL(/status/);
-     }
+     const page = await at(isPhone ? contacts : hotContacts)(options);
      await contact(page, "Lena Ortiz").press("Enter");
      await visible(page.getByRole("link", { name: "Call" }));
      await visible(page.locator('[data-region="timeline"]').getByText("Pending approval"));
