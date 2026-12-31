@@ -149,10 +149,12 @@ const renderWithFailingCheck = async (check: (typeof checks)[number]) => {
   const screen = await renderPhone({
     dataProvider: {
       getOne: async (resource, params) => {
+        const answer = await base.getOne(resource, params);
+        // Decided on answering: a request can already be running when it starts to fail.
         if (isProspectFailing && params.meta?.prospect) {
           throw new Error("Synthetic failure");
         }
-        return base.getOne(resource, params);
+        return answer;
       },
     },
   });
