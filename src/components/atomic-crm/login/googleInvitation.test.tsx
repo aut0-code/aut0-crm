@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { memoryStore } from "ra-core";
 import { toast } from "sonner";
+import { page } from "vitest/browser";
 import { cleanup, render, type RenderResult } from "vitest-browser-react";
 
 import {
@@ -26,8 +27,12 @@ vi.mock("../root/config", () => ({
 
 const GOOGLE = "Continue with Google";
 const HINT = "Pick the Google account for the address above.";
+const ORDINARY_GOOGLE = "Sign in with Google";
 const DIVIDER = "or choose a password";
 const SERVER_ERROR = "Database error saving new user";
+const DESKTOP = { width: 1280, height: 800 };
+const PORTRAIT_PHONE = { width: 390, height: 844 };
+const LANDSCAPE_PHONE = { width: 844, height: 390 };
 
 const invitee = {
   id: 1,
@@ -80,7 +85,7 @@ const openInvitation = async () => {
  * Presses the button and stops the browser from leaving the test page. A page
  * that was left does nothing more, so this waits until the app has settled.
  */
-const leaveForGoogle = async (screen: RenderResult) => {
+const leaveForGoogle = async (screen: RenderResult, button = GOOGLE) => {
   const { navigation } = window as unknown as { navigation: EventTarget };
   const request = new Promise<URL>((resolve) => {
     let requested: URL | undefined;
@@ -97,8 +102,18 @@ const leaveForGoogle = async (screen: RenderResult) => {
     };
     navigation.addEventListener("navigate", follow);
   });
-  await screen.getByRole("button", { name: GOOGLE }).click();
+  await screen.getByRole("button", { name: button }).click();
   return request;
+};
+
+/** The browser restores the page that opened Google, as it was left. */
+const goBackFromGoogle = async (screen: RenderResult) => {
+  window.dispatchEvent(
+    new PageTransitionEvent("pageshow", { persisted: true }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: GOOGLE }))
+    .toBeEnabled();
 };
 
 const returnFromGoogle = (
@@ -119,6 +134,37 @@ const goToGoogleAndBack = async (
   await leaveForGoogle(screen);
   await screen.unmount();
   return returnFromGoogle(params, fragment);
+};
+
+/** Keeps the matching requests waiting until they are released. */
+const holdRequests = (part: string) => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise<void>((resolve) => {
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes(part)) {
+          resolve();
+          await released;
+        }
+        return server.fetch(input, init);
+      },
+    );
+  });
+  return { reached, release };
+};
+
+const CODE_EXCHANGE = "grant_type=pkce";
+
+/** The app replaces the whole page when it changes between its two layouts. */
+const rotatePhone = async () => {
+  const form = document.querySelector('[data-region="form"]');
+  await page.viewport(LANDSCAPE_PHONE.width, LANDSCAPE_PHONE.height);
+  await expect.poll(() => form?.isConnected).toBe(false);
 };
 
 const refusal = {
@@ -171,6 +217,7 @@ describe("Continue with Google on the invitation", () => {
     sessionStorage.clear();
     window.history.replaceState(null, "", `${vitestSearch || "?"}#`);
     toast.dismiss();
+    await page.viewport(DESKTOP.width, DESKTOP.height);
     config.googleSignInDomain = "aut0.io";
   });
 
@@ -222,6 +269,71 @@ describe("Continue with Google on the invitation", () => {
     await expect
       .element(screen.getByRole("button", { name: "Sign in", exact: true }))
       .toBeVisible();
+  });
+
+  it("opens Today when the phone rotates while the code is exchanged", async () => {
+    await page.viewport(PORTRAIT_PHONE.width, PORTRAIT_PHONE.height);
+    server.pickGoogleAccount(invitee);
+    const exchange = holdRequests(CODE_EXCHANGE);
+    const screen = await goToGoogleAndBack({ code: "synthetic-code" });
+    await exchange.reached;
+
+    await rotatePhone();
+    exchange.release();
+
+    await expectToday(screen, invitee.first_name);
+    expect((await readSharedSession())?.user.id).toBe(invitee.user_id);
+    expect(server.signedOutUserIds).toEqual([]);
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it("opens Today when the phone rotates while the member is signed in", async () => {
+    await page.viewport(PORTRAIT_PHONE.width, PORTRAIT_PHONE.height);
+    server.pickGoogleAccount(invitee);
+    const exchange = holdRequests(CODE_EXCHANGE);
+    const screen = await goToGoogleAndBack({ code: "synthetic-code" });
+    await exchange.reached;
+    const signIn = holdRequests("/auth/v1/user");
+    exchange.release();
+    await signIn.reached;
+
+    await rotatePhone();
+    signIn.release();
+
+    await expectToday(screen, invitee.first_name);
+    expect(server.signedOutUserIds).toEqual([]);
+  });
+
+  it("shows the mismatch when the phone rotates while the code is exchanged", async () => {
+    await page.viewport(PORTRAIT_PHONE.width, PORTRAIT_PHONE.height);
+    server.pickGoogleAccount(colleague);
+    const exchange = holdRequests(CODE_EXCHANGE);
+    const screen = await goToGoogleAndBack({ code: "synthetic-code" });
+    await exchange.reached;
+
+    await rotatePhone();
+    exchange.release();
+
+    await expect.element(screen.getByRole("alert")).toHaveTextContent(MISMATCH);
+    expect(server.signedOutUserIds).toEqual([colleague.user_id]);
+    expect(await readSharedSession()).toBeNull();
+  });
+
+  it("does not sign in a person who left the invitation during the exchange", async () => {
+    server.pickGoogleAccount(invitee);
+    const exchange = holdRequests(CODE_EXCHANGE);
+    const screen = await goToGoogleAndBack({ code: "synthetic-code" });
+    await exchange.reached;
+
+    window.location.hash = "/login";
+    await expect
+      .element(screen.getByRole("heading", { name: "Welcome back" }))
+      .toBeVisible();
+    exchange.release();
+
+    await expect.poll(() => server.signedOutUserIds).toEqual([invitee.user_id]);
+    expect(await readSharedSession()).toBeNull();
+    expect(window.location.hash).toBe("#/login");
   });
 
   it("returns a refused account to the invitation, which still accepts a password", async () => {
@@ -285,6 +397,61 @@ describe("Continue with Google on the invitation", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toMatchTextContent("This Google account can't sign in.");
+  });
+
+  it("keeps a refused ordinary sign-in on the login page after an abandoned invitation", async () => {
+    const abandoned = await openInvitation();
+    await leaveForGoogle(abandoned);
+    await goBackFromGoogle(abandoned);
+    window.location.hash = "/login";
+    const request = await leaveForGoogle(abandoned, ORDINARY_GOOGLE);
+    await abandoned.unmount();
+
+    const screen = await returnFromGoogle(refusal);
+
+    expect(request.searchParams.has("code_challenge")).toBe(false);
+    await expect
+      .element(screen.getByRole("alert"))
+      .toMatchTextContent("This Google account can't sign in.");
+    await expect
+      .element(screen.getByRole("heading", { name: "Welcome back" }))
+      .toBeVisible();
+    expect(window.location.hash).toBe("#/login");
+  });
+
+  it("leaves another Google response alone after an abandoned invitation and an email sign-in", async () => {
+    const abandoned = await openInvitation();
+    await leaveForGoogle(abandoned);
+    await goBackFromGoogle(abandoned);
+    window.location.hash = "/login";
+    await abandoned.getByLabelText(/^Email/).fill(invitee.email);
+    await abandoned.getByLabelText(/^Password/).fill(FAKE_PASSWORD);
+    await abandoned
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await expectToday(abandoned, invitee.first_name);
+    await abandoned.unmount();
+
+    const screen = await returnFromGoogle(
+      { code: "consent-code", state: "synthetic-state" },
+      "/",
+    );
+
+    await expectToday(screen, invitee.first_name);
+    expect(window.location.search).toContain("code=consent-code");
+  });
+
+  it("claims the return of an invitation that was started again after going back", async () => {
+    const invitation = await openInvitation();
+    await leaveForGoogle(invitation);
+    await goBackFromGoogle(invitation);
+    await leaveForGoogle(invitation);
+    await invitation.unmount();
+
+    const screen = await returnFromGoogle(refusal);
+
+    await expect.element(screen.getByRole("alert")).toHaveTextContent(MISMATCH);
+    expect(window.location.hash).toBe("#/set-password");
   });
 
   it("offers only a password while Google is not configured", async () => {

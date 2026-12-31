@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
+  useAuthProvider,
   useEvent,
-  useLogin,
   useNotify,
   useRedirect,
   useTranslate,
@@ -38,11 +38,15 @@ type LinkState =
 const useLinkContent = () => {
   const [state, setState] = useState<LinkState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const login = useLogin();
+  const authProvider = useAuthProvider();
   const notify = useNotify();
-  const signIn = useEvent((session: Session) => login({ session }, "/"));
+  const redirect = useRedirect();
+  const signIn = useEvent(async (session: Session) =>
+    authProvider?.login({ session }),
+  );
   const showState = useEvent((nextState: LinkState) => {
     setState(nextState);
+    if (nextState.status === "joined") redirect("/");
     if (nextState.status === "invite" && nextState.google === "failed") {
       notify("ra.auth.sign_in_error", { type: "error" });
     }

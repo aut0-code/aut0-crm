@@ -16,6 +16,7 @@ import {
 import { removeOAuthReturn } from "./oauthReturn";
 
 const GOOGLE_ATTEMPT_KEY = "aut0.crm.google_invitation";
+const INVITATION_HASH = "#/set-password";
 
 export type OpenedLink =
   | Exclude<LinkContent, { status: "invite" }>
@@ -50,6 +51,15 @@ export const startGoogleInvitation = (): SupabaseClient => {
   return createGoogleClient();
 };
 
+const forgetGoogleReturn = (): void =>
+  savePendingLink({ ...readPendingLink(), google: undefined });
+
+/** Another sign-in must not have its response taken for the invitation's. */
+export const abandonGoogleInvitation = (): void => {
+  forgetGoogleAttempt();
+  if (readPendingLink().google) forgetGoogleReturn();
+};
+
 const parseGoogleReturn = (search: string): GoogleReturn | undefined => {
   const params = new URLSearchParams(search);
   const code = params.get("code");
@@ -68,6 +78,12 @@ const parseGoogleReturn = (search: string): GoogleReturn | undefined => {
   }
 };
 
+/**
+ * The page is replaced when a phone rotates into the other layout, but a code
+ * works once: every page of this load shares one answer until one has shown it.
+ */
+let openedReturn: Promise<OpenedLink> | undefined;
+
 /** Google returns to the app root, so this must run before the router starts. */
 export const catchGoogleReturn = (): void => {
   const pendingLink = readPendingLink();
@@ -75,34 +91,39 @@ export const catchGoogleReturn = (): void => {
 
   const google = parseGoogleReturn(window.location.search);
   savePendingLink({ ...pendingLink, google });
-  if (google) removeOAuthReturn("#/set-password");
+  if (!google) return;
+  openedReturn = undefined;
+  removeOAuthReturn(INVITATION_HASH);
 };
 
-const takeGoogleReturn = (): GoogleReturn | undefined => {
-  const { google, ...pendingLink } = readPendingLink();
-  if (google == null || google === "started") return undefined;
-  savePendingLink(pendingLink);
-  return google;
+/** False once the person left the page or opened another link. */
+const isAwaitingCode = (code: string): boolean => {
+  const { google } = readPendingLink();
+  return (
+    window.location.hash.startsWith(INVITATION_HASH) &&
+    typeof google === "object" &&
+    google.result === "code" &&
+    google.code === code
+  );
 };
 
 const joinWithGoogle = async (
   code: string,
   userId: string,
   signIn: (session: Session) => Promise<unknown>,
-  signal: AbortSignal,
-): Promise<"joined" | "mismatch" | "failed"> => {
+): Promise<"joined" | "mismatch" | "failed" | undefined> => {
   const { auth } = createGoogleClient();
   try {
     const { data, error } = await auth.exchangeCodeForSession(code);
     if (error) return "failed";
     // The database only accepts a Google address equal to the member's own, so
     // the same member means that Google verified the invited address.
-    if (signal.aborted || data.user.id !== userId) {
+    const isInvitee = data.user.id === userId;
+    if (!isInvitee || !isAwaitingCode(code)) {
       await auth.signOut({ scope: "local" });
-      return "mismatch";
+      return isInvitee ? undefined : "mismatch";
     }
     await signIn(data.session);
-    clearPendingLink();
     return "joined";
   } catch {
     return "failed";
@@ -111,22 +132,16 @@ const joinWithGoogle = async (
   }
 };
 
-export const openInvitationLink = async (
+const openGoogleReturn = async (
+  google: GoogleReturn,
   signIn: (session: Session) => Promise<unknown>,
-  signal: AbortSignal,
 ): Promise<OpenedLink> => {
   const link = await loadLink();
-  if (signal.aborted || link.status !== "invite") return link;
+  if (link.status !== "invite") return link;
 
-  const google = takeGoogleReturn();
-  switch (google?.result) {
+  switch (google.result) {
     case "code": {
-      const outcome = await joinWithGoogle(
-        google.code,
-        link.userId,
-        signIn,
-        signal,
-      );
+      const outcome = await joinWithGoogle(google.code, link.userId, signIn);
       return outcome === "joined"
         ? { status: "joined" }
         : { ...link, google: outcome };
@@ -137,5 +152,24 @@ export const openInvitationLink = async (
       return { ...link, google: "failed" };
     default:
       return link;
+  }
+};
+
+export const openInvitationLink = async (
+  signIn: (session: Session) => Promise<unknown>,
+  signal: AbortSignal,
+): Promise<OpenedLink> => {
+  const { google } = readPendingLink();
+  if (google == null || google === "started") return loadLink();
+
+  openedReturn ??= openGoogleReturn(google, signIn);
+  try {
+    const link = await openedReturn;
+    if (signal.aborted) return link;
+    if (link.status === "joined") clearPendingLink();
+    else forgetGoogleReturn();
+    return link;
+  } finally {
+    if (!signal.aborted) openedReturn = undefined;
   }
 };
