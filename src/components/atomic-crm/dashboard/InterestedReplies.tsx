@@ -116,6 +116,11 @@ const readInterestedReplies = async (
   });
 };
 
+export const INTERESTED_REPLIES_KEY = [
+  "crm_activity_events",
+  "interested-replies",
+] as const;
+
 export const InterestedReplies = () => {
   const translate = useTranslate();
   const dataProvider = useDataProvider();
@@ -126,7 +131,7 @@ export const InterestedReplies = () => {
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["crm_activity_events", "interested-replies"],
+    queryKey: INTERESTED_REPLIES_KEY,
     queryFn: () => readInterestedReplies(dataProvider),
     enabled: hasBackend,
     meta: { persist: false },
