@@ -160,6 +160,10 @@ for (const theme of THEMES) {
       const { page } = await openLena(browser, testInfo, theme);
       // The pointer rests where the contact was in the list.
       await page.mouse.move(0, REGIONS[SCREEN].viewport[1] - 1);
+      // The refresh button shows a spinner until every request is done.
+      await expect(
+        regionOf(page, "topbar").locator(".animate-spin"),
+      ).toHaveCount(0);
 
       await compareRegion({
         page,
