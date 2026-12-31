@@ -1,27 +1,28 @@
 import { useGetList, useTranslate } from "ra-core";
 
+import { PageTitle } from "../misc/redesign/PageTitle";
 import { config } from "../root/config";
 import type { Contact, ContactNote } from "../types";
 import { DashboardActivityLog } from "./DashboardActivityLog";
 import { DashboardStepper } from "./DashboardStepper";
 import { DealsChart } from "./DealsChart";
+import { DecisionBand } from "./DecisionBand";
 import { HotContacts } from "./HotContacts";
 import { RecentlyOpened } from "./RecentlyOpened";
 import { TasksList } from "./TasksList";
+import { useTodayLabel } from "./useTodayLabel";
 import { Welcome } from "./Welcome";
 
-export const Dashboard = () => {
-  const translate = useTranslate();
-  return (
-    <>
-      <h1 className="sr-only">{translate("crm.layout.nav.today")}</h1>
-      <RecentlyOpened />
-      <DashboardContent />
-    </>
-  );
-};
+export const Dashboard = () => (
+  <>
+    <RecentlyOpened />
+    <DashboardContent />
+  </>
+);
 
 const DashboardContent = () => {
+  const translate = useTranslate();
+  const todayLabel = useTodayLabel();
   const {
     data: dataContact,
     total: totalContact,
@@ -44,36 +45,49 @@ const DashboardContent = () => {
 
   const isPending = isPendingContact || isPendingContactNotes || isPendingDeal;
 
-  if (isPending) {
-    return null;
+  const setupTitle = (
+    <h1 className="sr-only">{translate("crm.layout.nav.today")}</h1>
+  );
+
+  if (!isPending && totalContact === 0) {
+    return (
+      <>
+        {setupTitle}
+        <DashboardStepper step={1} />
+      </>
+    );
   }
 
-  if (!totalContact) {
-    return <DashboardStepper step={1} />;
-  }
-
-  if (!totalContactNotes) {
-    return <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />;
+  if (!isPending && totalContact && totalContactNotes === 0) {
+    return (
+      <>
+        {setupTitle}
+        <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
+      </>
+    );
   }
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 mt-1">
-      <div className="xl:col-span-3">
-        <div className="flex flex-col gap-4">
-          {config.isDemo ? <Welcome /> : null}
-          <HotContacts />
+    <div className="flex flex-col gap-6">
+      <PageTitle
+        data-region="title"
+        title={translate("crm.today.title")}
+        subtitle={todayLabel}
+      />
+      <DecisionBand variant="desktop" />
+      {isPending ? null : (
+        <div className="flex flex-wrap items-start gap-6">
+          <div className="flex min-w-0 flex-[3_1_500px] flex-col gap-6">
+            <TasksList />
+            <DashboardActivityLog />
+          </div>
+          <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-6">
+            {config.isDemo ? <Welcome /> : null}
+            {totalDeal ? <DealsChart /> : null}
+            <HotContacts />
+          </div>
         </div>
-      </div>
-      <div className="xl:col-span-6">
-        <div className="flex flex-col gap-6">
-          {totalDeal ? <DealsChart /> : null}
-          <DashboardActivityLog />
-        </div>
-      </div>
-
-      <div className="xl:col-span-3">
-        <TasksList />
-      </div>
+      )}
     </div>
   );
 };
