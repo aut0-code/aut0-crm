@@ -61,7 +61,7 @@ export const DealForm = ({
     <DialogTitle>{title}</DialogTitle>
     <Form className="flex min-h-0 flex-col gap-4" {...props}>
       {/* The negative margin leaves room for the focus rings that scrolling would clip. */}
-      <div className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto p-1">
+      <div className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto p-1 *:grid-cols-1">
         {children}
       </div>
       <DealDialogActions start={start}>

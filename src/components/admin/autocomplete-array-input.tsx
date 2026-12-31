@@ -226,8 +226,12 @@ export const AutocompleteArrayInput = (
             <div className="group min-h-10 max-md:min-h-11 rounded-lg bg-card border border-input px-3 py-1.75 text-[14.5px] transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-field-halo">
               <div className="flex flex-wrap gap-1">
                 {selectedChoices.map((choice) => (
-                  <Badge key={getChoiceValue(choice)} variant="outline">
-                    {getInputText(choice)}
+                  <Badge
+                    key={getChoiceValue(choice)}
+                    variant="outline"
+                    className="max-w-full"
+                  >
+                    <span className="truncate">{getInputText(choice)}</span>
                     <button
                       className="ml-1 rounded-full outline-none ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2"
                       onKeyDown={(e) => {
@@ -277,7 +281,7 @@ export const AutocompleteArrayInput = (
                   onBlur={() => setOpen(false)}
                   onFocus={() => setOpen(true)}
                   placeholder={placeholder}
-                  className="ml-2 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+                  className="max-w-full flex-1 bg-transparent pl-2 outline-none placeholder:text-muted-foreground"
                 />
               </div>
             </div>

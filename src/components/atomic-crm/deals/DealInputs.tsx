@@ -102,7 +102,7 @@ const DealTermInput = () => {
   return (
     <SelectInput
       source="term_months"
-      className="min-w-0 flex-[1_1_110px]"
+      className="min-w-max flex-[1_1_110px]"
       choices={[
         { id: "", name: notSet },
         ...terms.map((months) => ({
