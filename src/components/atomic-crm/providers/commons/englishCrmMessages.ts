@@ -1,5 +1,6 @@
 import { areaMessagesEn } from "./messages";
 import { accessMessages } from "./messages/access";
+import { sideSectionMessages } from "./messages/sideSection";
 import type { MessageSchema } from "./messages/types";
 
 export const englishCrmMessages = {
@@ -640,6 +641,7 @@ export const englishCrmMessages = {
   },
   crm: {
     ...areaMessagesEn,
+    sideSection: sideSectionMessages.en,
     action: {
       reset_password: "Reset Password",
     },

@@ -1,6 +1,7 @@
 import type { CrmMessages } from "./englishCrmMessages";
 import { areaMessagesFr } from "./messages";
 import { accessMessages } from "./messages/access";
+import { sideSectionMessages } from "./messages/sideSection";
 
 export const frenchCrmMessages = {
   resources: {
@@ -654,6 +655,7 @@ export const frenchCrmMessages = {
   },
   crm: {
     ...areaMessagesFr,
+    sideSection: sideSectionMessages.fr,
     action: {
       reset_password: "Réinitialiser le mot de passe",
     },
