@@ -1,6 +1,6 @@
 import { HttpError, type DataProvider } from "ra-core";
 import { render } from "vitest-browser-react";
-import { page, userEvent } from "vitest/browser";
+import { page, userEvent, type Locator } from "vitest/browser";
 import {
   StoryWrapper,
   buildCompany,
@@ -59,6 +59,11 @@ const clickBoard = () =>
   userEvent.click(document.querySelector('[data-slot="sheet-overlay"]')!, {
     position: { x: 20, y: 300 },
   });
+
+const waitForStillSheet = (sheet: Locator) =>
+  expect
+    .poll(() => sheet.element().getAnimations({ subtree: true }).length)
+    .toBe(0);
 
 const FILTERED_BOARD = `/deals?filter=${encodeURIComponent(
   JSON.stringify({ q: "Summit pilot" }),
@@ -253,6 +258,113 @@ describe("deal sheet", () => {
     await expect.element(sheet).not.toBeInTheDocument();
   });
 
+  it("says that a deal on the board no longer exists and offers no action on it", async () => {
+    const { dataProvider } = failingWith(new HttpError("No rows", 406));
+    const { screen, card } = await openAt("/deals", dataProvider);
+
+    await card.click();
+
+    const sheet = screen.getByRole("dialog", { name: "Deal" });
+    await expect.element(sheet.getByText("Deal not found")).toBeVisible();
+    await expect
+      .element(sheet.getByText("Summit pilot"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(sheet.getByRole("link", { name: "Edit" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(sheet.getByRole("button", { name: "More deal actions" }))
+      .not.toBeInTheDocument();
+  });
+
+  it.each([
+    { name: "browser back", leave: async () => window.history.back() },
+    { name: "Escape", leave: () => userEvent.keyboard("{Escape}") },
+  ])(
+    "takes a deal that no longer exists off the board on $name",
+    async ({ leave }) => {
+      const { dataProvider } = failingWith(new HttpError("No rows", 406));
+      const { screen, card, otherCard } = await openAt("/deals", dataProvider);
+      await expect.element(card).toBeVisible();
+      await dataProvider.delete("deals", { id: PILOT.id, previousData: PILOT });
+      await card.click();
+      await expect.element(screen.getByText("Deal not found")).toBeVisible();
+
+      await leave();
+
+      await expect.element(card).not.toBeInTheDocument();
+      await expect.element(otherCard).toBeVisible();
+    },
+  );
+
+  it("keeps showing a deal from the board when only its refresh fails", async () => {
+    const { dataProvider } = failingWith(new Error("Offline"));
+    const getOne = vi.spyOn(dataProvider, "getOne");
+    const { sheet, card } = await openAt("/deals", dataProvider);
+
+    await card.click();
+
+    await expect
+      .poll(() => getOne.mock.calls.some(([resource]) => resource === "deals"))
+      .toBe(true);
+    await waitForStillSheet(sheet);
+    await expect
+      .element(sheet.getByRole("link", { name: "Edit" }))
+      .toBeVisible();
+  });
+
+  const LONG_NAME =
+    "North Valley Orthopedic Surgery and Sports Medicine Associates – Commercial Insurance Reimbursement Services Agreement Renewal for Greater Metro and Northern Regional Outpatient Clinics";
+
+  it.each([
+    { width: 320, height: 568 },
+    { width: 568, height: 320 },
+  ])(
+    "lets the details of a deal with a long name scroll into view at $width by $height",
+    async ({ width, height }) => {
+      await page.viewport(width, height);
+      const { screen } = await openAt(
+        "/deals/1/show",
+        createProvider({
+          name: LONG_NAME,
+          fee_percent: 17.25,
+          term_months: 18,
+        }),
+      );
+      const sheet = screen.getByRole("dialog", { name: LONG_NAME });
+      const participants = sheet.getByRole("heading", {
+        name: /^Participants/,
+      });
+      await expect.element(participants).toBeInTheDocument();
+      await waitForStillSheet(sheet);
+
+      participants.element().scrollIntoView({ block: "center" });
+
+      const { top, bottom } = participants.element().getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(bottom).toBeLessThanOrEqual(height);
+    },
+  );
+
+  it("keeps the header in place while the details scroll on a small screen", async () => {
+    await page.viewport(320, 568);
+    const { sheet } = await openAt(
+      "/deals/1/show",
+      createProvider({ description: "Line\n".repeat(60) }),
+    );
+    await expect.element(sheet.getByText("15% of wins")).toBeVisible();
+    await waitForStillSheet(sheet);
+
+    sheet
+      .getByPlaceholder("Add a note")
+      .element()
+      .scrollIntoView({ block: "end" });
+
+    expect(
+      sheet.getByRole("banner").element().getBoundingClientRect().top,
+    ).toBe(0);
+  });
+
   it.each([320, 390, 768, 1024, 1440, 1920])(
     "scrolls nothing sideways at %i px",
     async (width) => {
@@ -265,9 +377,7 @@ describe("deal sheet", () => {
         }),
       );
       await expect.element(sheet.getByText("15% of wins")).toBeVisible();
-      await expect
-        .poll(() => sheet.element().getAnimations({ subtree: true }).length)
-        .toBe(0);
+      await waitForStillSheet(sheet);
 
       const box = sheet.element().getBoundingClientRect();
       const isPhone = width < 768;

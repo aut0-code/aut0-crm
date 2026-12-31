@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, SearchX } from "lucide-react";
 import {
   HttpError,
@@ -11,7 +11,7 @@ import {
   useShowContext,
   useTranslate,
 } from "ra-core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { DeleteButton } from "@/components/admin/delete-button";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +66,7 @@ export const DealShow = ({ open, id }: { open: boolean; id?: string }) => {
           pathname === "/deals" && (findDealCard(lastOpenId) || true)
         }
         overlayClassName="bg-scrim supports-backdrop-filter:backdrop-blur-none"
-        className="gap-0 p-0 text-[14.5px] leading-[1.45] outline-none data-[side=right]:w-full data-[side=right]:rounded-none data-[side=right]:border-0 data-[side=right]:sm:max-w-none data-[side=right]:md:w-[600px]"
+        className="gap-0 overflow-y-auto p-0 text-[14.5px] leading-[1.45] outline-none data-[side=right]:w-full data-[side=right]:rounded-none data-[side=right]:border-0 data-[side=right]:sm:max-w-none data-[side=right]:md:w-[600px]"
       >
         {lastOpenId ? (
           <ShowBase id={lastOpenId} queryOptions={{ onError: () => {} }}>
@@ -79,19 +79,24 @@ export const DealShow = ({ open, id }: { open: boolean; id?: string }) => {
 };
 
 const DealShowContent = () => {
-  const { record } = useShowContext<Deal>();
+  const { record, error } = useShowContext<Deal>();
+  // The board fills the cache, so a deal that no longer exists can still have a record here.
+  const deal = isNotFoundError(error) ? undefined : record;
 
   return (
     <>
-      <DealSheetHeader deal={record} />
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-2 wrap-break-word md:px-3">
-        {record ? <DealBody record={record} /> : <DealUnavailable />}
+      <DealSheetHeader deal={deal} />
+      <div className="min-h-1/2 flex-1 overflow-x-hidden overflow-y-auto py-2 wrap-break-word md:px-3">
+        {deal ? <DealBody record={deal} /> : <DealUnavailable />}
       </div>
     </>
   );
 };
 
 const NOT_FOUND_STATUSES = [404, 406];
+
+const isNotFoundError = (error: unknown) =>
+  error instanceof HttpError && NOT_FOUND_STATUSES.includes(error.status);
 
 const DealUnavailable = () => {
   const translate = useTranslate();
@@ -104,15 +109,7 @@ const DealUnavailable = () => {
         className="m-4"
       />
     );
-  if (error instanceof HttpError && NOT_FOUND_STATUSES.includes(error.status))
-    return (
-      <EmptyState
-        icon={SearchX}
-        title={translate("crm.deals.sheet.not_found_title")}
-        description={translate("crm.deals.sheet.not_found_description")}
-        className="m-4"
-      />
-    );
+  if (isNotFoundError(error)) return <DealNotFound />;
   return (
     <AlertBanner
       tone="error"
@@ -125,6 +122,28 @@ const DealUnavailable = () => {
     >
       {translate("crm.deals.sheet.load_error")}
     </AlertBanner>
+  );
+};
+
+const DealNotFound = () => {
+  const translate = useTranslate();
+  const queryClient = useQueryClient();
+
+  // Refreshes the board on the way out, because it can still show the deal's card.
+  useEffect(
+    () => () => {
+      queryClient.invalidateQueries({ queryKey: ["deals", "getList"] });
+    },
+    [queryClient],
+  );
+
+  return (
+    <EmptyState
+      icon={SearchX}
+      title={translate("crm.deals.sheet.not_found_title")}
+      description={translate("crm.deals.sheet.not_found_description")}
+      className="m-4"
+    />
   );
 };
 
