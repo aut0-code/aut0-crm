@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { SideFilterGroupLabelContext } from "./sideFilters";
 
 export const SideFilterGroup = ({
   icon: Icon,
@@ -24,7 +25,9 @@ export const SideFilterGroup = ({
           : "flex flex-col gap-[1px]"
       }
     >
-      {children}
+      <SideFilterGroupLabelContext.Provider value={label}>
+        {children}
+      </SideFilterGroupLabelContext.Provider>
     </div>
   </section>
 );

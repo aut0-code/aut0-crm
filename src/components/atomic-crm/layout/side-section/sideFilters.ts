@@ -33,6 +33,10 @@ export const toggleFilter = (value: FilterValues, filters: FilterValues) => {
     : { ...filters, ...value };
 };
 
+export const SideFilterGroupLabelContext = createContext<string | undefined>(
+  undefined,
+);
+
 type SideFilter = { keys: readonly string[]; applied: boolean };
 type RegisterSideFilter = (id: string, filter: SideFilter) => () => void;
 

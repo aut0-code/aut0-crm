@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
-import { CoreAdminContext, ListBase, memoryStore } from "ra-core";
+import {
+  CoreAdminContext,
+  ListBase,
+  memoryStore,
+  type DataProvider,
+} from "ra-core";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { render } from "vitest-browser-react";
 import { testI18nProvider } from "@/components/atomic-crm/providers/commons/i18nProvider";
 import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
+import type { Tag } from "@/components/atomic-crm/types";
 import { buildContact, createCrmDb } from "@/test/StoryWrapper";
 import { SideSectionSlot } from "./SideSectionSlot";
 
@@ -20,10 +26,21 @@ const AddressFilter = () => (
 
 export const renderContactsPage = (
   children: ReactNode,
-  { url = contactsUrl(), hasSlot = true } = {},
+  {
+    url = contactsUrl(),
+    hasSlot = true,
+    tags = [],
+    getList,
+  }: {
+    url?: string;
+    hasSlot?: boolean;
+    tags?: Tag[];
+    getList?: DataProvider["getList"];
+  } = {},
 ) => {
-  const dataProvider = createDataProvider({
+  const fakeDataProvider = createDataProvider({
     db: createCrmDb({
+      tags,
       contacts: [
         buildContact({ id: 1, status: "hot" }),
         buildContact({ id: 2, status: "hot" }),
@@ -32,6 +49,9 @@ export const renderContactsPage = (
     }),
     silent: true,
   });
+  const dataProvider = getList
+    ? { ...fakeDataProvider, getList }
+    : fakeDataProvider;
 
   return render(
     <MemoryRouter initialEntries={[url]}>
