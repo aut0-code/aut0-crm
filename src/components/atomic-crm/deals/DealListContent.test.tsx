@@ -324,6 +324,136 @@ describe("moving a deal with the keyboard on a wrapped board", () => {
       .toBeVisible();
   });
 
+  const buildLongNamedDeals = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      buildDeal({
+        id: index + 1,
+        name: `Harborview reimbursement agreement ${index + 1}`,
+        stage: "initial",
+        index,
+      }),
+    );
+  const caseyDeal = buildDeal({
+    id: 100,
+    name: "Casey agreement",
+    stage: "in-discussion",
+  });
+
+  it.each([
+    { count: 3, width: 768, height: 1024, target: "one deal" },
+    { count: 3, width: 768, height: 960, target: "one deal" },
+    { count: 4, width: 768, height: 1024, target: "one deal" },
+    { count: 12, width: 768, height: 1024, target: "one deal" },
+    { count: 12, width: 960, height: 800, target: "one deal" },
+    { count: 12, width: 768, height: 1024, target: "no deal" },
+  ])(
+    "saves a move of the last of $count cards to a stage with $target at $width by $height",
+    async ({ count, width, height, target }) => {
+      const { readStage } = await renderWrappedBoard({ width, height }, [
+        ...buildLongNamedDeals(count),
+        ...(target === "one deal" ? [caseyDeal] : []),
+      ]);
+
+      await lift(count);
+      await userEvent.keyboard("{ArrowRight}[Space]");
+
+      await expect.poll(() => readStage(count)).toBe("in-discussion");
+      await expect.poll(() => readColumnTops().size).toBeGreaterThan(1);
+      await expect.poll(() => isInView(getCard(count))).toBe(true);
+    },
+  );
+
+  it("saves a move to another stage after the card went down a long column", async () => {
+    const { readStage } = await renderWrappedBoard(
+      { width: 768, height: 1024 },
+      [...buildLongNamedDeals(12), caseyDeal],
+    );
+
+    await lift(1);
+    await userEvent.keyboard(`${"{ArrowDown}".repeat(11)}{ArrowRight}[Space]`);
+
+    await expect.poll(() => readStage(1)).toBe("in-discussion");
+  });
+
+  it("puts a lower card beside its row in a long column, even when Won is empty", async () => {
+    const { readStage } = await renderWrappedBoard(
+      { width: 768, height: 1024 },
+      [
+        ...buildLongNamedDeals(8),
+        ...buildLongNamedDeals(8).map((deal) => ({
+          ...deal,
+          id: Number(deal.id) + 100,
+          stage: "in-discussion",
+        })),
+      ],
+    );
+
+    await lift(8);
+    await userEvent.keyboard("{ArrowRight}[Space]");
+
+    await expect.poll(() => readStage(8)).toBe("in-discussion");
+    const order = [
+      ...getColumn("in-discussion").querySelectorAll("[data-rfd-draggable-id]"),
+    ].map((card) => card.getAttribute("data-rfd-draggable-id"));
+    expect(order.slice(-2)).toContain("8");
+  });
+
+  it("changes nothing when a lower card goes to another stage and back", async () => {
+    const { screen, readStage } = await renderWrappedBoard(
+      { width: 768, height: 1024 },
+      [...buildLongNamedDeals(12), caseyDeal],
+    );
+
+    await lift(12);
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowLeft}{ArrowLeft}");
+    await userEvent.keyboard("[Space]");
+
+    await expect.poll(() => readColumnTops().size).toBeGreaterThan(1);
+    expect(await readStage(12)).toBe("initial");
+    await expect
+      .element(screen.getByText(/Deal not moved/))
+      .not.toBeInTheDocument();
+  });
+
+  it("drops nothing when Escape follows a sideways move of a lower card", async () => {
+    const { readStage } = await renderWrappedBoard(
+      { width: 768, height: 1024 },
+      [...buildLongNamedDeals(4), caseyDeal],
+    );
+
+    await lift(4);
+    await userEvent.keyboard("{ArrowRight}{Escape}");
+
+    await expect.poll(() => readColumnTops().size).toBeGreaterThan(1);
+    await expect.poll(() => isInView(getCard(4))).toBe(true);
+    expect(await readStage(4)).toBe("initial");
+    expect(getColumn("initial").contains(getCard(4))).toBe(true);
+  });
+
+  it("leaves the board without an error while a drop still waits", async () => {
+    const { screen, readStage } = await renderWrappedBoard(
+      { width: 768, height: 1024 },
+      [...buildLongNamedDeals(4), caseyDeal],
+    );
+    const pressNow = (keyCode: number) =>
+      getCard(4).dispatchEvent(
+        new KeyboardEvent("keydown", {
+          keyCode,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+    await lift(4);
+    pressNow(39); // right arrow
+    pressNow(32); // space
+
+    await expect(screen.unmount()).resolves.not.toThrow();
+    await nextFrame();
+    await nextFrame();
+    expect(await readStage(4)).toBe("initial");
+  });
+
   it("does not scroll a board that already fits in one row", async () => {
     await renderBoard(
       Array.from({ length: 12 }, (_, id) =>
