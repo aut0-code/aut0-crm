@@ -59,8 +59,9 @@ const renderContact = async ({
   return {
     container,
     text: page.getByRole("textbox", { name: "Add a note" }),
+    // The header's button has "Status:" in its aria-label only, not in its text.
     noteStatus: (label: string) =>
-      page.getByRole("button", { name: `Status: ${label}` }).nth(1),
+      page.getByRole("button").filter({ hasText: `Status: ${label}` }),
     saveButton,
     readNotes,
     readContact,
@@ -104,6 +105,43 @@ describe("contact note composer", () => {
       },
     ]);
     await expect.poll(async () => (await readContact()).status).toBe("warm");
+  });
+
+  it("reverts a draft status to None without giving the contact a status", async () => {
+    const { text, noteStatus, saveButton, readNotes, readContact } =
+      await renderContact({ contact: { status: undefined } });
+
+    await text.fill("Only a draft");
+    await noteStatus("None").click();
+    await page.getByRole("menuitemradio", { name: "Hot" }).click();
+    await noteStatus("Hot").click();
+    await page.getByRole("menuitemradio", { name: "None" }).click();
+
+    await expect.element(noteStatus("None")).toBeVisible();
+    await expect.element(text).toHaveValue("Only a draft");
+
+    await saveButton.click();
+
+    await expect.element(page.getByText("Note added")).toBeVisible();
+    const [note] = await readNotes();
+    expect(note.text).toBe("Only a draft");
+    expect(note.status).toBeFalsy();
+    await expect
+      .poll(async () => (await readContact()).last_seen)
+      .not.toBe(buildContact({}).last_seen);
+    expect((await readContact()).status).toBeFalsy();
+  });
+
+  it("clears the contact's status when a note is saved with None", async () => {
+    const { text, noteStatus, saveButton, readContact } = await renderContact();
+
+    await text.fill("No longer interested");
+    await noteStatus("Hot").click();
+    await page.getByRole("menuitemradio", { name: "None" }).click();
+    await saveButton.click();
+
+    await expect.poll(async () => (await readContact()).status).toBeFalsy();
+    await expect.element(noteStatus("None")).toBeVisible();
   });
 
   it("adds a note with the contact's status above the earlier one", async () => {

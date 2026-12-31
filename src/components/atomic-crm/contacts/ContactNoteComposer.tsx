@@ -144,9 +144,15 @@ const NoteStatusPill = ({
     setValue("status", contactStatus);
   }, [contactStatus, setValue]);
 
+  const options = [
+    {
+      value: "",
+      label: translate("resources.contacts.background.status_none"),
+    },
+    ...noteStatuses,
+  ];
   const label =
-    noteStatuses.find(({ value }) => value === field.value)?.label ??
-    (field.value || translate("resources.contacts.background.status_none"));
+    options.find(({ value }) => value === field.value)?.label ?? field.value;
 
   return (
     <DropdownMenu>
@@ -158,7 +164,7 @@ const NoteStatusPill = ({
           value={field.value}
           onValueChange={field.onChange}
         >
-          {noteStatuses.map(({ value, label }) => (
+          {options.map(({ value, label }) => (
             <DropdownMenuRadioItem key={value} value={value} closeOnClick>
               {label}
             </DropdownMenuRadioItem>
