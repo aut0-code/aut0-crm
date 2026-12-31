@@ -3,6 +3,7 @@ import type { MessageSchema } from "./types";
 const en = {
   title: "Contacts",
   unnamed: "Contact #%{id}",
+  no_status: "No status",
   import: "Import",
   new: "New contact",
   search: "Search contacts",
@@ -114,6 +115,7 @@ const en = {
 const fr = {
   title: "Contacts",
   unnamed: "Contact n° %{id}",
+  no_status: "Aucun statut",
   import: "Importer",
   new: "Nouveau contact",
   search: "Rechercher des contacts",

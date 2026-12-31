@@ -4,6 +4,7 @@ import {
   RefreshCw,
   RotateCcw,
   Stethoscope,
+  User,
 } from "lucide-react";
 import { RecordContextProvider, useListContext, useTranslate } from "ra-core";
 import { type ReactNode, useState } from "react";
@@ -197,6 +198,7 @@ const ContactListEmptyMobile = () => {
 };
 
 const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
+  const translate = useTranslate();
   const dateLabel = useDateLabel();
   const name = useContactLabel()(contact);
   return (
@@ -205,7 +207,7 @@ const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
       className="flex gap-3 bg-card px-4 py-[13px] text-[15px] leading-[1.45] text-foreground no-underline transition-colors hover:bg-panel"
     >
       <span aria-hidden className="size-[42px] shrink-0">
-        <Avatar width={AVATAR_SIZE} />
+        <Avatar width={AVATAR_SIZE} fallback={<User size={20} />} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-[7px]">
         <span className="flex justify-between gap-2">
@@ -229,7 +231,12 @@ const ContactItemContentMobile = ({ contact }: { contact: Contact }) => {
         </span>
         <span className="flex flex-wrap gap-1.5">
           <ContactReachChip contact={contact} />
-          <ContactStatusChip status={contact.status} />
+          <ContactStatusChip
+            status={contact.status}
+            fallbackLabel={
+              contact.status?.trim() || translate("crm.contacts.no_status")
+            }
+          />
         </span>
       </span>
     </Link>

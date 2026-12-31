@@ -34,6 +34,7 @@ import {
   MobileLongText,
   MobileNoMatch,
   MobileProspects,
+  MobileSparseContacts,
   MobileSuccess,
   MobileWithNameSearch,
 } from "./ContactList.mobile.stories";
@@ -861,6 +862,40 @@ describe("ContactList", () => {
       expect([borderBottomWidth, borderRadius]).toEqual(["1px", "0px"]);
       const avatar = row.querySelector('[data-slot="avatar"]')!;
       expect(avatar.getBoundingClientRect().width).toBe(42);
+    });
+
+    it("keeps the avatar and both chips on contacts without a name or a configured status", async () => {
+      const screen = await render(<MobileSparseContacts />);
+      await expect.element(screen.getByText("Contact #1")).toBeVisible();
+
+      const readMarkers = (name: string) => {
+        const row = screen
+          .getByRole("listitem")
+          .filter({ hasText: name })
+          .element();
+        const avatar = row.querySelector('[data-slot="avatar"]');
+        return {
+          avatarWidth: avatar?.getBoundingClientRect().width,
+          hasAvatarContent:
+            !!avatar?.querySelector("svg") || !!avatar?.textContent,
+          chips: [...row.querySelectorAll("span.rounded-full.border")].map(
+            (chip) => chip.textContent,
+          ),
+        };
+      };
+
+      const drawn = { avatarWidth: 42, hasAvatarContent: true };
+      expect({
+        unset: readMarkers("Contact #1"),
+        blank: readMarkers("Contact #2"),
+        unconfigured: readMarkers("Avery"),
+        configured: readMarkers("Blake"),
+      }).toEqual({
+        unset: { ...drawn, chips: ["Do not contact", "No status"] },
+        blank: { ...drawn, chips: ["Do not contact", "No status"] },
+        unconfigured: { ...drawn, chips: ["Do not contact", "retired"] },
+        configured: { ...drawn, chips: ["Do not contact", "Hot"] },
+      });
     });
 
     it("announces the count without showing it on the list, and shows it in the sheet", async () => {

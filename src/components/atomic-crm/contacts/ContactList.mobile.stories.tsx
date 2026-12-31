@@ -96,6 +96,30 @@ export const MobileProspects = () => (
   </StoryWrapper>
 );
 
+const sparseContact = (id: number, fields: object) => ({
+  ...boardContacts[5],
+  id,
+  company_id: null,
+  ...fields,
+});
+
+export const MobileSparseContacts = () => (
+  <StoryWrapper
+    data={{
+      contacts: [
+        sparseContact(1, { first_name: null, last_name: null, status: null }),
+        sparseContact(2, { first_name: " ", last_name: "", status: "" }),
+        sparseContact(3, { first_name: "Avery", status: "retired" }),
+        sparseContact(4, { first_name: "Blake", status: "hot" }),
+      ],
+    }}
+  >
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
 export const LONG_TEXT =
   "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh Family Practice";
 

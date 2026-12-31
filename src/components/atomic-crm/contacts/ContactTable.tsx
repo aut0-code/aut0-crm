@@ -284,13 +284,22 @@ export const ContactReachChip = ({ contact }: { contact: Contact }) => {
   );
 };
 
-export const ContactStatusChip = ({ status }: { status: string }) => {
+export const ContactStatusChip = ({
+  status,
+  fallbackLabel = null,
+}: {
+  status: string | null;
+  /** Labels a status that is unset or no longer configured. Without it, that status has no chip. */
+  fallbackLabel?: string | null;
+}) => {
   const { noteStatuses } = useConfigurationContext();
   const label = noteStatuses.find(({ value }) => value === status)?.label;
   return (
     <StatusChip
-      meaning={STATUS_MEANINGS[status] ?? CUSTOM_STATUS_MEANING}
-      label={label ?? null}
+      meaning={
+        status ? (STATUS_MEANINGS[status] ?? CUSTOM_STATUS_MEANING) : "tag"
+      }
+      label={label?.trim() ? label : fallbackLabel}
       isTruncated
     />
   );
