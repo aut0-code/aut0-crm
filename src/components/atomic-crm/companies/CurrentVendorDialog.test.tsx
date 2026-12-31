@@ -103,6 +103,10 @@ const openCompany = async (
   };
 };
 
+// The list opens before its search field takes the focus, and typing goes nowhere.
+const isSearchFocused = () =>
+  document.activeElement?.matches("input[cmdk-input]") ?? false;
+
 const optionNames = () =>
   page
     .getByRole("option")
@@ -246,6 +250,7 @@ describe("current vendor dialog", () => {
 
     await dialog.getByLabelText("Handles").click();
     await expect.poll(optionNames).toContain("Billing");
+    await expect.poll(isSearchFocused).toBe(true);
     await userEvent.keyboard("Appeals only");
     await page.getByRole("option", { name: 'Use "Appeals only"' }).click();
     await dialog.getByLabelText("How we learned it").click();
@@ -429,6 +434,7 @@ describe("current vendor dialog", () => {
     const [, handles, known, source] = fields;
     const useText = async (field: typeof vendor, text: string) => {
       await field.click();
+      await expect.poll(isSearchFocused).toBe(true);
       await userEvent.keyboard(text);
       await page.getByRole("option", { name: `Use "${text}"` }).click();
     };

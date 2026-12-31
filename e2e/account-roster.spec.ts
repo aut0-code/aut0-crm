@@ -349,3 +349,86 @@ test("changes a company to RCM company and keeps its people, deals and links", a
   expect(await readDeals()).toEqual(dealsBefore);
   expect(await readLinks()).toEqual(linksBefore);
 });
+
+test("shows a recorded current vendor on the card, the companies list and the provider's contacts", async ({
+  page,
+  isMobile,
+  workspace: { group, secondPractice, firm, annex, doctors },
+}) => {
+  test.skip(isMobile, "The companies side filter is on desktop only");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const vendorName = "Meridian Claims Law";
+  const before = await readRosterAndHistory();
+  const linksBefore = await readLinks();
+  const card = page.getByRole("group", { name: "Current vendor" });
+  const dialog = page.getByRole("dialog", { name: "Current vendor" });
+  await openAccount(page, group);
+
+  await card.getByRole("button", { name: "Add what you know" }).click();
+  await dialog.getByLabel("Vendor", { exact: true }).fill(vendorName);
+  await dialog.getByLabel("Type", { exact: true }).click();
+  await page.getByRole("option", { name: "Law firm", exact: true }).click();
+  await dialog.getByLabel("Handles", { exact: true }).click();
+  await page.getByRole("option", { name: "NSA disputes", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+
+  for (const text of [vendorName, "Law firm", "NSA disputes"]) {
+    await expect(card.getByText(text, { exact: true })).toBeVisible();
+  }
+
+  await page.goto("/#/companies");
+  await page.reload();
+  const table = page.getByRole("table", { name: "Companies" });
+  const rowOf = ({ name }: Account) =>
+    table.getByRole("row").filter({ hasText: name });
+  await expect(rowOf(group)).toContainText(vendorName);
+  for (const other of [secondPractice, firm, annex]) {
+    await expect(rowOf(other)).toBeVisible();
+  }
+  await page
+    .getByRole("region", { name: "Companies tools" })
+    .getByRole("button", { name: "Current vendor" })
+    .click();
+  await page.getByRole("option", { name: vendorName }).click();
+  for (const other of [secondPractice, firm, annex]) {
+    await expect(rowOf(other)).toHaveCount(0);
+  }
+  await expect(rowOf(group)).toBeVisible();
+
+  for (const doctor of doctors) {
+    await openAccount(page, group);
+    await openRoster(page);
+    // The Overview links its people from recent activity too, outside this table.
+    await page
+      .getByRole("table", { name: `Contacts at ${group.name}` })
+      .getByRole("link", { name: new RegExp(doctor) })
+      .click();
+    await expect(page).toHaveURL(/\/contacts\/\d+\/show/);
+    await page.reload();
+    await expect(page.locator('[data-region="details"]')).toContainText(
+      `Current vendor${vendorName}`,
+    );
+  }
+
+  const { companies, ...rosterAfter } = await readRosterAndHistory();
+  const { companies: companiesBefore, ...rosterBefore } = before;
+  expect(companies).toEqual(
+    companiesBefore.map((company) =>
+      company.id === group.id
+        ? {
+            ...company,
+            vendor_arrangement: "outside_vendor",
+            vendor_name: vendorName,
+            vendor_type: "law_firm",
+            vendor_handles: "NSA disputes",
+            vendor_learned_on: expect.any(String),
+            vendor_recorded_by: company.sales_id,
+          }
+        : company,
+    ),
+  );
+  expect(rosterAfter).toEqual(rosterBefore);
+  expect(await readLinks()).toEqual(linksBefore);
+});
