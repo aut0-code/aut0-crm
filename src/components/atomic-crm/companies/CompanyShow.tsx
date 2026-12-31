@@ -6,7 +6,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UserPlus } from "lucide-react";
 import {
-  RecordContextProvider,
   ShowBase,
   type ShowBaseProps,
   useListContext,
@@ -15,26 +14,17 @@ import {
   useShowContext,
   useTranslate,
 } from "ra-core";
-import {
-  Link,
-  Link as RouterLink,
-  useLocation,
-  useMatch,
-  useNavigate,
-} from "react-router";
+import { Link, Link as RouterLink, useMatch, useNavigate } from "react-router";
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ActivityLog } from "../activity/ActivityLog";
-import { Avatar } from "../contacts/Avatar";
-import { TagsList } from "../contacts/TagsList";
 import { findDealLabel, formatDealCategories } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopbarBreadcrumb } from "../layout/Topbar";
 import { MobileBackButton } from "../misc/MobileBackButton";
 import { formatRelativeDate } from "../misc/RelativeDate";
-import { Status } from "../misc/Status";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
 import { AccountLinks } from "./AccountLinks";
@@ -51,12 +41,12 @@ import {
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyContactsMobile } from "./CompanyContactsMobile";
 import {
+  CompanyContactsTable,
   CompanyRoster,
   CompanyRosterStatus,
-  MembershipRole,
 } from "./CompanyRoster";
 import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
-import { useCompanyRoster, type RosterContact } from "./useCompanyRoster";
+import { useCompanyRoster } from "./useCompanyRoster";
 
 const DEALS_PER_PAGE = 25;
 
@@ -191,7 +181,7 @@ const CompanyShowContent = () => {
                     </div>
                     <div>
                       <CompanyRosterStatus />
-                      <ContactsIterator />
+                      <CompanyContactsTable companyName={record.name} />
                     </div>
                   </div>
                 </CompanyRoster>
@@ -225,61 +215,6 @@ const CompanyShowContent = () => {
       ) : (
         <CompanyAside />
       )}
-    </div>
-  );
-};
-
-const ContactsIterator = () => {
-  const translate = useTranslate();
-  const [locale = "en"] = useLocaleState();
-  const location = useLocation();
-  const { data: contacts } = useListContext<RosterContact>();
-
-  if (!contacts) return null;
-
-  return (
-    <div className="pt-0">
-      {contacts.map((contact) => (
-        <RecordContextProvider key={contact.id} value={contact}>
-          <div className="p-0 text-sm">
-            <RouterLink
-              to={`/contacts/${contact.id}/show`}
-              state={{ from: location.pathname }}
-              className="flex items-center justify-between hover:bg-muted py-2 transition-colors"
-            >
-              <div className="mr-4">
-                <Avatar />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="font-medium">
-                  {`${contact.first_name} ${contact.last_name}`}
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  {contact.title}
-                  {contact.nb_tasks
-                    ? ` - ${translate("crm.common.task_count", {
-                        smart_count: contact.nb_tasks ?? 0,
-                      })}`
-                    : ""}
-                  &nbsp; &nbsp;
-                  <TagsList />
-                </div>
-                <MembershipRole contact={contact} />
-              </div>
-              {contact.last_seen && (
-                <div className="text-right">
-                  <div className="text-sm text-muted-foreground">
-                    {translate("crm.common.last_activity_with_date", {
-                      date: formatRelativeDate(contact.last_seen, locale),
-                    })}{" "}
-                    <Status status={contact.status} />
-                  </div>
-                </div>
-              )}
-            </RouterLink>
-          </div>
-        </RecordContextProvider>
-      ))}
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import { ChevronsUpDown, RotateCcw, Unlink } from "lucide-react";
 import { useTranslate, type Identifier } from "ra-core";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,13 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import {
   Popover,
@@ -62,9 +69,6 @@ export const AccountLinks = ({ companyId }: { companyId: Identifier }) =>
 const AccountLinksCard = ({ companyId }: { companyId: Identifier }) => {
   const translate = useTranslateLinks();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const { data, error, isPending, refetch } = useAccountLinks(companyId);
-  // Unlink and Retry disappear once used, which would lose the keyboard focus.
-  const focusHeading = () => headingRef.current?.focus();
 
   return (
     <Card className="font-sans text-foreground">
@@ -79,44 +83,101 @@ const AccountLinksCard = ({ companyId }: { companyId: Identifier }) => {
           </h2>
           <p className="text-muted-foreground">{translate("description")}</p>
         </div>
-        {error && (
-          <LoadError
-            message={translate("load_error")}
-            onRetry={() => {
-              focusHeading();
-              refetch();
-            }}
-          />
-        )}
-        {isPending && (
-          <div
-            role="status"
-            aria-label={translate("loading")}
-            className="grid gap-6 md:grid-cols-2"
-          >
-            <Skeleton className="h-20" />
-            <Skeleton className="h-20" />
-          </div>
-        )}
-        {data && (
-          <>
-            <div className="grid gap-6 md:grid-cols-2">
-              {DIRECTIONS.map(({ value, label }) => (
-                <LinkedCompanies
-                  key={value}
-                  companyId={companyId}
-                  direction={value}
-                  label={label}
-                  companies={data[value]}
-                  onUnlinked={focusHeading}
-                />
-              ))}
-            </div>
-            <LinkCompany companyId={companyId} links={data} />
-          </>
-        )}
+        <AccountLinksBody companyId={companyId} headingRef={headingRef} />
       </CardContent>
     </Card>
+  );
+};
+
+type AccountLinksDialogProps = {
+  companyId: Identifier;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
+
+export const AccountLinksDialog = ({
+  companyId,
+  open,
+  onOpenChange,
+}: AccountLinksDialogProps) => {
+  const translate = useTranslateLinks();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  if (!isSupabaseBackend()) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-6 overflow-y-auto *:min-w-0 sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle ref={headingRef} tabIndex={-1}>
+            {translate("title")}
+          </DialogTitle>
+          <DialogDescription>{translate("description")}</DialogDescription>
+        </DialogHeader>
+        <AccountLinksBody
+          key={companyId}
+          companyId={companyId}
+          headingRef={headingRef}
+          onNavigate={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+const AccountLinksBody = ({
+  companyId,
+  headingRef,
+  onNavigate,
+}: {
+  companyId: Identifier;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onNavigate?: () => void;
+}) => {
+  const translate = useTranslateLinks();
+  const { data, error, isPending, refetch } = useAccountLinks(companyId);
+  // Unlink and Retry disappear once used, which would lose the keyboard focus.
+  const focusHeading = () => headingRef.current?.focus();
+
+  return (
+    <>
+      {error && (
+        <LoadError
+          message={translate("load_error")}
+          onRetry={() => {
+            focusHeading();
+            refetch();
+          }}
+        />
+      )}
+      {isPending && (
+        <div
+          role="status"
+          aria-label={translate("loading")}
+          className="grid gap-6 md:grid-cols-2"
+        >
+          <Skeleton className="h-20" />
+          <Skeleton className="h-20" />
+        </div>
+      )}
+      {data && (
+        <>
+          <div className="grid gap-6 md:grid-cols-2">
+            {DIRECTIONS.map(({ value, label }) => (
+              <LinkedCompanies
+                key={value}
+                companyId={companyId}
+                direction={value}
+                label={label}
+                companies={data[value]}
+                onUnlinked={focusHeading}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </div>
+          <LinkCompany companyId={companyId} links={data} />
+        </>
+      )}
+    </>
   );
 };
 
@@ -148,12 +209,14 @@ const LinkedCompanies = ({
   label,
   companies,
   onUnlinked,
+  onNavigate,
 }: {
   companyId: Identifier;
   direction: Direction;
   label: string;
   companies: LinkedCompany[];
   onUnlinked: () => void;
+  onNavigate?: () => void;
 }) => {
   const translate = useTranslateLinks();
   const headingId = useId();
@@ -171,6 +234,7 @@ const LinkedCompanies = ({
               direction={direction}
               company={company}
               onUnlinked={onUnlinked}
+              onNavigate={onNavigate}
             />
           ))}
         </ul>
@@ -188,11 +252,13 @@ const LinkedCompanyItem = ({
   direction,
   company,
   onUnlinked,
+  onNavigate,
 }: {
   companyId: Identifier;
   direction: Direction;
   company: LinkedCompany;
   onUnlinked: () => void;
+  onNavigate?: () => void;
 }) => {
   const translate = useTranslateLinks();
   const { error, isPending, mutate } = useChangeLink(
@@ -207,6 +273,7 @@ const LinkedCompanyItem = ({
         <div className="min-w-0 wrap-anywhere">
           <Link
             to={`/companies/${company.id}/show`}
+            onClick={onNavigate}
             className="rounded-sm font-medium text-link underline-offset-4 hover:underline"
           >
             {company.name}
