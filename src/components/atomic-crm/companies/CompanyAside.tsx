@@ -1,21 +1,37 @@
-import { Globe, Linkedin, Phone } from "lucide-react";
+import { Globe, Linkedin, Phone, RotateCcw } from "lucide-react";
 import {
   useGetIdentity,
+  useGetManyReference,
   useLocaleState,
   useRecordContext,
   useTranslate,
 } from "ra-core";
+import { Link } from "react-router";
 import { EditButton } from "@/components/admin/edit-button";
 import { DeleteButton } from "@/components/admin/delete-button";
 import { ShowButton } from "@/components/admin/show-button";
 import { TextField } from "@/components/admin/text-field";
 import { UrlField } from "@/components/admin/url-field";
 import { SelectField } from "@/components/admin/select-field";
+import { Button } from "@/components/ui/button";
 
+import {
+  formatEstimate,
+  getProgressStep,
+  PROGRESS_STEPS,
+} from "../deals/dealBoard";
+import { findDealLabel, getDealEstimate } from "../deals/dealUtils";
 import { formatLocalizedDate } from "../misc/RelativeDate";
 import { AsideSection } from "../misc/AsideSection";
+import { AgreementProgressMini } from "../misc/redesign/AgreementProgress";
+import { AlertBanner } from "../misc/redesign/AlertBanner";
+import { DetailItem, DetailList } from "../misc/redesign/DetailList";
+import { ListSkeleton } from "../misc/redesign/ListSkeleton";
+import { SectionCard } from "../misc/redesign/SectionCard";
+import { useDateLabel } from "../misc/redesign/useDateLabel";
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Company } from "../types";
+import type { Company, Deal } from "../types";
+import { CurrentVendorCard } from "./CurrentVendorCard";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
 import { sizes } from "./sizes";
 import { useGetSalesName } from "../sales/useGetSalesName";
@@ -241,5 +257,271 @@ export const AdditionalInfo = ({ record }: { record: Company }) => {
         </p>
       )}
     </AsideSection>
+  );
+};
+
+export const CompanyRightColumn = ({ record }: { record: Company }) => (
+  <div className="flex min-w-0 flex-[2_1_330px] flex-col gap-6">
+    <CompanyDealsCard record={record} />
+    <CurrentVendorCard company={record} />
+    <CompanyDetailsCard record={record} />
+    <CompanyAboutCard record={record} />
+  </div>
+);
+
+const MAX_VISIBLE_DEALS = 5;
+const MAX_LOADED_DEALS = 100;
+const STAGE_ORDER = ["in-discussion", "initial", "won", "lost"];
+
+const compareDeals = (dealA: Deal, dealB: Deal) =>
+  STAGE_ORDER.indexOf(dealA.stage) - STAGE_ORDER.indexOf(dealB.stage) ||
+  (dealA.index ?? 0) - (dealB.index ?? 0) ||
+  Number(dealA.id) - Number(dealB.id);
+
+const CompanyDealsCard = ({ record }: { record: Company }) => {
+  const translate = useTranslate();
+  const {
+    data: deals,
+    total = 0,
+    error,
+    refetch,
+  } = useGetManyReference<Deal>("deals", {
+    target: "company_id",
+    id: record.id,
+    filter: { "archived_at@is": null },
+    pagination: { page: 1, perPage: MAX_LOADED_DEALS },
+    sort: { field: "index", order: "ASC" },
+  });
+
+  return (
+    <SectionCard title={translate("crm.deals.title")} data-region="deals">
+      {!deals && !error && (
+        <ListSkeleton
+          rows={2}
+          aria-label={translate("crm.common.loading")}
+          className="rounded-none border-0 p-0"
+        />
+      )}
+      {!deals && error && (
+        <AlertBanner
+          tone="error"
+          className="mt-2"
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void refetch()}
+            >
+              <RotateCcw aria-hidden />
+              {translate("crm.common.retry")}
+            </Button>
+          }
+        >
+          {translate("resources.deals.load_error")}
+        </AlertBanner>
+      )}
+      {deals?.length === 0 && (
+        <p className="mt-2 text-[15px] text-foreground-soft">
+          {translate("crm.companies.deals.empty")}
+        </p>
+      )}
+      {deals &&
+        [...deals]
+          .sort(compareDeals)
+          .slice(0, MAX_VISIBLE_DEALS)
+          .map((deal) => <CompanyDeal key={deal.id} deal={deal} />)}
+      {total > MAX_VISIBLE_DEALS && (
+        <Link
+          to={`/companies/${record.id}/show/deals`}
+          className="mt-3 inline-block text-[14px] font-medium text-link"
+        >
+          {translate("crm.companies.deals.view_all", { total })}
+        </Link>
+      )}
+    </SectionCard>
+  );
+};
+
+const CompanyDeal = ({ deal }: { deal: Deal }) => (
+  <Link
+    to={`/deals/${deal.id}/show`}
+    className="flex flex-col gap-[9px] border-b py-3.5 last:border-b-0"
+  >
+    <span className="flex justify-between gap-3">
+      <span className="min-w-0 text-[15px] font-medium wrap-anywhere">
+        {deal.name}
+      </span>
+      <span className="shrink-0 font-medium">
+        <DealFee deal={deal} />
+      </span>
+    </span>
+    <DealProgress deal={deal} />
+    <span className="text-[13.5px] text-muted-foreground wrap-anywhere">
+      <DealStatus deal={deal} />. <DealEstimate deal={deal} />
+    </span>
+  </Link>
+);
+
+const DealProgress = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const step = getProgressStep(deal);
+  if (!step) return null;
+
+  const current = PROGRESS_STEPS.indexOf(step);
+  return (
+    <AgreementProgressMini
+      stepCount={PROGRESS_STEPS.length}
+      current={current}
+      label={translate("crm.deals.card.progress", {
+        step: translate(`crm.deals.card.steps.${step}`),
+        current: current + 1,
+        total: PROGRESS_STEPS.length,
+      })}
+      className="rounded-none border-0 bg-transparent p-0"
+    />
+  );
+};
+
+const getDealMilestone = (deal: Deal) => {
+  if (deal.stage !== "won") {
+    return { key: "expected", date: deal.expected_closing_date };
+  }
+  if (deal.first_used_on) {
+    return { key: "in_use_since", date: deal.first_used_on };
+  }
+  return deal.onboarded_on
+    ? { key: "onboarded", date: deal.onboarded_on }
+    : { key: "signed", date: deal.signed_on };
+};
+
+const DealStatus = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  const { dealStages } = useConfigurationContext();
+  const stage = findDealLabel(dealStages, deal.stage) ?? deal.stage;
+  if (deal.stage === "lost") {
+    return [stage, deal.lost_reason?.replace(/\.$/, "")]
+      .filter(Boolean)
+      .join(", ");
+  }
+  const { key, date } = getDealMilestone(deal);
+  if (!date) return stage;
+  return `${stage}, ${translate(`crm.companies.deals.${key}`, {
+    date: formatDate(date, { kind: "day" }),
+  })}`;
+};
+
+export const DealFee = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const [locale = "en"] = useLocaleState();
+  if (deal.fee_percent == null) return null;
+  return translate("crm.deals.card.fee", {
+    fee: deal.fee_percent.toLocaleString(locale),
+  });
+};
+
+export const DealEstimate = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  const [locale = "en"] = useLocaleState();
+  const { currency } = useConfigurationContext();
+  const estimate = getDealEstimate(deal);
+  if (estimate == null) return translate("crm.deals.card.no_estimate");
+  return translate("crm.deals.card.estimate", {
+    amount: formatEstimate(estimate, currency, locale),
+  });
+};
+
+const toHref = (url: string) =>
+  /^https?:\/\//i.test(url) ? url : `https://${url}`;
+
+const formatAddress = ({
+  address,
+  city,
+  state_abbr,
+  zipcode,
+  country,
+}: Company) =>
+  [address, city, [state_abbr, zipcode].filter(Boolean).join(" "), country]
+    .filter(Boolean)
+    .join(", ");
+
+const CompanyDetailsCard = ({ record }: { record: Company }) => {
+  const translate = useTranslate();
+  const formatDate = useDateLabel();
+  const accountManager = useGetSalesName(record.sales_id ?? undefined);
+  const address = formatAddress(record);
+
+  return (
+    <SectionCard
+      title={translate("crm.companies.details.title")}
+      action={
+        <Link to={`/companies/${record.id}`}>
+          {translate("ra.action.edit")}
+        </Link>
+      }
+      data-region="details"
+    >
+      <DetailList>
+        {record.website && (
+          <DetailItem label={translate("resources.companies.fields.website")}>
+            <a
+              href={toHref(record.website)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {record.website.replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+            </a>
+          </DetailItem>
+        )}
+        {record.phone_number && (
+          <DetailItem label={translate("crm.companies.details.phone")}>
+            {record.phone_number}
+          </DetailItem>
+        )}
+        {address && (
+          <DetailItem label={translate("resources.companies.fields.address")}>
+            {address}
+          </DetailItem>
+        )}
+        {record.linkedin_url && (
+          <DetailItem label="LinkedIn">
+            <a
+              href={toHref(record.linkedin_url)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {record.linkedin_url
+                .replace(/^https?:\/\/(www\.)?/i, "")
+                .replace(/\/$/, "")}
+            </a>
+          </DetailItem>
+        )}
+        {record.sales_id != null && (
+          <DetailItem label={translate("resources.companies.fields.sales_id")}>
+            {accountManager}
+          </DetailItem>
+        )}
+        {record.created_at && (
+          <DetailItem label={translate("crm.companies.details.added")}>
+            {formatDate(record.created_at, { kind: "day" })}
+          </DetailItem>
+        )}
+      </DetailList>
+    </SectionCard>
+  );
+};
+
+const CompanyAboutCard = ({ record }: { record: Company }) => {
+  const translate = useTranslate();
+  if (!record.description) return null;
+  return (
+    <SectionCard
+      title={translate("crm.companies.about.title")}
+      data-region="about"
+    >
+      <p className="mt-2 text-[15px] text-foreground-soft wrap-anywhere">
+        {record.description}
+      </p>
+    </SectionCard>
   );
 };

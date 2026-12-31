@@ -1204,6 +1204,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/CurrentVendorCard.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/CompanyVendorInputs.tsx",
           "type": "registry:component"
         },

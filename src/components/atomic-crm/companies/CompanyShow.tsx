@@ -27,11 +27,7 @@ import { cn } from "@/lib/utils";
 import { ActivityLog } from "../activity/ActivityLog";
 import { Avatar } from "../contacts/Avatar";
 import { TagsList } from "../contacts/TagsList";
-import {
-  findDealLabel,
-  formatDealCategories,
-  getDealEstimate,
-} from "../deals/dealUtils";
+import { findDealLabel, formatDealCategories } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopbarBreadcrumb } from "../layout/Topbar";
@@ -46,7 +42,10 @@ import {
   AddressInfo,
   CompanyAside,
   CompanyInfo,
+  CompanyRightColumn,
   ContextInfo,
+  DealEstimate,
+  DealFee,
 } from "./CompanyAside";
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyContactsMobile } from "./CompanyContactsMobile";
@@ -131,7 +130,7 @@ const CompanyShowContent = () => {
   const contactCount = roster?.length ?? record.nb_contacts ?? 0;
 
   return (
-    <div className="mt-2 flex flex-wrap pb-2 gap-8">
+    <div className="mt-2 flex flex-wrap items-start gap-6 pb-2">
       <TopbarBreadcrumb
         links={[
           {
@@ -141,7 +140,7 @@ const CompanyShowContent = () => {
         ]}
         current={record.name}
       />
-      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
+      <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
         <Card>
           <CardContent>
             <div className="flex mb-3">
@@ -150,7 +149,7 @@ const CompanyShowContent = () => {
                 {record.name}
               </h1>
             </div>
-            <Tabs defaultValue={currentTab} onValueChange={handleTabChange}>
+            <Tabs value={currentTab} onValueChange={handleTabChange}>
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="activity">
                   {translate("crm.common.activity")}
@@ -207,7 +206,11 @@ const CompanyShowContent = () => {
         </Card>
         <AccountLinks companyId={record.id} />
       </div>
-      <CompanyAside />
+      {currentTab === "activity" ? (
+        <CompanyRightColumn record={record} />
+      ) : (
+        <CompanyAside />
+      )}
     </div>
   );
 };
@@ -289,7 +292,7 @@ const DealsIterator = () => {
   const translate = useTranslate();
   const [locale = "en"] = useLocaleState();
   const { data: deals, error, isPending } = useListContext<Deal>();
-  const { dealStages, dealCategories, currency } = useConfigurationContext();
+  const { dealStages, dealCategories } = useConfigurationContext();
   if (isPending || error) return null;
   return (
     <div>
@@ -304,14 +307,12 @@ const DealsIterator = () => {
                 <div className="font-medium">{deal.name}</div>
                 <div className="text-sm text-muted-foreground">
                   {findDealLabel(dealStages, deal.stage)}
-                  {getDealEstimate(deal) != null &&
-                    `, ${getDealEstimate(deal)?.toLocaleString("en-US", {
-                      notation: "compact",
-                      style: "currency",
-                      currency,
-                      currencyDisplay: "narrowSymbol",
-                      minimumSignificantDigits: 3,
-                    })}`}
+                  {deal.fee_percent != null && (
+                    <>
+                      , <DealFee deal={deal} />
+                    </>
+                  )}
+                  , <DealEstimate deal={deal} />
                   {deal.categories?.length
                     ? `, ${formatDealCategories(dealCategories, deal.categories)}`
                     : ""}

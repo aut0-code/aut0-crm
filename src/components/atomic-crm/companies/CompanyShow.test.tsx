@@ -4,10 +4,13 @@ import { render } from "vitest-browser-react";
 import {
   buildCompany,
   buildContact,
+  buildDeal,
   buildDealWithRequiredFieldsOnly,
   StoryWrapper,
 } from "@/test/StoryWrapper";
+import { i18nProvider } from "../providers/commons/i18nProvider";
 import { config } from "../root/config";
+import type { Company, Deal } from "../types";
 import { CompanyShow } from "./CompanyShow";
 
 const mockIsMobile = vi.hoisted(() => vi.fn(() => true));
@@ -185,6 +188,365 @@ describe("CompanyShow on desktop", () => {
   });
 });
 
+describe("CompanyShow right column", () => {
+  const summit: Partial<Company> = {
+    id: 1,
+    name: "Summit Ortho",
+    address: "",
+    city: "Denver",
+    state_abbr: "CO",
+    zipcode: "",
+    country: "",
+    website: "summitortho.example",
+    phone_number: "(555) 010-0140",
+    created_at: "2026-12-01T14:00:00.000Z",
+    description: "Physician-owned group with four surgeons.",
+    nb_deals: 2,
+    vendor_arrangement: "outside_vendor",
+    vendor_name: "Meridian Claims Law",
+    vendor_type: "law_firm",
+    vendor_handles: "NSA disputes",
+    vendor_known: "Works on contingency.",
+    vendor_source: "Learned on a call",
+    vendor_learned_on: "2026-12-17",
+    vendor_recorded_by: 0,
+  };
+  const pilot: Partial<Deal> = {
+    id: 1,
+    name: "Summit Ortho pilot",
+    stage: "in-discussion",
+    expected_closing_date: "2027-01-29",
+    amount: 90720,
+    cases_per_month: 60,
+    win_rate_percent: 70,
+    average_award: 1200,
+    fee_percent: 15,
+  };
+  const addOn: Partial<Deal> = {
+    id: 2,
+    name: "Hand surgery add-on",
+    stage: "initial",
+    expected_closing_date: "2027-03-12",
+    amount: 18000,
+    fee_percent: 15,
+  };
+
+  const renderCompany = (
+    company: Partial<Company>,
+    {
+      deals = [],
+      path = "/companies/1/show",
+      ...props
+    }: { deals?: Partial<Deal>[]; path?: string } & Partial<
+      Parameters<typeof StoryWrapper>[0]
+    > = {},
+  ) =>
+    render(
+      <StoryWrapper
+        data={{
+          companies: [
+            buildCompany(company),
+            buildCompany({ id: 9, name: "Clearpath", company_type: "rcm" }),
+          ],
+          deals: deals.map((deal) => buildDeal(deal)),
+        }}
+        initialEntries={[path]}
+        {...props}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+  const expectText = (region: string) =>
+    expect.poll(
+      () =>
+        document.querySelector(`[data-region="${region}"]`)?.textContent ??
+        null,
+    );
+
+  beforeEach(() => {
+    mockIsMobile.mockReturnValue(false);
+    vi.setSystemTime(new Date("2026-12-30T15:05:00.000Z"));
+    return async () => {
+      vi.useRealTimers();
+      await i18nProvider.changeLocale("en");
+    };
+  });
+
+  it("shows the deals with fee, stage, expected date and estimate, those in discussion first", async () => {
+    const screen = await renderCompany(summit, { deals: [addOn, pilot] });
+
+    await expectText("deals").toBeTruthy();
+    await expect
+      .element(screen.getByRole("link", { name: /Summit Ortho pilot 15%/ }))
+      .toHaveAttribute("href", "/deals/1/show");
+    await expectText("deals").toContain(
+      "DealsSummit Ortho pilot15% of winsIn discussion, expected Jan 29. Est. $91K a year" +
+        "Hand surgery add-on15% of winsInitial, expected Mar 12. Est. $18K a year",
+    );
+    await expect
+      .element(
+        screen.getByRole("img", {
+          name: "Progress: In discussion, step 2 of 5",
+        }),
+      )
+      .toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<Deal>, string]>([
+    ["no amount", { amount: null }, "No estimate yet"],
+    ["the former default amount", { amount: 0 }, "No estimate yet"],
+    [
+      "an amount worked out as 0",
+      { ...pilot, win_rate_percent: 0, amount: 0 },
+      "Est. $0 a year",
+    ],
+    ["less than a thousand", { amount: 500 }, "Est. $500 a year"],
+    ["more than a million", { amount: 1250400 }, "Est. $1.25M a year"],
+  ])(
+    "shows the estimate of a deal with %s on the overview and the deals tab",
+    async (_, deal, expected) => {
+      const screen = await renderCompany(
+        { id: 1, nb_deals: 1 },
+        { deals: [{ ...deal, id: 1, name: "Only deal" }] },
+      );
+      await expectText("deals").toContain(expected);
+
+      await screen.getByRole("tab", { name: "1 deal" }).click();
+
+      const link = screen.getByRole("link", { name: /^Only deal/ });
+      await expect
+        .poll(() => link.query()?.textContent)
+        .toContain(`${expected}, Other`);
+    },
+  );
+
+  it("leaves out the fee of a deal that has none", async () => {
+    await renderCompany({ id: 1 }, { deals: [{ fee_percent: null }] });
+
+    await expectText("deals").toContain("Acme deal");
+    await expectText("deals").not.toContain("of wins");
+  });
+
+  it.each<[string, Partial<Deal>, string, string]>([
+    [
+      "signed",
+      { stage: "won", signed_on: "2026-12-19" },
+      "Won, signed Dec 19.",
+      "Progress: Won, step 3 of 5",
+    ],
+    [
+      "onboarded",
+      { stage: "won", signed_on: "2026-12-19", onboarded_on: "2026-12-28" },
+      "Won, onboarded Dec 28.",
+      "Progress: Onboarded, step 4 of 5",
+    ],
+    [
+      "used",
+      {
+        stage: "won",
+        onboarded_on: "2026-12-28",
+        first_used_on: "2026-12-29",
+      },
+      "Won, in use since Dec 29.",
+      "Progress: First use, step 5 of 5",
+    ],
+  ])("shows how far a %s deal is", async (_, deal, status, progress) => {
+    const screen = await renderCompany({ id: 1 }, { deals: [deal] });
+
+    await expectText("deals").toContain(status);
+    await expect
+      .element(screen.getByRole("img", { name: progress, exact: true }))
+      .toBeInTheDocument();
+  });
+
+  it("shows why a deal was lost, without progress", async () => {
+    const screen = await renderCompany(
+      { id: 1 },
+      { deals: [{ stage: "lost", lost_reason: "Chose another vendor." }] },
+    );
+
+    await expectText("deals").toContain("Lost, Chose another vendor. Est.");
+    await expect
+      .element(screen.getByRole("img", { name: /Progress/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("shows five deals without the archived one, and opens the deals tab for the rest", async () => {
+    const deals = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      index,
+      name: `Deal ${index + 1}`,
+    }));
+    const archived = {
+      id: 7,
+      name: "Archived deal",
+      archived_at: "2026-12-01T09:00:00.000Z",
+    };
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 7 },
+      { deals: [...deals, archived] },
+    );
+    await expectText("deals").toContain("Deal 5");
+    await expectText("deals").not.toContain("Deal 6");
+    await expectText("deals").not.toContain("Archived deal");
+
+    await screen.getByRole("link", { name: "View all deals (6)" }).click();
+
+    await expect
+      .element(screen.getByRole("link", { name: /Deal 6/ }))
+      .toBeVisible();
+  });
+
+  it("says that a company has no deals", async () => {
+    await renderCompany({ id: 1 });
+
+    await expectText("deals").toContain("No deals yet.");
+  });
+
+  it("loads the deals again after a failure", { timeout: 30000 }, async () => {
+    let isFailing = true;
+    const screen = await renderCompany(
+      { id: 1 },
+      {
+        dataProvider: {
+          getManyReference: async () => {
+            if (isFailing) throw new Error("raw error");
+            return { data: [buildDeal()] as any[], total: 1 };
+          },
+        },
+      },
+    );
+    await expect
+      .element(screen.getByText("Deals could not be loaded."), {
+        timeout: 20000,
+      })
+      .toBeVisible();
+
+    isFailing = false;
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    await expect
+      .element(screen.getByRole("link", { name: /Acme deal/ }))
+      .toBeVisible();
+  });
+
+  it("shows what we know about the current vendor and where we learned it", async () => {
+    const screen = await renderCompany(summit);
+
+    await expectText("current-vendor").toMatch(
+      /^Current vendorEditNSA disputesMeridian Claims LawLaw firmWorks on contingency\.Learned on a call, Dec 17, Jane DoeFor our own context\. Nothing is connected to this vendor\.$/,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "Meridian Claims Law" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("link", { name: "Edit" }).first())
+      .toHaveAttribute("href", "/companies/1");
+  });
+
+  it.each([
+    ["the recorded name", "Clearpath RCM", "Clearpath RCM"],
+    ["the company name when none was recorded", null, "Clearpath"],
+  ])(
+    "links a vendor we track to its company with %s",
+    async (_, vendor_name, name) => {
+      const screen = await renderCompany({
+        ...summit,
+        vendor_name,
+        vendor_company_id: 9,
+      });
+
+      await expect
+        .element(screen.getByRole("link", { name, exact: true }))
+        .toHaveAttribute("href", "/companies/9/show");
+    },
+  );
+
+  it("shows that a provider handles disputes in house", async () => {
+    await renderCompany({ id: 1, vendor_arrangement: "in_house" });
+
+    await expectText("current-vendor").toContain(
+      "In houseFor our own context. Nothing is connected to this vendor.",
+    );
+  });
+
+  it.each([undefined, null, "not_known" as const])(
+    "asks for the vendor when the arrangement is %s",
+    async (vendor_arrangement) => {
+      const screen = await renderCompany({ id: 1, vendor_arrangement });
+
+      await expectText("not-known-yet").toContain(
+        "We do not know who handles their billing or NSA disputes.",
+      );
+      await expect
+        .element(screen.getByRole("link", { name: "Add what you know" }))
+        .toHaveAttribute("href", "/companies/1");
+      await expectText("current-vendor").toBeNull();
+    },
+  );
+
+  it("shows no vendor card on an RCM company", async () => {
+    const screen = await renderCompany({ id: 1, company_type: "rcm" });
+
+    await expectText("details").toBeTruthy();
+    await expect
+      .element(screen.getByRole("heading", { name: "Current vendor" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("lists the details and the description", async () => {
+    const screen = await renderCompany(summit);
+
+    await expectText("details").toMatch(
+      /^DetailsEditWebsitesummitortho\.examplePhone\(555\) 010-0140AddressDenver, COAccount managerJane DoeAddedDec 1$/,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "summitortho.example" }))
+      .toHaveAttribute("href", "https://summitortho.example");
+    await expectText("about").toContain(
+      "AboutPhysician-owned group with four surgeons.",
+    );
+  });
+
+  it("writes a full address on one line, and shows no About card without a description", async () => {
+    await renderCompany({ id: 1 });
+
+    await expectText("details").toContain(
+      "1 Infinite Loop, Cupertino, CA 95014, USA",
+    );
+    await expectText("about").toBeNull();
+  });
+
+  it("speaks French", async () => {
+    await i18nProvider.changeLocale("fr");
+    await renderCompany(summit, { deals: [pilot], i18nProvider });
+
+    await expectText("deals").toMatch(
+      /15 % des dossiers gagnés.*prévue le 29 janv\.\. Est\. 91\sk\s\$ par an/,
+    );
+    await expectText("current-vendor").toContain("Prestataire actuel");
+  });
+
+  it.each([768, 1024, 1440, 1920])(
+    "does not scroll sideways at %i px",
+    async (width) => {
+      await page.viewport(width, 900);
+      onTestFinished(() => page.viewport(1280, 800));
+      const long = "Unbroken".repeat(30);
+
+      await renderCompany(
+        { ...summit, vendor_name: long, description: long },
+        { deals: [{ ...pilot, name: long }] },
+      );
+
+      await expectText("about").toBeTruthy();
+      await expectText("deals").toContain(long);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+});
+
 describe("CompanyShow account roster and billing links", () => {
   type Row = Record<string, unknown>;
 
@@ -339,7 +701,7 @@ describe("CompanyShow account roster and billing links", () => {
       await page.viewport(width, height);
     });
 
-    // A company opened for the first time starts on the desktop Activity tab.
+    // A company opened from a link starts on the desktop Activity tab.
     const openRoster = async (screen: Screen) => {
       if (!isMobile)
         await screen.getByRole("tab", { name: /contact/i }).click();
@@ -439,6 +801,7 @@ describe("CompanyShow account roster and billing links", () => {
       await expect.element(screen.getByText("No contacts found")).toBeVisible();
 
       await openLinkedAccount(screen, "Test Group");
+      await openRoster(screen);
 
       await expect.element(rosterLoading(screen)).toBeVisible();
       await expect
@@ -471,6 +834,7 @@ describe("CompanyShow account roster and billing links", () => {
         await expect.element(previousContact).toBeVisible();
 
         await openLinkedAccount(screen, "Test Firm");
+        await openRoster(screen);
         failingTable = "contact_company_memberships";
         releaseRoster();
 
