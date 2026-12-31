@@ -89,7 +89,14 @@ describe("isUploadedImageSrc", () => {
     expect(isUploadedImageSrc(src)).toBe(true);
   });
 
-  it.each([undefined, null, ""])("rejects a missing image (%j)", (src) => {
+  it.each([undefined, null, "", "   "])(
+    "rejects a missing image (%j)",
+    (src) => {
+      expect(isUploadedImageSrc(src)).toBe(false);
+    },
+  );
+
+  it.each(["ERROR", " ERROR "])("rejects the failed lookup %j", (src) => {
     expect(isUploadedImageSrc(src)).toBe(false);
   });
 });

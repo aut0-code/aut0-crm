@@ -82,6 +82,21 @@ describe("formatDateLabel", () => {
   });
 
   it.each([
+    ["America/Havana", "2026-03-08T12:00:00Z", "2027-03-07", "Mar 7"],
+    ["America/Havana", "2026-03-08T12:00:00Z", "2027-03-08", "Mar 8, 2027"],
+    ["America/Santiago", "2026-09-06T15:00:00Z", "2027-09-06", "Sep 6, 2027"],
+    ["America/Nuuk", "2027-03-25T23:30:00-02:00", "2028-03-24", "Mar 24"],
+    ["America/Nuuk", "2027-03-25T23:30:00-02:00", "2028-03-25", "Mar 25, 2028"],
+  ])(
+    "in %s at %s, labels the day %s as %s across a clock change",
+    async (timezone, now, value, expected) => {
+      await commands.setTimezone(timezone);
+
+      expect(label(value, { now, kind: "day" })).toBe(expected);
+    },
+  );
+
+  it.each([
     ["2026-12-28T10:00:00-05:00", "Dec 28"],
     ["2026-12-29T10:00:00-05:00", "Dec 29"],
     ["2026-12-30T14:00:00-05:00", "2:00 PM"],

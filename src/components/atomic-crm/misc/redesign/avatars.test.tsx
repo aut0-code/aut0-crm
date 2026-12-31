@@ -71,6 +71,18 @@ describe("Avatar", () => {
     expect(screen.container.querySelector("img")).toBeNull();
   });
 
+  it("shows letters without requesting an image when the photo lookup failed", async () => {
+    const imageRequest = vi.spyOn(window, "Image");
+    onTestFinished(() => imageRequest.mockRestore());
+
+    const screen = await render(
+      <Avatar record={contact({ avatar: { src: "ERROR" } })} />,
+    );
+
+    await expect.element(screen.getByText("LO")).toBeVisible();
+    expect(imageRequest).not.toHaveBeenCalled();
+  });
+
   it("shows an uploaded photo in place of the letters", async () => {
     const screen = await render(
       <Avatar record={contact({ avatar: { src: UPLOADED_SRC } })} />,
@@ -82,7 +94,7 @@ describe("Avatar", () => {
     expect(screen.container.textContent).toBe("");
   });
 
-  it.each([undefined, { src: GRAVATAR_SRC }])(
+  it.each([undefined, { src: GRAVATAR_SRC }, { src: "ERROR" }])(
     "renders nothing without a name or an uploaded photo (%j)",
     async (avatar) => {
       const screen = await render(
