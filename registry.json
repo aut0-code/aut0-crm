@@ -44,6 +44,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/tasks/useFollowUps.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/tasks/tasksPredicate.ts",
           "type": "registry:component"
         },
@@ -764,6 +768,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/useApprovalBadge.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/Topbar.tsx",
           "type": "registry:component"
         },
@@ -853,6 +861,10 @@
         },
         {
           "path": "src/components/atomic-crm/filters/FilterCategory.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/useSingleRowKeyboardDrag.ts",
           "type": "registry:component"
         },
         {
@@ -1269,6 +1281,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyRoster.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyListMobile.tsx",
           "type": "registry:component"
         },
         {

@@ -1,11 +1,5 @@
 import { useMemo } from "react";
-import {
-  type Identifier,
-  useGetIdentity,
-  useGetList,
-  useTimeout,
-  useTranslate,
-} from "ra-core";
+import { type Identifier, useTimeout, useTranslate } from "ra-core";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 import { TaskListFilter } from "./TasksListFilter";
@@ -19,6 +13,7 @@ import {
   isOverdue,
   isRecentlyDone,
 } from "./tasksPredicate";
+import { useTasksByDueDate } from "./useFollowUps";
 
 export const TasksListByDueDate = ({
   filterByContact,
@@ -29,23 +24,10 @@ export const TasksListByDueDate = ({
   emptyPlaceholder?: React.ReactNode;
   pendingPlaceholder?: React.ReactNode;
 }) => {
-  const { identity } = useGetIdentity();
   const isMobile = useIsMobile();
   const translate = useTranslate();
 
-  const { data: tasks, isPending } = useGetList(
-    "tasks",
-    {
-      pagination: { page: 1, perPage: 1000 },
-      sort: { field: "due_date", order: "ASC" },
-      filter: {
-        ...(filterByContact != null
-          ? { contact_id: filterByContact }
-          : { sales_id: identity?.id }),
-      },
-    },
-    { enabled: filterByContact != null ? true : !!identity },
-  );
+  const { data: tasks, isPending } = useTasksByDueDate({ filterByContact });
 
   const showContact = filterByContact == null;
 

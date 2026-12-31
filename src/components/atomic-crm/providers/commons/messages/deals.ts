@@ -31,6 +31,10 @@ const en = {
       first_use: "First use",
     },
   },
+  column: {
+    estimate_from: "Est. %{amount} a year from %{counted}",
+    not_counted: "No longer counted",
+  },
 } as const;
 
 const fr = {
@@ -64,6 +68,10 @@ const fr = {
       onboarded: "Intégrée",
       first_use: "Première utilisation",
     },
+  },
+  column: {
+    estimate_from: "Est. %{amount} par an sur %{counted}",
+    not_counted: "Ne comptent plus",
   },
 } satisfies MessageSchema<typeof en>;
 
