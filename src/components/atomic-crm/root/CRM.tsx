@@ -17,6 +17,10 @@ import companies from "../companies";
 import contacts from "../contacts";
 import { ApprovalDetail } from "../dashboard/ApprovalDetail";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
+import {
+  ApprovalsSplit,
+  FirstPendingRedirect,
+} from "../dashboard/ApprovalsSplit";
 import { Dashboard } from "../dashboard/Dashboard";
 import { MobileDashboard } from "../dashboard/MobileDashboard";
 import deals from "../deals";
@@ -60,6 +64,7 @@ import { useIsMobile } from "@/hooks/use-mobile.ts";
 import { MobileTasksList } from "../tasks/MobileTasksList.tsx";
 import { ContactListMobile } from "../contacts/ContactList.tsx";
 import { ContactShow } from "../contacts/ContactShow.tsx";
+import { CompanyListMobile } from "../companies/CompanyListMobile.tsx";
 import { CompanyShow } from "../companies/CompanyShow.tsx";
 import { NoteShowPage } from "../notes/NoteShowPage.tsx";
 
@@ -280,8 +285,10 @@ const DesktopAdmin = (
         <Route path={SettingsPage.path} element={<SettingsPage />} />
         <Route path={ImportPage.path} element={<ImportPage />} />
         <Route path={ChangelogPage.path} element={<ChangelogPage />} />
-        <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />
-        <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+        <Route path={ApprovalQueue.path} element={<ApprovalsSplit />}>
+          <Route index element={<FirstPendingRedirect />} />
+          <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+        </Route>
       </CustomRoutes>
       <Resource name="deals" {...deals} />
       <Resource name="contacts" {...contacts} />
@@ -346,7 +353,11 @@ const MobileAdmin = ({
         >
           <Route path=":id/notes/:noteId" element={<NoteShowPage />} />
         </Resource>
-        <Resource name="companies" show={CompanyShow} />
+        <Resource
+          name="companies"
+          list={CompanyListMobile}
+          show={CompanyShow}
+        />
         <Resource name="deals" {...deals} />
         <Resource name="tasks" list={MobileTasksList} />
       </Admin>

@@ -44,6 +44,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/tasks/useFollowUps.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/tasks/tasksPredicate.ts",
           "type": "registry:component"
         },
@@ -296,6 +300,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/companyVendorFilter.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/authProvider.ts",
           "type": "registry:component"
         },
@@ -321,6 +329,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/fakerest/contactTimeline.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/fakerest/companyVendorFilter.ts",
           "type": "registry:component"
         },
         {
@@ -692,6 +704,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/FormSection.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/FilterPill.tsx",
           "type": "registry:component"
         },
@@ -741,6 +757,10 @@
         },
         {
           "path": "src/components/atomic-crm/layout/useRefreshData.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/layout/useApprovalBadge.ts",
           "type": "registry:component"
         },
         {
@@ -836,6 +856,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/useSingleRowKeyboardDrag.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/useDealParticipants.ts",
           "type": "registry:component"
         },
@@ -865,6 +889,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealShow.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealSheetHeader.tsx",
           "type": "registry:component"
         },
         {
@@ -972,11 +1000,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useApprovalQueue.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/Welcome.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/dashboard/TasksList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/RecentlyOpened.tsx",
           "type": "registry:component"
         },
         {
@@ -1016,6 +1052,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/ApprovalsSplit.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/ApprovalQueue.tsx",
           "type": "registry:component"
         },
@@ -1049,6 +1089,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/useContactOutreach.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useContactLabel.ts",
           "type": "registry:component"
         },
         {
@@ -1212,6 +1256,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useAllRecords.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useAccountLinks.ts",
           "type": "registry:component"
         },
@@ -1241,6 +1289,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyRoster.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyListMobile.tsx",
           "type": "registry:component"
         },
         {

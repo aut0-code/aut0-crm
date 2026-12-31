@@ -2,6 +2,9 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Today",
+  tools_label: "Today tools",
+  recently_opened: "Recently opened",
+  recently_opened_loading: "Loading recently opened contacts",
   band: {
     decide:
       "%{smart_count} draft needs your decision |||| %{smart_count} drafts need your decision",
@@ -29,10 +32,31 @@ const en = {
     loading: "Loading drafts",
     load_error: "Approvals could not be loaded.",
   },
+  follow_ups: {
+    title: "Follow-ups",
+    add: "Add follow-up",
+    overdue: "Overdue",
+    today: "Today",
+    tomorrow: "Tomorrow",
+    this_week: "This week",
+    later: "Later",
+    type_with: "%{type} with",
+    with: "With",
+    actions: "Follow-up actions",
+    mark_done: "Mark done: %{text}",
+    marked_done: "Follow-up marked done",
+    save_error: "Could not mark the follow-up done.",
+    empty: "No follow-ups yet",
+    loading: "Loading follow-ups",
+    load_error: "Follow-ups could not be loaded.",
+  },
 } as const;
 
 const fr = {
   title: "Aujourd'hui",
+  tools_label: "Outils d'Aujourd'hui",
+  recently_opened: "Ouverts récemment",
+  recently_opened_loading: "Chargement des contacts ouverts récemment",
   band: {
     decide:
       "%{smart_count} brouillon attend votre décision |||| %{smart_count} brouillons attendent votre décision",
@@ -59,6 +83,24 @@ const fr = {
     see_decided: "Voir les brouillons traités",
     loading: "Chargement des brouillons",
     load_error: "Les approbations n'ont pas pu être chargées.",
+  },
+  follow_ups: {
+    title: "Suivis",
+    add: "Ajouter un suivi",
+    overdue: "En retard",
+    today: "Aujourd'hui",
+    tomorrow: "Demain",
+    this_week: "Cette semaine",
+    later: "Plus tard",
+    type_with: "%{type} avec",
+    with: "Avec",
+    actions: "Actions du suivi",
+    mark_done: "Marquer comme fait : %{text}",
+    marked_done: "Suivi marqué comme fait",
+    save_error: "Le suivi n'a pas pu être marqué comme fait.",
+    empty: "Aucun suivi pour le moment",
+    loading: "Chargement des suivis",
+    load_error: "Les suivis n'ont pas pu être chargés.",
   },
 } satisfies MessageSchema<typeof en>;
 

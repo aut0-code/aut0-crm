@@ -6,6 +6,7 @@ import {
   useListContext,
   useTranslate,
 } from "ra-core";
+import { RefreshCw } from "lucide-react";
 import { useRef } from "react";
 import { matchPath, useLocation } from "react-router";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
@@ -16,15 +17,15 @@ import { List } from "@/components/admin/list";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { FilterButton } from "@/components/admin/filter-form";
 import { SearchInput } from "@/components/admin/search-input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
-import { LoadError } from "../companies/AccountLinks";
 import { DataImportButton } from "../dataImport/DataImportButton";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopToolbar } from "../layout/TopToolbar";
+import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { AccountManagerInput } from "../sales/AccountManagerInput";
 import { DealArchivedList } from "./DealArchivedList";
 import { DealCreate } from "./DealCreate";
@@ -137,25 +138,26 @@ const DealLayoutContent = ({
   const hasFilters = filterValues && Object.keys(filterValues).length > 0;
 
   if (isPending)
-    return (
-      <div
-        role="status"
-        aria-label={translate("crm.common.loading")}
-        className="flex gap-4"
-      >
-        <Skeleton className="h-40 flex-1" />
-        <Skeleton className="h-40 flex-1" />
-      </div>
-    );
+    return <ListSkeleton aria-label={translate("crm.common.loading")} />;
   if (error && !data)
     return (
-      <LoadError
-        message={translate("resources.deals.load_error")}
-        onRetry={() => {
-          keepFocusOnPage();
-          refetch();
-        }}
-      />
+      <AlertBanner
+        tone="error"
+        action={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              keepFocusOnPage();
+              refetch();
+            }}
+          >
+            <RefreshCw />
+            {translate("crm.common.retry")}
+          </Button>
+        }
+      >
+        {translate("resources.deals.load_error")}
+      </AlertBanner>
     );
   if (!data?.length && !hasFilters)
     return (

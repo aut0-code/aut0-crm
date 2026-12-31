@@ -10,6 +10,8 @@ import { useConfigurationLoader } from "../root/useConfigurationLoader";
 import { MobileNavigation } from "./MobileNavigation";
 import { PullToRefresh } from "./PullToRefresh";
 
+const ABOVE_TAB_BAR = "calc(77px + max(12px, env(safe-area-inset-bottom)))";
+
 export const MobileLayout = ({ children }: { children: ReactNode }) => {
   useConfigurationLoader();
   return (
@@ -22,7 +24,7 @@ export const MobileLayout = ({ children }: { children: ReactNode }) => {
         </Suspense>
       </ErrorBoundary>
       <MobileNavigation />
-      <Notification mobileOffset={{ bottom: "72px" }} />
+      <Notification mobileOffset={{ bottom: ABOVE_TAB_BAR }} />
     </DataImportProvider>
   );
 };

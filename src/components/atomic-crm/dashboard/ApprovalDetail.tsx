@@ -7,7 +7,7 @@ import {
 import { Ban } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   isSupabaseBackend,
   useRejectExpiredSession,
@@ -25,7 +26,6 @@ import {
   decideOutreachDraft,
   fetchApprovalDraft,
   getDecisionErrorKey,
-  refreshPendingApprovalCount,
   type ApprovalDecision,
   type ApprovalDraft,
   type ApprovalRecipient,
@@ -43,8 +43,28 @@ import {
 
 export const ApprovalDetail = () => {
   const translate = useTranslate();
+  const isMobile = useIsMobile();
+  const { id } = useParams();
+  // Keyed so that a decision still being saved never reloads the next open draft.
+  const review = <OpenDraft key={id} draftId={Number(id)} />;
+
+  return isMobile ? (
+    <ApprovalPage
+      title={translate("crm.approvals.draft_title")}
+      back={<MobileBackButton to={ApprovalQueue.path} />}
+    >
+      {review}
+    </ApprovalPage>
+  ) : (
+    review
+  );
+};
+
+ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
+
+const OpenDraft = ({ draftId }: { draftId: number }) => {
+  const translate = useTranslate();
   const rejectExpiredSession = useRejectExpiredSession();
-  const draftId = Number(useParams().id);
   const canLoad = isSupabaseBackend() && Number.isSafeInteger(draftId);
   const {
     data: draft,
@@ -55,7 +75,7 @@ export const ApprovalDetail = () => {
     queryFn: async ({ client }) => {
       const loaded =
         await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
-      refreshPendingApprovalCount(client);
+      void client.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
       return loaded;
     },
     enabled: canLoad,
@@ -67,37 +87,18 @@ export const ApprovalDetail = () => {
     meta: { persist: false },
   });
 
+  if (draft) return <DraftReview draft={draft} refetch={refetch} />;
+  if (!canLoad || draft === null) {
+    return <p>{translate("crm.approvals.not_found")}</p>;
+  }
   return (
-    <ApprovalPage
-      title={translate("crm.approvals.draft_title")}
-      back={{
-        mobile: <MobileBackButton to={ApprovalQueue.path} />,
-        desktop: (
-          <Link
-            to={ApprovalQueue.path}
-            className="w-fit text-sm text-link underline-offset-4 hover:underline"
-          >
-            {translate("crm.approvals.back")}
-          </Link>
-        ),
-      }}
-    >
-      {draft ? (
-        <DraftReview draft={draft} refetch={refetch} />
-      ) : !canLoad || draft === null ? (
-        <p>{translate("crm.approvals.not_found")}</p>
-      ) : (
-        <ApprovalLoadStatus
-          error={error}
-          message={translate("crm.approvals.draft_load_error")}
-          onRetry={refetch}
-        />
-      )}
-    </ApprovalPage>
+    <ApprovalLoadStatus
+      error={error}
+      message={translate("crm.approvals.draft_load_error")}
+      onRetry={refetch}
+    />
   );
 };
-
-ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
 type RefetchDraft = UseQueryResult<ApprovalDraft | null>["refetch"];
 

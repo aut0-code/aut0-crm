@@ -9,7 +9,7 @@ export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
 
 const FORMER_DEFAULT_AMOUNT = 0;
 
-type DealEstimate = Pick<
+export type DealEstimate = Pick<
   Deal,
   | "amount"
   | "cases_per_month"

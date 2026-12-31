@@ -7,6 +7,18 @@ describe("ContactCreate", () => {
   beforeAll(() => {
     page.viewport(1600, 900);
   });
+
+  it("heads the page with its title", async () => {
+    const screen = await render(<ContactCreateBasic silent />);
+
+    const heading = screen.getByRole("heading", {
+      level: 1,
+      name: "New contact",
+    });
+    await expect.element(heading).toBeVisible();
+    expect(heading.element().closest('[data-region="title"]')).not.toBeNull();
+  });
+
   it("shows empty email and phone placeholder inputs", async () => {
     const screen = await render(<ContactCreateBasic />);
 

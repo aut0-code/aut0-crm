@@ -263,17 +263,14 @@ test("approver sees pending drafts with every recipient text", async ({
     await expect(link).toContainText(
       draft.messages.length === 1 ? "1 recipient:" : "2 recipients:",
     );
-    await expect(link).toContainText("Version 1");
-    await expect(link).toContainText(PREPARER);
+    await expect(link).toContainText(`Version 1, prepared by ${PREPARER} at `);
 
     await openWithKeyboard(page, link);
 
     await expect(page).toHaveURL(new RegExp(`/#/approvals/${draft.draft_id}$`));
     await expect(
-      page.getByRole("heading", { name: "Draft review" }),
+      page.getByText(`Version 1 · Prepared by ${PREPARER} ·`),
     ).toBeVisible();
-    await expect(page.getByText("Version 1")).toBeVisible();
-    await expect(page.getByText(`Prepared by ${PREPARER}`)).toBeVisible();
     const recipients = section(page, "Recipients").getByRole("listitem");
     await expect(recipients).toHaveCount(draft.messages.length);
     for (const [index, message] of draft.messages.entries()) {
@@ -293,12 +290,11 @@ test("approver sees pending drafts with every recipient text", async ({
         : ["Approve all 2 recipients", "Reject all 2 recipients"],
     );
 
-    await openWithKeyboard(
-      page,
-      isMobile
-        ? page.getByRole("button", { name: "Back" })
-        : page.getByRole("link", { name: "Back to approvals" }),
-    );
+    if (isMobile) {
+      await openWithKeyboard(page, page.getByRole("button", { name: "Back" }));
+    } else {
+      await expect(link).toHaveAttribute("aria-current", "true");
+    }
     await expect(pending).toBeVisible();
   }
 });
@@ -368,16 +364,17 @@ test("approver decides two drafts individually and an exact two-recipient draft 
   await page.reload();
   await expect(page.getByText(EMPTY_QUEUE)).toBeVisible();
   for (const [index, { badge, reason }] of choices.entries()) {
-    const facts = [badge, "Version 1", `Decided by ${APPROVER}`, reason];
     const decided = section(page, "Decided").locator(
       draftLink(page, drafts[index]),
     );
-    for (const fact of facts) await expect(decided).toContainText(fact);
+    await expect(decided).toContainText(`${badge} by ${APPROVER}, `);
 
     await openWithKeyboard(page, decided);
     const history = section(page, "Decision history").getByRole("listitem");
     await expect(history).toHaveCount(1);
-    for (const fact of facts) await expect(history).toContainText(fact);
+    for (const fact of [badge, "Version 1", `Decided by ${APPROVER}`, reason]) {
+      await expect(history).toContainText(fact);
+    }
     await page.goto("/#/approvals");
   }
 });
@@ -437,7 +434,7 @@ test("stale approval is refused with no decision and no delivery", async ({
 
   await page.getByRole("button", { name: "Load the new version" }).click();
   await expect(recipients).toContainText(revisedBody);
-  await expect(page.getByText("Version 2")).toBeVisible();
+  await expect(page.getByText("Version 2 ·")).toBeVisible();
   await expect(alert).toHaveCount(0);
   await expect(decisionButtons(page)).toHaveText(["Approve", "Reject"]);
   expect(await readDecisions(draft)).toEqual([]);
@@ -461,4 +458,111 @@ test("empty queue shows the no-drafts state", async ({ page, scope }) => {
   await expect(page.getByText(EMPTY_QUEUE)).toBeVisible();
   await expect(section(page, "Decided")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a queue that cannot be loaded offers a retry", async ({
+  page,
+  isMobile,
+  scope,
+}) => {
+  const [draft] = await createDrafts(scope);
+  const queueRequests = "**/rest/v1/crm_outreach_approval_state?*";
+  await page.route(queueRequests, (route) =>
+    route.fulfill({ status: 403, json: { message: "blocked" } }),
+  );
+  await openQueue(page, scope.avery);
+  await expect(page.getByRole("alert")).toContainText(
+    "Approvals could not be loaded.",
+  );
+  await page.unroute(queueRequests);
+
+  await page.getByRole("button", { name: "Retry" }).click();
+
+  await expect(draftLink(page, draft)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(section(page, "Recipients")).toHaveCount(isMobile ? 0 : 1);
+});
+
+test.describe("queue beside the open draft", () => {
+  test.skip(({ isMobile }) => isMobile, "Phones show one screen at a time.");
+
+  test("opens the first pending draft and keeps it open once decided", async ({
+    page,
+    scope,
+  }) => {
+    const [intro, , newest] = await createDrafts(scope);
+    const pending = section(page, "Pending");
+    const decided = section(page, "Decided");
+
+    await openQueue(page, scope.avery);
+
+    await expect(page).toHaveURL(
+      new RegExp(`/#/approvals/${newest.draft_id}$`),
+    );
+    const newestPending = pending.locator(draftLink(page, newest));
+    await expect(newestPending).toHaveAttribute("aria-current", "true");
+    await expect(section(page, "Recipients")).toContainText(
+      newest.messages[0].body,
+    );
+
+    await page
+      .getByRole("button", { name: "Approve all 2 recipients" })
+      .click();
+
+    await expect(decided.locator(draftLink(page, newest))).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(newestPending).toHaveCount(0);
+    await expect(page).toHaveURL(
+      new RegExp(`/#/approvals/${newest.draft_id}$`),
+    );
+    await expect(section(page, "Recipients")).toContainText(
+      newest.messages[0].body,
+    );
+
+    await page.goto(`/#/approvals/${intro.draft_id}`);
+    await expect(pending.locator(draftLink(page, intro))).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(section(page, "Recipients")).toContainText(
+      intro.messages[0].body,
+    );
+  });
+
+  test("has the designed column widths and never scrolls sideways", async ({
+    page,
+    scope,
+  }) => {
+    await createDrafts(scope);
+    await page.setViewportSize({ width: 1440, height: 1220 });
+    await openQueue(page, scope.avery);
+    await expect(
+      page.getByText(
+        "Read every recipient and the exact message before you decide.",
+      ),
+    ).toBeVisible();
+    await expect(section(page, "Recipients")).toBeVisible();
+
+    const widthOf = async (locator: Locator) =>
+      (await locator.boundingBox())!.width;
+    expect(await widthOf(page.locator('[data-region="queue"]'))).toBeCloseTo(
+      394.8,
+      0,
+    );
+    expect(await widthOf(section(page, "Draft review"))).toBeCloseTo(724.6, 0);
+
+    for (const width of [320, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 1220 });
+      await expect(section(page, "Recipients")).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(0);
+    }
+  });
 });

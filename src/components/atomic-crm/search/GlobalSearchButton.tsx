@@ -116,7 +116,7 @@ export const GlobalSearchButton = ({
           onClick={openDialog}
           aria-label={translate("crm.search.title")}
         >
-          <Search className="size-5" />
+          <Search className="size-[21px]" />
         </Button>
       ) : (
         // Looks like a search field, so its purpose reads at a glance; the
