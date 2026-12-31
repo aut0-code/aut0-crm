@@ -246,7 +246,6 @@ const DrawnPage = () => {
   );
 };
 
-/** The drawn form in the real shell. The layout stands in for the page at the route. */
 export const DrawnScreen = () => (
   <StoryWrapper
     authProvider={{

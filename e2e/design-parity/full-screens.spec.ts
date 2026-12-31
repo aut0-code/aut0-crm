@@ -25,8 +25,7 @@ import { regionOf, setUpStorybook } from "./storybook";
 type Options = Parameters<typeof openPage>[0];
 type Screen = {
   open: (options: Options) => Promise<Page>;
-  /** Compares only this many rows from the top, in both images. */
-  rows?: number;
+  comparedRows?: number;
 };
 
 const THEMES: Theme[] = ["light", "dark"];
@@ -69,16 +68,15 @@ const redeemInvitation = async () => {
   return `/set-password?${new URLSearchParams({ access_token, refresh_token, type: "invite" })}`;
 };
 
-/** The refresh button in the top bar spins until every request is done. */
 const waitUntilStill = async (page: Page) => {
   let content = "";
   const isStill = async () => {
     const previous = content;
     content = await page.content();
-    const busy = await page
+    const loadingIndicators = await page
       .locator('.animate-spin, [data-slot="skeleton"]')
       .count();
-    return busy === 0 && content === previous;
+    return loadingIndicators === 0 && content === previous;
   };
   await expect
     .poll(isStill, { timeout: LOAD_TIMEOUT_MS, intervals: [STILL_MS] })
@@ -158,8 +156,7 @@ const openApprovals = async (options: Options) => {
   return page;
 };
 
-/** Both actions wait for the restriction check, and look different until it is done. */
-const waitForLena = async (page: Page) => {
+const waitForRestrictionCheckAndTimeline = async (page: Page) => {
   await expect(page.getByRole("button", { name: "Compose draft" })).toBeEnabled(
     { timeout: LOAD_TIMEOUT_MS },
   );
@@ -181,7 +178,7 @@ const openLena = async (options: Options) => {
     ["Lena Ortiz", "Priya Nair", "Marcus Webb", "Back to the list"],
     { timeout: LOAD_TIMEOUT_MS },
   );
-  await waitForLena(page);
+  await waitForRestrictionCheckAndTimeline(page);
   return page;
 };
 
@@ -191,7 +188,7 @@ const openLenaOnPhone = async (options: Options) => {
     .getByRole("main")
     .getByRole("link", { name: /Lena Ortiz/ })
     .press("Enter");
-  await waitForLena(page);
+  await waitForRestrictionCheckAndTimeline(page);
   return page;
 };
 
@@ -210,6 +207,12 @@ const openDraftOnPhone = async (options: Options) => {
   return page;
 };
 
+const openDeal = async (options: Options) => {
+  const page = await openSheet(options);
+  await page.mouse.move(0, 0);
+  return page;
+};
+
 const SCREENS: Record<string, Screen> = {
   today: { open: openToday },
   approvals: { open: openApprovals },
@@ -218,12 +221,12 @@ const SCREENS: Record<string, Screen> = {
   // The Provider research card (#373) came after the design was approved. It
   // starts at y 1201, where the drawing is empty: the last region ends at y 1177.
   // Rows 0 to 1200 of both images are compared, at the normal tolerance.
-  contact: { open: openLena, rows: 1201 },
+  contact: { open: openLena, comparedRows: 1201 },
   companies: { open: openRoute() },
   company: { open: openCompany(/Summit Ortho/) },
   "rcm-company": { open: openCompany(/Clearpath RCM/) },
   deals: { open: openRoute() },
-  deal: { open: openSheet },
+  deal: { open: openDeal },
   "sign-in": { open: openSignIn },
   invite: { open: openInvitation },
   "phone-today": { open: openRoute() },
@@ -270,7 +273,7 @@ test.describe("on the running app", () => {
     inviteRoute = await redeemInvitation();
   });
 
-  for (const [screen, { open, rows }] of Object.entries(SCREENS)) {
+  for (const [screen, { open, comparedRows }] of Object.entries(SCREENS)) {
     for (const theme of THEMES) {
       test(`${theme} ${screen} matches its whole reference`, async ({
         browser,
@@ -279,8 +282,8 @@ test.describe("on the running app", () => {
         const page = await open(options);
         await waitUntilStill(page);
 
-        await (rows
-          ? compareRows(page, options, rows)
+        await (comparedRows
+          ? compareRows(page, options, comparedRows)
           : compareRegion({ ...options, page }));
 
         await page.context().close();

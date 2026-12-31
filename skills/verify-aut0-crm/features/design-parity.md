@@ -2,6 +2,7 @@
 
 ## Source paths
 
+- `e2e/design-parity/full-screens.spec.ts`, `parity.ts`
 - `docs/design/crm-redesign/**`: the reference images, `parity-data.json`, `regions.json` and `compare.mjs`
 - `scripts/fixtures/seedDesignParity.ts`, `scripts/fixtures/designParityRows.ts`
 - `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`
@@ -101,6 +102,176 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
 
    The dark theme has full-screen references only. Crop `reference/dark/<screen>.png` with the region's `x, y, width, height` from `regions.json`, from the rounded-down left and top to the rounded-up right and bottom, and compare the crop.
 
+7. Capture the whole screens and judge them blind. The first script opens each screen in light and dark, at its viewport in `regions.json`. For Today it first opens Dana Ruiz, Owen Blake, Priya Nair, Marcus Webb and Lena Ortiz. For Lena Ortiz it opens her from the contacts list filtered by Hot. It takes each picture after the refresh button in the top bar has stopped spinning. Name screens after the URL to capture only those.
+
+   ```sh
+   cat > test-results/whole-screens.mjs <<'SCRIPT'
+   import { mkdirSync } from "node:fs";
+   import { chromium } from "playwright";
+   import { findCompanyRoute, openPage, openScreen } from "../e2e/design-parity/parity.ts";
+   const [baseURL, ...only] = process.argv.slice(2);
+   const testInfo = { project: { use: { baseURL } } };
+   const contacts = "/contacts?perPage=9";
+   const visible = (locator) => locator.first().waitFor({ timeout: 30_000 });
+   const contact = (page, name) => page.locator('main a[href*="/contacts/"][href$="/show"]', { hasText: name }).first();
+   const go = (page, hash) => page.goto(new URL(hash, page.url()).href);
+   const still = async (page) => {
+     for (let last = "", now = null; last !== now; ) {
+       last = now;
+       await page.waitForFunction(() => !document.querySelector('.animate-spin, [data-slot="skeleton"]'));
+       await page.waitForTimeout(500);
+       now = await page.content();
+     }
+     await page.evaluate(() => document.fonts.ready);
+   };
+   const at = (route) => (options) => openScreen({ ...options, route });
+   const company = (name) => async (options) => at(await findCompanyRoute(options.browser, testInfo, name))(options);
+   // Enter leaves no pointer on the page. A click would show a hover style in the picture.
+   const lena = (isPhone) => async (options) => {
+     const page = await at(contacts)(options);
+     if (!isPhone) {
+       await page.locator('[data-region="side-section"]').getByRole("button", { name: "Hot", exact: true }).press("Enter");
+       await page.waitForURL(/status/);
+     }
+     await contact(page, "Lena Ortiz").press("Enter");
+     await visible(page.getByRole("link", { name: "Call" }));
+     await visible(page.locator('[data-region="timeline"]').getByText("Pending approval"));
+     return page;
+   };
+   const SCREENS = {
+     today: async (options) => {
+       const page = await at(contacts)(options);
+       const names = ["Dana Ruiz", "Owen Blake", "Priya Nair", "Marcus Webb", "Lena Ortiz"];
+       const hrefs = [];
+       for (const name of names) hrefs.push(await contact(page, name).getAttribute("href"));
+       for (const [index, name] of names.entries()) {
+         await go(page, hrefs[index]);
+         await visible(page.getByRole("heading", { name, exact: true }));
+       }
+       await go(page, "#/");
+       return page;
+     },
+     approvals: at("/approvals"),
+     contacts: at(contacts),
+     contact: lena(false),
+     companies: at("/companies?perPage=9"),
+     company: company(/Summit Ortho/),
+     "rcm-company": company(/Clearpath RCM/),
+     deals: at("/deals"),
+     deal: async (options) => {
+       const page = await at("/deals")(options);
+       await page.getByRole("button", { name: /Summit Ortho pilot/ }).click();
+       await page.mouse.move(0, 0);
+       await visible(page.getByRole("dialog").getByText("Tomas Berg"));
+       return page;
+     },
+     "phone-today": at("/"),
+     "phone-approval": async (options) => {
+       const page = await at("/approvals")(options);
+       await page.getByRole("link", { name: "Intro for the anesthesia group" }).press("Enter");
+       await visible(page.getByRole("heading", { name: "Recipient 1 of 3" }));
+       return page;
+     },
+     "phone-contacts": at("/contacts"),
+     "phone-contact": lena(true),
+     "phone-deals": at("/deals"),
+     "phone-more": at("/more"),
+     "phone-sign-in": async (options) => {
+       const page = await openPage(options);
+       await page.route("**/config.js", async (route) => {
+         const response = await route.fetch();
+         const body = `${await response.text()}\nwindow._atomicCrmConfig.googleSignInDomain = "aut0.io";`;
+         await route.fulfill({ response, body });
+       });
+       await page.goto(`${baseURL}/#/login`);
+       await visible(page.getByRole("button", { name: "Sign in with Google" }));
+       return page;
+     },
+   };
+   const browser = await chromium.launch({
+     args: ["--font-render-hinting=none", "--disable-lcd-text", "--force-color-profile=srgb"],
+   });
+   mkdirSync("test-results/screens", { recursive: true });
+   try {
+     for (const screen of only.length ? only : Object.keys(SCREENS)) {
+       for (const theme of ["light", "dark"]) {
+         const page = await SCREENS[screen]({ browser, testInfo, screen, theme });
+         await still(page);
+         await page.screenshot({ path: `test-results/screens/${theme}-${screen}.png`, animations: "disabled", caret: "hide" });
+         console.log(`captured ${theme} ${screen}`);
+         await page.context().close();
+       }
+     }
+   } finally {
+     await browser.close();
+   }
+   SCRIPT
+   node test-results/whole-screens.mjs "http://127.0.0.1:<app_port>"
+   ```
+
+   The second script puts each picture beside its reference, without labels and in a random order. It writes the answers to `test-results/pairs-key.json`: the side that shows the running app. Lena Ortiz (`contact`) is cut to rows 0 to 1200 in both images, because #373 added the Provider research card below them after the design was approved.
+
+   ```sh
+   cat > test-results/pair.mjs <<'SCRIPT'
+   import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+   import { PNG } from "pngjs";
+   // #373 added the Provider research card below row 1200, where the drawing is empty.
+   const ROWS = { contact: 1201 };
+   const GAP = 24;
+   const key = {};
+   mkdirSync("test-results/pairs", { recursive: true });
+   for (const file of readdirSync("test-results/screens")) {
+     const [, theme, screen] = file.match(/^(light|dark)-(.+)\.png$/);
+     const app = PNG.sync.read(readFileSync(`test-results/screens/${file}`));
+     const reference = PNG.sync.read(readFileSync(`docs/design/crm-redesign/reference/${theme}/${screen}.png`));
+     const isAppLeft = Math.random() < 0.5;
+     const [left, right] = isAppLeft ? [app, reference] : [reference, app];
+     const rows = ROWS[screen] ?? Math.max(left.height, right.height);
+     const pair = new PNG({ width: left.width + GAP + right.width, height: rows });
+     PNG.bitblt(left, pair, 0, 0, left.width, Math.min(rows, left.height), 0, 0);
+     PNG.bitblt(right, pair, 0, 0, right.width, Math.min(rows, right.height), left.width + GAP, 0);
+     writeFileSync(`test-results/pairs/${file}`, PNG.sync.write(pair));
+     key[file] = isAppLeft ? "left" : "right";
+   }
+   writeFileSync("test-results/pairs-key.json", JSON.stringify(key, null, 2));
+   console.log(`${Object.keys(key).length} pairs written`);
+   SCRIPT
+   node test-results/pair.mjs
+   ```
+
+   Open each image in `test-results/pairs/` and write down which side is the running app and what gives it away, or that you cannot tell. Only then open the key. A difference that a person can name fails the screen. Report it with its pair, and with the diff image of `compare.mjs`. Do not fix it here.
+8. Check every sidebar page at four widths.
+
+   ```sh
+   cat > test-results/widths.mjs <<'SCRIPT'
+   import { mkdirSync } from "node:fs";
+   import { chromium } from "playwright";
+   import { openScreen } from "../e2e/design-parity/parity.ts";
+   const [baseURL] = process.argv.slice(2);
+   const browser = await chromium.launch();
+   mkdirSync("test-results/widths", { recursive: true });
+   try {
+     const page = await openScreen({ browser, testInfo: { project: { use: { baseURL } } }, screen: "today", theme: "light" });
+     for (const width of [1024, 1280, 1920, 320]) {
+       await page.setViewportSize({ width, height: 900 });
+       for (const name of ["today", "approvals", "contacts", "companies", "deals"]) {
+         await page.goto(`${baseURL}/#/${name === "today" ? "" : name}`);
+         await page.waitForTimeout(1_000);
+         await page.waitForFunction(() => !document.querySelector('.animate-spin, [data-slot="skeleton"]'));
+         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+         console.log(`${width} ${name} overflow=${overflow}`);
+         await page.screenshot({ path: `test-results/widths/${width}-${name}.png`, fullPage: true });
+       }
+     }
+   } finally {
+     await browser.close();
+   }
+   SCRIPT
+   node test-results/widths.mjs "http://127.0.0.1:<app_port>"
+   ```
+
+   Each of the 20 lines ends in `overflow=0` or a negative number. Then look at each image in `test-results/widths/`: nothing overlaps or is cut off.
+
 ## Teardown and evidence
 
-Keep both seed outputs, the output of steps 4 to 6, `test-results/design-parity-screen.png`, the diff image of a region that a ticket claims to match, and the tested commit. Then discard the lane: the seeded drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run no spec in the observation lane.
+Keep both seed outputs, the output of steps 4 to 8, the pairs with your notes and the key, `test-results/design-parity-screen.png`, the diff image of a region that a ticket claims to match, and the tested commit. Then discard the lane: the seeded drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run no spec in the observation lane.
