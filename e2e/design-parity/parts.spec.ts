@@ -22,8 +22,6 @@ const SHEETS = [
       "no-contacts-yet",
       "filters-match-nothing",
       "a-list-did-not-load",
-      "the-draft-changed-while-open",
-      "a-recipient-is-blocked",
       "saved-with-undo",
     ],
   },

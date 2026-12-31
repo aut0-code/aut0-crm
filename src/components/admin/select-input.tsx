@@ -89,6 +89,7 @@ export const SelectInput = (props: SelectInputProps) => {
     className,
     emptyText = "",
     emptyValue = "",
+    clearable = true,
     filter: _filter,
     create,
     createLabel,
@@ -243,7 +244,7 @@ export const SelectInput = (props: SelectInputProps) => {
   };
 
   const isClearable =
-    !field.disabled && !!field.value && field.value !== emptyValue;
+    clearable && !field.disabled && !!field.value && field.value !== emptyValue;
 
   return (
     <>
@@ -263,7 +264,7 @@ export const SelectInput = (props: SelectInputProps) => {
             />
           </FormLabel>
         )}
-        <div className="relative">
+        <div className="relative min-w-0">
           <Select
             value={field.value?.toString() || emptyValue}
             onValueChange={handleChangeWithCreateSupport}
@@ -330,5 +331,6 @@ export type SelectInputProps = ChoicesProps &
     emptyText?: string | ReactElement;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     emptyValue?: any;
+    clearable?: boolean;
     onChange?: (value: string) => void;
   } & Omit<ComponentProps<typeof FormField>, "id" | "name" | "children">;

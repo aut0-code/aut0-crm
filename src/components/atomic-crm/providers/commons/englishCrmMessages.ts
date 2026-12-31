@@ -240,26 +240,21 @@ export const englishCrmMessages = {
         tasks: "Tasks",
       },
       channels: {
-        add: "Add email or phone",
         empty: "No email or phone number yet. You can save without one.",
         invalid: {
           email: "Enter a valid email address.",
           phone: "Enter a phone number of 7 to 20 digits.",
           company: "Choose a company before you add its shared channel.",
         },
-        kind: {
-          label: "Type",
-          email: "Email",
-          phone: "Phone",
-        },
+        email: { add: "Add email", remove: "Remove email" },
+        phone: { add: "Add phone", remove: "Remove phone" },
         saved: "Saved emails and phone numbers",
         scope: {
-          label: "Who it reaches",
+          label: "Type",
           direct: "Direct",
           shared: "Shared office",
         },
         to_add: "New emails and phone numbers",
-        value: "Email or phone number",
       },
       conflict: {
         title:

@@ -1,29 +1,31 @@
 import { Mail, Phone, Plus } from "lucide-react";
 import get from "lodash/get";
-import { useSimpleFormIterator, useTranslate, type Validator } from "ra-core";
-import { useId } from "react";
-import { useWatch } from "react-hook-form";
-import { ArrayInput } from "@/components/admin/array-input";
-import { RadioButtonGroupInput } from "@/components/admin/radio-button-group-input";
-import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
-import { TextInput } from "@/components/admin/text-input";
+import {
+  useInput,
+  useTranslate,
+  ValidationError,
+  type Validator,
+} from "ra-core";
+import { useId, useRef } from "react";
+import {
+  useFieldArray,
+  useWatch,
+  type FieldArrayWithId,
+} from "react-hook-form";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
+import { FormChannelRow } from "../misc/redesign/FormSection";
 import {
   isValidChannel,
   type ProviderChannel,
 } from "../providers/supabase/provider-edit";
 import { ChannelScopeBadge } from "./ChannelScopeBadge";
 
-const SCOPE_CHOICES = [
-  { id: "direct", name: "resources.contacts.channels.scope.direct" },
-  { id: "shared", name: "resources.contacts.channels.scope.shared" },
-];
+type ChannelKind = ProviderChannel["kind"];
 
-const KIND_CHOICES = [
-  { id: "email", name: "resources.contacts.channels.kind.email" },
-  { id: "phone", name: "resources.contacts.channels.kind.phone" },
-];
+const CHANNEL_KINDS: ChannelKind[] = ["email", "phone"];
+const CHANNEL_SCOPES: ProviderChannel["scope"][] = ["direct", "shared"];
 
 const validateChannel: Validator = (value, values, { finalSource }) => {
   if (!value?.trim()) return;
@@ -39,57 +41,115 @@ const validateChannel: Validator = (value, values, { finalSource }) => {
 /** Saved channels are read-only: the server only accepts new ones. */
 export const ProviderChannelInputs = () => {
   const translate = useTranslate();
+  const { fields, append, remove } = useFieldArray({ name: "channels_to_add" });
+  const rows = fields as (FieldArrayWithId & Pick<ProviderChannel, "kind">)[];
+
   return (
     <>
       <SavedChannels />
-      <ArrayInput
-        source="channels_to_add"
-        label="resources.contacts.channels.to_add"
-        helperText={false}
+      <div
+        role="group"
+        aria-label={translate("resources.contacts.channels.to_add")}
+        className="flex flex-col gap-4"
       >
-        <SimpleFormIterator
-          disableReordering
-          disableClear
-          addButton={<AddChannelButton />}
-        >
-          <RadioButtonGroupInput
-            row
-            source="scope"
-            label={false}
-            aria-label={translate("resources.contacts.channels.scope.label")}
-            choices={SCOPE_CHOICES}
-            defaultValue="direct"
-            helperText={false}
+        {CHANNEL_KINDS.map((kind) => (
+          <NewChannels
+            key={kind}
+            kind={kind}
+            rows={rows
+              .map((row, index) => ({ id: row.id, kind: row.kind, index }))
+              .filter((row) => row.kind === kind)}
+            onAdd={() => append({ kind, scope: "direct", value: "" })}
+            onRemove={remove}
           />
-          <RadioButtonGroupInput
-            row
-            source="kind"
-            label={false}
-            aria-label={translate("resources.contacts.channels.kind.label")}
-            choices={KIND_CHOICES}
-            defaultValue="email"
-            helperText={false}
-          />
-          <TextInput
-            source="value"
-            label="resources.contacts.channels.value"
-            helperText={false}
-            validate={validateChannel}
-          />
-        </SimpleFormIterator>
-      </ArrayInput>
+        ))}
+      </div>
     </>
   );
 };
 
-const AddChannelButton = () => {
+const NewChannels = ({
+  kind,
+  rows,
+  onAdd,
+  onRemove,
+}: {
+  kind: ChannelKind;
+  rows: { id: string; index: number }[];
+  onAdd: () => void;
+  onRemove: (index: number) => void;
+}) => {
   const translate = useTranslate();
-  const { add } = useSimpleFormIterator();
+  const addRef = useRef<HTMLButtonElement>(null);
   return (
-    <Button type="button" variant="outline" size="sm" onClick={() => add()}>
-      <Plus aria-hidden />
-      {translate("resources.contacts.channels.add")}
-    </Button>
+    <>
+      {rows.map(({ id, index }) => (
+        <NewChannelRow
+          key={id}
+          kind={kind}
+          source={`channels_to_add.${index}`}
+          onRemove={() => {
+            onRemove(index);
+            addRef.current?.focus();
+          }}
+        />
+      ))}
+      <Button
+        ref={addRef}
+        type="button"
+        variant="secondary"
+        className="self-start"
+        onClick={onAdd}
+      >
+        <Plus aria-hidden />
+        {translate(`resources.contacts.channels.${kind}.add`)}
+      </Button>
+    </>
+  );
+};
+
+const NewChannelRow = ({
+  kind,
+  source,
+  onRemove,
+}: {
+  kind: ChannelKind;
+  source: string;
+  onRemove: () => void;
+}) => {
+  const translate = useTranslate();
+  const value = useInput({
+    source: `${source}.value`,
+    validate: validateChannel,
+  });
+  const scope = useInput({ source: `${source}.scope` });
+  const { invalid, error } = value.fieldState;
+
+  return (
+    <FormChannelRow
+      valueId={value.id}
+      valueLabel={translate(`crm.forms.contact.${kind}`)}
+      valueControl={
+        <Input
+          {...value.field}
+          id={value.id}
+          inputMode={kind === "email" ? "email" : "tel"}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? `${value.id}-error` : undefined}
+        />
+      }
+      typeId={scope.id}
+      typeLabel={translate("resources.contacts.channels.scope.label")}
+      typeValue={scope.field.value}
+      typeOptions={CHANNEL_SCOPES.map((option) => ({
+        value: option,
+        label: translate(`resources.contacts.channels.scope.${option}`),
+      }))}
+      onTypeChange={scope.field.onChange}
+      removeLabel={translate(`resources.contacts.channels.${kind}.remove`)}
+      onRemove={onRemove}
+      error={error?.message && <ValidationError error={error.message} />}
+    />
   );
 };
 

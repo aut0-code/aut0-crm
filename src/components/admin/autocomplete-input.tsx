@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as React from "react";
 import { useCallback, useId } from "react";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -226,7 +226,7 @@ export const AutocompleteInput = (
           </FormLabel>
         )}
         <Popover open={open} onOpenChange={handleOpenChange} modal={modal}>
-          <div className="relative">
+          <div className="relative min-w-0">
             <PopoverTrigger
               render={
                 // FormControl goes on the button: the Popover root renders no
@@ -254,7 +254,7 @@ export const AutocompleteInput = (
                         </span>
                       )}
                     </div>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    <ChevronDown className="ml-2 size-4 shrink-0 text-muted-foreground" />
                   </Button>
                 </FormControl>
               }
