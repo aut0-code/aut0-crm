@@ -1,5 +1,5 @@
 import { maxLength, useLocaleState, useTranslate } from "ra-core";
-import { type ComponentProps, useState } from "react";
+import type { ComponentProps } from "react";
 import type { FieldValues } from "react-hook-form";
 
 import { TextInput } from "@/components/admin/text-input";
@@ -74,20 +74,22 @@ type CloseDealContentProps = Omit<
   "title" | "submitLabel" | "record" | "onSubmit" | "children"
 > & {
   stage: "won" | "lost";
+  openedAt: Date;
   onSubmit: (move: DealStageMove) => void;
 };
 
 export const CloseDealContent = ({
   stage,
+  openedAt,
   onSubmit,
   ...props
 }: CloseDealContentProps) => {
   const translate = useTranslate();
   const [locale = "en"] = useLocaleState();
   const isWon = stage === "won";
-  const [valuesAtOpen] = useState(() =>
-    isWon ? { signed_on: formatDayText(new Date(), locale) } : {},
-  );
+  const valuesAtOpen = isWon
+    ? { signed_on: formatDayText(openedAt, locale) }
+    : {};
   const title = translate(`resources.deals.stage_actions.mark_${stage}`);
   const submit = ({ signed_on, ...values }: FieldValues) =>
     onSubmit({

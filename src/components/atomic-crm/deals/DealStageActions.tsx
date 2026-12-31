@@ -134,6 +134,7 @@ const CloseDealButton = ({
 }) => {
   const translate = useTranslate();
   const [isOpen, setIsOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState(() => new Date());
   const { error, isPending, isSuccess, mutate, reset } = useMoveStage(
     deal,
     () => setIsOpen(false),
@@ -144,7 +145,9 @@ const CloseDealButton = ({
       open={isOpen}
       onOpenChange={(open) => {
         setIsOpen(open);
-        if (open) reset();
+        if (!open) return;
+        setOpenedAt(new Date());
+        reset();
       }}
     >
       <DialogTrigger
@@ -161,6 +164,7 @@ const CloseDealButton = ({
       </DialogTrigger>
       <CloseDealContent
         stage={stage}
+        openedAt={openedAt}
         finalFocus={() => (isSuccess ? progressRef.current : true)}
         onSubmit={(move) => mutate(move)}
         errorKey={error ? getDealStageErrorKey(error) : undefined}

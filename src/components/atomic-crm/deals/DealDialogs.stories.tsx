@@ -69,6 +69,7 @@ const CloseDeal = ({ stage }: { stage: "won" | "lost" }) => (
       <Dialog open>
         <CloseDealContent
           stage={stage}
+          openedAt={new Date()}
           onSubmit={() => {}}
           initialFocus={false}
           style={placeOf(`mark-${stage}`)}

@@ -41,9 +41,12 @@ export const formatDayText = (day: Date, locale: string): string => {
   return format(day, patterns.year, { locale: patterns.locale });
 };
 
+// date-fns also reads a month initial, and takes the first month that has it.
+const MONTH_INITIAL = /(?<!\p{L})\p{L}(?!\p{L})/u;
+
 /** Reads the text of `formatDayText`, or a YYYY-MM-DD day, as YYYY-MM-DD. */
 export const parseDayText = (text: string, locale: string): string | null => {
-  if (!/\b\d{4}\b/.test(text)) return null;
+  if (!/\b\d{4}\b/.test(text) || MONTH_INITIAL.test(text)) return null;
   const patterns = patternsOf(locale);
   const day = [patterns.year, ISO_DAY]
     .map((pattern) =>

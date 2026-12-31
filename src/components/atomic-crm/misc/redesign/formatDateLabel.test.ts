@@ -183,4 +183,16 @@ describe("day text", () => {
       expect(parseDayText(text, "en")).toBeNull();
     },
   );
+
+  it.each([
+    ["en", "J 15, 2026"],
+    ["en", "m 5, 2026"],
+    ["en", "A 5, 2026"],
+    ["en", "D 30, 2026"],
+    ["fr", "15 j 2026"],
+    ["fr", "5 M 2026"],
+    ["fr", "5 a 2026"],
+  ])("reads in %s no day from the month initial in %j", (locale, text) => {
+    expect(parseDayText(text, locale)).toBeNull();
+  });
 });
