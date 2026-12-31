@@ -69,7 +69,7 @@ const useOtherCompanyManagers = () => {
     .sort((a, b) => a.last_name.localeCompare(b.last_name));
 };
 
-export const CompanyListFilter = () => {
+export const CompanyFilterGroups = () => {
   const translate = useTranslate();
   const { identity } = useGetIdentity();
   const { companySectors } = useConfigurationContext();
@@ -77,10 +77,7 @@ export const CompanyListFilter = () => {
   const otherManagers = useOtherCompanyManagers();
 
   return (
-    <SideSection
-      title={translate("crm.companies.filters.title")}
-      label={translate("crm.companies.filters.label")}
-    >
+    <>
       <SideFilterGroup
         icon={Link2}
         label={translate("resources.companies.vendor.title")}
@@ -150,6 +147,19 @@ export const CompanyListFilter = () => {
           />
         ))}
       </SideFilterGroup>
+    </>
+  );
+};
+
+export const CompanyListFilter = () => {
+  const translate = useTranslate();
+
+  return (
+    <SideSection
+      title={translate("crm.companies.filters.title")}
+      label={translate("crm.companies.filters.label")}
+    >
+      <CompanyFilterGroups />
     </SideSection>
   );
 };
