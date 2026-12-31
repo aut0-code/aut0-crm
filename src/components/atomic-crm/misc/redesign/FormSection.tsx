@@ -94,7 +94,7 @@ export const FormChannelRow = ({
 }) => (
   <div className={cn("flex flex-col gap-1.5", className)}>
     <FormRow>
-      <div className="flex min-w-0 flex-[3_1_220px] flex-col gap-1.5">
+      <div className="flex min-w-0 flex-[3_1_220px] flex-col gap-1.5 max-md:basis-full">
         <Label htmlFor={valueId}>{valueLabel}</Label>
         {valueControl}
       </div>

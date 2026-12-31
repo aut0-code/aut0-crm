@@ -1,5 +1,5 @@
 import { render } from "vitest-browser-react";
-import { page as browserPage } from "vitest/browser";
+import { page as browserPage, userEvent } from "vitest/browser";
 
 import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
 import {
@@ -114,7 +114,12 @@ const renderCrm = async (
           last_name: "Test",
           company_id: HARBOR,
           email_jsonb: [],
+          tags: [1],
         }),
+      ],
+      tags: [
+        { id: 1, name: "Owner operator", color: "#eddcd2" },
+        { id: 2, name: "Colorado", color: "#fff1e6" },
       ],
       companies: [
         buildCompany({ id: HARBOR, name: "Harbor" }),
@@ -160,16 +165,29 @@ const openEdit = (screen: Screen, width: number) =>
     ? screen.getByRole("button", { name: "Edit", exact: true }).click()
     : screen.getByRole("link", { name: "Edit contact" }).click();
 
+const VALUE_LABELS = { email: "Email address", phone: "Phone number" };
+
 const addChannel = async (
   screen: Screen,
-  scope: string,
-  kind: string,
+  scope: "Direct" | "Shared office",
+  kind: keyof typeof VALUE_LABELS,
   value: string,
 ) => {
-  await screen.getByRole("button", { name: "Add email or phone" }).click();
-  await screen.getByRole("radio", { name: scope }).click();
-  await screen.getByRole("radio", { name: kind }).click();
-  await screen.getByLabelText("Email or phone number").fill(value);
+  await screen.getByRole("button", { name: `Add ${kind}` }).click();
+  const type = screen.getByRole("combobox", { name: "Type" });
+  await expect.element(type).toHaveTextContent("Direct");
+  if (scope !== "Direct") {
+    await type.click();
+    await screen.getByRole("option", { name: scope }).click();
+    await expect.element(type).toHaveTextContent(scope);
+  }
+  await screen.getByLabelText(VALUE_LABELS[kind]).fill(value);
+};
+
+const pickTag = async (screen: Screen, name: string) => {
+  await screen.getByRole("combobox", { name: "Tags" }).click();
+  await screen.getByRole("option", { name }).click();
+  await userEvent.keyboard("{Escape}");
 };
 
 const save = (screen: Screen) =>
@@ -184,7 +202,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
 
     await openEdit(screen, width);
     await expect.element(screen.getByText(NO_CHANNEL)).toBeVisible();
-    await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
+    await addChannel(screen, "Shared office", "email", OFFICE_EMAIL);
     await save(screen);
     await expect.poll(() => saves.length).toBe(1);
     await expect.element(screen.getByText(NO_CHANNEL)).not.toBeInTheDocument();
@@ -196,7 +214,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     await expect
       .element(saved.getByRole("listitem"))
       .toHaveTextContent(`${OFFICE_EMAIL}Shared office`);
-    await addChannel(screen, "Direct", "Phone", DIRECT_PHONE);
+    await addChannel(screen, "Direct", "phone", DIRECT_PHONE);
     await save(screen);
 
     await expect.poll(() => saves.length).toBe(2);
@@ -234,31 +252,75 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
   it("marks an invalid channel in its row, keeps the input and sends nothing", async () => {
     const { saves } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");
-    const value = screen.getByLabelText("Email or phone number");
+    const email = screen.getByLabelText("Email address");
+    const phone = screen.getByLabelText("Phone number");
     await openEdit(screen, width);
-    await addChannel(screen, "Direct", "Email", "not-an-email");
+    await addChannel(screen, "Direct", "email", "not-an-email");
 
     await save(screen);
     await expect
-      .element(value)
+      .element(email)
       .toHaveAccessibleDescription("Enter a valid email address.");
-    await expect.element(value).toHaveValue("not-an-email");
+    await expect.element(email).toHaveValue("not-an-email");
 
-    await screen.getByRole("radio", { name: "Phone" }).click();
-    await value.fill("555");
+    await screen.getByRole("button", { name: "Remove email" }).click();
+    await addChannel(screen, "Direct", "phone", "555");
     await expect
-      .element(value)
+      .element(phone)
       .toHaveAccessibleDescription("Enter a phone number of 7 to 20 digits.");
     expect(saves).toEqual([]);
 
     await screen.getByLabelText("Close toast").click();
-    await value.fill(DIRECT_PHONE);
+    await phone.fill(DIRECT_PHONE);
     await save(screen);
 
     await expect.poll(() => saves.length).toBe(1);
     expect(saves[0].channels_to_add).toEqual([
       { scope: "direct", kind: "phone", value: DIRECT_PHONE },
     ]);
+  });
+
+  it("sends only the rows left after one is removed", async () => {
+    const { saves } = startServer();
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const email = screen.getByLabelText("Email address");
+    await openEdit(screen, width);
+    await addChannel(screen, "Direct", "phone", DIRECT_PHONE);
+    await screen.getByRole("button", { name: "Add email" }).click();
+    await email.fill("not-an-email");
+
+    await screen.getByRole("button", { name: "Remove email" }).click();
+    await expect.element(email).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Add email" }))
+      .toHaveFocus();
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0].channels_to_add).toEqual([
+      { scope: "direct", kind: "phone", value: DIRECT_PHONE },
+    ]);
+  });
+
+  it("keeps the chosen tags and saves nothing when the tags are refused", async () => {
+    const { saves } = startServer();
+    const serve = answer.getMockImplementation()!;
+    answer.mockImplementation((path, body) =>
+      path === "contacts" ? failure() : serve(path, body),
+    );
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const tags = screen.getByRole("combobox", { name: "Tags" });
+    await openEdit(screen, width);
+    await expect.element(tags).toHaveTextContent("Owner operator");
+    await pickTag(screen, "Colorado");
+
+    await save(screen);
+
+    await expect
+      .element(screen.getByText("The provider could not be saved. Try again."))
+      .toBeVisible();
+    await expect.element(tags).toHaveTextContent("Owner operator, Colorado");
+    expect(saves).toEqual([]);
   });
 
   it("merges a concurrent change into the form and saves on the next press", async () => {
@@ -268,7 +330,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const title = screen.getByLabelText("Title or specialty");
     await openEdit(screen, width);
     await title.fill("My title");
-    await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
+    await addChannel(screen, "Shared office", "email", OFFICE_EMAIL);
     await saveElsewhere(
       screen,
       {
@@ -288,7 +350,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       .toHaveTextContent("Title: Their title");
     await expect.element(title).toHaveValue("My title");
     await expect
-      .element(screen.getByLabelText("Email or phone number"))
+      .element(screen.getByLabelText("Email address"))
       .toHaveValue(OFFICE_EMAIL);
     await expect
       .element(screen.getByLabelText("Background"))
@@ -356,7 +418,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const alert = screen.getByRole("alert");
     await openEdit(screen, width);
     await screen.getByLabelText("Title or specialty").fill("My title");
-    await addChannel(screen, "Direct", "Phone", DIRECT_PHONE);
+    await addChannel(screen, "Direct", "phone", DIRECT_PHONE);
     await saveElsewhere(screen, { background: "Their background" });
     answer.mockImplementation((path, body) =>
       path === "get_provider_revision" ? failure() : serve(path, body),
@@ -370,7 +432,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       .element(screen.getByLabelText("Title or specialty"))
       .toHaveValue("My title");
     await expect
-      .element(screen.getByLabelText("Email or phone number"))
+      .element(screen.getByLabelText("Phone number"))
       .toHaveValue(DIRECT_PHONE);
 
     answer.mockImplementation(serve);
@@ -399,7 +461,7 @@ it("creates a provider without a channel and drops a row left blank", async () =
   await expect.element(screen.getByText(NO_CHANNEL)).toBeVisible();
   await screen.getByLabelText(/first name/i).fill("Avery");
   await screen.getByLabelText(/last name/i).fill("Test");
-  await screen.getByRole("button", { name: "Add email or phone" }).click();
+  await screen.getByRole("button", { name: "Add email" }).click();
 
   await save(screen);
 
@@ -411,16 +473,37 @@ it("creates a provider without a channel and drops a row left blank", async () =
   });
 });
 
+it("lists saved channels with their label and nothing to edit or remove", async () => {
+  const { saveElsewhere } = startServer();
+  const screen = await renderCrm(VIEWPORTS[0], "/contacts/1/show");
+  await saveElsewhere(
+    screen,
+    {},
+    { scope: "shared", kind: "email", value: OFFICE_EMAIL },
+  );
+
+  await openEdit(screen, VIEWPORTS[0].width);
+
+  const saved = screen.getByRole("list", {
+    name: "Saved emails and phone numbers",
+  });
+  await expect
+    .element(saved.getByRole("listitem"))
+    .toHaveTextContent(`${OFFICE_EMAIL}Shared office`);
+  expect(saved.getByRole("button").query()).toBeNull();
+  expect(screen.getByLabelText("Email address").query()).toBeNull();
+});
+
 it("asks for a company before a shared office channel can be saved", async () => {
   const { saves } = startServer();
   const screen = await renderCrm(VIEWPORTS[0], "/contacts/create");
   await screen.getByLabelText(/first name/i).fill("Avery");
   await screen.getByLabelText(/last name/i).fill("Test");
-  await addChannel(screen, "Shared office", "Email", OFFICE_EMAIL);
+  await addChannel(screen, "Shared office", "email", OFFICE_EMAIL);
 
   await save(screen);
 
-  const value = screen.getByLabelText("Email or phone number");
+  const value = screen.getByLabelText("Email address");
   await expect
     .element(value)
     .toHaveAccessibleDescription(

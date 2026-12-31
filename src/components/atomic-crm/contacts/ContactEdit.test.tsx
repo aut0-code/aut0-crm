@@ -1,4 +1,6 @@
 import { render } from "vitest-browser-react";
+import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import type { Contact } from "../types";
 import {
   ContactEditBasic,
   ContactEditWithEmailsAndPhones,
@@ -21,6 +23,43 @@ const buildPicture = async () => {
   return new File([blob], "ada.png", { type: "image/png" });
 };
 
+const renderLena = (path: string, overrides: Partial<Contact> = {}) => {
+  const update = vi.fn(async (_resource: string, { data }: any) => ({ data }));
+  const screen = render(
+    <StoryWrapper
+      silent
+      initialEntries={[path]}
+      data={{
+        companies: [buildCompany({ id: 1, name: "Summit Ortho" })],
+        contacts: [
+          buildContact({
+            id: 1,
+            first_name: "Lena",
+            last_name: "Ortiz",
+            company_id: 1,
+            tags: [2, 1],
+            ...overrides,
+          }),
+        ],
+        tags: [
+          { id: 1, name: "Colorado", color: "#eddcd2" },
+          { id: 2, name: "Owner operator", color: "#fff1e6" },
+          { id: 3, name: "Referral", color: "#c5dedd" },
+        ],
+      }}
+      dataProvider={{ update: update as any }}
+    >
+      {null}
+    </StoryWrapper>,
+  );
+  return { screen, update };
+};
+
+const toneOf = (element: Element) => {
+  const { backgroundColor, color } = getComputedStyle(element);
+  return { backgroundColor, color };
+};
+
 describe("ContactEdit", () => {
   describe("desktop", () => {
     beforeAll(() => {
@@ -36,6 +75,79 @@ describe("ContactEdit", () => {
       });
       await expect.element(heading).toBeVisible();
       expect(heading.element().closest('[data-region="title"]')).not.toBeNull();
+    });
+
+    it("keeps the avatar tone of the record page", async () => {
+      const screen = await renderLena("/contacts/1/show").screen;
+      const onRecord = screen.getByText("LO", { exact: true }).first();
+      await expect.element(onRecord).toBeVisible();
+      const recordTone = toneOf(onRecord.element());
+
+      await screen.getByRole("link", { name: "Edit contact" }).click();
+
+      const inForm = screen
+        .getByRole("button", { name: "Change" })
+        .getByText("LO", { exact: true });
+      await expect.element(inForm).toBeVisible();
+      expect(toneOf(inForm.element())).toEqual(recordTone);
+    });
+
+    it("draws Practice with one down chevron and Account manager without a clear button", async () => {
+      const screen = await renderLena("/contacts/1").screen;
+      const practice = screen.getByRole("combobox", { name: "Practice" });
+      const manager = screen.getByRole("combobox", { name: "Account manager" });
+      await expect.element(practice).toHaveTextContent("Summit Ortho");
+      await expect.element(manager).toHaveTextContent("Jane Doe");
+
+      const icons = [...practice.element().querySelectorAll("svg")];
+      const managerField = manager.element().closest('[role="group"]')!;
+
+      expect(icons.map((icon) => icon.classList.item(1))).toEqual([
+        "lucide-chevron-down",
+      ]);
+      expect(managerField.querySelectorAll("button")).toHaveLength(1);
+    });
+
+    it("shows the tags beside Account manager and saves a changed set", async () => {
+      const { screen: rendering, update } = renderLena("/contacts/1");
+      const screen = await rendering;
+      const manager = screen.getByRole("combobox", { name: "Account manager" });
+      const tags = screen.getByRole("combobox", { name: "Tags" });
+      await expect.element(tags).toHaveTextContent("Owner operator, Colorado");
+      expect(tags.element().getBoundingClientRect().y).toBe(
+        manager.element().getBoundingClientRect().y,
+      );
+
+      await tags.click();
+      await screen.getByRole("option", { name: "Referral" }).click();
+      await screen.getByRole("option", { name: "Colorado" }).click();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(tags).toHaveTextContent("Owner operator, Referral");
+      await screen.getByRole("button", { name: "Save contact" }).click();
+      await screen.getByLabelText("Close toast").click();
+
+      await expect.poll(() => update.mock.calls.length).toBe(1);
+      expect(update.mock.calls[0][1].data.tags).toEqual([2, 3]);
+    });
+
+    it("says so when the tags cannot be loaded", async () => {
+      const screen = await render(
+        <ContactEditBasic
+          silent
+          dataProvider={{
+            getList: async (resource) => {
+              if (resource === "tags") throw new Error("synthetic failure");
+              return { data: [], total: 0 };
+            },
+          }}
+        />,
+      );
+      const tags = screen.getByRole("combobox", { name: "Tags" });
+
+      await expect
+        .element(tags, { timeout: 15_000 })
+        .toHaveTextContent("Tags could not be loaded.");
+      await expect.element(tags).toBeDisabled();
     });
 
     it("shows empty email and phone inputs when the contact has none", async () => {
