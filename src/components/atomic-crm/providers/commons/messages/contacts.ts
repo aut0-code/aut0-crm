@@ -36,6 +36,14 @@ const en = {
     follow_ups: "Follow-ups",
     has_open_follow_ups: "Has open follow-ups",
   },
+  navigator: {
+    status_title: "%{status} contacts",
+    filtered_title: "Filtered contacts",
+    previous: "Previous contact",
+    next: "Next contact",
+    loading: "Loading contacts",
+    back: "Back to the list",
+  },
   table: {
     name: "Name",
     practice: "Practice",
@@ -145,6 +153,14 @@ const fr = {
     last_activity: "Dernière activité",
     follow_ups: "Relances",
     has_open_follow_ups: "Avec relances en cours",
+  },
+  navigator: {
+    status_title: "Contacts %{status}",
+    filtered_title: "Contacts filtrés",
+    previous: "Contact précédent",
+    next: "Contact suivant",
+    loading: "Chargement des contacts",
+    back: "Retour à la liste",
   },
   table: {
     name: "Nom",

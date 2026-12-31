@@ -5,7 +5,7 @@
 - `src/components/atomic-crm/contacts/ContactList.tsx`, `ContactListContent.tsx`, `ContactTable.tsx`, `ProspectOutreachLink.tsx`, `ContactListFilter.tsx`
 - `src/components/atomic-crm/contacts/ProspectCohortSwitch.tsx`, `ProspectFilters.tsx`, `ProspectStatusBadge.tsx`
 - `src/components/atomic-crm/layout/Sidebar.tsx`, `src/components/atomic-crm/layout/side-section/`
-- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactPersonalInfo.tsx`, `useContactProspect.ts`
+- `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactListNavigator.tsx`, `useContactListNavigation.ts`, `ContactPersonalInfo.tsx`, `useContactProspect.ts`
 - `src/components/atomic-crm/providers/supabase/prospect-list.ts`
 - `e2e/prospect-list.spec.ts`
 
@@ -29,13 +29,13 @@ const marker = crypto.randomUUID().slice(0, 8);
 const { id: sales_id } = await run(db.from("sales").select("id").limit(1).single());
 const now = new Date().toISOString();
 const practice = (name) => add("companies", { name: `${name} ${marker}`, sales_id });
-const prospect = (first_name, title, company_id, phone_jsonb = []) =>
-  add("contacts", { first_name, last_name: `Prospect-${marker}`, title, company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb });
+const prospect = (first_name, title, company_id, { status, phone_jsonb = [] }) =>
+  add("contacts", { first_name, last_name: `Prospect-${marker}`, title, company_id, sales_id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb, status });
 const harbor = await practice("Harbor");
 const northside = await practice("Northside");
-const avery = await prospect("Avery", "Dermatology", harbor.id);
-const blake = await prospect("Blake", "Cardiology", harbor.id);
-const casey = await prospect("Casey", "Dermatology", northside.id, [{ number: "+1 555 010 0199", type: "Work" }]);
+const avery = await prospect("Avery", "Dermatology", harbor.id, { status: "hot" });
+const blake = await prospect("Blake", "Cardiology", harbor.id, { status: "hot" });
+const casey = await prospect("Casey", "Dermatology", northside.id, { status: "cold", phone_jsonb: [{ number: "+1 555 010 0199", type: "Work" }] });
 await add("contact_channels", { company_id: harbor.id, kind: "phone", value: "+1 555 010 0100" });
 await add("contact_channels", { contact_id: avery.id, kind: "email", value: `avery-${marker}@example.invalid` });
 await add("contact_channels", { contact_id: casey.id, kind: "email", value: `casey-${marker}@example.invalid` });
@@ -70,7 +70,8 @@ Run every step at 1280×800 and 390×844. On desktop, the filters are in the sid
 7. Get a list without results: at 1280×800, type `UnmatchedQuery` in the search box; at 390×844, enter `No such specialty` as Specialty and confirm. The list says `No contacts found`. Press **Clear search and filters**, once with the pointer and once with the keyboard. **All** is pressed, the search box and filters are empty and the three prospects are back.
 8. With no filter, Avery's row has an **Email** link to `mailto:avery-<marker>@example.invalid` and Blake's a **Call** link to `tel:+15550100100`. Casey's row has neither, and on desktop its Next step reads `Unavailable`. Do not activate the links.
 9. Open Casey (on mobile, then the **Details** tab). The page shows `Blocked` and the phone number `+1 555 010 0199` as plain text, without a `tel:` or `mailto:` link. At 1280×800, press **More contact actions**, then **Edit contact**: the page has no panel beside the form and no such link either.
+10. At 1280×800, choose **Hot** under **Status** in the side menu. The title reads `2 of 3 people`. Open the first contact from the table. The side menu shows `Hot contacts` with Avery and Blake, the open one highlighted, and **Previous contact** does nothing. Press **Next contact**: the second contact opens and is highlighted, and **Next contact** does nothing. Press **Back to the list**: **Hot** is still pressed and the title reads `2 of 3 people`. Paste the address of Avery's page in a new tab: the side menu has no contact list.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the three badges, of each count, of the list after each return, of the empty search before and after clearing it, and of Casey's row and record page. Keep the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/prospect-list.spec.ts` in a separate test instance from the observation session. `--project=prospect-list --no-deps` runs that spec alone.
+Keep sanitized desktop and mobile screenshots of the three badges, of each count, of the list after each return, of the empty search before and after clearing it, of Casey's row and record page, and of the side menu on the second contact of step 10. Keep the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/prospect-list.spec.ts` in a separate test instance from the observation session. `--project=prospect-list --no-deps` runs that spec alone.
