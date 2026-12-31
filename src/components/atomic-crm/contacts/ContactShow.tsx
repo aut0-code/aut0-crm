@@ -39,6 +39,7 @@ import { ContactListNavigator } from "./ContactListNavigator";
 import { ContactNoteComposer } from "./ContactNoteComposer";
 import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
+import { ResearchPanel } from "./ResearchPanel";
 import { useContactLabel } from "./useContactLabel";
 import { useContactProspect } from "./useContactProspect";
 import { useTrackRecentContact } from "./useRecentContacts";
@@ -251,6 +252,7 @@ const ContactShowContentMobile = () => {
                   <ContactPersonalInfo />
                 </div>
               </div>
+              <ResearchPanel contact={record} />
               <OutreachDraft />
               <div>
                 <h3 className="text-lg font-semibold">
@@ -326,6 +328,7 @@ const ContactRecord = ({ record }: { record: Contact }) => {
         </div>
         <div className="min-w-0 flex-[2_1_330px]">
           <ContactAside />
+          <ResearchPanel contact={record} className="mt-6" />
         </div>
       </div>
     </div>
