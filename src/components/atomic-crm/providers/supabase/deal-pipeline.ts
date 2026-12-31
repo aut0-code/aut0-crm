@@ -93,3 +93,6 @@ export const moveDealStage = async (
 
 export const getDealStageErrorKey = (error: unknown): string =>
   `resources.deals.stage_actions.errors.${STAGE_ERROR_KEYS[getHint(error)] ?? "unknown"}`;
+
+export const getAdoptionDateErrorKey = (error: unknown): string =>
+  `crm.deals.sheet.progress.${getHint(error) === "crm_deal_date_invalid" ? "date_invalid" : "date_error"}`;
