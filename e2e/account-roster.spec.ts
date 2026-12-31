@@ -151,8 +151,15 @@ const openAccount = async (page: Page, { id, name }: Account) => {
   await expect(page.getByRole("heading", { name })).toBeVisible();
 };
 
-const openRoster = async (page: Page, isMobile: boolean) => {
-  if (!isMobile) await page.getByRole("tab", { name: /contact/i }).click();
+const openRoster = (page: Page) =>
+  page.getByRole("button", { name: /^Contacts \d/ }).click();
+
+const openBillingLinks = async (page: Page) => {
+  await page.getByRole("button", { name: "More company actions" }).click();
+  await page.getByRole("menuitem", { name: "Billing relationships" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Billing relationships" }),
+  ).toBeVisible();
 };
 
 const rosterRow = (page: Page, name: string) =>
@@ -179,6 +186,7 @@ const followLink = async (
   links: ReturnType<typeof billingFirms>,
   { id, name }: Account,
 ) => {
+  await openBillingLinks(page);
   await links.getByRole("link", { name }).click();
   await expect(page).toHaveURL(new RegExp(`/companies/${id}/show`));
   await expect(page.getByRole("heading", { name })).toBeVisible();
@@ -192,24 +200,25 @@ const linkBillingFirm = async (page: Page, { name }: Account) => {
 
 test("shows each roster member once with a role and navigates between practices and their billing firm", async ({
   page,
-  isMobile,
   workspace: { group, secondPractice, firm, doctors, manager },
 }) => {
   await linkInDatabase(firm, group);
   await openAccount(page, group);
-  await openRoster(page, isMobile);
+  await openRoster(page);
 
   for (const doctor of doctors) await expectRole(page, doctor, "Doctor");
   await expectRole(page, manager, "RCM manager");
 
   await followLink(page, billingFirms(page), firm);
+  await openBillingLinks(page);
   await expect(clientPractices(page).getByRole("link")).toHaveText([
     group.name,
     secondPractice.name,
   ]);
+  await page.keyboard.press("Escape");
 
   await followLink(page, clientPractices(page), secondPractice);
-  await openRoster(page, isMobile);
+  await openRoster(page);
   await expectRole(page, manager, "RCM manager");
   for (const doctor of doctors) {
     await expect(rosterRow(page, doctor)).toHaveCount(0);
@@ -231,12 +240,14 @@ test("saves and removes a billing link without changing the second practice or p
   expect(before.notes).toHaveLength(3);
   expect(before.activities).toHaveLength(3);
   await openAccount(page, group);
+  await openBillingLinks(page);
   await expect(noFirmLinked(page)).toBeVisible();
 
   await linkBillingFirm(page, firm);
   const linkedFirm = billingFirms(page).getByRole("link", { name: firm.name });
   await expect(linkedFirm).toBeVisible();
   await page.reload();
+  await openBillingLinks(page);
   await expect(linkedFirm).toBeVisible();
 
   expect(await readLinks()).toEqual([
@@ -247,23 +258,25 @@ test("saves and removes a billing link without changing the second practice or p
   await page.getByRole("button", { name: `Unlink ${firm.name}` }).click();
   await expect(noFirmLinked(page)).toBeVisible();
   await page.reload();
+  await openBillingLinks(page);
   await expect(noFirmLinked(page)).toBeVisible();
 
   expect(await readLinks()).toEqual([secondPracticeLink]);
   expect(await readRosterAndHistory()).toEqual(before);
   await openAccount(page, secondPractice);
+  await openBillingLinks(page);
   await expect(linkedFirm).toBeVisible();
 });
 
 test("explains an account with no contacts and no billing links", async ({
   page,
-  isMobile,
   workspace: { annex },
 }) => {
   await openAccount(page, annex);
-  await openRoster(page, isMobile);
+  await openRoster(page);
 
   await expect(page.getByText("No contacts found")).toBeVisible();
+  await openBillingLinks(page);
   await expect(noFirmLinked(page)).toBeVisible();
   await expect(
     page.getByText("No client practice is linked yet."),
@@ -275,6 +288,7 @@ test("reports a billing link that someone else already saved and keeps it once",
   workspace: { group, secondPractice, firm },
 }) => {
   await openAccount(page, group);
+  await openBillingLinks(page);
   await expect(noFirmLinked(page)).toBeVisible();
   await linkInDatabase(firm, group);
 
