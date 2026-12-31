@@ -453,7 +453,6 @@ export const englishCrmMessages = {
       truncated:
         "Showing %{loaded} of %{total} deals. Stage counts and amounts cover only the deals shown. Filter the board to find the others.",
       load_error: "Deals could not be loaded.",
-      not_yet: "Not yet",
       stage_actions: {
         start_discussion: "Move to In discussion",
         mark_won: "Mark won",
@@ -701,7 +700,6 @@ export const englishCrmMessages = {
       load_more: "Load more activity",
     },
     dashboard: {
-      deals_chart: "Upcoming Deal Revenue",
       deals_pipeline: "Deals Pipeline",
       latest_activity: "Latest Activity",
       latest_activity_error: "Error loading latest activity",

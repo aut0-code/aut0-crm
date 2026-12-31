@@ -1,10 +1,18 @@
 import { Mars, NonBinary, Venus } from "lucide-react";
 
+import type { ChipMeaning } from "../misc/redesign/StatusChip";
 import type { ProviderChannelDraft } from "../providers/supabase/provider-edit";
 import type { Company, Contact, ContactGender } from "../types";
 
 export const defaultEmailJsonb = [{ email: null, type: null }];
 export const defaultPhoneJsonb = [{ number: null, type: null }];
+
+export const CONTACT_STATUS_MEANINGS: Record<string, ChipMeaning> = {
+  cold: "cold",
+  warm: "warm",
+  hot: "hot",
+  "in-contract": "in-contract",
+};
 
 type ContactFormData = Contact & { channels_to_add?: ProviderChannelDraft[] };
 

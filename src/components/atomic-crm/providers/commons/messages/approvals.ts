@@ -47,12 +47,22 @@ const en = {
   load_new_version: "Load the new version",
   reload_draft: "Reload the draft",
   reason_label: "Reason (optional)",
+  reason_placeholder:
+    "Shown in the decision history. Leave out patient, claim and account details.",
   approve_blocked:
     "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
   approve_all: "Approve all %{count} recipients",
   approve: "Approve",
   reject_all: "Reject all %{count} recipients",
   reject: "Reject",
+  you_approved:
+    "You approved version %{number}. Any edit needs a new decision.",
+  you_approved_all:
+    "You approved version %{number} for all %{count} recipients. Any edit needs a new decision.",
+  you_rejected:
+    "You rejected version %{number}. Any edit needs a new decision.",
+  you_rejected_all:
+    "You rejected version %{number} for all %{count} recipients. Any edit needs a new decision.",
   direct: "Direct",
   shared: "Shared office",
   filters: {
@@ -135,12 +145,22 @@ const fr = {
   load_new_version: "Charger la nouvelle version",
   reload_draft: "Recharger le brouillon",
   reason_label: "Motif (facultatif)",
+  reason_placeholder:
+    "Visible dans l’historique des décisions. N’indiquez aucun détail de patient, de dossier ou de compte.",
   approve_blocked:
     "Ce brouillon ne peut pas être approuvé, car l’un de ses destinataires ne doit pas être contacté. Vous pouvez toujours le refuser.",
   approve_all: "Approuver pour les %{count} destinataires",
   approve: "Approuver",
   reject_all: "Refuser pour les %{count} destinataires",
   reject: "Refuser",
+  you_approved:
+    "Vous avez approuvé la version %{number}. Toute modification exige une nouvelle décision.",
+  you_approved_all:
+    "Vous avez approuvé la version %{number} pour les %{count} destinataires. Toute modification exige une nouvelle décision.",
+  you_rejected:
+    "Vous avez refusé la version %{number}. Toute modification exige une nouvelle décision.",
+  you_rejected_all:
+    "Vous avez refusé la version %{number} pour les %{count} destinataires. Toute modification exige une nouvelle décision.",
   direct: "Directe",
   shared: "Bureau partagé",
   filters: {

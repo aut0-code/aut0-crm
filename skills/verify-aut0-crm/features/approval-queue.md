@@ -86,7 +86,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
 
 3. Reload. **Pending** lists four drafts: three read `1 recipient` and C reads `2 recipients`. Each reads `Version 1, prepared by Taylor Teammate at` and the time. At 1280×800 the first one, D, is open beside the queue and its row is highlighted.
 4. Open each draft with only the keyboard: Tab to it, then press Enter. Focus stays visible. The page opens `/#/approvals/<draft_id>`. The header reads `Version 1, prepared by Taylor Teammate at` and the time, and names no decision. **Recipients** lists every address in full. **Message** shows the full subject and body of the first recipient from `test-results/approval-queue-drafts.json`, down to the `Last line for` sentence. On C, **Next recipient** and **Previous recipient** reach the message of the other recipient with the keyboard. **Approve** and **Reject** are visible. On C they read **Approve all 2 recipients** and **Reject all 2 recipients**. On desktop the queue stays beside the draft. On mobile, go back with the keyboard, using **Back**.
-5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. The buttons disappear, focus moves to the draft header, which names the decision. On desktop the draft moves to **Decided** in the queue and stays open. No other draft opens by itself.
+5. Decide A, B and C with only the keyboard. Open each draft, read its texts, type the reason in **Reason (optional)** and press the button. One line replaces the reason and the buttons: `You approved version 1. Any edit needs a new decision.` for A, `You rejected version 1. Any edit needs a new decision.` for B and `You approved version 1 for all 2 recipients. Any edit needs a new decision.` for C. Focus moves to the draft header, which names the decision. On desktop the draft moves to **Decided** in the queue and stays open. No other draft opens by itself.
 
    | Draft | Button | Reason |
    | --- | --- | --- |
@@ -94,7 +94,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    | B, Morgan | **Reject** | `The synthetic follow-up is too early` |
    | C, both | **Approve all 2 recipients** | `Checked both synthetic texts` |
 
-6. Open `/#/approvals` and reload. **Decided** lists A `Approved`, B `Rejected` and C `Approved`, each with `Approved by Avery Approver` or `Rejected by Avery Approver` and the time. **Pending** lists only D. Open each decided draft: the header reads `Version 1 was approved by Avery Approver` or `Version 1 was rejected by Avery Approver` with the time and the reason, and there is no button to approve or reject.
+6. Open `/#/approvals` and reload. **Decided** lists A `Approved`, B `Rejected` and C `Approved`, each with `Approved by Avery Approver` or `Rejected by Avery Approver` and the time. **Pending** lists only D. Open each decided draft: the header reads `Version 1 was approved by Avery Approver` or `Version 1 was rejected by Avery Approver` with the time and the reason, and there is no `You approved` or `You rejected` line and no button to approve or reject.
 7. Read the saved rows with the service role. This writes a helper that steps 8 and 9 use too.
 
    ```sh
@@ -148,7 +148,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    ```
 
    A, B and C each have one decision, with the reason from step 5, `decider_sales_id` equal to `averyId` and `revision_id` equal to `firstRevisionId`. C has `recipient_count: 2`. D has no decision. Every draft has `deliveryAttempts: 0`.
-8. In a second browser context, open `/#/approvals` and sign in as `taylor` from the seed file. Open D, which is still undecided. It shows the full text and names no decision, with no **Reason** field and no button to approve or reject. Then try the decision through Taylor's API session. It prints `"hint": "crm_approval_forbidden"`, so the server refuses it too.
+8. In a second browser context, open `/#/approvals` and sign in as `taylor` from the seed file. Open D, which is still undecided. It shows the full text and names no decision, with no **Reason** field and no button to approve or reject. In their place it reads `You cannot decide this draft. Only a designated approver who did not prepare it can.` Then try the decision through Taylor's API session. It prints `"hint": "crm_approval_forbidden"`, so the server refuses it too.
 
    ```sh
    node --env-file=.env.e2e test-results/approval-queue-check.mjs decideAsTaylor
@@ -160,7 +160,7 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
    node --env-file=.env.e2e test-results/approval-queue-check.mjs revise
    ```
 
-   The open page keeps the first text. Press **Approve**. The page reads `This draft changed after you opened it. Nothing was approved or sent. Review the new version.`, that message has the focus, and the buttons to decide are gone. Press **Load the new version**: the page shows `Version 2`, `This is the second synthetic version.` and **Approve** and **Reject** again. Do not decide.
+   The open page keeps the first text. Press **Approve**. An orange banner reads `This draft changed after you opened it. Nothing was approved or sent. Review the new version.`, that message has the focus, and the buttons to decide are gone. Press **Load the new version**: the page shows `Version 2`, `This is the second synthetic version.` and **Approve** and **Reject** again. Do not decide.
 10. Run the `audit` command from step 7 again. D has no decision, revisions 1 and 2 both have `actor_sales_id` equal to `taylorId`, and `deliveryAttempts` is 0 for A to D. A, B and C are unchanged.
 11. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
 12. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.

@@ -9,7 +9,13 @@ import {
 const SEED_TIMEOUT_MS = 120_000;
 const SCREEN = "deal";
 const THEMES: Theme[] = ["light", "dark"];
-const OWNED_REGIONS = ["sheet-header", "details", "participants", "notes"];
+const OWNED_REGIONS = [
+  "sheet-header",
+  "agreement-progress",
+  "details",
+  "participants",
+  "notes",
+];
 const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
 const PHONE_BREAKPOINT = 768;
 const SHEET_WIDTH = 600;
@@ -41,6 +47,9 @@ const openSheet = async (options: Parameters<typeof openScreen>[0]) => {
   );
   await expect(
     sheet.getByText("Wants the agreement to name both locations."),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText("Won needs a signature date and evidence."),
   ).toBeVisible();
   await expect(sheet.getByText("Lena Ortiz")).toBeVisible();
   await expect(sheet.getByText("Tomas Berg")).toBeVisible();
