@@ -438,6 +438,36 @@ describe("deal cards", () => {
     await expect.element(card.getByText("7.25% of wins")).toBeVisible();
     await expect.element(card.getByText("Est. $1.5M a year")).toBeVisible();
   });
+
+  it("rounds an estimate above a million to the nearest thousand", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({ name: "Large deal", amount: 1_049_000 }),
+    ]);
+
+    await expect
+      .element(getCard("Large deal").getByText("Est. $1.049M a year"))
+      .toBeVisible();
+  });
+
+  it("shows a recorded first use when the onboarding date is unknown", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({
+        name: "Used deal",
+        stage: "won",
+        onboarded_on: null,
+        first_used_on: "2026-12-20",
+      }),
+    ]);
+
+    const card = getCard("Used deal");
+    await expect.element(card.getByText("In use since Dec 20")).toBeVisible();
+    await expect
+      .element(card.getByRole("img"))
+      .toHaveAccessibleName("Progress: First use, step 5 of 5");
+    await expect
+      .element(card.getByText("Next: onboarding"))
+      .not.toBeInTheDocument();
+  });
 });
 
 describe("moving a card on the board", () => {

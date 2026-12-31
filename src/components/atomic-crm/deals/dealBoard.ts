@@ -20,8 +20,8 @@ export const getAfterSigning = ({
   first_used_on,
 }: SigningDates): AfterSigning | null => {
   if (stage !== "won") return null;
-  if (!onboarded_on) return "needs-onboarding";
-  return first_used_on ? "in-use" : "waiting-first-use";
+  if (first_used_on) return "in-use";
+  return onboarded_on ? "waiting-first-use" : "needs-onboarding";
 };
 
 const AFTER_SIGNING_STEP = {
@@ -37,18 +37,22 @@ export const getProgressStep = (deal: SigningDates): ProgressStep | null => {
   return deal.stage === "in-discussion" ? "in_discussion" : "initial";
 };
 
-const ONE_MILLION = 1_000_000;
+const ONE_THOUSAND = 1_000;
+// Enough to keep the thousands of an amount shown in trillions
+const MAX_COMPACT_DIGITS = 9;
 
 export const formatEstimate = (
   amount: number,
   currency: string,
   locale: string,
-): string =>
-  new Intl.NumberFormat(locale, {
+): string => {
+  const unit = Math.abs(amount) < ONE_THOUSAND ? 1 : ONE_THOUSAND;
+  return new Intl.NumberFormat(locale, {
     notation: "compact",
     style: "currency",
     currency,
     currencyDisplay: "narrowSymbol",
     minimumFractionDigits: 0,
-    maximumFractionDigits: amount >= ONE_MILLION ? 1 : 0,
-  }).format(amount);
+    maximumFractionDigits: MAX_COMPACT_DIGITS,
+  }).format(Math.round(amount / unit) * unit);
+};
