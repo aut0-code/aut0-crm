@@ -53,3 +53,17 @@ export const isDueLater = (dateString: string) => {
     dueDate >= endOfWeek(new Date(), { weekStartsOn: 0 })
   );
 };
+
+const FOLLOW_UP_GROUPS = [
+  { key: "overdue", includes: isOverdue },
+  { key: "today", includes: isDueToday },
+  { key: "tomorrow", includes: isDueTomorrow },
+  { key: "this_week", includes: isDueThisWeek },
+  { key: "later", includes: isDueLater },
+] as const;
+
+export const groupFollowUps = <T extends Task>(tasks: T[]) =>
+  FOLLOW_UP_GROUPS.map(({ key, includes }) => ({
+    key,
+    tasks: tasks.filter((task) => includes(task.due_date)),
+  })).filter((group) => group.tasks.length > 0);

@@ -12,6 +12,11 @@ const en = {
     follow_ups: "Follow-ups",
     has_open_follow_ups: "Has open follow-ups",
   },
+  header: {
+    call: "Call",
+    add_follow_up: "Add follow-up",
+    more_actions: "More contact actions",
+  },
 } as const;
 
 const fr = {
@@ -25,6 +30,11 @@ const fr = {
     last_activity: "Dernière activité",
     follow_ups: "Relances",
     has_open_follow_ups: "Avec relances en cours",
+  },
+  header: {
+    call: "Appeler",
+    add_follow_up: "Ajouter une relance",
+    more_actions: "Autres actions du contact",
   },
 } satisfies MessageSchema<typeof en>;
 

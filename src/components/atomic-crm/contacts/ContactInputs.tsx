@@ -3,8 +3,6 @@ import {
   required,
   useRecordContext,
   useTranslate,
-  useUpdate,
-  useNotify,
   type Validator,
 } from "ra-core";
 import type { FocusEvent, ClipboardEventHandler } from "react";
@@ -30,6 +28,7 @@ import {
 } from "./contactModel.ts";
 import { ProviderChannelInputs } from "./ProviderChannelInputs";
 import { ProviderConflictAlert } from "./ProviderConflictAlert";
+import { useContactStatusUpdate } from "./useContactStatusUpdate";
 
 const FIELD_CLASS = "min-w-0 flex-[1_1_220px]";
 
@@ -304,44 +303,14 @@ const saleOptionRenderer = (choice: Sale) =>
 
 export const ContactStatusSelector = () => {
   const record = useRecordContext<Contact>();
-  const [update] = useUpdate<Contact>();
-  const notify = useNotify();
+  const updateStatus = useContactStatusUpdate(record);
   if (!record) return null;
-
-  const handleStatusChange = (nextStatus: string) => {
-    if (nextStatus === record?.status) return;
-
-    update(
-      "contacts",
-      {
-        id: record.id,
-        data: { status: nextStatus },
-        previousData: record,
-      },
-      {
-        mutationMode: "optimistic",
-        onError: (error) => {
-          notify(
-            typeof error === "string"
-              ? error
-              : error?.message || "ra.notification.http_error",
-            {
-              type: "error",
-              messageArgs: {
-                _: typeof error === "string" ? error : error?.message,
-              },
-            },
-          );
-        },
-      },
-    );
-  };
 
   return (
     <div className="[&_button]:w-auto">
       <StatusSelector
-        status={record?.status}
-        setStatus={handleStatusChange}
+        status={record.status}
+        setStatus={updateStatus}
         triggerClassName="w-full"
       />
     </div>

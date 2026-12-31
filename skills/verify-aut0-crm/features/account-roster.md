@@ -85,7 +85,7 @@ console.log("deals of the group:", count);
 READ
 ```
 
-Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile app has no page to edit a company. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. On desktop, the roster is in the contacts tab. On mobile, it is in the Contacts section of the page.
+Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile account page has no **Edit company** button. On mobile, the edit page opens only by its address, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. On desktop, the roster is in the contacts tab. On mobile, it is in the Contacts section of the page.
 
 1. Open the group. Its roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`. The desktop tab reads `3 contacts`.
 2. Under **Billing / RCM firms**, open Ledger RCM. Its **Client practices** are the group and Northside Practice.
@@ -96,7 +96,7 @@ Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, becau
 7. Repeat steps 4 and 6 with only the keyboard. Focus stays visible.
 8. Open Empty Annex. It says `No contacts found`, `No billing or RCM firm is linked yet.` and `No client practice is linked yet.`
 9. Open the group in two tabs. Unlink Ledger RCM in the first, then reload the second. Choose Ledger RCM in both and press **Link** in the first, then in the second. The second says `These accounts are already linked.`, and the independent read matches the baseline.
-10. On the group, press **Edit company**. **Type** reads `Provider`. Set it to `RCM company` and press **Save**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
+10. On the group, press **Edit** on the **Details** card. **Type (required)** reads `Provider`. Set it to `RCM company` and press **Save company**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type (required)** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type (required)** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
 
 ## Teardown and evidence
 

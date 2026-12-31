@@ -2,7 +2,7 @@ import type { AuthProvider } from "ra-core";
 import { useLocation } from "react-router";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildDeal, StoryWrapper } from "@/test/StoryWrapper";
+import { buildCompany, buildDeal, StoryWrapper } from "@/test/StoryWrapper";
 import type { Task } from "../types";
 
 const NOW = new Date(2026, 11, 30, 10, 5);
@@ -48,6 +48,18 @@ const DEALS = [
     }),
   );
 
+const PROVIDER_COUNT = 54;
+const RCM_COUNT = 7;
+const COMPANIES = Array.from(
+  { length: PROVIDER_COUNT + RCM_COUNT },
+  (_, index) =>
+    buildCompany({
+      id: index + 1,
+      name: `Synthetic company ${index + 1}`,
+      company_type: index < PROVIDER_COUNT ? "provider" : "rcm",
+    }),
+);
+
 const CurrentPath = () => (
   <output aria-label="Current path">{useLocation().pathname}</output>
 );
@@ -62,7 +74,7 @@ const renderMorePage = ({
   render(
     <StoryWrapper
       authProvider={{ getIdentity: async () => VIEWER, ...authProvider }}
-      data={{ deals: DEALS, tasks: TASKS }}
+      data={{ companies: COMPANIES, deals: DEALS, tasks: TASKS }}
       dataProvider={dataProvider}
       initialEntries={["/more"]}
       layout={({ children }) => (
@@ -87,15 +99,22 @@ describe("MorePage", () => {
     await page.viewport(1280, 800);
   });
 
-  it("shows the follow-up, deal and account rows with their counts", async () => {
+  it("shows the follow-up, company, deal and account rows with their counts", async () => {
     const screen = await renderMorePage();
 
     await expect.element(screen.getByText("2 overdue, 2 today")).toBeVisible();
+    await expect
+      .element(screen.getByText("54 providers, 7 RCM companies"))
+      .toBeVisible();
     await expect.element(screen.getByText("6 open")).toBeVisible();
     await expect.element(screen.getByText("Riley Chen")).toBeVisible();
     const cards = screen.getByRole("list").elements() as HTMLElement[];
     expect(cards.map((card) => card.innerText.split(/\n+/))).toEqual([
-      ["Follow-ups", "2 overdue, 2 today", "Deals", "6 open"],
+      [
+        ...["Follow-ups", "2 overdue, 2 today"],
+        ...["Companies", "54 providers, 7 RCM companies"],
+        ...["Deals", "6 open"],
+      ],
       [
         ...["Profile", "Riley Chen"],
         ...["Settings", "Theme and preferences"],
@@ -104,19 +123,13 @@ describe("MorePage", () => {
     ]);
     const rows = screen.getByRole("listitem").elements();
     expect(rows.map((row) => row.getBoundingClientRect().height)).toEqual(
-      Array(5).fill(ROW_HEIGHT),
+      Array(6).fill(ROW_HEIGHT),
     );
-  });
-
-  it("leaves the Companies row out until the phone company list exists", async () => {
-    const screen = await renderMorePage();
-
-    await expect.element(screen.getByText("6 open")).toBeVisible();
-    expect(screen.getByText(/compan/i).query()).toBeNull();
   });
 
   it.each([
     { name: /^Follow-ups/, path: "/tasks" },
+    { name: /^Companies/, path: "/companies" },
     { name: /^Deals/, path: "/deals" },
     { name: /^Profile/, path: "/profile" },
     { name: /^Settings/, path: "/settings" },
@@ -159,9 +172,11 @@ describe("MorePage", () => {
     const followUps = screen.getByRole("link", { name: "Follow-ups" });
     await expect.element(screen.getByText("Riley Chen")).toBeVisible();
 
-    const deals = screen.getByRole("link", { name: "Deals" });
     expect(followUps.element().textContent).toBe("Follow-ups");
-    expect(deals.element().textContent).toBe("Deals");
+    for (const name of ["Companies", "Deals"]) {
+      const link = screen.getByRole("link", { name });
+      expect(link.element().textContent).toBe(name);
+    }
     await followUps.click();
 
     await expect
@@ -180,6 +195,7 @@ describe("MorePage", () => {
 
     for (const { name, path } of [
       { name: "Follow-ups", path: "/tasks" },
+      { name: "Companies", path: "/companies" },
       { name: "Deals", path: "/deals" },
     ]) {
       const link = screen.getByRole("link", { name });

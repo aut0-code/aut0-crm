@@ -66,11 +66,9 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
   }
 
   await expect(
-    page.getByRole("heading", {
-      level: isMobile ? 2 : 5,
-      name: "Jane Smith",
-      exact: true,
-    }),
+    page
+      .getByRole("main")
+      .getByRole("heading", { name: "Jane Smith", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("CEO at Smith Corp")).toBeVisible();
 

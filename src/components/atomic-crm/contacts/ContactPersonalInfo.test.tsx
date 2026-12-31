@@ -122,11 +122,15 @@ const renderContact = async (
       <ContactShow resource="contacts" id={1} />
     </StoryWrapper>,
   );
-  const outreachHrefs = () =>
-    Array.from(
-      screen.container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
-      (link) => link.getAttribute("href"),
+  const outreachHrefs = () => {
+    const links = screen.container.querySelectorAll(
+      'a[href^="mailto:"], a[href^="tel:"]',
     );
+    // The desktop header links the phone number a second time.
+    return [
+      ...new Set(Array.from(links, (link) => link.getAttribute("href"))),
+    ].sort();
+  };
   return { screen, outreachHrefs };
 };
 
@@ -159,7 +163,7 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     const { screen, outreachHrefs } = await renderContact(viewport);
 
     await expect
-      .element(screen.getByText(/this person asked not to be contacted/))
+      .element(screen.getByText(/this person asked not to be contacted/).last())
       .toBeVisible();
     await expect.element(screen.getByText(EMAIL)).toBeVisible();
     await expect.element(screen.getByText(PHONE)).toBeVisible();

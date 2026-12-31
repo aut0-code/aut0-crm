@@ -5,20 +5,45 @@ import {
   type DataProvider,
 } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 import { render } from "vitest-browser-react";
+import { page } from "vitest/browser";
 import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
-import { buildContact, createCrmDb, StoryWrapper } from "@/test/StoryWrapper";
+import {
+  buildCompany,
+  buildContact,
+  createCrmDb,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
+import { config } from "../root/config";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
 import { ContactAside } from "./ContactAside";
 import { ContactEditSheet } from "./ContactEditSheet";
 import { ContactShow } from "./ContactShow";
 import { MobileSuccess } from "./ContactShow.mobile.stories";
 
-const mockIsMobile = vi.hoisted(() => vi.fn(() => true));
+const { mockIsMobile, serve } = vi.hoisted(() => ({
+  mockIsMobile: vi.fn(() => true),
+  serve: vi.fn<(path: string, body: string) => Response>(),
+}));
 vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: mockIsMobile,
 }));
+vi.mock("../providers/supabase/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const client = createClient("http://crm.invalid", "test-key", {
+    auth: { persistSession: false },
+    global: {
+      fetch: async (input, init) =>
+        serve(
+          new URL(String(input)).pathname.replace("/rest/v1/", ""),
+          String(init?.body ?? ""),
+        ),
+    },
+  });
+  return { getSupabaseClient: () => client };
+});
 
 describe("ContactShow", () => {
   beforeEach(() => {
@@ -377,6 +402,384 @@ describe("ContactShow", () => {
   });
 });
 
+describe("contact header", () => {
+  beforeEach(async () => {
+    mockIsMobile.mockReturnValue(false);
+    await page.viewport(1280, 800);
+    return () => vi.restoreAllMocks();
+  });
+
+  const renderRecord = async () => {
+    let dataProvider: DataProvider | null = null;
+    const DataProviderListener = () => {
+      dataProvider = useDataProvider();
+      return null;
+    };
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          contacts: [buildContact({ id: 1, company_id: 1, status: "hot" })],
+          companies: [buildCompany({ id: 1, name: "Harbor" })],
+        }}
+        initialEntries={["/contacts/1/show"]}
+        layout={({ children }) => (
+          <>
+            <DataProviderListener />
+            <LocationDisplay />
+            {children}
+          </>
+        )}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Add follow-up" }))
+      .toBeVisible();
+    return { screen, dataProvider: dataProvider! };
+  };
+
+  const chooseAction = async (name: string) => {
+    const { screen, ...rest } = await renderRecord();
+    await screen.getByRole("button", { name: "More contact actions" }).click();
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("menuitem")
+          .elements()
+          .map((item) => item.textContent),
+      )
+      .toEqual([
+        "Edit contact",
+        "Merge with another contact",
+        "Export to vCard",
+        "Delete",
+      ]);
+    await screen.getByRole("menuitem", { name }).click();
+    return { screen, ...rest };
+  };
+
+  it("names the contact, the role and the practice", async () => {
+    const { screen } = await renderRecord();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("Ada Lovelace");
+    await expect
+      .poll(
+        () =>
+          screen.container.querySelector('[data-region="header"]')?.textContent,
+      )
+      .toContain("CTO at Harbor");
+    await expect
+      .element(screen.getByRole("link", { name: "Harbor" }))
+      .toHaveAttribute("href", "/companies/1/show");
+  });
+
+  it("opens the edit form from More contact actions", async () => {
+    const { screen } = await chooseAction("Edit contact");
+
+    await expect
+      .element(screen.getByTestId("location"))
+      .toHaveTextContent("/contacts/1");
+    await expect
+      .element(screen.getByLabelText(/first name/i))
+      .toHaveValue("Ada");
+  });
+
+  it("opens the merge dialog from More contact actions", async () => {
+    const { screen } = await chooseAction("Merge with another contact");
+
+    await expect
+      .element(screen.getByRole("dialog", { name: "Merge Contact" }))
+      .toBeVisible();
+  });
+
+  it("downloads a vCard from More contact actions", async () => {
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push(this.download);
+    });
+
+    await chooseAction("Export to vCard");
+
+    await expect.poll(() => downloads).toEqual(["Ada_Lovelace.vcf"]);
+  });
+
+  it("deletes the contact from More contact actions, with an undo", async () => {
+    const { screen } = await chooseAction("Delete");
+
+    await expect
+      .element(screen.getByRole("button", { name: /undo/i }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByTestId("location"))
+      .toHaveTextContent("/contacts");
+    await expect
+      .element(screen.getByText("Ada Lovelace"))
+      .not.toBeInTheDocument();
+  });
+
+  it("changes the status from the header chip", async () => {
+    const { screen, dataProvider } = await renderRecord();
+    await screen.getByRole("button", { name: "Status: Hot" }).click();
+
+    await screen.getByRole("menuitemradio", { name: "Warm" }).click();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Status: Warm" }))
+      .toBeVisible();
+    await expect
+      .poll(async () => {
+        const { data } = await dataProvider.getOne("contacts", { id: 1 });
+        return data.status;
+      })
+      .toBe("warm");
+  });
+
+  it("adds a task from Add follow-up", async () => {
+    const { screen, dataProvider } = await renderRecord();
+
+    await screen.getByRole("button", { name: "Add follow-up" }).click();
+
+    const dialog = screen.getByRole("dialog", { name: /Ada Lovelace/ });
+    await dialog.getByLabelText(/Description/).fill("Confirm the office line");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    const { data: tasks } = await dataProvider.getList("tasks", {
+      filter: { contact_id: 1 },
+      pagination: { page: 1, perPage: 10 },
+      sort: { field: "id", order: "ASC" },
+    });
+    expect(tasks).toMatchObject([
+      { contact_id: 1, text: "Confirm the office line" },
+    ]);
+  });
+
+  describe("on the Supabase backend", () => {
+    const EMAIL = "ada@example.com";
+    const PHONE = "(263) 963-6427";
+    let restrictions: { reason_code: string }[];
+    let savedRecipients: Record<string, unknown>[];
+    let servedViews: Record<string, unknown[]>;
+
+    beforeEach(() => {
+      restrictions = [];
+      servedViews = {};
+      savedRecipients = [];
+      serve.mockImplementation((path, body) => {
+        if (path === "rpc/create_outreach_draft") {
+          savedRecipients = JSON.parse(body).p_draft.recipients;
+          return Response.json([{ revision_number: 1 }]);
+        }
+        return Response.json(servedViews[path] ?? readView(path));
+      });
+      config.supabaseUrl = "http://crm.invalid";
+      return () => {
+        delete config.supabaseUrl;
+      };
+    });
+
+    const readView = (view: string) => {
+      const channel = {
+        contact_id: 1,
+        scope: "direct",
+        company_id: null,
+        is_eligible: restrictions.length === 0,
+        denial: restrictions.length ? "contact_restricted" : null,
+      };
+      const views: Record<string, unknown[]> = {
+        contact_restrictions: restrictions,
+        contact_outreach_eligibility: [
+          { ...channel, kind: "email", value: EMAIL },
+          { ...channel, kind: "phone", value: PHONE },
+        ],
+        email_reply_matches: [{ email: EMAIL, contact_id: 1 }],
+        crm_outreach_drafts: savedRecipients.map(() => ({
+          id: 5,
+          channel: "email",
+          current_revision_id: 1,
+          current_revision_number: 1,
+        })),
+        crm_outreach_draft_recipients: savedRecipients.map((recipient) => ({
+          revision_id: 1,
+          ...recipient,
+        })),
+        crm_outreach_draft_revisions: savedRecipients.map(() => ({
+          id: 1,
+          revision_number: 1,
+        })),
+      };
+      return views[view] ?? [];
+    };
+
+    const eligibleEmail = {
+      contact_id: 1,
+      scope: "direct",
+      company_id: null,
+      kind: "email",
+      value: EMAIL,
+      is_eligible: true,
+      denial: null,
+    };
+    const eligiblePhone = { ...eligibleEmail, kind: "phone", value: PHONE };
+    const contactDenial = { is_eligible: false, denial: "contact_restricted" };
+
+    const renderReachable = async (
+      channelStatus: "blocked" | "direct" = "direct",
+    ) => {
+      const contact = buildReachableContact(channelStatus);
+      const screen = await render(
+        <StoryWrapper data={{ contacts: [contact] }}>
+          <ContactShow resource="contacts" id={1} />
+        </StoryWrapper>,
+      );
+      await expect.element(screen.getByText("Outreach drafts")).toBeVisible();
+      const header = screen.container.querySelector('[data-region="header"]')!;
+      // The Outreach drafts section below has a second one.
+      const compose = screen
+        .getByRole("button", { name: "Compose draft" })
+        .first();
+      expect(header.contains(compose.element())).toBe(true);
+      return { screen, header, compose };
+    };
+
+    it("composes a draft from the header and lists it in Outreach drafts", async () => {
+      const { screen, compose } = await renderReachable();
+      const dialog = screen.getByRole("dialog");
+
+      await compose.click();
+      await dialog.getByLabelText(/Subject/).fill("Hello Ada");
+      await dialog.getByLabelText(/Message/).fill("Synthetic text");
+      await dialog.getByRole("button", { name: "Review draft" }).click();
+      await dialog.getByRole("button", { name: "Save draft" }).click();
+
+      const draft = screen.getByRole("article", { name: "v1" });
+      await expect.element(draft).toMatchTextContent("Hello Ada");
+      await expect.element(draft).toMatchTextContent(EMAIL);
+      await expect.element(dialog).not.toBeInTheDocument();
+    });
+
+    it("links Call to the dialer for a contact who may be reached", async () => {
+      const { screen } = await renderReachable();
+
+      await expect
+        .element(screen.getByRole("link", { name: "Call" }))
+        .toHaveAttribute("href", "tel:2639636427");
+    });
+
+    it("names the restriction above the header and makes Compose draft and Call unavailable", async () => {
+      restrictions = [{ reason_code: "requested" }];
+
+      const { screen, header, compose } = await renderReachable();
+
+      const alert = screen.getByRole("alert");
+      await expect
+        .element(alert)
+        .toHaveTextContent(
+          "Do not contact: this person asked not to be contacted.",
+        );
+      expect(
+        alert.element().compareDocumentPosition(header) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      await expect.element(compose).toBeDisabled();
+      await expect
+        .element(screen.getByRole("button", { name: "Call" }))
+        .toBeDisabled();
+      expect(getOutreachHrefs(screen.container)).toEqual([]);
+    });
+
+    // The page reads these separately, so one can be older than the others.
+    it.each<{
+      source: string;
+      views: Record<string, unknown[]>;
+      channelStatus?: "blocked";
+    }>([
+      {
+        source: "restriction list",
+        views: {
+          contact_restrictions: [{ reason_code: "requested" }],
+          contact_outreach_eligibility: [eligibleEmail, eligiblePhone],
+        },
+      },
+      {
+        source: "channels",
+        views: {
+          contact_outreach_eligibility: [
+            { ...eligibleEmail, ...contactDenial },
+            { ...eligiblePhone, ...contactDenial },
+          ],
+        },
+      },
+      {
+        source: "email channel",
+        views: {
+          contact_outreach_eligibility: [
+            { ...eligibleEmail, ...contactDenial },
+            eligiblePhone,
+          ],
+        },
+      },
+      {
+        source: "prospect status",
+        channelStatus: "blocked",
+        views: {},
+      },
+    ])(
+      "makes Compose draft and Call unavailable when only the $source shows a contact restriction",
+      async ({ views, channelStatus }) => {
+        servedViews = views;
+
+        const { screen, header, compose } =
+          await renderReachable(channelStatus);
+
+        await waitForOutreachCheck(screen);
+        await expect.element(compose).toBeDisabled();
+        await expect
+          .element(screen.getByRole("button", { name: "Call" }))
+          .toBeDisabled();
+        expect(header.querySelector('a[href^="tel:"]')).toBeNull();
+      },
+    );
+
+    it("keeps Compose draft and Call available when only the email address is restricted", async () => {
+      servedViews = {
+        contact_outreach_eligibility: [
+          {
+            ...eligibleEmail,
+            is_eligible: false,
+            denial: "channel_restricted",
+          },
+          eligiblePhone,
+        ],
+      };
+
+      const { screen, compose } = await renderReachable();
+
+      await expect.element(compose).toBeEnabled();
+      await expect
+        .element(screen.getByRole("link", { name: "Call" }))
+        .toHaveAttribute("href", "tel:2639636427");
+    });
+  });
+});
+
+/** Compose draft and Call are also unavailable while the check runs. */
+const waitForOutreachCheck = async (
+  screen: Awaited<ReturnType<typeof render>>,
+) => {
+  await expect
+    .element(screen.getByText("Checking contact restrictions"))
+    .not.toBeInTheDocument();
+};
+
+const LocationDisplay = () => (
+  <output data-testid="location">{useLocation().pathname}</output>
+);
+
 const buildReachableContact = (channel_status: "blocked" | "direct") => ({
   ...buildContact({
     id: 1,
@@ -386,8 +789,12 @@ const buildReachableContact = (channel_status: "blocked" | "direct") => ({
   prospect: { channel_status, outreach_channel: null },
 });
 
-const getOutreachHrefs = (container: HTMLElement) =>
-  Array.from(
-    container.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'),
-    (link) => link.getAttribute("href"),
+/** Sorted and without repeats: the desktop header links the phone number again. */
+const getOutreachHrefs = (container: HTMLElement) => {
+  const links = container.querySelectorAll(
+    'a[href^="mailto:"], a[href^="tel:"]',
   );
+  return [
+    ...new Set(Array.from(links, (link) => link.getAttribute("href"))),
+  ].sort();
+};
