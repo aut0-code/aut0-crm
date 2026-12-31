@@ -33,7 +33,7 @@ export const ContactTagsInput = ({ className }: { className?: string }) => {
       <Select multiple value={selected} onValueChange={field.onChange}>
         <SelectTrigger
           ref={field.ref}
-          className="w-full"
+          className="w-full min-w-0"
           disabled={!tags}
           aria-labelledby={labelId}
         >

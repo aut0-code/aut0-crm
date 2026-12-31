@@ -226,7 +226,7 @@ export const AutocompleteInput = (
           </FormLabel>
         )}
         <Popover open={open} onOpenChange={handleOpenChange} modal={modal}>
-          <div className="relative">
+          <div className="relative min-w-0">
             <PopoverTrigger
               render={
                 // FormControl goes on the button: the Popover root renders no

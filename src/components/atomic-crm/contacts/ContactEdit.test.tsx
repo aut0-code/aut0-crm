@@ -1,5 +1,10 @@
 import { render } from "vitest-browser-react";
-import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import {
+  buildCompany,
+  buildContact,
+  buildSale,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
 import type { Contact } from "../types";
 import {
   ContactEditBasic,
@@ -58,6 +63,60 @@ const renderLena = (path: string, overrides: Partial<Contact> = {}) => {
 const toneOf = (element: Element) => {
   const { backgroundColor, color } = getComputedStyle(element);
   return { backgroundColor, color };
+};
+
+const LONG_TAGS =
+  "Owner operator, Colorado, Referral, High priority, Orthopedic surgery";
+const LONG_MANAGER =
+  "Bartholomew-Alexander Featherstonehaugh-Cholmondeley Montgomery";
+const LONG_PRACTICE =
+  "Rocky Mountain Orthopedic Surgery and Sports Medicine Associates";
+
+const renderLongValues = (path: string) =>
+  render(
+    <StoryWrapper
+      silent
+      initialEntries={[path]}
+      data={{
+        companies: [buildCompany({ id: 1, name: LONG_PRACTICE })],
+        contacts: [
+          buildContact({ id: 1, company_id: 1, tags: [1, 2, 3, 4, 5] }),
+        ],
+        sales: [
+          buildSale({
+            first_name: "Bartholomew-Alexander",
+            last_name: "Featherstonehaugh-Cholmondeley Montgomery",
+          }),
+        ],
+        tags: LONG_TAGS.split(", ").map((name, index) => ({
+          id: index + 1,
+          name,
+          color: "#eddcd2",
+        })),
+      }}
+    >
+      {null}
+    </StoryWrapper>,
+  );
+
+const expectControlsToFit = async () => {
+  for (const [name, value] of [
+    ["Tags", LONG_TAGS],
+    ["Account manager", LONG_MANAGER],
+    ["Practice", LONG_PRACTICE],
+  ]) {
+    const control = page.getByRole("combobox", { name });
+    await expect.element(control).toHaveTextContent(value);
+    const column = control.element().closest('[data-slot="form-item"]')!;
+    const chevron = control.element().querySelector("svg")!;
+    const { left, right } = column.getBoundingClientRect();
+    const box = control.element().getBoundingClientRect();
+
+    expect.soft([name, box.left, box.right]).toEqual([name, left, right]);
+    expect
+      .soft(chevron.getBoundingClientRect().right, `${name} chevron`)
+      .toBeLessThan(right);
+  }
 };
 
 describe("ContactEdit", () => {
@@ -454,5 +513,47 @@ describe("ContactEdit", () => {
         }),
       );
     });
+  });
+
+  describe("with values longer than their column", () => {
+    it.each([1440, 1280, 768])(
+      "keeps the controls in their columns at %i px",
+      async (width) => {
+        await page.viewport(width, 800);
+        await renderLongValues("/contacts/1");
+
+        await expectControlsToFit();
+      },
+    );
+
+    it("keeps the channel type in its narrow column", async () => {
+      await page.viewport(1280, 800);
+      const screen = await render(<ContactEditWithEmailsAndPhones silent />);
+      const type = screen.getByRole("combobox").filter({ hasText: "Work" });
+      await expect.element(type.first()).toBeVisible();
+
+      const control = type.first().element();
+      const column = control.closest('[data-slot="form-item"]')!;
+
+      expect(control.getBoundingClientRect().right).toBe(
+        column.getBoundingClientRect().right,
+      );
+    });
+
+    it.each([390, 320])(
+      "keeps the controls in the sheet without a sideways scroll at %i px",
+      async (width) => {
+        await page.viewport(width, 844);
+        const screen = await renderLongValues("/contacts/1/show");
+        await screen.getByRole("button", { name: /edit/i }).click();
+
+        await expectControlsToFit();
+        const scroller = screen
+          .getByRole("combobox", { name: "Tags" })
+          .element()
+          .closest(".overflow-y-auto")!;
+        expect(scroller.scrollWidth).toBe(scroller.clientWidth);
+      },
+    );
   });
 });

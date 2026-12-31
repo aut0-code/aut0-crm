@@ -264,7 +264,7 @@ export const SelectInput = (props: SelectInputProps) => {
             />
           </FormLabel>
         )}
-        <div className="relative">
+        <div className="relative min-w-0">
           <Select
             value={field.value?.toString() || emptyValue}
             onValueChange={handleChangeWithCreateSupport}
