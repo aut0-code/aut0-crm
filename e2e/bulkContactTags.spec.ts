@@ -46,9 +46,9 @@ test("user adds a tag to several contacts", async ({
   await expect(page.getByText("Grace Hopper")).toBeVisible();
 
   await page.getByRole("checkbox", { name: "Select Grace Hopper" }).click();
-  await page.getByRole("button", { name: /select all/i }).click();
+  await page.getByRole("checkbox", { name: "Select all contacts" }).click();
 
-  await page.getByRole("button", { name: /^Tag$/ }).click();
+  await page.getByRole("button", { name: "Add tag" }).click();
   await page.getByRole("button", { name: "Create new tag" }).click();
   await page.getByLabel("Tag name").fill("Prospect");
   await page.getByRole("button", { name: "Save" }).click();

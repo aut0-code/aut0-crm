@@ -107,14 +107,13 @@ export const DesktopLoadingFiltered = () => (
   />
 );
 
-export const DesktopError = () => (
+export const DesktopError = ({ isDown = () => true }) => (
   <DesktopStory
     dataProvider={{
-      getList: async (resource) => {
-        if (resource === "contacts") {
-          throw new Error("Error loading contacts");
-        }
-        return { data: [], total: 0 };
+      getList: async (resource: string) => {
+        if (resource !== "contacts") return { data: [], total: 0 };
+        if (isDown()) throw new Error("Error loading contacts");
+        return { data: successContacts as RaRecord[], total: 2 };
       },
     }}
   />

@@ -15,11 +15,7 @@ import {
   type Exporter,
 } from "ra-core";
 import { Link } from "react-router";
-import { BulkActionsToolbar } from "@/components/admin/bulk-actions-toolbar";
-import { BulkDeleteButton } from "@/components/admin/bulk-delete-button";
-import { BulkExportButton } from "@/components/admin/bulk-export-button";
 import { ExportButton } from "@/components/admin/export-button";
-import { SelectAllButton } from "@/components/admin/select-all-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -31,7 +27,6 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import type { Company, Contact, Sale, Tag } from "../types";
-import { BulkTagButton } from "./BulkTagButton";
 import { ContactEmpty } from "./ContactEmpty";
 import { withDirectChannels } from "./directChannels";
 import { DataImportButton } from "../dataImport/DataImportButton";
@@ -44,6 +39,8 @@ import {
   ContactListFilter,
   ContactSideFilters,
 } from "./ContactListFilter";
+import { ContactListEmpty } from "./ContactListStates";
+import { ContactSelectionBar } from "./ContactSelectionBar";
 import {
   DesktopCohortSwitch,
   ProspectCohortSwitch,
@@ -98,16 +95,14 @@ const ContactListLayoutDesktop = () => {
     <div className="flex flex-col gap-6">
       <ContactListTitle />
       {isEmpty ? (
-        <ContactEmpty />
+        <ContactListEmpty />
       ) : (
         <>
           <ContactSideFilters />
           <ContactListBar clearCount={clearCount} />
           <ContactListContent onClearFilters={clearAllFilters} />
           <ContactPager />
-          <BulkActionsToolbar>
-            <ContactBulkActionButtons />
-          </BulkActionsToolbar>
+          <ContactSelectionBar />
         </>
       )}
     </div>
@@ -297,15 +292,6 @@ const ContactPager = () => {
     </div>
   );
 };
-
-const ContactBulkActionButtons = () => (
-  <>
-    <SelectAllButton />
-    <BulkTagButton />
-    <BulkExportButton />
-    <BulkDeleteButton />
-  </>
-);
 
 export const ContactListMobile = () => {
   const { identity } = useGetIdentity();

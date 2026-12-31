@@ -190,7 +190,7 @@ export const englishCrmMessages = {
         error_loading: "Error loading contact",
       },
       bulk_tag: {
-        action: "Tag",
+        action: "Add tag",
         back: "Back to tags",
         create_description:
           "Create a new tag and apply it to the selected contacts.",

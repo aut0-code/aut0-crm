@@ -1331,6 +1331,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactSelectionBar.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactRestrictions.tsx",
           "type": "registry:component"
         },
@@ -1348,6 +1352,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/ContactLoadStatus.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/ContactListStates.tsx",
           "type": "registry:component"
         },
         {

@@ -5,7 +5,6 @@ import {
   useTimeout,
   useTranslate,
 } from "ra-core";
-import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { TextField } from "@/components/admin/text-field";
@@ -13,9 +12,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
 
+import { ListSkeleton } from "../misc/redesign";
 import { Status } from "../misc/Status";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
+import { ContactListLoadError, ContactListNoMatch } from "./ContactListStates";
 import { ContactTable } from "./ContactTable";
 import { ProspectOutreachLink } from "./ProspectOutreachLink";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
@@ -27,34 +28,14 @@ export const ContactListContent = ({
 }) => {
   const { data: contacts, error, isPending } = useListContext<Contact>();
 
-  if (isPending) {
-    return <Skeleton className="w-full h-9" />;
-  }
-
-  if (error) {
-    return (
-      <ListStateCard>
-        <ContactListError />
-      </ListStateCard>
-    );
-  }
-
+  if (isPending) return <ListSkeleton />;
+  if (error) return <ContactListLoadError />;
   if (contacts.length === 0) {
-    return (
-      <ListStateCard>
-        <ContactListNoResults onClearFilters={onClearFilters} />
-      </ListStateCard>
-    );
+    return <ContactListNoMatch onClear={onClearFilters} />;
   }
 
   return <ContactTable contacts={contacts} />;
 };
-
-const ListStateCard = ({ children }: { children: ReactNode }) => (
-  <div className="rounded-xl border bg-card text-card-foreground">
-    {children}
-  </div>
-);
 
 const ContactListNoResults = ({
   onClearFilters,

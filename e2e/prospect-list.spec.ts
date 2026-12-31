@@ -447,12 +447,13 @@ for (const viewport of VIEWPORTS) {
       } else {
         await page.getByPlaceholder("Search contacts").fill("UnmatchedQuery");
       }
-      await expect(page.getByText("No contacts found")).toBeVisible();
+      const copy = isMobile(page)
+        ? { title: "No contacts found", clear: "Clear search and filters" }
+        : { title: "No contacts match these filters", clear: "Clear filters" };
+      await expect(page.getByText(copy.title)).toBeVisible();
       await expectFilteredCount(page, 0);
 
-      const clear = page.getByRole("button", {
-        name: "Clear search and filters",
-      });
+      const clear = page.getByRole("button", { name: copy.clear });
       await clear.focus();
       await page.keyboard.press("Enter");
 
