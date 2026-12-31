@@ -764,6 +764,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/side-section/SideFilterTags.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/layout/side-section/SideFilterSelect.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/side-section/SideFilterOption.tsx",
           "type": "registry:component"
         },
