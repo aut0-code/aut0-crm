@@ -2,7 +2,9 @@ import { format } from "date-fns";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
+import designRegions from "../../../../docs/design/crm-redesign/regions.json";
 import {
+  BoardDeal,
   ClosingDate,
   LINKED_VENDOR_ID,
   Lost,
@@ -13,6 +15,14 @@ import {
   WithNotes,
   Won,
 } from "./DealShow.stories";
+
+// The stage buttons, part of the sheet's height, only show with the Supabase backend.
+vi.hoisted(() => {
+  window._atomicCrmConfig = {
+    supabaseUrl: "http://localhost:54321",
+    supabasePublishableKey: "test-key",
+  };
+});
 
 const readDetails = () =>
   [...document.querySelectorAll('[data-region="details"] dl > div')].map(
@@ -28,6 +38,14 @@ const valueOf = (label: string) =>
 const readNotes = () =>
   [...document.querySelectorAll('[data-region="notes"] ol > li')].map((item) =>
     item.textContent!.trim(),
+  );
+
+const fractionOf = (y: number) => y - Math.floor(y);
+
+const readRegionOffset = (region: string) =>
+  fractionOf(
+    document.querySelector(`[data-region="${region}"]`)!.getBoundingClientRect()
+      .top,
   );
 
 const EARLIER_NOTE = "Jane Doe added a noteJan 10, 2025Earlier note";
@@ -61,41 +79,40 @@ describe("DealShow", () => {
 
   it("shows a win with its evidence, and onboarding apart from first use", async () => {
     const screen = await render(<Won />);
+    const steps = screen
+      .getByRole("group", { name: "Agreement progress" })
+      .getByRole("listitem");
 
     await expect
-      .element(
-        screen
-          .getByRole("group", { name: "Signed on" })
-          .getByText("Jan 15, 2026"),
-      )
-      .toBeVisible();
+      .poll(() => steps.elements().map(({ textContent }) => textContent))
+      .toEqual([
+        expect.stringMatching(/^InitialJan 1/),
+        "In discussion",
+        expect.stringMatching(/^WonJan 15/),
+        expect.stringMatching(/^OnboardedFeb 10/),
+        "First use",
+      ]);
+    await expect.element(steps.nth(3)).toHaveAttribute("aria-current", "step");
     await expect
       .element(screen.getByText("Countersigned agreement on file"))
       .toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("group", { name: "Onboarded on" })
-          .getByText("Feb 10, 2026"),
-      )
-      .toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("group", { name: "First used on" })
-          .getByText("Not yet"),
-      )
-      .toBeVisible();
   });
 
-  it("shows why a deal was lost, without adoption dates", async () => {
+  it("replaces the actions with the reason on a lost deal", async () => {
     const screen = await render(<Lost />);
 
     await expect
-      .element(screen.getByText("Chose another vendor"))
+      .element(
+        screen
+          .getByRole("group", { name: "Lost reason" })
+          .getByText("Chose another vendor"),
+      )
       .toBeVisible();
     await expect
-      .element(screen.getByRole("group", { name: "Onboarded on" }))
+      .element(screen.getByRole("button", { name: /^(Mark|Move|Record) / }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText(/A closed deal cannot be reopened/))
       .not.toBeInTheDocument();
   });
 
@@ -253,6 +270,25 @@ describe("DealShow", () => {
       .toBeVisible();
     await expect.poll(() => valueOf("Account manager")).toBe("Jane Doe");
     expect(valueOf("Up against")).toBeUndefined();
+  });
+
+  it("starts each section at the design's fraction of a pixel, which sets its captured height", async () => {
+    const screen = await render(<BoardDeal />);
+    const participants = screen
+      .getByRole("region", { name: "Participants" })
+      .getByRole("link");
+    await expect.element(participants).toHaveLength(2);
+    await expect.poll(() => valueOf("Up against")).toContain("NSA disputes");
+    await expect.poll(readNotes).toHaveLength(1);
+
+    const { regions } = designRegions.deal;
+    for (const region of ["details", "participants", "notes"] as const) {
+      const [, designTop] = regions[region];
+      expect(readRegionOffset(region), region).toBeCloseTo(
+        fractionOf(designTop),
+        1,
+      );
+    }
   });
 
   it("adds a note at the top with the operator's name and today's time", async () => {

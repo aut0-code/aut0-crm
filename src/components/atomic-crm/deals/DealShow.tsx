@@ -17,15 +17,12 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
-import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 import { DealDetails } from "./DealDetails";
 import { DealNotes } from "./DealNotes";
 import { DealOutcome } from "./DealOutcome";
 import { DealParticipants } from "./DealParticipants";
 import { DealSheetHeader } from "./DealSheetHeader";
-import { DealStageActions } from "./DealStageActions";
-import { findDealLabel } from "./dealUtils";
 
 const findDealCard = (id?: string) =>
   id &&
@@ -131,30 +128,15 @@ const DealNotFound = () => {
   );
 };
 
-const DealBody = ({ record }: { record: Deal }) => {
-  const translate = useTranslate();
-  const { dealStages } = useConfigurationContext();
-
-  return (
-    <div className="flex flex-col gap-[26px]">
-      {record.archived_at ? <ArchivedBanner record={record} /> : null}
-      {/* The margin puts the regions below at the design's subpixel offset until later parts of #496 replace this block. */}
-      <div className="-mb-[0.265625px] flex flex-col">
-        <span className="text-xs text-muted-foreground tracking-wide">
-          {translate("resources.deals.fields.stage")}
-        </span>
-        <DealStageActions
-          deal={record}
-          stageLabel={findDealLabel(dealStages, record.stage)}
-        />
-      </div>
-      <DealOutcome deal={record} />
-      <DealDetails deal={record} />
-      <DealParticipants deal={record} />
-      <DealNotes deal={record} />
-    </div>
-  );
-};
+const DealBody = ({ record }: { record: Deal }) => (
+  <div className="flex flex-col gap-[26px]">
+    {record.archived_at ? <ArchivedBanner record={record} /> : null}
+    <DealOutcome deal={record} />
+    <DealDetails deal={record} />
+    <DealParticipants deal={record} />
+    <DealNotes deal={record} />
+  </div>
+);
 
 const ArchivedBanner = ({ record }: { record: Deal }) => {
   const translate = useTranslate();

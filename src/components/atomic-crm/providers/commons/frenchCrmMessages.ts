@@ -466,7 +466,6 @@ export const frenchCrmMessages = {
       truncated:
         "%{loaded} affaires affichées sur %{total}. Les nombres et montants par étape ne couvrent que les affaires affichées. Filtrez le tableau pour trouver les autres.",
       load_error: "Impossible de charger les affaires.",
-      not_yet: "Pas encore",
       stage_actions: {
         start_discussion: "Passer en discussion",
         mark_won: "Marquer comme gagnée",
