@@ -23,6 +23,7 @@ import { DealNotes } from "./DealNotes";
 import { DealOutcome } from "./DealOutcome";
 import { DealParticipants } from "./DealParticipants";
 import { DealSheetHeader } from "./DealSheetHeader";
+import { EstimateCard } from "./EstimateCard";
 
 const findDealCard = (id?: string) =>
   id &&
@@ -132,6 +133,7 @@ const DealBody = ({ record }: { record: Deal }) => (
   <div className="flex flex-col gap-[26px]">
     {record.archived_at ? <ArchivedBanner record={record} /> : null}
     <DealOutcome deal={record} />
+    <EstimateCard deal={record} />
     <DealDetails deal={record} />
     <DealParticipants deal={record} />
     <DealNotes deal={record} />
