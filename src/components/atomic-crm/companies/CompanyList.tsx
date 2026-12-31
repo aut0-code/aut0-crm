@@ -1,70 +1,166 @@
+import { ChevronLeft, Plus, RefreshCw } from "lucide-react";
 import {
-  FilterLiveForm,
+  ListBase,
+  useCreatePath,
   useGetIdentity,
+  useGetList,
   useListContext,
   useTranslate,
 } from "ra-core";
-import { CreateButton } from "@/components/admin/create-button";
-import { ExportButton } from "@/components/admin/export-button";
-import { List } from "@/components/admin/list";
-import { ListPagination } from "@/components/admin/list-pagination";
-import { SearchInput } from "@/components/admin/search-input";
-import { SortButton } from "@/components/admin/sort-button";
+import { Link } from "react-router";
 
-import { DataImportButton } from "../dataImport/DataImportButton";
-import { TopToolbar } from "../layout/TopToolbar";
-import { CompanyEmpty } from "./CompanyEmpty";
+import { ExportButton } from "@/components/admin/export-button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+import { AlertBanner, ListSkeleton } from "../misc/redesign";
+import { PageTitle } from "../misc/redesign/PageTitle";
+import type { Company, CompanyType } from "../types";
+import { CompanyEmpty, CompanyNoMatch } from "./CompanyEmpty";
+import { CompanyListBar } from "./CompanyListBar";
 import { CompanyListFilter } from "./CompanyListFilter";
-import { ImageList } from "./GridList";
+import { CompanyTable } from "./CompanyTable";
+
+const NO_BREAK_SPACE = "\u00a0";
 
 export const CompanyList = () => {
   const { identity } = useGetIdentity();
   if (!identity) return null;
   return (
-    <List
-      title={false}
-      perPage={25}
-      sort={{ field: "name", order: "ASC" }}
-      actions={<CompanyListActions />}
-      pagination={<ListPagination rowsPerPageOptions={[10, 25, 50, 100]} />}
-    >
+    <ListBase perPage={25} sort={{ field: "name", order: "ASC" }}>
       <CompanyListFilter />
-      <CompanyListLayout />
-    </List>
-  );
-};
-
-const CompanyListLayout = () => {
-  const { data, isPending, filterValues } = useListContext();
-  const hasFilters = filterValues && Object.keys(filterValues).length > 0;
-
-  if (isPending) return null;
-  if (!data?.length && !hasFilters) return <CompanyEmpty />;
-
-  return (
-    <div className="flex w-full flex-col gap-4">
-      <div className="max-w-xs">
-        <FilterLiveForm>
-          <SearchInput source="q" />
-        </FilterLiveForm>
+      <div className="flex flex-col gap-6">
+        <CompanyListTitle />
+        <CompanyListContent />
       </div>
-      <ImageList />
-    </div>
+    </ListBase>
   );
 };
 
-const CompanyListActions = () => {
+const useCompanyTotal = (type: CompanyType) =>
+  useGetList<Company>("companies", {
+    pagination: { page: 1, perPage: 1 },
+    filter: { company_type: type },
+  }).total;
+
+const CompanyListTitle = () => {
   const translate = useTranslate();
+  const createPath = useCreatePath();
+  const providers = useCompanyTotal("provider");
+  const rcm = useCompanyTotal("rcm");
+  const hasTotals = providers !== undefined && rcm !== undefined;
+
   return (
-    <TopToolbar>
-      <SortButton fields={["name", "created_at", "nb_contacts"]} />
-      <DataImportButton resource="companies" />
-      <ExportButton />
-      <CreateButton
-        label={translate("resources.companies.action.new", {
-          _: "New Company",
+    <PageTitle
+      data-region="title"
+      title={translate("crm.companies.title")}
+      subtitle={
+        hasTotals
+          ? translate("crm.companies.totals.both", {
+              providers: translate("crm.companies.totals.providers", providers),
+              rcm: translate("crm.companies.totals.rcm", rcm),
+            })
+          : NO_BREAK_SPACE
+      }
+      actions={
+        <>
+          <ExportButton />
+          <Link
+            className={cn(buttonVariants())}
+            to={createPath({ resource: "companies", type: "create" })}
+          >
+            <Plus />
+            {translate("crm.companies.new")}
+          </Link>
+        </>
+      }
+    />
+  );
+};
+
+const CompanyListContent = () => {
+  const { data, error, filterValues, isPending, total } = useListContext();
+  const hasFilters = Object.keys(filterValues).length > 0;
+
+  if (total === 0 && !hasFilters) return <CompanyEmpty />;
+
+  return (
+    <>
+      <CompanyListBar />
+      {isPending ? (
+        <ListSkeleton />
+      ) : error && !data ? (
+        <CompanyLoadError />
+      ) : total === 0 ? (
+        <CompanyNoMatch />
+      ) : (
+        <>
+          <CompanyTable />
+          <CompanyPager />
+        </>
+      )}
+    </>
+  );
+};
+
+const CompanyLoadError = () => {
+  const translate = useTranslate();
+  const { refetch } = useListContext();
+  return (
+    <AlertBanner
+      tone="error"
+      action={
+        <Button variant="outline" onClick={() => refetch()}>
+          <RefreshCw />
+          {translate("crm.common.retry")}
+        </Button>
+      }
+    >
+      {translate("crm.companies.load_error")}
+    </AlertBanner>
+  );
+};
+
+const CompanyPager = () => {
+  const translate = useTranslate();
+  const {
+    page,
+    perPage,
+    total = 0,
+    hasPreviousPage,
+    hasNextPage,
+    setPage,
+  } = useListContext();
+
+  return (
+    <div
+      data-region="pager"
+      className="flex flex-wrap items-center justify-between gap-3 text-sm leading-[1.45] text-foreground-soft"
+    >
+      <span>
+        {translate("crm.companies.pager.range", {
+          from: (page - 1) * perPage + 1,
+          to: Math.min(page * perPage, total),
+          smart_count: total,
         })}
-      />
-    </TopToolbar>
+      </span>
+      <span className="flex gap-2">
+        <Button
+          variant="outline"
+          aria-disabled={!hasPreviousPage}
+          onClick={() => hasPreviousPage && setPage(page - 1)}
+        >
+          <ChevronLeft />
+          {translate("crm.companies.pager.previous")}
+        </Button>
+        <Button
+          variant="outline"
+          aria-disabled={!hasNextPage}
+          onClick={() => hasNextPage && setPage(page + 1)}
+        >
+          {translate("crm.companies.pager.next")}
+        </Button>
+      </span>
+    </div>
   );
 };

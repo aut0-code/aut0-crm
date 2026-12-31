@@ -38,10 +38,6 @@ export const englishCrmMessages = {
         vendor_learned_on: "Date learned",
         vendor_recorded_by: "Recorded by",
       },
-      empty: {
-        description: "It seems your company list is empty.",
-        title: "No companies found",
-      },
       import: {
         title: "Import companies",
       },
@@ -54,7 +50,6 @@ export const englishCrmMessages = {
       action: {
         create: "Create Company",
         edit: "Edit company",
-        new: "New Company",
         show: "Show company",
       },
       added_on: "Added on %{date}",

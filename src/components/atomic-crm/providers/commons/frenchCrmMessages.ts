@@ -38,10 +38,6 @@ export const frenchCrmMessages = {
         vendor_learned_on: "Date de l'information",
         vendor_recorded_by: "Enregistré par",
       },
-      empty: {
-        description: "Il semble que la liste de vos entreprises soit vide.",
-        title: "Aucune entreprise trouvée",
-      },
       import: {
         title: "Importer des entreprises",
       },
@@ -54,7 +50,6 @@ export const frenchCrmMessages = {
       action: {
         create: "Créer une entreprise",
         edit: "Modifier l'entreprise",
-        new: "Nouvelle entreprise",
         show: "Afficher l'entreprise",
       },
       added_on: "Ajoutée le %{date}",
