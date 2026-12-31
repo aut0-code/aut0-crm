@@ -1,3 +1,4 @@
+import { memoryStore, type DataProvider } from "ra-core";
 import { render } from "vitest-browser-react";
 
 import {
@@ -6,6 +7,10 @@ import {
   buildContact,
   buildDeal,
 } from "@/test/StoryWrapper";
+
+import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
+import { defaultConfiguration } from "../root/defaultConfiguration";
+import type { Contact } from "../types";
 
 vi.hoisted(() => {
   window._atomicCrmConfig = {
@@ -55,7 +60,16 @@ const renderDeal = (overrides: Parameters<typeof buildDeal>[0] = {}) =>
     </StoryWrapper>,
   );
 
-const addBlake = async (screen: Awaited<ReturnType<typeof renderDeal>>) => {
+type Screen = Awaited<ReturnType<typeof renderDeal>>;
+
+const participantsOf = (screen: Screen) =>
+  screen.getByRole("region", { name: "Participants" });
+
+const addButton = (screen: Screen) =>
+  screen.getByRole("button", { name: "Add", exact: true });
+
+const addBlake = async (screen: Screen) => {
+  await addButton(screen).click();
   await screen
     .getByRole("combobox", { name: "Add someone from this practice" })
     .click();
@@ -72,7 +86,131 @@ beforeEach(() => {
   return () => vi.unstubAllGlobals();
 });
 
+const CONFIGURATION = {
+  ...defaultConfiguration,
+  noteStatuses: [
+    { value: "hot", label: "Hot", color: "#e88b7d" },
+    { value: "vip", label: "Key account", color: "#7dbde8" },
+  ],
+};
+
+/** PostgREST returns the rows in its own order, not in the order of the ids. */
+const createGetMany = (contacts: Contact[]) =>
+  (async (_resource, { ids }) => ({
+    data: contacts.filter(({ id }) => ids.includes(id)),
+  })) as DataProvider["getMany"];
+
+describe("participant rows", () => {
+  const lena = buildContact({
+    id: 3,
+    first_name: "Lena",
+    last_name: "Ortiz",
+    title: "Orthopedic surgery",
+    company_id: 1,
+    company_name: "Acme",
+    status: "hot",
+  });
+  const tomas = buildContact({
+    id: 4,
+    first_name: "Tomas",
+    last_name: "Berg",
+    title: "",
+    company_id: 1,
+    company_name: "Acme",
+    status: "vip",
+  });
+  const renderRows = (contacts: Contact[], contactIds: number[]) =>
+    render(
+      <StoryWrapper
+        store={memoryStore({ [CONFIGURATION_STORE_KEY]: CONFIGURATION })}
+        dataProvider={{ getMany: createGetMany(contacts) }}
+        data={{
+          companies: [buildCompany()],
+          contacts,
+          deals: [buildDeal({ contact_ids: contactIds })],
+        }}
+        initialEntries={["/deals/1/show"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+  it("links each participant's avatar, name and title to their record", async () => {
+    const screen = await renderRows([lena, tomas], [3, 4]);
+    const participants = participantsOf(screen);
+
+    await expect
+      .element(
+        participants.getByRole("link", {
+          name: "Lena Ortiz Orthopedic surgery",
+          exact: true,
+        }),
+      )
+      .toHaveAttribute("href", "/contacts/3/show");
+    await expect
+      .element(
+        participants.getByRole("link", { name: "Tomas Berg", exact: true }),
+      )
+      .toHaveAttribute("href", "/contacts/4/show");
+    await expect.element(participants.getByText("LO")).toBeVisible();
+    await expect.element(participants.getByText("TB")).toBeVisible();
+  });
+
+  it("shows each participant's configured status, and nothing for an unknown one", async () => {
+    const screen = await renderRows(
+      [lena, tomas, { ...avery, status: "retired" }],
+      [3, 4, 1],
+    );
+    const participants = participantsOf(screen);
+
+    await expect.element(participants.getByText("Hot")).toBeVisible();
+    await expect.element(participants.getByText("Key account")).toBeVisible();
+    await expect.element(participants.getByText("Avery Doctor")).toBeVisible();
+    await expect
+      .element(participants.getByText("retired"))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps the order in which the participants joined the deal", async () => {
+    const screen = await renderRows([lena, tomas], [4, 3]);
+    const links = participantsOf(screen).getByRole("link");
+
+    await expect.element(links.nth(0)).toHaveAccessibleName("Tomas Berg");
+    await expect
+      .element(links.nth(1))
+      .toHaveAccessibleName("Lena Ortiz Orthopedic surgery");
+  });
+});
+
 describe("adding a participant", () => {
+  it("offers the practice's roster only after Add is pressed", async () => {
+    const screen = await renderDeal();
+    const roster = screen.getByRole("combobox", {
+      name: "Add someone from this practice",
+    });
+    await expect.element(addButton(screen)).toBeVisible();
+    await expect.element(roster).not.toBeInTheDocument();
+
+    await addButton(screen).click();
+    await expect.element(roster).toBeVisible();
+
+    await addButton(screen).click();
+    await expect.element(roster).not.toBeInTheDocument();
+  });
+
+  it("closes the roster and focuses the heading once someone is added", async () => {
+    const screen = await renderDeal();
+
+    await addBlake(screen);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Add participant" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("heading", { name: "Participants" }))
+      .toHaveFocus();
+  });
+
   it.each([
     { name: "no other open deal", others: [], from: null },
     { name: "one other open deal", others: [{ id: 7 }], from: 7 },
@@ -109,13 +247,15 @@ describe("adding a participant", () => {
       .element(screen.getByRole("alert").filter({ hasText: message }))
       .toBeVisible();
     await expect
-      .element(screen.getByRole("heading", { name: "Participants (1)" }))
+      .element(screen.getByRole("button", { name: "Add participant" }))
       .toBeVisible();
   });
 
   it("says when everyone at the practice already takes part", async () => {
     roster = [avery];
     const screen = await renderDeal();
+
+    await addButton(screen).click();
 
     await expect
       .element(
@@ -131,10 +271,8 @@ describe("adding a participant", () => {
     const screen = await renderDeal(overrides);
 
     await expect
-      .element(screen.getByRole("heading", { name: "Participants (1)" }))
+      .element(participantsOf(screen).getByText("Avery Doctor"))
       .toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Add participant" }))
-      .not.toBeInTheDocument();
+    await expect.element(addButton(screen)).not.toBeInTheDocument();
   });
 });

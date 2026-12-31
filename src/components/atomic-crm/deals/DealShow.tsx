@@ -157,7 +157,8 @@ const DealBody = ({ record }: { record: Deal }) => {
     <>
       {record.archived_at ? <ArchivedBanner record={record} /> : null}
 
-      <div className="flex flex-wrap gap-8 m-4">
+      {/* The margin puts the participants at the design's subpixel offset until later parts of #496 replace this block. */}
+      <div className="mx-4 mt-4 mb-[16.825px] flex flex-wrap gap-8">
         <div className="flex flex-col">
           <span className="text-xs text-muted-foreground tracking-wide">
             {translate("resources.deals.fields.expected_closing_date")}
@@ -218,7 +219,7 @@ const DealBody = ({ record }: { record: Deal }) => {
 
       <DealOutcome deal={record} />
 
-      <DealParticipants deal={record} />
+      <DealParticipants key={record.id} deal={record} />
 
       {record.description && (
         <div className="m-4 whitespace-pre-line">

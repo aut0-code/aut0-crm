@@ -1,13 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
-import {
-  ListContextProvider,
-  useList,
-  useNotify,
-  useRefresh,
-  useTranslate,
-  type Identifier,
-} from "ra-core";
+import { Plus } from "lucide-react";
+import { useNotify, useRefresh, useTranslate, type Identifier } from "ra-core";
 import { useId, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -26,12 +21,14 @@ import {
   useRejectExpiredSession,
 } from "../companies/useAccountLinks";
 import { useCompanyRoster } from "../companies/useCompanyRoster";
+import { Avatar } from "../contacts/Avatar";
+import { type ChipMeaning, StatusChip } from "../misc/redesign/StatusChip";
 import {
   getDealLinkErrorKey,
   linkDealParticipant,
 } from "../providers/supabase/deal-pipeline";
+import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Contact, Deal } from "../types";
-import { ContactList } from "./ContactList";
 import { CLOSED_STAGES } from "./stages";
 import { useDealParticipants } from "./useDealParticipants";
 
@@ -44,49 +41,118 @@ const canAddParticipant = (deal: Deal) =>
 const formatContactName = ({ first_name, last_name }: Contact) =>
   [first_name, last_name].filter(Boolean).join(" ");
 
+const AVATAR_SIZE = 34;
+
+const STATUS_MEANINGS: Record<string, ChipMeaning> = {
+  hot: "hot",
+  warm: "warm",
+  cold: "cold",
+  "in-contract": "in-contract",
+};
+
 export const DealParticipants = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();
   const headingId = useId();
+  const addPanelId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const [isAdding, setIsAdding] = useState(false);
   const { data, error, isPending, refetch } = useDealParticipants(deal);
-  const list = useList<Contact>({ data, error, isPending });
   const focusHeading = () => headingRef.current?.focus();
 
   return (
-    <section aria-labelledby={headingId} className="m-4 min-w-0">
-      <h3
-        id={headingId}
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-base font-medium"
-      >
-        {translate("resources.deals.participants.title")}
-        {data && ` (${data.length})`}
-      </h3>
-      {error && (
-        <LoadError
-          message={translate("resources.deals.participants.load_error")}
-          onRetry={() => {
-            focusHeading();
-            refetch();
-          }}
+    <section
+      data-region="participants"
+      aria-labelledby={headingId}
+      className="m-4 min-w-0"
+    >
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <h2
+          id={headingId}
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-[18px] leading-[1.45] font-semibold tracking-[-0.01em]"
+        >
+          {translate("resources.deals.participants.title")}
+        </h2>
+        {canAddParticipant(deal) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-[7px] px-3.5 leading-none"
+            aria-expanded={isAdding}
+            aria-controls={isAdding ? addPanelId : undefined}
+            onClick={() => setIsAdding(!isAdding)}
+          >
+            <Plus />
+            {translate("crm.deals.sheet.add_participant")}
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 pt-3">
+        {error && (
+          <LoadError
+            message={translate("resources.deals.participants.load_error")}
+            onRetry={() => {
+              focusHeading();
+              refetch();
+            }}
+          />
+        )}
+        {isPending && <LoadingStatus />}
+        {data?.length === 0 && (
+          <p className="text-muted-foreground">
+            {translate("resources.deals.participants.empty")}
+          </p>
+        )}
+        {data?.map((contact) => (
+          <ParticipantRow key={contact.id} contact={contact} />
+        ))}
+      </div>
+      {canAddParticipant(deal) && isAdding && (
+        <AddParticipant
+          id={addPanelId}
+          deal={deal}
+          focusHeading={focusHeading}
+          onAdded={() => setIsAdding(false)}
         />
       )}
-      {isPending && <LoadingStatus />}
-      {data?.length === 0 && (
-        <p className="text-muted-foreground">
-          {translate("resources.deals.participants.empty")}
-        </p>
-      )}
-      {!!data?.length && (
-        <ListContextProvider value={list}>
-          <ContactList />
-        </ListContextProvider>
-      )}
-      {canAddParticipant(deal) && (
-        <AddParticipant deal={deal} focusHeading={focusHeading} />
-      )}
     </section>
+  );
+};
+
+const ParticipantRow = ({ contact }: { contact: Contact }) => {
+  const { noteStatuses } = useConfigurationContext();
+  const status = noteStatuses.find(({ value }) => value === contact.status);
+
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <Link
+        to={`/contacts/${contact.id}/show`}
+        className="group flex min-w-0 items-center gap-[11px]"
+      >
+        <span aria-hidden className="flex shrink-0">
+          <Avatar record={contact} width={AVATAR_SIZE} />
+        </span>
+        <span className="flex min-w-0 flex-col gap-px wrap-anywhere">
+          <span className="font-medium group-hover:underline">
+            {formatContactName(contact)}
+          </span>
+          {contact.title && (
+            <span className="text-[13.5px] text-muted-foreground">
+              {contact.title}
+            </span>
+          )}
+        </span>
+      </Link>
+      {status && (
+        <StatusChip
+          meaning={STATUS_MEANINGS[status.value] ?? "tag"}
+          label={status.label}
+          className="shrink-0"
+        />
+      )}
+    </div>
   );
 };
 
@@ -100,11 +166,15 @@ const LoadingStatus = () => {
 };
 
 const AddParticipant = ({
+  id,
   deal,
   focusHeading,
+  onAdded,
 }: {
+  id: string;
   deal: Deal;
   focusHeading: () => void;
+  onAdded: () => void;
 }) => {
   const translate = useTranslate();
   const { data, error, isPending, refetch } = useCompanyRoster(deal.company_id);
@@ -112,7 +182,7 @@ const AddParticipant = ({
   const choices = data?.filter(({ id }) => !participantIds.has(String(id)));
 
   return (
-    <div className="mt-4 max-w-md">
+    <div id={id} className="mt-4 max-w-md">
       {error && (
         <LoadError
           message={translate("resources.contacts.list.error_loading")}
@@ -132,7 +202,10 @@ const AddParticipant = ({
         <AddParticipantForm
           deal={deal}
           choices={choices}
-          focusHeading={focusHeading}
+          onAdded={() => {
+            focusHeading();
+            onAdded();
+          }}
         />
       )}
     </div>
@@ -142,11 +215,11 @@ const AddParticipant = ({
 const AddParticipantForm = ({
   deal,
   choices,
-  focusHeading,
+  onAdded,
 }: {
   deal: Deal;
   choices: Contact[];
-  focusHeading: () => void;
+  onAdded: () => void;
 }) => {
   const translate = useTranslate();
   const notify = useNotify();
@@ -159,8 +232,7 @@ const AddParticipantForm = ({
     mutationFn: (id: Identifier) =>
       linkDealParticipant(deal, id).catch(rejectExpiredSession),
     onSuccess: () => {
-      setContactId(null);
-      focusHeading();
+      onAdded();
       notify("resources.deals.participants.added", { type: "info" });
       refresh();
     },
