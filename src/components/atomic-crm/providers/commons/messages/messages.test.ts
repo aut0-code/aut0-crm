@@ -68,6 +68,8 @@ describe("redesign area messages", () => {
     ["crm.contacts.timeline.someone", "Someone", "Quelqu'un"],
     ["crm.companies.title", "Companies", "Entreprises"],
     ["crm.deals.title", "Deals", "Affaires"],
+    ["crm.deals.form.new_title", "New deal", "Nouvelle affaire"],
+    ["crm.deals.form.edit_title", "Edit deal", "Modifier l'affaire"],
     ["crm.deals.side.title", "Filter deals", "Filtrer les affaires"],
     ["crm.deals.side.label", "Deals tools", "Outils des affaires"],
     ["crm.deals.side.expected_close_options.past-due", "Past due", "En retard"],
@@ -87,6 +89,13 @@ describe("redesign area messages", () => {
     ["crm.layout.more", "More", "Plus"],
     ["crm.layout.date.yesterday", "Yesterday", "Hier"],
     ["crm.layout.date.yesterday_inline", "yesterday", "hier"],
+    ["crm.contacts.table.next_step", "Next step", "Prochaine étape"],
+    [
+      "crm.contacts.table.channel_status.blocked",
+      "Do not contact",
+      "Ne pas contacter",
+    ],
+    ["crm.contacts.table.no_next_step", "Unavailable", "Indisponible"],
     ["crm.contacts.unnamed", "Contact #7", "Contact n° 7"],
   ])("translates %s in both catalogs", async (key, english, french) => {
     await i18nProvider.changeLocale("en");

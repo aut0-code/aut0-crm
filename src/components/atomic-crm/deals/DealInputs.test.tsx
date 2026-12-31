@@ -2,7 +2,22 @@ import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
+import { buildSale } from "@/test/StoryWrapper";
+
 import { CreateForm, EditForm } from "./DealInputs.stories";
+
+type Screen = Awaited<ReturnType<typeof render>>;
+
+const getContactSearch = (screen: Screen) =>
+  screen
+    .getByRole("group")
+    .filter({ has: page.getByText("Contacts", { exact: true }) })
+    .getByPlaceholder("Search");
+
+const chooseTerm = async (screen: Screen, term: string) => {
+  await screen.getByRole("combobox", { name: "Term" }).click();
+  await screen.getByRole("option", { name: term, exact: true }).click();
+};
 
 describe("DealInputs", () => {
   beforeAll(() => {
@@ -16,8 +31,7 @@ describe("DealInputs", () => {
     await screen.getByRole("combobox", { name: /company/i }).click();
     await screen.getByRole("option", { name: /Smith Corp/ }).click();
 
-    // contacts is the first of the form's autocompletes (categories comes later)
-    const contactInput = screen.getByPlaceholder("Search").first();
+    const contactInput = getContactSearch(screen);
     await contactInput.click();
     await userEvent.type(contactInput, "Grace Hopper");
 
@@ -101,7 +115,7 @@ describe("DealInputs", () => {
 
   const renderLoadedDeal = async (
     props: Parameters<typeof EditForm>[0],
-  ): Promise<Awaited<ReturnType<typeof render>>> => {
+  ): Promise<Screen> => {
     const screen = await render(<EditForm stage="initial" {...props} />);
     await expect
       .element(screen.getByRole("textbox", { name: /^name/i }))
@@ -109,96 +123,191 @@ describe("DealInputs", () => {
     return screen;
   };
 
-  const fillRequired = async (
-    screen: Awaited<ReturnType<typeof render>>,
-  ): Promise<void> => {
+  const fillRequired = async (screen: Screen): Promise<void> => {
     await screen.getByRole("textbox", { name: /^name/i }).fill("New deal");
     await screen.getByRole("combobox", { name: /company/i }).click();
     await screen.getByRole("option", { name: /Smith Corp/ }).click();
   };
 
-  it("saves a new deal without an amount as no estimate", async () => {
+  it("saves a new deal with its fee and term, and asks for no amount", async () => {
     const saved = vi.fn();
     const screen = await render(<CreateForm onSave={saved} />);
-    const estimate = screen.getByLabelText("Yearly estimate", { exact: true });
+    await expect
+      .element(screen.getByRole("combobox", { name: "Term" }))
+      .toHaveTextContent("1 year");
     await fillRequired(screen);
 
-    await expect.element(estimate).toHaveValue(null);
-    await estimate.fill("500");
-    await estimate.clear();
+    await screen.getByLabelText("Fee, % of wins").fill("12.5");
+    await chooseTerm(screen, "2 years");
     await screen.getByRole("button", { name: /^save$/i }).click();
 
     await expect
       .poll(() => saved.mock.lastCall?.[0])
-      .toMatchObject({ name: "New deal", amount: null });
+      .toMatchObject({ name: "New deal", fee_percent: 12.5, term_months: 24 });
+    expect(saved.mock.lastCall?.[0].amount).toBeUndefined();
+    await expect
+      .element(screen.getByLabelText(/estimate|budget|amount/i))
+      .not.toBeInTheDocument();
   });
 
-  it("saves the fee and the term, and clears them again", async () => {
+  it("clears the fee and the term", async () => {
     const saved = vi.fn();
     const screen = await renderLoadedDeal({
       onSave: saved,
-      deal: { amount: 0 },
+      deal: { fee_percent: 15, term_months: 12 },
     });
-    const fee = screen.getByLabelText("Fee (% of wins)");
-    const term = screen.getByLabelText("Term (months)");
-    const save = screen.getByRole("button", { name: /^save$/i });
 
-    await expect
-      .element(screen.getByLabelText("Yearly estimate"))
-      .toHaveValue(null);
-    await fee.fill("12.5");
-    await term.fill("12");
-    await save.click();
-    await expect
-      .poll(() => saved.mock.lastCall?.[0])
-      .toMatchObject({ fee_percent: 12.5, term_months: 12, amount: 0 });
+    await screen.getByLabelText("Fee, % of wins").clear();
+    await chooseTerm(screen, "Term not set");
+    await screen.getByRole("button", { name: /^save$/i }).click();
 
-    await fee.clear();
-    await term.clear();
-    await save.click();
     await expect
       .poll(() => saved.mock.lastCall?.[0])
       .toMatchObject({ fee_percent: null, term_months: null });
   });
 
-  it("shows an estimate of 0 worked out from all four numbers", async () => {
+  it.each([64000, 0, null])(
+    "keeps the stored amount %s of an old deal when its fee and term change",
+    async (amount) => {
+      const saved = vi.fn();
+      const screen = await renderLoadedDeal({
+        onSave: saved,
+        deal: { amount },
+      });
+
+      await screen.getByLabelText("Fee, % of wins").fill("15");
+      await chooseTerm(screen, "1 year");
+      await screen.getByRole("button", { name: /^save$/i }).click();
+
+      await expect
+        .poll(() => saved.mock.lastCall?.[0])
+        .toMatchObject({ fee_percent: 15, term_months: 12, amount });
+    },
+  );
+
+  it("keeps a stored term that is not in the list", async () => {
+    const saved = vi.fn();
     const screen = await renderLoadedDeal({
-      deal: {
-        amount: 0,
-        cases_per_month: 60,
-        win_rate_percent: 0,
-        average_award: 1200,
-        fee_percent: 15,
-      },
+      onSave: saved,
+      deal: { term_months: 18 },
     });
+    await expect
+      .element(screen.getByRole("combobox", { name: "Term" }))
+      .toHaveTextContent("18 months");
+
+    await screen.getByRole("textbox", { name: /^name/i }).fill("Renamed");
+    await screen.getByRole("button", { name: /^save$/i }).click();
 
     await expect
-      .element(screen.getByLabelText("Yearly estimate"))
-      .toHaveValue(0);
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ name: "Renamed", term_months: 18 });
   });
 
-  it.each([
-    ["Fee (% of wins)", "100.01", "Must be 100 or less"],
-    ["Fee (% of wins)", "-1", "Must be at least 0"],
-    ["Fee (% of wins)", "12.345", "Use at most two decimals"],
-    ["Term (months)", "0", "Must be at least 1"],
-    ["Term (months)", "1.5", "Must be a whole number"],
-    ["Yearly estimate", "-1", "Must be at least 0"],
-  ])("explains why %s cannot be %s", async (label, value, message) => {
+  it("keeps the company when it is picked again", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({ onSave: saved });
+    const company = screen.getByRole("combobox", {
+      name: "Company",
+      exact: true,
+    });
+    await expect.element(company).toHaveTextContent("Acme");
+
+    await company.click();
+    await screen.getByRole("option", { name: "Acme", exact: true }).click();
+    await screen.getByRole("textbox", { name: /^name/i }).fill("Renamed");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ name: "Renamed", company_id: 1 });
+    await expect.element(company).toHaveTextContent("Acme");
+  });
+
+  it("finds and assigns a manager beyond the first page of a large team", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({
+      onSave: saved,
+      deal: { sales_id: 1 },
+      data: {
+        sales: Array.from({ length: 60 }, (_, index) =>
+          buildSale({
+            id: index + 1,
+            first_name: "Pat",
+            last_name: `Manager${String(index + 1).padStart(2, "0")}`,
+          }),
+        ),
+      },
+    });
+    const manager = screen.getByRole("combobox", { name: "Account manager" });
+    await expect.element(manager).toHaveTextContent("Pat Manager01");
+
+    await manager.click();
+    await screen.getByPlaceholder("Search...").fill("Manager60");
+    await screen.getByRole("option", { name: "Pat Manager60" }).click();
+    await expect.element(manager).toHaveTextContent("Pat Manager60");
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ sales_id: 60 });
+  });
+
+  it("clears the account manager", async () => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({
+      onSave: saved,
+      deal: { sales_id: 1 },
+      data: { sales: [buildSale({ id: 1 })] },
+    });
+
+    await screen.getByRole("button", { name: "Clear value" }).click();
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ sales_id: null });
+  });
+
+  it("changes the account manager", async () => {
     const saved = vi.fn();
     const screen = await renderLoadedDeal({ onSave: saved });
 
-    await screen.getByLabelText(label).fill(value);
+    await screen.getByRole("combobox", { name: "Account manager" }).click();
+    await screen.getByRole("option", { name: "Jane Doe" }).click();
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect
+      .poll(() => saved.mock.lastCall?.[0])
+      .toMatchObject({ sales_id: 0 });
+  });
+
+  it.each([
+    ["100.01", "Must be 100 or less"],
+    ["-1", "Must be at least 0"],
+    ["12.345", "Use at most two decimals"],
+  ])("explains why the fee cannot be %s", async (value, message) => {
+    const saved = vi.fn();
+    const screen = await renderLoadedDeal({ onSave: saved });
+
+    await screen.getByLabelText("Fee, % of wins").fill(value);
     await screen.getByRole("button", { name: /^save$/i }).click();
 
     await expect.element(screen.getByText(message)).toBeVisible();
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it("says under the field that a name and a company are required", async () => {
+    const screen = await render(<CreateForm />);
+
+    await screen.getByRole("button", { name: /^save$/i }).click();
+
+    await expect.poll(() => screen.getByText("Required").all().length).toBe(2);
+  });
+
   it("does not offer to create a contact before anything is typed", async () => {
     const screen = await render(<CreateForm />);
 
-    await screen.getByPlaceholder("Search").first().click();
+    await getContactSearch(screen).click();
 
     // the hint is shown instead, and cannot be selected
     const hint = screen.getByRole("option", {

@@ -12,6 +12,7 @@ import {
 } from "@/test/StoryWrapper";
 import type { Deal } from "../types";
 import { DealInputs } from "./DealInputs";
+import { NEW_DEAL_TERMS } from "./dealUtils";
 
 const meta = {
   title: "Atomic CRM/Deals/DealInputs",
@@ -45,7 +46,15 @@ export const CreateForm = ({
 }) => (
   <StoryWrapper data={data}>
     <Create resource="deals" mutationOptions={{ onSuccess: onSave }}>
-      <Form defaultValues={{ contact_ids: [], index: 0, sales_id: 0 }}>
+      <Form
+        className="flex flex-col gap-4"
+        defaultValues={{
+          contact_ids: [],
+          index: 0,
+          sales_id: 0,
+          ...NEW_DEAL_TERMS,
+        }}
+      >
         <DealInputs />
         <FormToolbar>
           <SaveButton />
@@ -60,10 +69,12 @@ export const EditForm = ({
   stage = "won",
   onSave,
   deal,
+  data,
 }: {
   stage?: string;
   onSave?: (deal: Deal) => void;
   deal?: Partial<Deal>;
+  data?: any;
 }) => (
   <StoryWrapper
     data={{
@@ -79,6 +90,7 @@ export const EditForm = ({
           ...deal,
         }),
       ],
+      ...data,
     }}
   >
     <EditBase
@@ -88,7 +100,7 @@ export const EditForm = ({
       redirect={false}
       mutationOptions={{ onSuccess: onSave }}
     >
-      <Form>
+      <Form className="flex flex-col gap-4">
         <DealInputs />
         <FormToolbar>
           <SaveButton />

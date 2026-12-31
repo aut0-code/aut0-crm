@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { useCreate, useGetIdentity, useNotify } from "ra-core";
 import { AutocompleteInput } from "@/components/admin/autocomplete-input";
 import type { InputProps } from "ra-core";
@@ -8,7 +9,10 @@ export const AutocompleteCompanyInput = ({
   validate,
   label,
   modal,
+  placeholder,
+  icon,
 }: Pick<InputProps, "validate" | "label"> &
+  Pick<ComponentProps<typeof AutocompleteInput>, "placeholder" | "icon"> &
   Pick<PopoverPrimitive.Root.Props, "modal">) => {
   const [create] = useCreate();
   const { identity } = useGetIdentity();
@@ -49,6 +53,8 @@ export const AutocompleteCompanyInput = ({
       createLabel="resources.companies.autocomplete.create_label"
       validate={validate}
       modal={modal ?? isMobile}
+      placeholder={placeholder}
+      icon={icon}
     />
   );
 };

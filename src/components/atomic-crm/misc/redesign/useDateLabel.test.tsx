@@ -15,6 +15,11 @@ const YesterdayLabels = () => {
   );
 };
 
+const TodayLabel = () => {
+  const dateLabel = useDateLabel();
+  return <p>{dateLabel(new Date(), { kind: "relative-day" })}</p>;
+};
+
 describe("useDateLabel", () => {
   afterEach(async () => {
     await i18nProvider.changeLocale("en");
@@ -37,4 +42,19 @@ describe("useDateLabel", () => {
       await expect.element(screen.getByText(expected)).toBeVisible();
     },
   );
+
+  it.each([
+    ["en", "Today"],
+    ["fr", "Aujourd’hui"],
+  ])("names today in %s", async (locale, expected) => {
+    await i18nProvider.changeLocale(locale);
+
+    const screen = await render(
+      <CoreAdminContext i18nProvider={i18nProvider}>
+        <TodayLabel />
+      </CoreAdminContext>,
+    );
+
+    await expect.element(screen.getByText(expected)).toBeVisible();
+  });
 });

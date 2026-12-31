@@ -405,7 +405,10 @@ describe("while an add is being saved", () => {
 
     await screen.getByRole("button", { name: "Mark lost" }).click();
     await screen.getByRole("textbox").fill("Chose another vendor");
-    await screen.getByRole("button", { name: "Save" }).click();
+    await screen
+      .getByRole("dialog", { name: "Mark lost" })
+      .getByRole("button", { name: "Mark lost" })
+      .click();
     await expect.element(addButton(screen)).not.toBeInTheDocument();
 
     release();

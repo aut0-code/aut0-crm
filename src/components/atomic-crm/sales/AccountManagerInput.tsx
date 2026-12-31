@@ -1,4 +1,5 @@
 import { useTranslate } from "ra-core";
+import type { ComponentProps } from "react";
 import { AutocompleteInput } from "@/components/admin/autocomplete-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { ToggleFilterButton } from "@/components/admin/toggle-filter-button";
@@ -11,10 +12,16 @@ import {
 
 export const AccountManagerInput = ({
   source = "sales_id",
+  label = false,
+  modal,
+  icon,
 }: {
   source?: string;
   alwaysOn?: boolean;
-}) => {
+} & Pick<
+  ComponentProps<typeof AutocompleteInput>,
+  "label" | "modal" | "icon"
+>) => {
   const translate = useTranslate();
   const isMobile = useIsMobile();
   return (
@@ -25,10 +32,11 @@ export const AccountManagerInput = ({
       sort={{ field: "last_name", order: "ASC" }}
     >
       <AutocompleteInput
-        label={false}
+        label={label}
         helperText={false}
         clearable
-        modal={isMobile}
+        modal={modal ?? isMobile}
+        icon={icon}
         optionText={getSaleName}
         placeholder={translate("crm.common.account_manager")}
       />

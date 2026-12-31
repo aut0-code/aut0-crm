@@ -7,6 +7,7 @@ export type TableShellColumn = {
   header: ReactNode;
   width?: string;
   align?: "left" | "right";
+  className?: string;
 };
 
 const BODY_CELL_CLASSES = cn(
@@ -39,7 +40,7 @@ export const TableShell = ({
   >
     <thead>
       <tr>
-        {columns.map(({ id, header, width, align = "left" }) => (
+        {columns.map(({ id, header, width, align = "left", className }) => (
           <th
             key={id}
             scope="col"
@@ -47,6 +48,7 @@ export const TableShell = ({
             className={cn(
               "h-[42px] border-b bg-muted px-3.5 text-[13px] font-medium text-muted-foreground",
               align === "right" ? "text-right" : "text-left",
+              className,
             )}
           >
             {header}

@@ -21,8 +21,7 @@ import { SheetClose, SheetTitle } from "@/components/ui/sheet";
 import { CompanyAvatar } from "../companies/CompanyAvatar";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, Deal } from "../types";
-
-const MONTHS_PER_YEAR = 12;
+import { MONTHS_PER_YEAR } from "./dealUtils";
 
 export const DealSheetHeader = ({ deal }: { deal?: Deal }) => {
   const translate = useTranslate();

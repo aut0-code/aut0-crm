@@ -141,7 +141,6 @@ const DealScreen = () => {
             <DealEdit
               open={!!matchEdit && !matchCreate}
               id={matchEdit?.params.id}
-              closeTo={closeTo}
             />
             {dealShow}
           </>

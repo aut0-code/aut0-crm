@@ -84,6 +84,7 @@ const failViewOnce = (failingView: string) => {
 };
 
 const mobileList = {
+  restrictedLabel: "Blocked",
   surface: "mobile list",
   isMobile: true,
   failingView: "contact_outreach_eligibility",
@@ -102,8 +103,10 @@ const desktopList = {
       <ContactList />
     </ResourceContextProvider>
   ),
+  restrictedLabel: "Do not contact",
 };
 const mobileRecord = {
+  restrictedLabel: "Blocked",
   surface: "mobile record",
   isMobile: true,
   failingView: "contact_restrictions",
@@ -221,7 +224,7 @@ describe("outreach after a refresh of a reachable contact", () => {
 
   it.each([mobileList, desktopList, mobileRecord, desktopRecord])(
     "is withdrawn on the $surface when the contact is now restricted",
-    async ({ page, isMobile }) => {
+    async ({ page, isMobile, restrictedLabel }) => {
       const { screen, phoneLinks, refresh } = await renderReachable(
         page,
         isMobile,
@@ -230,7 +233,7 @@ describe("outreach after a refresh of a reachable contact", () => {
       serveViews({ isRestricted: true });
       await refresh();
 
-      await expect.element(screen.getByText("Blocked")).toBeVisible();
+      await expect.element(screen.getByText(restrictedLabel)).toBeVisible();
       expect(phoneLinks()).toBe(0);
     },
   );
