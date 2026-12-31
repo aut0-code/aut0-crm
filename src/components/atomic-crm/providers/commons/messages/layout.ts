@@ -7,6 +7,7 @@ const en = {
     approvals: "Approvals",
   },
   breadcrumb: "Breadcrumb",
+  filters_applied: "%{smart_count} applied |||| %{smart_count} applied",
   role: {
     approver: "Approver",
     administrator: "Administrator",
@@ -39,6 +40,7 @@ const fr = {
     approvals: "Approbations",
   },
   breadcrumb: "Fil d’Ariane",
+  filters_applied: "%{smart_count} appliqué |||| %{smart_count} appliqués",
   role: {
     approver: "Approbateur",
     administrator: "Administrateur",

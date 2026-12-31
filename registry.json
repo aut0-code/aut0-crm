@@ -375,6 +375,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/fakerest/companyTimeline.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/fakerest/authProvider.ts",
           "type": "registry:component"
         },
@@ -480,6 +484,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/contactTimeline.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/companyTimeline.ts",
           "type": "registry:component"
         },
         {

@@ -3,9 +3,11 @@ import type { MessageSchema } from "./types";
 const en = {
   title: "Contacts",
   unnamed: "Contact #%{id}",
+  no_status: "No status",
   import: "Import",
   new: "New contact",
   search: "Search contacts",
+  no_match_description: "Remove a filter to see more people.",
   totals: {
     at_companies: "%{people} at %{companies}",
     people: "%{smart_count} person |||| %{smart_count} people",
@@ -159,9 +161,11 @@ const en = {
 const fr = {
   title: "Contacts",
   unnamed: "Contact n° %{id}",
+  no_status: "Aucun statut",
   import: "Importer",
   new: "Nouveau contact",
   search: "Rechercher des contacts",
+  no_match_description: "Retirez un filtre pour voir plus de personnes.",
   totals: {
     at_companies: "%{people} dans %{companies}",
     people: "%{smart_count} personne |||| %{smart_count} personnes",

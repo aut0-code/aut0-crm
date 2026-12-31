@@ -13,6 +13,7 @@ import {
   useListContext,
   useTranslate,
 } from "ra-core";
+import type { ReactNode } from "react";
 import { ToggleFilterButton } from "@/components/admin/toggle-filter-button";
 import { Badge } from "@/components/ui/badge";
 
@@ -161,7 +162,9 @@ export const ContactSideFilters = () => {
   );
 };
 
-export const ContactListFilter = () => {
+const FILTERS_OUTSIDE_SHEET = ["q", "prospect_cohort"];
+
+export const ContactListFilter = ({ summary }: { summary?: ReactNode }) => {
   const { noteStatuses } = useConfigurationContext();
   const { identity } = useGetIdentity();
   const { data } = useGetList("tags", {
@@ -170,7 +173,7 @@ export const ContactListFilter = () => {
   });
 
   return (
-    <ResponsiveFilters>
+    <ResponsiveFilters outsideFilters={FILTERS_OUTSIDE_SHEET} summary={summary}>
       <ProspectFilters />
 
       <FilterCategory
@@ -267,30 +270,24 @@ export const ContactListFilterSummary = () => {
     sort: { field: "name", order: "ASC" },
   });
   const { filterValues } = useListContext();
-  const hasFilters = !!Object.entries(filterValues || {}).filter(
-    ([key]) => key !== "q" && key !== "prospect_cohort",
-  ).length;
+  const hasFilters = Object.keys(filterValues || {}).some(
+    (key) => !FILTERS_OUTSIDE_SHEET.includes(key),
+  );
 
   if (!hasFilters) {
     return null;
   }
 
   return (
-    <div className="flex flex-wrap items-start mb-4 gap-1">
+    <div className="flex flex-wrap items-start gap-2">
       <ProspectFilterSummary />
       {getLastActivityFilters().map(({ label, value }) => (
-        <ActiveFilterButton
-          key={label}
-          className="w-auto justify-between h-8"
-          label={label}
-          value={value}
-        />
+        <ActiveFilterButton key={label} label={label} value={value} />
       ))}
 
       {noteStatuses.map((status) => (
         <ActiveFilterButton
           key={status.value}
-          className="w-auto justify-between h-8"
           label={
             <span>
               {status.label} <Status status={status.value} />
@@ -303,7 +300,6 @@ export const ContactListFilterSummary = () => {
       {data &&
         data.map((record) => (
           <ActiveFilterButton
-            className="w-auto justify-between h-8"
             key={record.id}
             label={
               <Badge
@@ -319,13 +315,11 @@ export const ContactListFilterSummary = () => {
         ))}
 
       <ActiveFilterButton
-        className="w-auto justify-between h-8"
         label="resources.tasks.filters.with_pending"
         value={{ "nb_tasks@gt": 0 }}
       />
 
       <ActiveFilterButton
-        className="w-auto justify-between h-8"
         label="resources.contacts.filters.managed_by_me"
         value={{ sales_id: identity?.id }}
       />

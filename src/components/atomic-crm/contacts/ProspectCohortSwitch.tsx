@@ -1,6 +1,4 @@
 import { useListContext, useTranslate } from "ra-core";
-import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
 
@@ -21,7 +19,11 @@ const useCohort = () => {
   return { cohort, setCohort };
 };
 
-export const DesktopCohortSwitch = () => {
+export const ProspectCohortSwitch = ({
+  size,
+}: {
+  size?: "default" | "phone";
+}) => {
   const translate = useTranslate();
   const { cohort, setCohort } = useCohort();
 
@@ -34,49 +36,20 @@ export const DesktopCohortSwitch = () => {
       }))}
       value={cohort}
       onChange={setCohort}
+      size={size}
     />
   );
 };
 
-export const ProspectCohortSwitch = () => {
+export const ProspectCount = ({ className }: { className?: string }) => {
   const translate = useTranslate();
   const { total, error, isPending, isPlaceholderData } = useListContext();
-  const { cohort, setCohort } = useCohort();
-  const isPriority = cohort === "priority";
+  const isCounted = !isPending && !isPlaceholderData && !error && total != null;
 
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div
-        role="group"
-        aria-label={translate("resources.contacts.prospects.cohort")}
-        className="flex gap-1"
-      >
-        <Button
-          size="sm"
-          variant={isPriority ? "outline" : "default"}
-          aria-pressed={!isPriority}
-          onClick={() => setCohort("all")}
-        >
-          {translate("resources.contacts.prospects.all")}
-        </Button>
-        <Button
-          size="sm"
-          variant={isPriority ? "default" : "outline"}
-          aria-pressed={isPriority}
-          onClick={() => setCohort("priority")}
-        >
-          {translate("resources.contacts.prospects.priority")}
-        </Button>
-      </div>
-      <div aria-live="polite" className="text-sm text-muted-foreground">
-        {isPending || isPlaceholderData ? (
-          <Spinner className="size-5" />
-        ) : total != null && !error ? (
-          translate("resources.contacts.prospects.count", {
-            smart_count: total,
-          })
-        ) : null}
-      </div>
+    <div aria-live="polite" className={className}>
+      {isCounted &&
+        translate("resources.contacts.prospects.count", { smart_count: total })}
     </div>
   );
 };

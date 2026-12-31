@@ -225,7 +225,7 @@ describe("CompanyListMobile", () => {
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Add filter" }))
-      .toHaveTextContent("2");
+      .toHaveAccessibleDescription("2 applied");
 
     await openSheet(screen);
     await sheet.getByRole("button", { name: "Clear filters" }).click();

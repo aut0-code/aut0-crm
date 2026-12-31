@@ -3,7 +3,7 @@ import { ResourceContextProvider } from "ra-core";
 
 import { ContactListMobile } from "./ContactList";
 
-import { StoryWrapper, buildContact } from "@/test/StoryWrapper";
+import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
 
 const meta = {
   title: "Atomic CRM/Contacts/Contact List",
@@ -44,6 +44,115 @@ export const MobileEmpty = () => (
 
 export const MobileSuccess = () => (
   <StoryWrapper data={{ contacts: successContacts }}>
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const BOARD_NOW = new Date(2026, 11, 30, 12);
+
+const BOARD_ROWS = [
+  ["Lena Ortiz", "Summit Ortho", 30, "direct", "hot"],
+  ["Priya Nair", "Clearpath RCM", 29, "direct", "hot"],
+  ["Marcus Webb", "Harborview Anesthesia", 28, "direct", "hot"],
+  ["Dana Ruiz", "Harborview Anesthesia", 22, "direct", "warm"],
+  ["Owen Blake", "Lakeside Emergency Group", 21, "shared", "warm"],
+  ["Aisha Coleman", "Northgate Imaging", 18, "blocked", "cold"],
+] as const;
+
+const boardCompanies = BOARD_ROWS.map(([, name], index) =>
+  buildCompany({ id: index + 1, name }),
+);
+
+const boardContacts = BOARD_ROWS.map(
+  ([name, , day, channel_status, status], index) => {
+    const [first_name, last_name] = name.split(" ");
+    return {
+      ...buildContact({
+        id: index + 1,
+        first_name,
+        last_name,
+        company_id: index + 1,
+        last_seen: new Date(2026, 11, day, 9).toISOString(),
+        status,
+      }),
+      prospect: {
+        channel_status,
+        outreach_channel:
+          channel_status === "blocked"
+            ? null
+            : { kind: "phone" as const, value: "+1 555 010 0100" },
+      },
+    };
+  },
+);
+
+export const MobileProspects = () => (
+  <StoryWrapper data={{ companies: boardCompanies, contacts: boardContacts }}>
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+const sparseContact = (id: number, fields: object) => ({
+  ...boardContacts[5],
+  id,
+  company_id: null,
+  ...fields,
+});
+
+export const MobileSparseContacts = () => (
+  <StoryWrapper
+    data={{
+      contacts: [
+        sparseContact(1, { first_name: null, last_name: null, status: null }),
+        sparseContact(2, { first_name: " ", last_name: "", status: "" }),
+        sparseContact(3, { first_name: "Avery", status: "retired" }),
+        sparseContact(4, { first_name: "Blake", status: "hot" }),
+      ],
+    }}
+  >
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const LONG_TEXT =
+  "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh Family Practice";
+
+export const MobileLongText = () => (
+  <StoryWrapper
+    data={{
+      companies: [buildCompany({ id: 1, name: LONG_TEXT })],
+      contacts: [
+        {
+          ...boardContacts[4],
+          company_id: 1,
+          last_name: LONG_TEXT,
+          status: "in-contract",
+        },
+      ],
+    }}
+    initialEntries={[
+      `/?filter=${encodeURIComponent(JSON.stringify({ company_id: 1 }))}`,
+    ]}
+  >
+    <ResourceContextProvider value="contacts">
+      <ContactListMobile />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const MobileNoMatch = () => (
+  <StoryWrapper
+    data={{ contacts: successContacts }}
+    initialEntries={[
+      `/?filter=${encodeURIComponent(JSON.stringify({ status: "hot" }))}`,
+    ]}
+  >
     <ResourceContextProvider value="contacts">
       <ContactListMobile />
     </ResourceContextProvider>

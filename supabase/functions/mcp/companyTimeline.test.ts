@@ -1,9 +1,15 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import { createRlsPostgres } from "./rlsPostgres.ts";
 import { applyMigrations, createTestDatabase, poolOf } from "./testDatabase.ts";
 
 const MIGRATION = "20261231020000_company_timeline.sql";
 const AFTER_MIGRATION = "20261231020001";
+const PARITY_DATA = path.resolve(
+  import.meta.dirname,
+  "../../../docs/design/crm-redesign/parity-data.json",
+);
 
 const RILEY = "00000000-0000-4000-8000-000000000001";
 const SAM = "00000000-0000-4000-8000-000000000002";
@@ -18,6 +24,7 @@ const HIDDEN = 9;
 const LENA = 11;
 const TOMAS = 12;
 const PRIYA = 13;
+const OTHER = 14;
 
 const AT = "2026-12-20T15:00:00.000Z";
 const CONTENT_HASH = "0".repeat(64);
@@ -89,6 +96,14 @@ const insertEvent = (database: PGlite, { id, ...values }: Values) =>
     actor_id: "test",
     ...values,
   });
+
+const insertNote = (
+  database: PGlite,
+  id: number,
+  contact_id: number,
+  date = AT,
+) =>
+  insertRow(database, "contact_notes", { id, contact_id, text: "Note", date });
 
 const insertDraft = async (
   database: PGlite,
@@ -230,13 +245,52 @@ describe("company timeline", () => {
       sub: userId,
     }).query(sql, params)) as Values[];
 
-  const timelineOf = (companyId: number) =>
+  const timelineOf = (companyId: number, page = "") =>
     queryAs(
       RILEY,
       `select * from public.company_timeline where company_id = $1
-       order by occurred_at desc, id desc`,
+       order by occurred_at desc, id desc ${page}`,
       [companyId],
     );
+
+  const linksOf = async (companyId: number) =>
+    (await timelineOf(companyId))
+      .map(({ id, contact_id }) => [id, contact_id])
+      .sort();
+
+  const insertPeople = async (companyOf: Record<number, number | null>) => {
+    await database.exec(
+      `insert into public.companies (id, name) values
+         (${SUMMIT}, 'Summit Ortho'), (${CLEARPATH}, 'Clearpath RCM')`,
+    );
+    for (const [id, company_id] of Object.entries(companyOf)) {
+      await insertRow(database, "contacts", {
+        id,
+        first_name: "Contact",
+        company_id,
+      });
+    }
+  };
+
+  const insertMembership = (contact_id: number, company_id: number) =>
+    insertRow(database, "contact_company_memberships", {
+      contact_id,
+      company_id,
+      role: "Biller",
+    });
+
+  const insertAttendedEvent = async (
+    { id, ...values }: Values,
+    participants: number[],
+  ) => {
+    await insertEvent(database, { id, ...values });
+    for (const contact_id of participants) {
+      await insertRow(database, "crm_activity_participants", {
+        event_id: id,
+        contact_id,
+      });
+    }
+  };
 
   it("returns each entry kind for the right company with person, contact, time and group", async () => {
     await queryAs(
@@ -492,6 +546,511 @@ describe("company timeline", () => {
     expect(await queryAs(STRANGER, all)).toEqual([]);
     await database.exec("set role anon");
     await expect(database.query(all)).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("keeps company-linked events on their company while notes and unlinked events follow a moving contact", async () => {
+    await insertPeople({ [LENA]: SUMMIT, [TOMAS]: null, [OTHER]: null });
+    await insertMembership(TOMAS, SUMMIT);
+    await insertAttendedEvent(
+      { id: 31, company_id: SUMMIT, contact_id: LENA },
+      [TOMAS],
+    );
+    await insertEvent(database, { id: 32, contact_id: LENA });
+    await insertEvent(database, { id: 33, contact_id: TOMAS });
+    await insertAttendedEvent({ id: 34, contact_id: OTHER }, [LENA]);
+    await insertNote(database, 21, LENA);
+    await insertNote(database, 22, TOMAS);
+    await insertDraft(database, 51, [{ recipients: [{ contact_id: LENA }] }]);
+    const followingAt = (companyId: number) => [
+      [`contact_note.21.${companyId}`, LENA],
+      [`contact_note.22.${companyId}`, TOMAS],
+      [`draft.51.${companyId}`, LENA],
+      [`event.32.${companyId}`, LENA],
+      [`event.33.${companyId}`, TOMAS],
+      [`event.34.${companyId}`, LENA],
+    ];
+
+    const summitBefore = await linksOf(SUMMIT);
+    const clearpathBefore = await linksOf(CLEARPATH);
+    await database.query(
+      "update public.contacts set company_id = $1 where id = $2",
+      [CLEARPATH, LENA],
+    );
+    await database.query(
+      "update public.contact_company_memberships set company_id = $1 where contact_id = $2",
+      [CLEARPATH, TOMAS],
+    );
+
+    expect(summitBefore).toEqual(
+      [
+        ["company.1.1", null],
+        ["event.31.1", LENA],
+        ...followingAt(SUMMIT),
+      ].sort(),
+    );
+    expect(clearpathBefore).toEqual([["company.2.2", null]]);
+    expect(await linksOf(SUMMIT)).toEqual([
+      ["company.1.1", null],
+      ["event.31.1", LENA],
+    ]);
+    expect(await linksOf(CLEARPATH)).toEqual([
+      ["company.2.2", null],
+      ...followingAt(CLEARPATH),
+    ]);
+  });
+
+  it("lists an entry once when it is linked to the company in two ways or to two of its people", async () => {
+    await insertPeople({
+      [LENA]: SUMMIT,
+      [TOMAS]: SUMMIT,
+      [PRIYA]: CLEARPATH,
+    });
+    await insertMembership(LENA, SUMMIT);
+    await insertNote(database, 21, LENA);
+    await insertAttendedEvent(
+      { id: 31, company_id: SUMMIT, contact_id: TOMAS },
+      [LENA, TOMAS],
+    );
+    await insertAttendedEvent({ id: 32, company_id: SUMMIT }, [LENA, TOMAS]);
+    await insertAttendedEvent({ id: 33, contact_id: TOMAS }, [LENA, TOMAS]);
+    await insertAttendedEvent({ id: 34, contact_id: PRIYA }, [TOMAS, LENA]);
+    await insertAttendedEvent({ id: 35, contact_id: LENA }, [LENA]);
+    await insertRow(database, "deals", {
+      id: 41,
+      name: "Pilot",
+      stage: "initial",
+      company_id: SUMMIT,
+      contact_ids: [LENA, TOMAS, LENA],
+    });
+    await insertRow(database, "deal_notes", {
+      id: 61,
+      deal_id: 41,
+      text: "Sent the terms",
+      date: AT,
+    });
+
+    const summit = await linksOf(SUMMIT);
+    const clearpath = await linksOf(CLEARPATH);
+
+    expect(summit).toEqual([
+      ["company.1.1", null],
+      ["contact_note.21.1", LENA],
+      ["deal.41.1", null],
+      ["deal_note.61.1", null],
+      ["event.31.1", TOMAS],
+      ["event.32.1", null],
+      ["event.33.1", TOMAS],
+      ["event.34.1", LENA],
+      ["event.35.1", LENA],
+    ]);
+    expect(clearpath).toEqual([
+      ["company.2.2", null],
+      ["event.34.2", PRIYA],
+    ]);
+  });
+
+  it("lists a draft once per company, from the revision that first addressed its people", async () => {
+    await insertPeople({
+      [LENA]: SUMMIT,
+      [TOMAS]: SUMMIT,
+      [PRIYA]: CLEARPATH,
+    });
+    const versions: [string, number, number[]][] = [
+      ["First", riley, [PRIYA]],
+      ["Second", sam, [TOMAS, LENA]],
+      ["Third", riley, [LENA, TOMAS]],
+    ];
+    await insertDraft(
+      database,
+      51,
+      versions.map(([subject, actor_sales_id, people], index) => ({
+        prepared_at: `2026-12-2${index}T00:00:00Z`,
+        actor_type: "human",
+        actor_sales_id,
+        recipients: people.map((contact_id) => ({ contact_id, subject })),
+      })),
+    );
+
+    const drafts = await queryAs(
+      RILEY,
+      `select id, contact_id, occurred_at, actor_sales_id, summary
+       from public.company_timeline where entry_kind = 'draft' order by id`,
+    );
+
+    expect(drafts).toEqual([
+      {
+        id: "draft.51.1",
+        contact_id: LENA,
+        occurred_at: new Date("2026-12-21T00:00:00Z"),
+        actor_sales_id: sam,
+        summary: "Second",
+      },
+      {
+        id: "draft.51.2",
+        contact_id: PRIYA,
+        occurred_at: new Date("2026-12-20T00:00:00Z"),
+        actor_sales_id: riley,
+        summary: "First",
+      },
+    ]);
+  });
+
+  it("never repeats or skips an entry across pages of 20 when times are equal", async () => {
+    const times = [AT, "2026-12-19T15:00:00Z", "2026-12-18T15:00:00Z"];
+    await insertPeople({ [LENA]: SUMMIT, [TOMAS]: SUMMIT });
+    await database.query("update public.companies set created_at = $1", [
+      times[2],
+    ]);
+    for (let index = 0; index < 11; index++) {
+      const id = index + 1;
+      const time = times[Math.floor(index / 4)];
+      await insertNote(database, id, LENA, time);
+      await insertAttendedEvent({ id, contact_id: LENA, occurred_at: time }, [
+        TOMAS,
+      ]);
+      await insertDraft(database, id, [
+        {
+          prepared_at: time,
+          recipients: [{ contact_id: LENA }, { contact_id: TOMAS }],
+        },
+      ]);
+      await insertRow(database, "deals", {
+        id,
+        name: "Pilot",
+        stage: "initial",
+        company_id: SUMMIT,
+        created_at: time,
+      });
+    }
+
+    const pages = [
+      await timelineOf(SUMMIT, "limit 20 offset 0"),
+      await timelineOf(SUMMIT, "limit 20 offset 20"),
+      await timelineOf(SUMMIT, "limit 20 offset 40"),
+    ];
+
+    const entries = pages.flat();
+    expect(pages.map((page) => page.length)).toEqual([20, 20, 5]);
+    expect(new Set(entries.map(({ id }) => id)).size).toBe(45);
+    expect(entries).toEqual(await timelineOf(SUMMIT));
+    for (const boundary of [20, 40]) {
+      const [before, after] = entries.slice(boundary - 1, boundary + 1);
+      expect(before.occurred_at).toEqual(after.occurred_at);
+    }
+  });
+
+  it("returns inbox_address only for an inbound company event without a contact, when the company has one active shared address", async () => {
+    const [NO_ADDRESS, ONE_ADDRESS, TWO_ADDRESSES] = [1, 2, 3];
+    for (const companyId of [NO_ADDRESS, ONE_ADDRESS, TWO_ADDRESSES]) {
+      await seedEveryBranch(database, companyId);
+      await insertRow(database, "contact_channels", {
+        company_id: companyId,
+        kind: "phone",
+        value: "(555) 010-0140",
+      });
+      await insertRow(database, "contact_channels", {
+        company_id: companyId,
+        kind: "email",
+        value: "retired@example.invalid",
+        retired_at: AT,
+      });
+      await insertRow(database, "contact_channels", {
+        contact_id: companyId + 10,
+        kind: "email",
+        value: "direct@example.invalid",
+      });
+    }
+    for (const [company_id, value] of [
+      [ONE_ADDRESS, "frontdesk@example.invalid"],
+      [TWO_ADDRESSES, "frontdesk@example.invalid"],
+      [TWO_ADDRESSES, "billing@example.invalid"],
+    ]) {
+      await insertRow(database, "contact_channels", {
+        company_id,
+        kind: "email",
+        value,
+      });
+    }
+    await insertEvent(database, {
+      id: 31,
+      company_id: ONE_ADDRESS,
+      direction: "outbound",
+    });
+    await insertEvent(database, {
+      id: 32,
+      company_id: ONE_ADDRESS,
+      contact_id: ONE_ADDRESS + 10,
+    });
+    const addressesOf = async (companyId: number) =>
+      Object.fromEntries(
+        (await timelineOf(companyId)).map(({ id, inbox_address }) => [
+          id,
+          inbox_address,
+        ]),
+      );
+    const everyBranch = (companyId: number, inboxAddress: string | null) => ({
+      [`company.${companyId}.${companyId}`]: null,
+      [`contact_note.${companyId}.${companyId}`]: null,
+      [`deal.${companyId}.${companyId}`]: null,
+      [`deal_note.${companyId}.${companyId}`]: null,
+      [`draft.${companyId}.${companyId}`]: null,
+      [`event.${companyId}.${companyId}`]: inboxAddress,
+      [`event.${companyId + 100}.${companyId}`]: null,
+    });
+
+    const none = await addressesOf(NO_ADDRESS);
+    const one = await addressesOf(ONE_ADDRESS);
+    const two = await addressesOf(TWO_ADDRESSES);
+    await database.exec(
+      "update public.contact_channels set retired_at = now() where value = 'billing@example.invalid'",
+    );
+    const oneLeft = await addressesOf(TWO_ADDRESSES);
+
+    expect(none).toEqual(everyBranch(NO_ADDRESS, null));
+    expect(one).toEqual({
+      ...everyBranch(ONE_ADDRESS, "frontdesk@example.invalid"),
+      "event.31.2": null,
+      "event.32.2": null,
+    });
+    expect(two).toEqual(everyBranch(TWO_ADDRESSES, null));
+    expect(oneLeft).toEqual(
+      everyBranch(TWO_ADDRESSES, "frontdesk@example.invalid"),
+    );
+  });
+
+  it("never returns a private address, a mail header or a message body", async () => {
+    await insertPeople({});
+    await insertRow(database, "contacts", {
+      id: LENA,
+      first_name: "Lena",
+      company_id: SUMMIT,
+      email_jsonb: JSON.stringify([
+        { email: "PRIVATE-lena@example.invalid", type: "Work" },
+      ]),
+      phone_jsonb: JSON.stringify([
+        { number: "(555) 010-PRIVATE", type: "Work" },
+      ]),
+    });
+    await insertEvent(database, {
+      id: 31,
+      company_id: SUMMIT,
+      source_event_id: "PRIVATE-message-id@example.invalid",
+      actor_id: "PRIVATE-actor@example.invalid",
+    });
+    await insertDraft(database, 51, [
+      {
+        recipients: [
+          {
+            contact_id: LENA,
+            recipient_address: "PRIVATE-draft@example.invalid",
+            body: "PRIVATE draft body",
+          },
+        ],
+      },
+    ]);
+
+    const entries = await timelineOf(SUMMIT);
+
+    expect(entries.map(({ entry_kind }) => entry_kind).sort()).toEqual([
+      "company_added",
+      "draft",
+      "email",
+    ]);
+    expect(JSON.stringify(entries)).not.toMatch(/PRIVATE|@/);
+  });
+
+  it("lists the three newest reference notes, activity events and company_added entries for Summit Ortho and Clearpath RCM", async () => {
+    const reference = JSON.parse(readFileSync(PARITY_DATA, "utf8"));
+    const idsByKey = (records: Values[]): Record<string, number> =>
+      Object.fromEntries(records.map(({ key }, index) => [key, index + 1]));
+    const salesIds: Record<string, number> = { riley, sam, grok };
+    const companyIds = idsByKey(reference.companies);
+    const contactIds = idsByKey(reference.contacts);
+    const companyOf: Record<string, number> = Object.fromEntries(
+      reference.contacts.map(({ key, company }: Record<string, string>) => [
+        key,
+        companyIds[company],
+      ]),
+    );
+    for (const { key, name, sales, created_at } of reference.companies) {
+      await insertRow(database, "companies", {
+        id: companyIds[key],
+        name,
+        sales_id: salesIds[sales],
+        created_at: created_at ?? "2026-11-01T09:00:00-05:00",
+      });
+    }
+    for (const { key, first_name, last_name } of reference.contacts) {
+      await insertRow(database, "contacts", {
+        id: contactIds[key],
+        first_name,
+        last_name,
+        company_id: companyOf[key],
+      });
+    }
+    for (const { contact, sales, date, text } of reference.contact_notes) {
+      await insertRow(database, "contact_notes", {
+        contact_id: contactIds[contact],
+        sales_id: salesIds[sales],
+        date,
+        text,
+      });
+    }
+    for (const [index, event] of reference.activity_events.entries()) {
+      const { contact, actor, ...values } = event;
+      await insertEvent(database, {
+        id: index + 1,
+        contact_id: contactIds[contact],
+        actor_type: actor ? "human" : "system",
+        actor_sales_id: actor ? salesIds[actor] : null,
+        ...values,
+      });
+    }
+    for (const [index, deal] of reference.deals.entries()) {
+      await insertRow(database, "deals", {
+        id: index + 1,
+        name: deal.name,
+        stage: "initial",
+        company_id: companyIds[deal.company],
+        created_at: deal.created_at,
+      });
+      for (const { sales, date, text } of deal.notes ?? []) {
+        await insertRow(database, "deal_notes", {
+          deal_id: index + 1,
+          sales_id: salesIds[sales],
+          date,
+          text,
+        });
+      }
+    }
+    for (const [index, draft] of reference.drafts.entries()) {
+      await insertDraft(
+        database,
+        index + 1,
+        draft.versions.map(({ prepared_by, prepared_at }: Values) => ({
+          prepared_at,
+          actor_type: prepared_by === "grok" ? "agent" : "human",
+          actor_sales_id: salesIds[String(prepared_by)],
+          recipients: draft.recipients.map(
+            ({ contact, scope, address, body }: Record<string, string>) => ({
+              contact_id: contactIds[contact],
+              channel_scope: scope,
+              company_id: scope === "shared" ? companyOf[contact] : null,
+              recipient_address: address,
+              subject: draft.subject,
+              body,
+            }),
+          ),
+        })),
+        { channel: draft.channel },
+      );
+    }
+
+    const summit = await timelineOf(companyIds.summit);
+    const clearpath = await timelineOf(companyIds.clearpath);
+
+    const kindsOf = (entries: Values[]) =>
+      entries.map(({ entry_kind }) => entry_kind);
+    const newestOf = (entries: Values[]) =>
+      entries
+        .filter(
+          ({ entry_kind }) =>
+            !["draft", "deal_added", "deal_note"].includes(String(entry_kind)),
+        )
+        .slice(0, 3)
+        .map((entry) => [
+          entry.entry_kind,
+          entry.contact_id,
+          entry.occurred_at,
+          entry.actor_kind,
+          entry.actor_sales_id,
+          entry.direction,
+          entry.interest,
+          entry.summary,
+        ]);
+    expect(kindsOf(summit)).toEqual([
+      "email",
+      "note",
+      "draft",
+      "draft",
+      "deal_note",
+      "call",
+      "deal_added",
+      "deal_added",
+      "company_added",
+    ]);
+    expect(kindsOf(clearpath)).toEqual([
+      "email",
+      "deal_added",
+      "draft",
+      "call",
+      "deal_added",
+      "company_added",
+    ]);
+    expect(newestOf(summit)).toEqual([
+      [
+        "email",
+        contactIds.lena,
+        new Date("2026-12-30T09:40:00-05:00"),
+        null,
+        null,
+        "inbound",
+        "meeting_accepted",
+        "Wants to see how offers are calculated.",
+      ],
+      [
+        "note",
+        contactIds.lena,
+        new Date("2026-12-30T08:15:00-05:00"),
+        "person",
+        sam,
+        null,
+        null,
+        "Front office confirmed payer disputes are handled in house.",
+      ],
+      [
+        "call",
+        contactIds.lena,
+        new Date("2026-12-23T11:00:00-05:00"),
+        "person",
+        riley,
+        "outbound",
+        null,
+        "Left a voicemail with the office number.",
+      ],
+    ]);
+    expect(newestOf(clearpath)).toEqual([
+      [
+        "email",
+        contactIds.priya,
+        new Date("2026-12-29T15:10:00-05:00"),
+        null,
+        null,
+        "inbound",
+        "expressed",
+        "Asked for pricing for their own disputes team.",
+      ],
+      [
+        "call",
+        contactIds.mara,
+        new Date("2026-12-09T11:00:00-05:00"),
+        "person",
+        sam,
+        "outbound",
+        null,
+        "Eight people prepare offers by hand today.",
+      ],
+      [
+        "company_added",
+        null,
+        new Date("2026-12-02T09:00:00-05:00"),
+        "person",
+        sam,
+        null,
+        null,
+        null,
+      ],
+    ]);
   });
 });
 
