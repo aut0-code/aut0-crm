@@ -7,6 +7,16 @@ describe("redesign area messages", () => {
 
   it.each([
     ["crm.today.title", "Today", "Aujourd'hui"],
+    [
+      "crm.today.band.note",
+      "Nothing is sent until an approver decides. Any change to a draft asks again.",
+      "Rien n'est envoyé avant la décision d'un approbateur. Toute modification d'un brouillon demande une nouvelle décision.",
+    ],
+    [
+      "crm.today.band.empty",
+      "No drafts are waiting for approval.",
+      "Aucun brouillon n'attend d'approbation.",
+    ],
     ["crm.approvals.title", "Approvals", "Approbations"],
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.companies.title", "Companies", "Entreprises"],
