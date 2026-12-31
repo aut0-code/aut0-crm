@@ -26,6 +26,7 @@ const DESKTOP = { width: 1280, height: 800 };
 const DIALOG_MAX_WIDTH = 720;
 const DIALOG_MARGIN = 16;
 const NOT_KNOWN = "We do not know who handles their billing or NSA disputes.";
+const REFUSED = "Not saved: leave out patient and claim details.";
 const HIDDEN_FIELDS = [
   "Type",
   "Handles",
@@ -178,6 +179,31 @@ test.describe("on the running app", () => {
     await expect(
       table.getByRole("link", { name: "Northgate Imaging" }),
     ).toBeVisible();
+  });
+
+  test("refuses a note with patient details under What we know", async ({
+    browser,
+  }, testInfo) => {
+    const note = "Patient MRN 4471 asked for an update";
+    const page = await openCompany(browser, testInfo, /Summit Ortho/);
+    const dialog = dialogOf(page);
+    const known = dialog.getByLabel("What we know");
+    await openDialog(page, "Edit");
+    await known.fill(note);
+
+    await dialog.getByRole("button", { name: "Save" }).click();
+
+    await expect(known).toHaveAccessibleDescription(REFUSED);
+    await expect(known).toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.getByText(REFUSED)).toHaveCount(1);
+    await expect(known).toHaveValue(note);
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await expect(cardOf(page)).toContainText(
+      "Works on contingency. The group says updates are slow.",
+    );
   });
 
   test("the dialog fits every width and scrolls nothing sideways", async ({

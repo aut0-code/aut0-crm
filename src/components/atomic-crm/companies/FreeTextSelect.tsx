@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useTranslate } from "ra-core";
-import { useState } from "react";
+import { useState, type AriaAttributes } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +23,7 @@ export const FreeTextSelect = ({
   maxLength,
   isReadOnly,
   onChange,
+  ...ariaProps
 }: {
   id: string;
   value: string;
@@ -30,7 +31,7 @@ export const FreeTextSelect = ({
   maxLength: number;
   isReadOnly: boolean;
   onChange: (value: string) => void;
-}) => {
+} & Pick<AriaAttributes, "aria-invalid" | "aria-describedby">) => {
   const translate = useTranslate();
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -55,6 +56,7 @@ export const FreeTextSelect = ({
             variant="outline"
             role="combobox"
             aria-expanded={isOpen}
+            {...ariaProps}
             className="h-10 w-full justify-between bg-card px-3 text-[14.5px] leading-[normal] font-normal max-md:h-11"
           />
         }

@@ -1451,6 +1451,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/vendorTextRule.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/vendorFacts.ts",
           "type": "registry:component"
         },

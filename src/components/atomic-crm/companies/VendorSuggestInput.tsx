@@ -1,6 +1,6 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useGetList, useTranslate } from "ra-core";
-import { useState } from "react";
+import { useState, type AriaAttributes } from "react";
 
 import { Input } from "@/components/ui/input";
 
@@ -47,13 +47,14 @@ export const VendorSuggestInput = ({
   linkedName,
   isReadOnly,
   onChange,
+  ...ariaProps
 }: {
   id: string;
   choice: VendorChoice;
   linkedName: string;
   isReadOnly: boolean;
   onChange: (choice: VendorChoice) => void;
-}) => {
+} & Pick<AriaAttributes, "aria-invalid" | "aria-describedby">) => {
   const translate = useTranslate();
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -88,6 +89,7 @@ export const VendorSuggestInput = ({
         render={<Input />}
         autoComplete="off"
         maxLength={MAX_VENDOR_TEXT_LENGTH}
+        {...ariaProps}
         onClick={({ currentTarget }) => {
           if (!isOutside) currentTarget.select();
         }}
