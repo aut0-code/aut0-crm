@@ -243,6 +243,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/root/routerProvider.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/root/offlineCache.ts",
           "type": "registry:component"
         },
