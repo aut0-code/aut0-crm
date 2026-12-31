@@ -299,7 +299,7 @@ describe("invite access", () => {
 
       await signIn(screen, teammate);
 
-      await expect.element(screen.getByText("Latest Activity")).toBeVisible();
+      await expect.element(screen.getByText("Latest activity")).toBeVisible();
       await expectPath("/");
       const identity = await openIdentity(screen, teammate);
       await expect.element(identity).toMatchTextContent("Bram");
@@ -368,7 +368,7 @@ describe("invite access", () => {
 
       const stopWatching = watchForPrivateTexts();
       await startSession(reloaded);
-      await expect.element(reloaded.getByText("Latest Activity")).toBeVisible();
+      await expect.element(reloaded.getByText("Latest activity")).toBeVisible();
       await expectPath("/");
       window.location.hash = "/settings";
 

@@ -378,7 +378,7 @@ describe("Today", () => {
         day: "numeric",
       });
       await expect.element(page.getByText(today)).toBeVisible();
-      await expect.element(heading("Latest Activity")).toBeVisible();
+      await expect.element(heading("Latest activity")).toBeVisible();
       const titles = page
         .getByRole("heading")
         .elements()
@@ -409,7 +409,7 @@ describe("Today", () => {
       await expect
         .element(heading("3 drafts are waiting for an approver"))
         .toBeVisible();
-      await expect.element(heading("Latest Activity")).not.toBeInTheDocument();
+      await expect.element(heading("Latest activity")).not.toBeInTheDocument();
     },
   );
 
@@ -510,7 +510,7 @@ describe("Today", () => {
 
       failRead();
 
-      await expect.element(heading("Latest Activity")).toBeVisible();
+      await expect.element(heading("Latest activity")).toBeVisible();
       await expect.element(band).toBeVisible();
       await expect.element(heading("What's next?")).not.toBeInTheDocument();
     },

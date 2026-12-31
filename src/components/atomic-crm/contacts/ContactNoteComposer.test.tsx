@@ -2,8 +2,8 @@ import { useDataProvider, type DataProvider } from "ra-core";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
-import { buildContact, StoryWrapper } from "@/test/StoryWrapper";
-import type { Contact, ContactNote } from "../types";
+import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import type { Activity, Company, Contact, ContactNote } from "../types";
 
 const EXISTING_NOTE: ContactNote = {
   id: 7,
@@ -15,11 +15,15 @@ const EXISTING_NOTE: ContactNote = {
   attachments: [],
 };
 
+const OPENED_AT = new Date("2026-12-30T10:16:10.000Z");
+
 const renderContact = async ({
   contact = {},
+  companies = [],
   notes = [],
 }: {
   contact?: Partial<Contact>;
+  companies?: Company[];
   notes?: ContactNote[];
 } = {}) => {
   let dataProvider: DataProvider | null = null;
@@ -31,6 +35,7 @@ const renderContact = async ({
     <StoryWrapper
       data={{
         contacts: [buildContact({ id: 1, status: "hot", ...contact })],
+        companies,
         contact_notes: notes,
       }}
       initialEntries={["/contacts/1/show"]}
@@ -56,6 +61,13 @@ const renderContact = async ({
   };
   const readContact = async () =>
     (await dataProvider!.getOne<Contact>("contacts", { id: 1 })).data;
+  const readActivity = async () => {
+    const { data } = await dataProvider!.getList<Activity>("activity_log", {
+      pagination: { page: 1, perPage: 10 },
+      sort: { field: "date", order: "DESC" },
+    });
+    return data.map(({ type, date }) => ({ type, date }));
+  };
   return {
     container,
     text: page.getByRole("textbox", { name: "Add a note" }),
@@ -65,6 +77,7 @@ const renderContact = async ({
     saveButton,
     readNotes,
     readContact,
+    readActivity,
   };
 };
 
@@ -105,6 +118,44 @@ describe("contact note composer", () => {
       },
     ]);
     await expect.poll(async () => (await readContact()).status).toBe("warm");
+  });
+
+  describe("with a fixed clock", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ now: OPENED_AT, toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("puts each saved note above what happened before it, even in the same minute", async () => {
+      const { text, saveButton, readActivity } = await renderContact({
+        contact: { company_id: 1, first_seen: "2026-12-30T10:16:05.000Z" },
+        companies: [
+          buildCompany({
+            id: 1,
+            sales_id: 0,
+            created_at: "2026-12-30T10:16:04.000Z",
+          }),
+        ],
+      });
+
+      vi.setSystemTime("2026-12-30T10:16:40.000Z");
+      await text.fill("First note");
+      await saveButton.click();
+      await expect.element(text).toHaveValue("");
+      vi.setSystemTime("2026-12-30T10:18:20.000Z");
+      await text.fill("Second note");
+      await saveButton.click();
+      await expect.element(text).toHaveValue("");
+
+      await expect.poll(readActivity).toEqual([
+        { type: "contactNote.created", date: "2026-12-30T10:18:20.000Z" },
+        { type: "contactNote.created", date: "2026-12-30T10:16:40.000Z" },
+        { type: "contact.created", date: "2026-12-30T10:16:05.000Z" },
+        { type: "company.created", date: "2026-12-30T10:16:04.000Z" },
+      ]);
+    });
   });
 
   it("reverts a draft status to None without giving the contact a status", async () => {

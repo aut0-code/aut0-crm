@@ -23,6 +23,7 @@ const avery = buildContact({
   last_name: "Test",
   company_id: practice.id,
   company_name: practice.name,
+  status: "hot",
 });
 const note: ContactNote = {
   id: 1,
@@ -194,7 +195,7 @@ describe("Follow-ups on Today", () => {
     await doneBox(1).click();
     await expect.element(undoButton()).toBeVisible();
 
-    await page.getByRole("link", { name: "Avery Test" }).first().click();
+    await page.getByRole("link", { name: /^Avery Test/ }).click();
     const contactBox = page.getByRole("checkbox").first();
 
     await expect.element(contactBox).toBeChecked();
