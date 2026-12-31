@@ -59,6 +59,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.user_invitations": 0,
   "auth.identities": 3,
   "auth.users": 3,
+  "crm_private.aut0_app_simulator": 0,
   "public.fixture_runs": 1,
 };
 
@@ -301,6 +302,8 @@ describe("previewCleanup", () => {
       select id, contact_id from public.crm_activity_events where fixture_run_id = '${RUN}';
       insert into crm_private.gmail_message_copies values ('${RUN}', 'message', 'copy', true);
       insert into crm_private.gmail_held_participants values ('${RUN}', 'message', ${contactOf(RUN)}, null);
+      insert into crm_private.aut0_app_simulator (fixture_run_id, operation, mode, response)
+      values ('${RUN}', 'link_customer', 'immediate', '{"contract": "aut0-app/v1", "request_id": "${CORRELATION_ID}", "operation": "link_customer", "result": "failed", "failure_code": "org_unavailable"}');
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
@@ -326,6 +329,7 @@ describe("previewCleanup", () => {
       "public.tags": 1,
       "public.deal_notes": 1,
       "public.crm_customers": 1,
+      "crm_private.aut0_app_simulator": 1,
     });
   });
 
@@ -947,7 +951,7 @@ describe("the command", () => {
       ]),
     );
     for (const line of lines)
-      expect(line).toMatch(/^cleanup_[a-z_]+=[A-Za-z0-9._-]*$/);
+      expect(line).toMatch(/^cleanup_[a-z0-9_]+=[A-Za-z0-9._-]*$/);
     for (const userId of owned["auth.users"])
       expect(lines.join("\n")).not.toContain(userId);
   });
@@ -992,7 +996,7 @@ describe("the command", () => {
       ]),
     );
     for (const line of lines)
-      expect(line).toMatch(/^cleanup_[a-z_]+=[A-Za-z0-9._-]*$/);
+      expect(line).toMatch(/^cleanup_[a-z0-9_]+=[A-Za-z0-9._-]*$/);
     for (const userId of owned["auth.users"])
       expect(lines.join("\n")).not.toContain(userId);
   });

@@ -3293,6 +3293,68 @@ begin
 end;
 $$;
 
+create or replace function crm_private.call_aut0_app(
+  p_operation text, p_request_id uuid, p_fixture_run_id text
+)
+returns jsonb
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_script crm_private.aut0_app_simulator;
+begin
+  if p_fixture_run_id is null then
+    raise exception using
+      errcode = '22023', message = 'aut0-app has no transport for this record',
+      hint = 'crm_customer_setup_transport_unavailable';
+  end if;
+  if p_request_id is null or (p_operation in ('link_customer')) is not true then
+    raise exception using
+      errcode = '22023', message = 'unsupported aut0-app request', hint = 'crm_aut0_app_contract';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('call_aut0_app:' || p_request_id, 0));
+
+  select script.* into v_script
+  from crm_private.aut0_app_simulator as script
+  where script.request_id = p_request_id
+  for update;
+  if found then
+    if (v_script.fixture_run_id, v_script.operation) is distinct from (p_fixture_run_id, p_operation) then
+      raise exception using
+        errcode = '22023', message = 'aut0-app request id belongs to another request',
+        hint = 'crm_aut0_app_request_conflict';
+    end if;
+    update crm_private.aut0_app_simulator as script
+    set calls = script.calls + 1
+    where script.id = v_script.id;
+  else
+    update crm_private.aut0_app_simulator as script
+    set request_id = p_request_id,
+      calls = 1,
+      response = jsonb_set(script.response, '{request_id}', to_jsonb(p_request_id::text))
+    where script.id = (
+      select unused.id
+      from crm_private.aut0_app_simulator as unused
+      where unused.fixture_run_id = p_fixture_run_id
+        and unused.operation = p_operation
+        and unused.request_id is null
+      order by unused.id
+      limit 1
+      for update skip locked
+    )
+    returning script.* into v_script;
+    if not found then
+      raise exception using
+        errcode = '22023', message = 'aut0-app has no scripted response for this run',
+        hint = 'crm_customer_setup_transport_unavailable';
+    end if;
+  end if;
+
+  return case when v_script.mode = 'immediate' then v_script.response end;
+end;
+$$;
+
 create or replace function public.move_deal_stage(
   p_deal_id bigint,
   p_expected_stage text,

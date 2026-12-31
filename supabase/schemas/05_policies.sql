@@ -40,6 +40,7 @@ alter table public.crm_audit_events enable row level security;
 alter table crm_private.pending_audit_histories enable row level security;
 alter table crm_private.gmail_message_copies enable row level security;
 alter table crm_private.gmail_held_participants enable row level security;
+alter table crm_private.aut0_app_simulator enable row level security;
 
 -- Companies
 create policy "Enable read access for authenticated users" on public.companies for select to authenticated using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
