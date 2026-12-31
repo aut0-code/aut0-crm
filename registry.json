@@ -56,10 +56,6 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/tasks/TasksListContent.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/tasks/TasksListByDueDate.tsx",
           "type": "registry:component"
         },
@@ -85,6 +81,10 @@
         },
         {
           "path": "src/components/atomic-crm/tasks/Task.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/tasks/PhoneFollowUpRow.tsx",
           "type": "registry:component"
         },
         {

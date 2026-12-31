@@ -10,15 +10,17 @@ test.beforeAll(() => {
 });
 
 for (const theme of THEMES) {
-  test(`${theme} today/follow-ups matches its reference`, async ({
-    browser,
-  }, testInfo) => {
-    await expectRegionMatches({
+  for (const screen of ["today", "phone-today"]) {
+    test(`${theme} ${screen}/follow-ups matches its reference`, async ({
       browser,
-      testInfo,
-      screen: "today",
-      region: "follow-ups",
-      theme,
+    }, testInfo) => {
+      await expectRegionMatches({
+        browser,
+        testInfo,
+        screen,
+        region: "follow-ups",
+        theme,
+      });
     });
-  });
+  }
 }

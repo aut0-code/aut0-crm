@@ -35,6 +35,7 @@ const en = {
   follow_ups: {
     title: "Follow-ups",
     add: "Add follow-up",
+    see_all: "See all",
     overdue: "Overdue",
     today: "Today",
     tomorrow: "Tomorrow",
@@ -87,6 +88,7 @@ const fr = {
   follow_ups: {
     title: "Suivis",
     add: "Ajouter un suivi",
+    see_all: "Tout voir",
     overdue: "En retard",
     today: "Aujourd'hui",
     tomorrow: "Demain",

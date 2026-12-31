@@ -609,7 +609,6 @@ export const englishCrmMessages = {
         edit_for: "Edit task for %{name}",
       },
       empty: "No tasks yet",
-      empty_list_hint: "Tasks added to your contacts will appear here.",
       filters: {
         later: "Later",
         overdue: "Overdue",
