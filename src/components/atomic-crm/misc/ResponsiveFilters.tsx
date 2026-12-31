@@ -26,12 +26,15 @@ export const ResponsiveFilters = ({
   searchInput,
   outsideFilters,
   triggerAndSheetTitle,
+  sheetAction,
 }: {
   children: React.ReactNode;
   searchInput?: Partial<SearchInputProps>;
   /** Filters set outside the sheet, which it neither counts nor clears. Defaults to the search. */
   outsideFilters?: string[];
   triggerAndSheetTitle?: string;
+  /** A button below the filters in the sheet. Pressing it also closes the sheet. */
+  sheetAction?: React.ReactElement;
 }) => {
   const translate = useTranslate();
   const title = triggerAndSheetTitle ?? translate("ra.action.add_filter");
@@ -98,6 +101,9 @@ export const ResponsiveFilters = ({
             </SheetHeader>
             <div className="flex-1 overflow-y-auto flex flex-col gap-3 pb-4">
               <Fragment key={clearCount}>{children}</Fragment>
+              {sheetAction && (
+                <SheetClose className="min-h-11" render={sheetAction} />
+              )}
             </div>
             <SheetFooter className="-p-4 relative">
               <div className="absolute -top-12 left-0 right-0 h-8 bg-gradient-to-t from-background to-transparent pointer-events-none" />

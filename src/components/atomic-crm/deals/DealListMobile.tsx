@@ -13,6 +13,7 @@ import { matchPath, useLocation, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { DataImportButton } from "../dataImport/DataImportButton";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import {
@@ -71,6 +72,8 @@ const DealHeader = ({ viewerId }: { viewerId: Identifier }) => {
       <ResponsiveFilters
         outsideFilters={NO_FILTERS_OUTSIDE_SHEET}
         triggerAndSheetTitle={translate("crm.deals.side.title")}
+        // The approved phone screen has no toolbar, and phones have no user menu
+        sheetAction={<DataImportButton resource="deals" />}
       >
         <SideFiltersInSheet>
           <DealCompanyFilter />
