@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
+import { format } from "date-fns";
 import { expect, test as base } from "./fixtures";
 
 const adminSupabase = createClient(
@@ -432,27 +433,25 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   await openDeal(page, wonDealId, harbor);
   await page.getByRole("button", { name: "Move to In discussion" }).click();
   await page.getByRole("button", { name: "Mark won" }).click();
-  await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Mark won" })
-    .click();
-  await expect(actionForm(page, "Mark won").getByText("Required")).toHaveCount(
-    2,
-  );
+  const winForm = actionForm(page, "Mark won");
+  const submitWin = winForm.getByRole("button", { name: "Mark won" });
+  const signatureDate = winForm.getByLabel("Signature date");
+  await expect(signatureDate).toHaveValue(format(new Date(), "MMM d, yyyy"));
+  await submitWin.click();
+  await expect(winForm.getByText("Required")).toHaveCount(1);
+  await signatureDate.fill("");
+  await expect(winForm.getByText("Required")).toHaveCount(2);
   expect(await winWithoutEvidence(wonDealId, practice)).toMatchObject({
     hint: "crm_deal_close_evidence",
   });
   expect(await readOutcome(wonDealId)).toEqual(OPEN_OUTCOME);
 
-  await actionForm(page, "Mark won")
-    .getByLabel("Signature date")
-    .fill("2026-01-15");
-  await actionForm(page, "Mark won")
+  await signatureDate.fill("Jan 15, 2026");
+  await winForm
     .getByLabel("Signature evidence")
     .fill("Countersigned agreement on file");
-  await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Mark won" })
-    .click();
-  await expect(actionForm(page, "Mark won")).toBeHidden();
+  await submitWin.click();
+  await expect(winForm).toBeHidden();
   await openDeal(page, lostDealId, harbor);
   await page.getByRole("button", { name: "Mark lost" }).click();
   await actionForm(page, "Mark lost")

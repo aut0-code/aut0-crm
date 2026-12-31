@@ -1043,6 +1043,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/CloseDealContent.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dataImport/useImportableResources.ts",
           "type": "registry:component"
         },

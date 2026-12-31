@@ -1,11 +1,13 @@
 import type { Meta } from "@storybook/react-vite";
-import { CreateBase } from "ra-core";
+import { CreateBase, ResourceContextProvider } from "ra-core";
+import type { CSSProperties } from "react";
 
 import { Dialog } from "@/components/ui/dialog";
 import { StoryWrapper } from "@/test/StoryWrapper";
 
 import pack from "../../../../docs/design/crm-redesign/regions.json";
 import { toLayoutStep } from "../misc/redesign/parts.stories";
+import { CloseDealContent } from "./CloseDealContent";
 import { DealForm, DealFormContent } from "./DealDialog";
 import {
   DealCompanyInput,
@@ -14,8 +16,17 @@ import {
 } from "./DealInputs";
 import { NEW_DEAL_TERMS } from "./dealUtils";
 
-const [left, top, width] =
-  pack.components.regions["new-deal"].map(toLayoutStep);
+const placeOf = (region: "new-deal" | "mark-won" | "mark-lost") => {
+  const [left, top, width] = pack.components.regions[region].map(toLayoutStep);
+  return {
+    position: "absolute",
+    left,
+    top,
+    width,
+    maxHeight: "none",
+    translate: "none",
+  } satisfies CSSProperties;
+};
 
 const HIDE_BACKDROP_CSS = '[data-slot="dialog-overlay"] { display: none }';
 
@@ -38,14 +49,7 @@ export const NewDeal = () => (
         <DealFormContent
           data-region="new-deal"
           initialFocus={false}
-          style={{
-            position: "absolute",
-            left,
-            top,
-            width,
-            maxHeight: "none",
-            translate: "none",
-          }}
+          style={placeOf("new-deal")}
         >
           <DealForm title="New deal" defaultValues={NEW_DEAL_TERMS}>
             <DealNameInput />
@@ -57,3 +61,23 @@ export const NewDeal = () => (
     </CreateBase>
   </StoryWrapper>
 );
+
+const CloseDeal = ({ stage }: { stage: "won" | "lost" }) => (
+  <StoryWrapper>
+    <style>{HIDE_BACKDROP_CSS}</style>
+    <ResourceContextProvider value="deals">
+      <Dialog open>
+        <CloseDealContent
+          stage={stage}
+          onSubmit={() => {}}
+          initialFocus={false}
+          style={placeOf(`mark-${stage}`)}
+        />
+      </Dialog>
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const MarkWon = () => <CloseDeal stage="won" />;
+
+export const MarkLost = () => <CloseDeal stage="lost" />;

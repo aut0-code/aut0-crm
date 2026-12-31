@@ -5,6 +5,8 @@ import {
   isBefore,
   isSameWeek,
   isSameYear,
+  isValid,
+  parse,
   parseISO,
   startOfDay,
 } from "date-fns";
@@ -26,6 +28,29 @@ const FRENCH: typeof ENGLISH = {
   weekday: "EEE d MMM",
   year: "d MMM yyyy",
   weekdayYear: "EEE d MMM yyyy",
+};
+
+const ISO_DAY = "yyyy-MM-dd";
+
+const patternsOf = (locale: string) =>
+  locale.startsWith("fr") ? FRENCH : ENGLISH;
+
+/** Writes a local day with its year, as a text field shows it. */
+export const formatDayText = (day: Date, locale: string): string => {
+  const patterns = patternsOf(locale);
+  return format(day, patterns.year, { locale: patterns.locale });
+};
+
+/** Reads the text of `formatDayText`, or a YYYY-MM-DD day, as YYYY-MM-DD. */
+export const parseDayText = (text: string, locale: string): string | null => {
+  if (!/\b\d{4}\b/.test(text)) return null;
+  const patterns = patternsOf(locale);
+  const day = [patterns.year, ISO_DAY]
+    .map((pattern) =>
+      parse(text.trim(), pattern, new Date(), { locale: patterns.locale }),
+    )
+    .find(isValid);
+  return day ? format(day, ISO_DAY) : null;
 };
 
 /**
@@ -52,7 +77,7 @@ export const formatDateLabel = (
   { now, kind, locale, today, yesterday }: DateLabelOptions,
 ): string => {
   const date = typeof value === "string" ? parseISO(value) : value;
-  const patterns = locale.startsWith("fr") ? FRENCH : ENGLISH;
+  const patterns = patternsOf(locale);
   const formatAs = (pattern: string) =>
     format(date, pattern, { locale: patterns.locale });
   const daysAgo = differenceInCalendarDays(now, date);
