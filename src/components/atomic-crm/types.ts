@@ -278,6 +278,25 @@ export interface ContactTimelineEntry {
   event_id: Identifier | null;
 }
 
+export interface CompanyTimelineFilter {
+  company_id: Identifier;
+  entry_group?: ContactTimelineGroup;
+  "entry_kind@neq"?: CompanyTimelineEntry["entry_kind"];
+}
+
+export interface CompanyTimelineEntry extends Omit<
+  ContactTimelineEntry,
+  "contact_id" | "entry_kind"
+> {
+  company_id: Identifier;
+  contact_id: Identifier | null;
+  entry_kind:
+    | Exclude<ContactTimelineEntry["entry_kind"], "contact_added">
+    | "deal_note"
+    | "company_added";
+  inbox_address: string | null;
+}
+
 export interface RAFile {
   src: string;
   title: string;

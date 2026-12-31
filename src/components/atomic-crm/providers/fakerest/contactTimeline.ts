@@ -8,7 +8,7 @@ import type {
   Deal,
 } from "../../types";
 
-const ALL_RECORDS = {
+export const ALL_RECORDS = {
   pagination: { page: 1, perPage: 10_000 },
   sort: { field: "id", order: "ASC" },
 } as const;
@@ -33,9 +33,9 @@ const buildEntry = (
   actor_sales_id: entry.actor_sales_id ?? null,
 });
 
-const compareNewestFirst = (
-  a: ContactTimelineEntry,
-  b: ContactTimelineEntry,
+export const compareNewestFirst = (
+  a: Pick<ContactTimelineEntry, "id" | "occurred_at">,
+  b: Pick<ContactTimelineEntry, "id" | "occurred_at">,
 ): number =>
   Date.parse(b.occurred_at) - Date.parse(a.occurred_at) ||
   (a.id < b.id ? 1 : -1);
