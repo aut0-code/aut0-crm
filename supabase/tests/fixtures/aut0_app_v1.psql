@@ -1,0 +1,4 @@
+\set aut0_app_v1_link_created '{"contract": "aut0-app/v1", "request_id": "00000000-0000-4000-8000-000000059001", "operation": "link_customer", "result": "succeeded", "org_id": "org-synthetic-created", "org_status": "created"}'
+\set aut0_app_v1_link_existing '{"contract": "aut0-app/v1", "request_id": "00000000-0000-4000-8000-000000059002", "operation": "link_customer", "result": "succeeded", "org_id": "org-synthetic-existing", "org_status": "existing"}'
+\set aut0_app_v1_link_failed '{"contract": "aut0-app/v1", "request_id": "00000000-0000-4000-8000-000000059003", "operation": "link_customer", "result": "failed", "failure_code": "org_unavailable"}'
+\set aut0_app_v2_link_created '{"contract": "aut0-app/v2", "request_id": "00000000-0000-4000-8000-000000059004", "operation": "link_customer", "result": "succeeded", "org_id": "org-synthetic-created", "org_status": "created"}'

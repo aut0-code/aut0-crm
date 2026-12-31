@@ -150,6 +150,7 @@ export const RUN_TABLES = [
   accountRow("public.user_invitations", "user_id"),
   { ...accountRow("auth.identities", "user_id"), keySql: "id::text" },
   accountRow("auth.users", "id"),
+  marked("crm_private.aut0_app_simulator"),
   {
     table: "public.fixture_runs",
     keySql: "run_id",
