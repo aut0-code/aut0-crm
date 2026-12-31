@@ -3,6 +3,23 @@ import type { MessageSchema } from "./types";
 const en = {
   title: "Companies",
   load_error: "Companies could not be loaded.",
+  contacts: {
+    table_label: "Contacts at %{name}",
+    name: "Name",
+    status: "Status",
+    last_activity: "Last activity",
+    today: "Today",
+    view_all: "View all contacts (%{total})",
+    empty_description: "Add the first person who works here.",
+    reach_error: "Reach could not be loaded.",
+    reach: {
+      title: "Reach",
+      direct: "Direct",
+      shared: "Shared office",
+      blocked: "Do not contact",
+      none: "No channel",
+    },
+  },
   deals: {
     empty: "No deals yet.",
     view_all: "View all deals (%{total})",
@@ -41,6 +58,23 @@ const en = {
 const fr = {
   title: "Entreprises",
   load_error: "Impossible de charger les entreprises.",
+  contacts: {
+    table_label: "Contacts de %{name}",
+    name: "Nom",
+    status: "Statut",
+    last_activity: "Dernière activité",
+    today: "Aujourd'hui",
+    view_all: "Voir tous les contacts (%{total})",
+    empty_description: "Ajoutez la première personne qui travaille ici.",
+    reach_error: "Impossible de charger les accès aux contacts.",
+    reach: {
+      title: "Accès",
+      direct: "Direct",
+      shared: "Cabinet partagé",
+      blocked: "Ne pas contacter",
+      none: "Aucun canal",
+    },
+  },
   deals: {
     empty: "Aucune affaire pour le moment.",
     view_all: "Voir toutes les affaires (%{total})",
