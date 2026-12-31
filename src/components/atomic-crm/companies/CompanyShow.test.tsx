@@ -1501,7 +1501,7 @@ describe("CompanyShow account roster and billing links", () => {
 
       await openTab("Activity", `${showPath}/activity`);
       await expect
-        .element(screen.getByRole("link", { name: "Lena Lovelace" }).first())
+        .element(screen.getByText(/added the deal Hand surgery add-on$/))
         .toBeVisible();
       expect(region("details")).toBeNull();
 

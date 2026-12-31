@@ -1,5 +1,6 @@
 import {
   Bot,
+  Building2,
   CalendarDays,
   Handshake,
   Mail,
@@ -41,23 +42,25 @@ import { NoteAttachments } from "../notes/NoteAttachments";
 import { NoteEditForm } from "../notes/NoteEditForm";
 import { useDeleteNote } from "../notes/useDeleteNote";
 import type { DraftDecision } from "../providers/supabase/approval-queue";
-import type {
-  Contact,
-  ContactNote,
-  ContactTimelineEntry,
-  Sale,
-} from "../types";
+import type { Contact, ContactNote, Sale, TimelineEntryRecord } from "../types";
+import {
+  isCompanyEntry,
+  isFromContact,
+  isFromSharedInbox,
+  isTextFromUnknownSender,
+} from "./companyEntry";
+import { CompanyEntryAction, ContactLink } from "./CompanyEntryParts";
 
 type Look = { icon: LucideIcon; tone: ChipTone; action: string };
 
-const RECEIVED: Partial<Record<ContactTimelineEntry["entry_kind"], Look>> = {
+const RECEIVED: Partial<Record<TimelineEntryRecord["entry_kind"], Look>> = {
   email: { icon: Reply, tone: "green", action: "replied_by_email" },
   text: { icon: MessageSquare, tone: "green", action: "replied_by_text" },
   meeting: { icon: CalendarDays, tone: "green", action: "met" },
 };
 
 const LOOKS: Record<
-  Exclude<ContactTimelineEntry["entry_kind"], "contact_added">,
+  Exclude<TimelineEntryRecord["entry_kind"], "contact_added">,
   Look
 > = {
   note: { icon: StickyNote, tone: "grey", action: "added_note" },
@@ -67,13 +70,15 @@ const LOOKS: Record<
   meeting: { icon: CalendarDays, tone: "blue", action: "met" },
   draft: { icon: Mail, tone: "violet", action: "prepared_draft" },
   deal_added: { icon: Handshake, tone: "grey", action: "added_deal" },
+  deal_note: { icon: StickyNote, tone: "grey", action: "added_note" },
+  company_added: { icon: Building2, tone: "grey", action: "added_company" },
 };
 
 const getLook = ({
   entry_kind,
   direction,
   summary,
-}: ContactTimelineEntry): Look | undefined => {
+}: TimelineEntryRecord): Look | undefined => {
   if (entry_kind === "contact_added") return undefined;
   if (entry_kind === "deal_added" && !summary) {
     return { ...LOOKS.deal_added, action: "added_unnamed_deal" };
@@ -101,31 +106,35 @@ const DECISION_CHIPS: Record<DraftDecision, Chip> = {
 };
 
 const getChip = (
-  { interest }: ContactTimelineEntry,
+  { interest }: TimelineEntryRecord,
   draftDecision?: DraftDecision,
 ): Chip | undefined =>
   interest
     ? INTEREST_CHIPS[interest]
     : draftDecision && DECISION_CHIPS[draftDecision];
 
-const getSourceUrl = ({ source_url }: ContactTimelineEntry) =>
+const getSourceUrl = ({ source_url }: TimelineEntryRecord) =>
   source_url && /^https?:\/\//i.test(source_url) ? source_url : undefined;
 
 type TimelineEntryProps = {
-  entry: ContactTimelineEntry;
-  contact: Contact;
+  entry: TimelineEntryRecord;
+  contact?: Contact;
   draftDecision?: DraftDecision;
   regionRef: RefObject<HTMLElement | null>;
 };
 
 export const TimelineEntry = ({ regionRef, ...props }: TimelineEntryProps) =>
-  props.entry.note_id === null ? (
-    <EntryItem {...props} />
-  ) : (
+  props.entry.entry_kind === "note" && props.entry.note_id !== null ? (
     <ResourceContextProvider value="contact_notes">
       <NoteEntry {...props} regionRef={regionRef} />
     </ResourceContextProvider>
+  ) : (
+    <EntryItem {...props} />
   );
+
+const NoteText = ({ text }: { text: string }) => (
+  <Markdown className="[&_p]:leading-[1.45]">{text}</Markdown>
+);
 
 const NoteEntry = ({ entry, regionRef, ...props }: TimelineEntryProps) => {
   const [isEditing, setIsEditing] = useState(false);
@@ -161,9 +170,7 @@ const NoteEntry = ({ entry, regionRef, ...props }: TimelineEntryProps) => {
           />
         ) : (
           <>
-            {text && (
-              <Markdown className="[&_p]:leading-[1.45]">{text}</Markdown>
-            )}
+            {text && <NoteText text={text} />}
             {note && <NoteAttachments note={note} />}
           </>
         )
@@ -172,11 +179,17 @@ const NoteEntry = ({ entry, regionRef, ...props }: TimelineEntryProps) => {
   );
 };
 
+const getBody = ({ entry_kind, summary }: TimelineEntryRecord): ReactNode => {
+  if (entry_kind === "deal_added") return null;
+  if (entry_kind === "deal_note" && summary) return <NoteText text={summary} />;
+  return summary;
+};
+
 const EntryItem = ({
   entry,
   contact,
   draftDecision,
-  body = entry.entry_kind !== "deal_added" && entry.summary,
+  body = getBody(entry),
   hoverActions,
 }: Omit<TimelineEntryProps, "regionRef"> & {
   body?: ReactNode;
@@ -198,11 +211,19 @@ const EntryItem = ({
       icon={look.icon}
       tone={look.tone}
       title={
-        <>
-          <Actor entry={entry} contact={contact} />
-          {/* One text node: a separate space changes the letter spacing. */}
-          {` ${action}`}
-        </>
+        isCompanyEntry(entry) && isTextFromUnknownSender(entry) ? (
+          <b>{translate("crm.companies.timeline.incoming_text")}</b>
+        ) : (
+          <>
+            <Actor entry={entry} contact={contact} />
+            {isCompanyEntry(entry) ? (
+              <CompanyEntryAction entry={entry} action={look.action} />
+            ) : (
+              // One text node: a separate space changes the letter spacing.
+              ` ${action}`
+            )}
+          </>
+        )
       }
       time={formatDate(entry.occurred_at)}
       hoverActions={hoverActions}
@@ -240,7 +261,7 @@ const CONTACT_ONLY = { columns: ["id", "contact_id"] };
  * Names who sent an inbound event. The timeline also lists the event for the contacts that
  * were copied on it, so the open record is not always the sender.
  */
-const useSenderName = (eventId: Identifier | null, contact: Contact) => {
+const useSender = (eventId: Identifier | null, contact?: Contact) => {
   const getContactLabel = useContactLabel();
   const { data: events, isLoading: isEventLoading } = useGetManyAggregate<
     RaRecord & { contact_id: Identifier | null }
@@ -250,7 +271,7 @@ const useSenderName = (eventId: Identifier | null, contact: Contact) => {
     { enabled: eventId !== null },
   );
   const senderId = events?.[0]?.contact_id ?? null;
-  const isOpenRecord = senderId === contact.id;
+  const isOpenRecord = senderId === contact?.id;
   const { data: others, isLoading: isOtherLoading } =
     useGetManyAggregate<Contact>(
       "contacts",
@@ -259,15 +280,17 @@ const useSenderName = (eventId: Identifier | null, contact: Contact) => {
     );
   const sender = isOpenRecord ? contact : others?.[0];
   return {
+    id: senderId,
     name: sender && getContactLabel(sender),
     isLoading: isEventLoading || isOtherLoading,
   };
 };
 
 const Actor = ({
-  entry: { actor_kind, actor_sales_id, direction, event_id },
+  entry,
   contact,
 }: Pick<TimelineEntryProps, "entry" | "contact">) => {
+  const { actor_kind, actor_sales_id, direction, event_id } = entry;
   const translate = useTranslate();
   const { data: members, isLoading: isMemberLoading } =
     useGetManyAggregate<Sale>(
@@ -275,21 +298,30 @@ const Actor = ({
       { ids: [actor_sales_id!], meta: NAME_ONLY },
       { enabled: actor_sales_id !== null },
     );
-  const isContact =
-    direction === "inbound" && actor_kind === null && actor_sales_id === null;
-  const sender = useSenderName(isContact ? event_id : null, contact);
+  const isContact = isCompanyEntry(entry)
+    ? isFromContact(entry)
+    : direction === "inbound" && actor_kind === null && actor_sales_id === null;
+  const sender = useSender(isContact ? event_id : null, contact);
   const memberName = [members?.[0]?.first_name, members?.[0]?.last_name]
     .filter(Boolean)
     .join(" ");
-  const name = isContact ? sender.name : memberName;
+  const inboxName =
+    isCompanyEntry(entry) && isFromSharedInbox(entry)
+      ? entry.inbox_address || translate("crm.companies.timeline.shared_inbox")
+      : undefined;
+  const name = inboxName ?? (isContact ? sender.name : memberName);
   const isLoading = isMemberLoading || sender.isLoading;
 
   return (
     <>
       <b>
-        {name || (isLoading ? "" : translate("crm.contacts.timeline.someone"))}
+        {!contact && sender.id !== null && sender.name ? (
+          <ContactLink id={sender.id} name={sender.name} />
+        ) : (
+          name || (isLoading ? "" : translate("crm.contacts.timeline.someone"))
+        )}
       </b>
-      {actor_kind === "agent" && (
+      {actor_kind === "agent" && !isContact && (
         <span
           className={cn(
             "ml-1.5 inline-flex h-5 items-center gap-1 rounded-full border px-2 align-middle text-[12px] font-medium",
@@ -355,6 +387,8 @@ const NoteActionsMenu = ({
 
 const useRefreshTimeline = () => {
   const queryClient = useQueryClient();
-  return () =>
+  return () => {
     void queryClient.invalidateQueries({ queryKey: ["contact_timeline"] });
+    void queryClient.invalidateQueries({ queryKey: ["company_timeline"] });
+  };
 };
