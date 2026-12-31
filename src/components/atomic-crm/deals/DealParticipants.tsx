@@ -1,7 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useNotify, useRefresh, useTranslate, type Identifier } from "ra-core";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -50,6 +50,38 @@ const STATUS_MEANINGS: Record<string, ChipMeaning> = {
   "in-contract": "in-contract",
 };
 
+/**
+ * An add outlives this section when the sheet closes, so the lock follows the
+ * deal, and a refusal that has no section left to show it is a notification.
+ */
+const useAddParticipant = (
+  deal: Deal,
+  headingRef: RefObject<HTMLHeadingElement | null>,
+  onAdded: () => void,
+) => {
+  const notify = useNotify();
+  const refresh = useRefresh();
+  const rejectExpiredSession = useRejectExpiredSession();
+  const mutationKey = ["deals", "add-participant", deal.id];
+  const isSaving = useIsMutating({ mutationKey }) > 0;
+  const { error, mutate, reset } = useMutation({
+    mutationKey,
+    mutationFn: (id: Identifier) =>
+      linkDealParticipant(deal, id).catch(rejectExpiredSession),
+    onSuccess: () => {
+      onAdded();
+      notify("resources.deals.participants.added", { type: "info" });
+      refresh();
+    },
+    onError: (error) => {
+      if (!headingRef.current) {
+        notify(getDealLinkErrorKey(error), { type: "error" });
+      }
+    },
+  });
+  return { error, isSaving, mutate, reset };
+};
+
 export const DealParticipants = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();
   const headingId = useId();
@@ -58,6 +90,10 @@ export const DealParticipants = ({ deal }: { deal: Deal }) => {
   const [isAdding, setIsAdding] = useState(false);
   const { data, error, isPending, refetch } = useDealParticipants(deal);
   const focusHeading = () => headingRef.current?.focus();
+  const add = useAddParticipant(deal, headingRef, () => {
+    focusHeading();
+    setIsAdding(false);
+  });
 
   return (
     <section
@@ -82,7 +118,12 @@ export const DealParticipants = ({ deal }: { deal: Deal }) => {
             className="gap-[7px] px-3.5 leading-none"
             aria-expanded={isAdding}
             aria-controls={isAdding ? addPanelId : undefined}
-            onClick={() => setIsAdding(!isAdding)}
+            disabled={add.isSaving}
+            focusableWhenDisabled
+            onClick={() => {
+              setIsAdding(!isAdding);
+              add.reset();
+            }}
           >
             <Plus />
             {translate("crm.deals.sheet.add_participant")}
@@ -114,8 +155,15 @@ export const DealParticipants = ({ deal }: { deal: Deal }) => {
           id={addPanelId}
           deal={deal}
           focusHeading={focusHeading}
-          onAdded={() => setIsAdding(false)}
+          isSaving={add.isSaving}
+          onSelect={add.reset}
+          onSubmit={add.mutate}
         />
+      )}
+      {add.error && (
+        <p role="alert" className="mt-2 max-w-md text-destructive">
+          {translate(getDealLinkErrorKey(add.error))}
+        </p>
       )}
     </section>
   );
@@ -169,13 +217,12 @@ const AddParticipant = ({
   id,
   deal,
   focusHeading,
-  onAdded,
+  ...formProps
 }: {
   id: string;
   deal: Deal;
   focusHeading: () => void;
-  onAdded: () => void;
-}) => {
+} & Omit<AddParticipantFormProps, "choices">) => {
   const translate = useTranslate();
   const { data, error, isPending, refetch } = useCompanyRoster(deal.company_id);
   const participantIds = new Set((deal.contact_ids ?? []).map(String));
@@ -199,44 +246,29 @@ const AddParticipant = ({
         </p>
       )}
       {!!choices?.length && (
-        <AddParticipantForm
-          deal={deal}
-          choices={choices}
-          onAdded={() => {
-            focusHeading();
-            onAdded();
-          }}
-        />
+        <AddParticipantForm choices={choices} {...formProps} />
       )}
     </div>
   );
 };
 
-const AddParticipantForm = ({
-  deal,
-  choices,
-  onAdded,
-}: {
-  deal: Deal;
+type AddParticipantFormProps = {
   choices: Contact[];
-  onAdded: () => void;
-}) => {
+  isSaving: boolean;
+  onSelect: () => void;
+  onSubmit: (contactId: Identifier) => void;
+};
+
+const AddParticipantForm = ({
+  choices,
+  isSaving,
+  onSelect,
+  onSubmit,
+}: AddParticipantFormProps) => {
   const translate = useTranslate();
-  const notify = useNotify();
-  const refresh = useRefresh();
-  const rejectExpiredSession = useRejectExpiredSession();
   const labelId = useId();
   const helpId = useId();
   const [contactId, setContactId] = useState<Identifier | null>(null);
-  const { error, isPending, mutate, reset } = useMutation({
-    mutationFn: (id: Identifier) =>
-      linkDealParticipant(deal, id).catch(rejectExpiredSession),
-    onSuccess: () => {
-      onAdded();
-      notify("resources.deals.participants.added", { type: "info" });
-      refresh();
-    },
-  });
 
   return (
     <>
@@ -248,13 +280,13 @@ const AddParticipantForm = ({
           value={contactId}
           onValueChange={(id) => {
             setContactId(id);
-            reset();
+            onSelect();
           }}
           items={choices.map((contact) => ({
             value: contact.id,
             label: formatContactName(contact),
           }))}
-          disabled={isPending}
+          disabled={isSaving}
         >
           <SelectTrigger
             aria-labelledby={labelId}
@@ -277,9 +309,9 @@ const AddParticipantForm = ({
         </Select>
         <Button
           type="button"
-          disabled={contactId == null || isPending}
+          disabled={contactId == null || isSaving}
           focusableWhenDisabled
-          onClick={() => contactId != null && mutate(contactId)}
+          onClick={() => contactId != null && onSubmit(contactId)}
         >
           {translate("resources.deals.participants.add")}
         </Button>
@@ -287,11 +319,6 @@ const AddParticipantForm = ({
       <p id={helpId} className="mt-2 text-xs text-muted-foreground">
         {translate("resources.deals.participants.help")}
       </p>
-      {error && (
-        <p role="alert" className="mt-2 text-destructive">
-          {translate(getDealLinkErrorKey(error))}
-        </p>
-      )}
     </>
   );
 };

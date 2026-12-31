@@ -6,8 +6,10 @@ import {
   buildCompany,
   buildContact,
   buildDeal,
+  createCrmDb,
 } from "@/test/StoryWrapper";
 
+import { createDataProvider } from "../providers/fakerest";
 import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
 import { defaultConfiguration } from "../root/defaultConfiguration";
 import type { Contact } from "../types";
@@ -26,6 +28,8 @@ let roster = [avery, blake];
 let openDeals: { id: number }[] = [];
 let refusal: string | null = null;
 let linkRequests: Record<string, unknown>[] = [];
+let heldLink: Promise<void> | null = null;
+let onStageMove = async () => {};
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -37,10 +41,12 @@ const fakePostgrest = async (input: RequestInfo | URL, init?: RequestInit) => {
   const { pathname } = new URL(String(input));
   if (pathname.endsWith("/rpc/link_deal_participant")) {
     linkRequests = [...linkRequests, JSON.parse(String(init?.body))];
+    await heldLink;
     return refusal
       ? reply(400, { code: "22023", message: "raw error", hint: refusal })
       : reply(200, [{ deal_id: 1, replayed: false }]);
   }
+  if (pathname.endsWith("/rpc/move_deal_stage")) await onStageMove();
   if (pathname.endsWith("/contacts_summary")) return reply(200, roster);
   if (pathname.endsWith("/deals")) return reply(200, openDeals);
   return reply(200, []);
@@ -82,6 +88,8 @@ beforeEach(() => {
   openDeals = [];
   refusal = null;
   linkRequests = [];
+  heldLink = null;
+  onStageMove = async () => {};
   vi.stubGlobal("fetch", fakePostgrest);
   return () => vi.unstubAllGlobals();
 });
@@ -274,5 +282,157 @@ describe("adding a participant", () => {
       .element(participantsOf(screen).getByText("Avery Doctor"))
       .toBeVisible();
     await expect.element(addButton(screen)).not.toBeInTheDocument();
+  });
+});
+
+describe("while an add is being saved", () => {
+  const MOVE_REQUIRED = /several open deals for this practice/;
+
+  const holdLink = () => {
+    let release = () => {};
+    heldLink = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  };
+
+  const waitForLinkRequest = () =>
+    expect.poll(() => linkRequests).toHaveLength(1);
+
+  /** A DOM click, because Playwright's click waits for a locked button to unlock. */
+  const pressAdd = (screen: Screen) =>
+    (addButton(screen).element() as HTMLElement).click();
+
+  const renderSheet = async () => {
+    const dataProvider = createDataProvider({
+      db: createCrmDb({
+        companies: [buildCompany()],
+        contacts: [avery, blake],
+        deals: [
+          buildDeal({ contact_ids: [1] }),
+          buildDeal({ id: 2, name: "Other deal", contact_ids: [1] }),
+        ],
+      }),
+      latency: 0,
+      silent: true,
+    });
+    window.location.hash = "/deals/1/show";
+    const screen = await render(
+      <StoryWrapper dataProvider={dataProvider} routing="hash">
+        {null}
+      </StoryWrapper>,
+    );
+    return { screen, dataProvider };
+  };
+
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("keeps the roster open and locked, then explains a late refusal", async () => {
+    refusal = "crm_deal_move_required";
+    const release = holdLink();
+    const screen = await renderDeal();
+    await addBlake(screen);
+    await waitForLinkRequest();
+
+    await expect.element(addButton(screen)).toBeDisabled();
+    pressAdd(screen);
+    pressAdd(screen);
+
+    await expect
+      .element(screen.getByRole("combobox"))
+      .toHaveTextContent("Blake Doctor");
+    await expect
+      .element(screen.getByRole("button", { name: "Add participant" }))
+      .toBeDisabled();
+
+    release();
+
+    await expect
+      .element(screen.getByRole("alert").filter({ hasText: MOVE_REQUIRED }))
+      .toBeVisible();
+    await expect.element(addButton(screen)).toBeEnabled();
+    expect(linkRequests).toHaveLength(1);
+  });
+
+  it("forgets a refusal once the roster is closed", async () => {
+    refusal = "crm_deal_move_required";
+    const screen = await renderDeal();
+    await addBlake(screen);
+    const alert = screen.getByRole("alert").filter({ hasText: MOVE_REQUIRED });
+    await expect.element(alert).toBeVisible();
+
+    await addButton(screen).click();
+    await expect.element(alert).not.toBeInTheDocument();
+
+    await addButton(screen).click();
+    await expect.element(screen.getByRole("combobox")).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
+  it("stays locked when the sheet is reopened, and reports the refusal", async () => {
+    refusal = "crm_deal_move_required";
+    const release = holdLink();
+    const { screen } = await renderSheet();
+    await addBlake(screen);
+    await waitForLinkRequest();
+
+    await screen.getByRole("button", { name: "Close deal" }).click();
+    await expect.element(participantsOf(screen)).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /Acme deal/ }).click();
+    await expect.element(addButton(screen)).toBeDisabled();
+
+    release();
+
+    await expect.element(screen.getByText(MOVE_REQUIRED)).toBeVisible();
+    await expect.element(addButton(screen)).toBeEnabled();
+  });
+
+  it("explains the refusal when the deal is closed in the meantime", async () => {
+    refusal = "crm_deal_not_open";
+    const release = holdLink();
+    const { screen, dataProvider } = await renderSheet();
+    onStageMove = async () => {
+      await dataProvider.update("deals", {
+        id: 1,
+        data: { stage: "lost" },
+        previousData: { id: 1 },
+      });
+    };
+    await addBlake(screen);
+    await waitForLinkRequest();
+
+    await screen.getByRole("button", { name: "Mark lost" }).click();
+    await screen.getByRole("textbox").fill("Chose another vendor");
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect.element(addButton(screen)).not.toBeInTheDocument();
+
+    release();
+
+    await expect
+      .element(screen.getByRole("alert").filter({ hasText: /closed or/ }))
+      .toBeVisible();
+  });
+
+  it("leaves another deal's roster closed and unlocked", async () => {
+    refusal = "crm_deal_move_required";
+    const release = holdLink();
+    const { screen } = await renderSheet();
+    await addBlake(screen);
+    await waitForLinkRequest();
+
+    window.location.hash = "/deals/2/show";
+    await expect
+      .element(screen.getByRole("dialog", { name: "Other deal" }))
+      .toBeVisible();
+    await expect.element(addButton(screen)).toBeEnabled();
+    await expect
+      .element(addButton(screen))
+      .toHaveAttribute("aria-expanded", "false");
+
+    release();
+
+    await expect.element(screen.getByText(MOVE_REQUIRED)).toBeVisible();
   });
 });
