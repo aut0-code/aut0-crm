@@ -33,10 +33,14 @@ const removeOAuthError = () => {
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/loginpage LoginPage documentation}
  * @see {@link https://marmelab.com/shadcn-admin-kit/docs/security Security documentation}
  */
-export const LoginPage = (props: { redirectTo?: string }) => {
-  const { redirectTo } = props;
+export const LoginPage = (props: {
+  redirectTo?: string;
+  /** Opens the page as it looks after a refused sign-in. */
+  defaultSignInFailed?: boolean;
+}) => {
+  const { redirectTo, defaultSignInFailed = false } = props;
   const [loading, setLoading] = useState(false);
-  const [signInFailed, setSignInFailed] = useState(false);
+  const [signInFailed, setSignInFailed] = useState(defaultSignInFailed);
   const [googleRefused, setGoogleRefused] = useState(
     () => config.googleSignInDomain != null && hasOAuthError(),
   );

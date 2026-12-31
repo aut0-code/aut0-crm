@@ -13,6 +13,7 @@ import {
   seedParityData,
   type Theme,
 } from "./parity";
+import { setUpStorybook } from "./storybook";
 
 const SEED_TIMEOUT_MS = 120_000;
 const HEADLINE = "Every draft waits for a person to say yes.";
@@ -22,6 +23,9 @@ const THEMES = ["light", "dark"] as const;
 const GOOGLE_DOMAIN = "aut0.io";
 const RECOVERY_TIMEOUT_MS = 15_000;
 const SPECIMENS = "sign-in-states";
+const REFUSED_STORY = "atomic-crm-login-login-page--wrong-email-or-password";
+const UNKNOWN_EMAIL = "sam.rivera@example.com";
+const TYPED_PASSWORD = "synthetic-password";
 /** Chromium lays out in 1/64 px. The pack rounds its boxes to 0.01 px. */
 const LAYOUT_UNITS_PER_PX = 64;
 
@@ -154,6 +158,8 @@ const expectSpecimen = async ({
   });
 };
 
+const { openStory } = setUpStorybook();
+
 test.beforeAll(() => {
   test.setTimeout(SEED_TIMEOUT_MS);
   seedParityData();
@@ -272,32 +278,50 @@ for (const theme of THEMES) {
     await page.context().close();
   });
 
-  test(`shows the ${theme} wrong-email-or-password state for an unknown address`, async ({
+  // The specimen has an empty password, and the live page keeps the typed one.
+  // The story opens the same page already refused, with nothing typed.
+  test(`shows the ${theme} wrong-email-or-password state`, async ({
     browser,
   }, testInfo) => {
-    const page = await openWithGoogle(browser, testInfo, {
-      screen: "sign-in",
-      theme,
-    });
-
-    const password = page.getByLabel("Password");
-    await page.getByLabel("Email").fill("sam.rivera@example.com");
-    await password.fill("synthetic-password");
-    await page.keyboard.press("Enter");
+    const page = await openStory(
+      { browser, testInfo, screen: "sign-in", theme },
+      REFUSED_STORY,
+      "form",
+    );
 
     await expect(page.getByRole("alert")).toBeVisible();
-    // The specimen shows no password. The product keeps the one that was typed,
-    // and writes it back when the field loses focus.
-    await clearHoverAndFocus(page);
-    await password.evaluate((input: HTMLInputElement) => {
-      input.value = "";
-    });
     await expectSpecimen({
       page,
       testInfo,
       specimen: "wrong-email-or-password",
       theme,
     });
+    await page.context().close();
+  });
+
+  test(`refuses an unknown address in ${theme} and keeps the typed password for a retry`, async ({
+    browser,
+  }, testInfo) => {
+    const page = await openWithGoogle(browser, testInfo, {
+      screen: "sign-in",
+      theme,
+    });
+    const alert = page.getByRole("alert");
+    const password = page.getByLabel("Password");
+    await page.getByLabel("Email").fill(UNKNOWN_EMAIL);
+    await password.fill(TYPED_PASSWORD);
+    await page.keyboard.press("Enter");
+    await expect(alert).toBeVisible();
+    await expect(password).toHaveValue(TYPED_PASSWORD);
+
+    const retry = page.waitForRequest("**/auth/v1/token?**");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    expect((await retry).postDataJSON()).toMatchObject({
+      email: UNKNOWN_EMAIL,
+      password: TYPED_PASSWORD,
+    });
+    await expect(alert).toBeVisible();
     await page.context().close();
   });
 }
