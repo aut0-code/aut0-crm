@@ -334,20 +334,28 @@ export const LongStatus = () => (
   />
 );
 
-const selectableContacts = Array.from({ length: 5 }, (_, index) =>
-  buildContact({
-    first_name: "Contact",
-    id: index + 1,
-    last_name: String(index + 1),
-    last_seen: new Date(2025, 0, 10 - index).toISOString(),
-  }),
-);
+const buildSelectableContacts = (titles: (string | undefined)[]) =>
+  titles.map((title, index) =>
+    buildContact({
+      first_name: "Contact",
+      id: index + 1,
+      last_name: String(index + 1),
+      last_seen: new Date(2025, 0, 10 - index).toISOString(),
+      title,
+    }),
+  );
 
-export const SelectableContacts = ({ search = "" }: { search?: string }) => (
+export const SelectableContacts = ({
+  search = "",
+  titles = Array(5).fill(undefined),
+}: {
+  search?: string;
+  titles?: (string | undefined)[];
+}) => (
   <DesktopStory
     initialEntries={[`/?${search}`]}
     data={{
-      contacts: selectableContacts,
+      contacts: buildSelectableContacts(titles),
       tags: [{ color: "#A5B4FC", id: 1, name: "VIP" }],
     }}
   />

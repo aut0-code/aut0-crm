@@ -618,6 +618,35 @@ describe("ContactList", () => {
     await expect.element(selectAll).not.toBeInTheDocument();
   });
 
+  it("offers every page while a filter hides a selected contact", async () => {
+    const readExport = captureExport();
+    const { screen, selectAll } = await selectPageAfterHidingContact1();
+    await expect.element(screen.getByText("26 selected")).toBeVisible();
+
+    await selectAll.click();
+
+    await expect.element(selectAll).not.toBeInTheDocument();
+    await selectionBarButton(screen, "Export").click();
+    await expect
+      .poll(readExport)
+      .toEqual(
+        Array.from({ length: 26 }, (_, index) => `Contact ${index + 2}`),
+      );
+  });
+
+  it("stops offering every page once each match is selected by hand", async () => {
+    const { screen, selectAll } = await selectPageAfterHidingContact1();
+    await expect.element(selectAll).toBeVisible();
+
+    await screen.getByRole("button", { name: "Next" }).click();
+    await selectContact(screen, "Contact 27");
+    await expect.element(screen.getByText("27 selected")).toBeVisible();
+    await screen.getByRole("button", { name: "Previous" }).click();
+
+    await expect.element(rowOf(screen, "Contact 2")).toBeVisible();
+    await expect.element(selectAll).not.toBeInTheDocument();
+  });
+
   it("selects and clears the page from the header, for the bulk tag action", async () => {
     const screen = await render(<SelectableContacts />);
     const header = screen.getByRole("checkbox", {
@@ -1074,6 +1103,26 @@ const selectContact = (
   name: string,
   options?: { modifiers: ["Shift"] },
 ) => screen.getByRole("checkbox", { name: `Select ${name}` }).click(options);
+
+const selectPageAfterHidingContact1 = async () => {
+  const screen = await render(
+    <SelectableContacts
+      titles={["Cardiology", ...Array(26).fill("Dermatology")]}
+    />,
+  );
+  await screen
+    .getByRole("checkbox", { name: "Select Contact 1", exact: true })
+    .click();
+  await pickSideFilter(screen, "Specialty", "Dermatology");
+  await expect
+    .element(screen.getByText("1 to 25 of 26 contacts"))
+    .toBeVisible();
+  await screen.getByRole("checkbox", { name: "Select all contacts" }).click();
+  return {
+    screen,
+    selectAll: screen.getByRole("button", { name: "Select all" }),
+  };
+};
 
 const readSelection = (screen: Screen) =>
   getSelectionCheckboxes(screen.container)
