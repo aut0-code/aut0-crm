@@ -25,13 +25,16 @@ export const ResponsiveFilters = ({
   children,
   searchInput,
   outsideFilters,
+  triggerAndSheetTitle,
 }: {
   children: React.ReactNode;
   searchInput?: Partial<SearchInputProps>;
   /** Filters set outside the sheet, which it neither counts nor clears. Defaults to the search. */
   outsideFilters?: string[];
+  triggerAndSheetTitle?: string;
 }) => {
   const translate = useTranslate();
+  const title = triggerAndSheetTitle ?? translate("ra.action.add_filter");
   const {
     source = "q",
     className,
@@ -72,7 +75,7 @@ export const ResponsiveFilters = ({
                 variant="ghost"
                 size="icon"
                 className="relative size-9"
-                aria-label={translate("ra.action.add_filter")}
+                aria-label={title}
               />
             }
           >
@@ -91,9 +94,7 @@ export const ResponsiveFilters = ({
             className="data-[side=bottom]:h-dvh p-4 flex flex-col"
           >
             <SheetHeader className="-p-4">
-              <SheetTitle className="text-xl">
-                {translate("ra.action.add_filter")}
-              </SheetTitle>
+              <SheetTitle className="text-xl">{title}</SheetTitle>
             </SheetHeader>
             <div className="flex-1 overflow-y-auto flex flex-col gap-3 pb-4">
               <Fragment key={clearCount}>{children}</Fragment>

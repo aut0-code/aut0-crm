@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/deals/DealList.tsx`, `DealListContent.tsx`, `DealColumn.tsx`, `DealCard.tsx`, `dealBoard.ts`
+- `src/components/atomic-crm/deals/DealList.tsx`, `DealListMobile.tsx`, `DealListContent.tsx`, `DealColumn.tsx`, `DealCard.tsx`, `dealBoard.ts`
 - `src/components/atomic-crm/deals/DealShow.tsx`, `DealSheetHeader.tsx`, `DealStageActions.tsx`, `DealOutcome.tsx`, `DealInputs.tsx`, `stages.ts`, `DealParticipants.tsx`, `useDealParticipants.ts`, `EstimateCard.tsx`, `EstimateDialog.tsx`, `estimateInput.ts`
 - `src/components/atomic-crm/providers/supabase/deal-pipeline.ts`
 - `public.link_deal_participant`, `public.move_deal_stage` and `crm_private.set_deal_estimate` in `supabase/schemas/02_functions.sql`
@@ -43,13 +43,13 @@ console.log({ marker, contacts: { avery: avery.id, blake: blake.id, casey: casey
 SEED
 ```
 
-Run every step at 1280×800 and 390×844. On mobile, open the board from **Deals** on the More page. The board scrolls sideways.
+Run every step at 1280×800 and 390×844. On mobile, open the deals from **Deals** on the More page. They show one stage at a time: four stage buttons with counts, a summary line and the cards of that stage. In discussion opens first, and the stage is in the address. Where a step reads a column, press the button of that stage and read its count, such as `Initial 2`. Nothing scrolls sideways and no card can be dragged.
 
 1. Open `http://127.0.0.1:<app_port>/#/deals`. Initial reads `2 deals`, and each card is named `Harbor <marker>`. In discussion, Won and Lost read `0 deals`.
 2. Open Avery's deal at `/#/deals/<averyDeal>/show`. A sheet named after the deal opens over the dimmed board: 600 px wide from the right at 1280×800, the whole screen at 390×844. Its header has the Harbor company, the deal name, **Edit**, **More deal actions** and **Close deal**. Under **Participants** there is one row, with Avery's avatar and name. Press **Add**, select Blake under **Add someone from this practice** and press **Add participant**. Blake's row appears below Avery's. Each row is a link that opens `/#/contacts/<id>/show` for that doctor.
 3. Press **Close deal** in the sheet. Initial reads `1 deal`, with one `Harbor <marker>` card. Blake's separate card is gone.
-4. Press **New deal**. Name it `Casey agreement`, select the Harbor company and the contact Casey, and save. Initial reads `2 deals`. Open Casey's deal from its card. The sheet shows no **Yearly estimate**. Press **Edit** in the sheet header, set **Fee (% of wins)** to 15 and **Term (months)** to 12, and save. Reload and press **Edit** again: both values are still there. Close the form.
-5. Move the `Harbor <marker>` card to In discussion with only the keyboard: Tab to it, then press Space, the right arrow and Space. Focus stays visible.
+4. Press **New deal**. On mobile it is on the Harbor company page, which also fills in the company. Name it `Casey agreement`, select the Harbor company and the contact Casey, and save. Initial reads `2 deals`. Open Casey's deal from its card. The sheet shows no **Yearly estimate**. Press **Edit** in the sheet header, set **Fee (% of wins)** to 15 and **Term (months)** to 12, and save. Reload and press **Edit** again: both values are still there. Close the form.
+5. Move the `Harbor <marker>` card to In discussion with only the keyboard: Tab to it, then press Space, the right arrow and Space. Focus stays visible. On mobile, open the deal from its card in Initial, press **Move to In discussion** and then **Close deal**: the address is `/#/deals?stage=initial`, Initial has one deal less and In discussion one more. Then press **Won** and **In discussion**, and go back twice with the browser: each step returns to the stage before.
 6. Reload. In discussion reads `1 deal`, with the `Harbor <marker>` card. Initial reads `1 deal`, with the `Casey agreement` card.
 7. Click each card to open its sheet, and close it with **Close deal**. Focus returns to the card. The first sheet links to Avery and Blake and the second to Casey. Each link opens `/#/contacts/<id>/show` for that doctor.
 8. Read the saved deals outside the browser. There are two rows: `averyDeal` in `in-discussion` with Avery's and Blake's ids, and Casey's in `initial`, with `fee_percent` 15, `term_months` 12 and a null `amount`. `blakeDeal` is gone.
@@ -67,7 +67,7 @@ Run every step at 1280×800 and 390×844. On mobile, open the board from **Deals
 Then mark one deal won and the other lost, at the same two sizes. `<caseyDeal>` is the id of Casey's row from step 8.
 
 11. Open Avery's deal at `/#/deals/<averyDeal>/show`. In the sheet, press **Mark won**, then **Save** with both fields empty. **Signed on** and **Signature evidence** each read `Required`. Close the form. The progress still marks **In discussion** as the current step, with `Now`.
-12. Press **Close deal**. Move Avery's card to Won with the keyboard, as in step 5. At 390px, first scroll the board until Won is in view. The card goes back to In discussion, and a notice says to open the deal and use **Mark won**. The read in step 14 shows `in-discussion` and no signature at this point.
+12. On desktop only, press **Close deal**. Move Avery's card to Won with the keyboard, as in step 5. The card goes back to In discussion, and a notice says to open the deal and use **Mark won**. The read in step 14 shows `in-discussion` and no signature at this point.
 13. Open Avery's deal and press **Mark won**. Enter the date 2026-01-15 and `Countersigned agreement on file`, and save. Open Casey's deal at `/#/deals/<caseyDeal>/show`, press **Mark lost**, enter `Chose another vendor` and save. Reload each deal. In Avery's sheet, the **Won** step is dated `Jan 15`, with the year once it is no longer the current one. The evidence shows, **Onboarded** and **First use** have no date, and **Mark onboarded** is the only action. Casey's sheet shows the lost reason and no action. Neither offers another stage.
 14. In Avery's deal sheet, press **Edit**. The stage is text, not a menu. Go back to the deal. Press **Mark onboarded**, enter 2026-02-10 and save. The **Onboarded** step is dated `Feb 10`, **First use** still has no date, and **Record first use** replaces **Mark onboarded**. Read the saved rows with the command below: `first_used_on` is null. Press **Record first use**, enter 2026-03-05 and save. Both steps are dated, no action is left, and the stage is still Won. Casey's row still has the fee and term from step 4. Read the saved rows outside the browser:
 

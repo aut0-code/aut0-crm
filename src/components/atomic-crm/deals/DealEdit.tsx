@@ -20,12 +20,20 @@ import { getDealSaveErrorKey } from "../providers/supabase/deal-pipeline";
 import type { Deal } from "../types";
 import { DealInputs } from "./DealInputs";
 
-export const DealEdit = ({ open, id }: { open: boolean; id?: string }) => {
+export const DealEdit = ({
+  open,
+  id,
+  closeTo = "/deals",
+}: {
+  open: boolean;
+  id?: string;
+  closeTo?: string;
+}) => {
   const redirect = useRedirect();
   const notify = useNotify();
 
   const handleClose = () => {
-    redirect("/deals", undefined, undefined, undefined, {
+    redirect(closeTo, undefined, undefined, undefined, {
       _scrollToTop: false,
     });
   };

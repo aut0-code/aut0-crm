@@ -126,6 +126,16 @@ const en = {
     estimate_from: "Est. %{amount} a year from %{counted}",
     not_counted: "No longer counted",
   },
+  phone: {
+    estimate: "%{deals}, est. %{amount} a year",
+    estimate_from: "%{deals}, est. %{amount} a year from %{counted}",
+    no_estimate: "%{deals}, no estimate yet",
+    not_counted: "%{deals}, no longer counted",
+    empty_stage: "No deals in this stage",
+    empty_stage_description: "Choose another stage to see its deals.",
+    no_match: "No deals match these filters",
+    no_match_description: "Remove a filter to see more deals.",
+  },
 } as const;
 
 const fr = {
@@ -254,6 +264,17 @@ const fr = {
   column: {
     estimate_from: "Est. %{amount} par an sur %{counted}",
     not_counted: "Ne comptent plus",
+  },
+  phone: {
+    estimate: "%{deals}, est. %{amount} par an",
+    estimate_from: "%{deals}, est. %{amount} par an sur %{counted}",
+    no_estimate: "%{deals}, pas encore d'estimation",
+    not_counted: "%{deals}, ne comptent plus",
+    empty_stage: "Aucune affaire à cette étape",
+    empty_stage_description:
+      "Choisissez une autre étape pour voir ses affaires.",
+    no_match: "Aucune affaire ne correspond à ces filtres",
+    no_match_description: "Retirez un filtre pour voir plus d'affaires.",
   },
 } satisfies MessageSchema<typeof en>;
 

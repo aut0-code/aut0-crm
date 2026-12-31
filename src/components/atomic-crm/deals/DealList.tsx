@@ -14,12 +14,8 @@ import { useRef } from "react";
 import { Link, matchPath, useLocation } from "react-router";
 import { ExportButton } from "@/components/admin/export-button";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
-import { MobileContent } from "../layout/MobileContent";
-import MobileHeader from "../layout/MobileHeader";
-import { DataImportButton } from "../dataImport/DataImportButton";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
@@ -35,12 +31,10 @@ import { DealSideSection } from "./DealSideSection";
 
 const DealList = () => {
   const { identity } = useGetIdentity();
-  const translate = useTranslate();
-  const isMobile = useIsMobile();
 
   if (!identity) return null;
 
-  const list = (
+  return (
     // The store key leaves behind values saved by filters the page no longer shows
     <ListBase
       perPage={100}
@@ -50,29 +44,11 @@ const DealList = () => {
     >
       <DealSideSection />
       <div className="flex flex-col gap-6">
-        {isMobile ? (
-          <div className="flex flex-wrap gap-2">
-            <DataImportButton resource="deals" />
-            <DealActions />
-          </div>
-        ) : (
-          <DealTitle />
-        )}
+        <DealTitle />
         <DealFilters viewerId={identity.id} />
         <DealLayout />
       </div>
     </ListBase>
-  );
-  if (!isMobile) return list;
-  return (
-    <>
-      <MobileHeader>
-        <h1 className="text-xl font-semibold">
-          {translate("resources.deals.name", { smart_count: 2 })}
-        </h1>
-      </MobileHeader>
-      <MobileContent>{list}</MobileContent>
-    </>
   );
 };
 
@@ -118,11 +94,8 @@ const DealActions = () => {
 const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListFilterContext();
-  const isMobile = useIsMobile();
   const mine = { sales_id: viewerId };
-  // Phones have no side menu, so none of its filters has a control there
-  const sideFilterKeys = isMobile ? [] : DEAL_SIDE_FILTER_KEYS;
-  const otherFilters = omit(filterValues, sideFilterKeys);
+  const otherFilters = omit(filterValues, DEAL_SIDE_FILTER_KEYS);
 
   // A link can carry a filter that has no control. Neither option is then
   // selected, and pressing one drops that filter.
@@ -145,7 +118,7 @@ const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
         value={getSelected()}
         onChange={(owner) =>
           setFilters({
-            ...pick(filterValues, sideFilterKeys),
+            ...pick(filterValues, DEAL_SIDE_FILTER_KEYS),
             ...(owner === "mine" && mine),
           })
         }
