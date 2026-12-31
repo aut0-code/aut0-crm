@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { flushSync } from "react-dom";
 import pick from "lodash/pick";
 import { FilterLiveForm, useListContext, useTranslate } from "ra-core";
@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ListFilter } from "lucide-react";
 
 const FlexForm = (props: React.FormHTMLAttributes<HTMLFormElement>) => (
@@ -27,6 +26,7 @@ export const ResponsiveFilters = ({
   outsideFilters,
   triggerAndSheetTitle,
   sheetActions,
+  summary,
 }: {
   children: React.ReactNode;
   searchInput?: Partial<SearchInputProps>;
@@ -35,6 +35,7 @@ export const ResponsiveFilters = ({
   triggerAndSheetTitle?: string;
   /** Buttons below the filters in the sheet. Wrap one in SheetClose to also close the sheet. */
   sheetActions?: React.ReactNode;
+  summary?: React.ReactNode;
 }) => {
   const translate = useTranslate();
   const title = triggerAndSheetTitle ?? translate("ra.action.add_filter");
@@ -46,6 +47,7 @@ export const ResponsiveFilters = ({
   const isMobile = useIsMobile();
   const { setFilters, filterValues } = useListContext();
   const [clearCount, setClearCount] = useState(0);
+  const appliedCountId = useId();
 
   const keptFilters = outsideFilters ?? [source];
   const activeFiltersCount = Object.keys(filterValues || {}).filter(
@@ -79,17 +81,26 @@ export const ResponsiveFilters = ({
                 size="icon"
                 className="relative size-9"
                 aria-label={title}
+                aria-describedby={
+                  activeFiltersCount > 0 ? appliedCountId : undefined
+                }
               />
             }
           >
             <ListFilter className="size-[21px]" strokeWidth={1.75} />
             {activeFiltersCount > 0 && (
-              <Badge
-                variant="destructive"
-                className="absolute -top-1 -right-1 h-5 w-5 p-0 text-xs flex items-center justify-center"
-              >
-                {activeFiltersCount}
-              </Badge>
+              <>
+                <span
+                  aria-hidden
+                  data-slot="filter-dot"
+                  className="absolute top-2 right-2 size-2 rounded-full bg-sidebar-nav-highlight"
+                />
+                <span id={appliedCountId} className="sr-only">
+                  {translate("crm.layout.filters_applied", {
+                    smart_count: activeFiltersCount,
+                  })}
+                </span>
+              </>
             )}
           </SheetTrigger>
           <SheetContent
@@ -98,6 +109,7 @@ export const ResponsiveFilters = ({
           >
             <SheetHeader className="-p-4">
               <SheetTitle className="text-xl">{title}</SheetTitle>
+              {summary}
             </SheetHeader>
             <div className="flex-1 overflow-y-auto flex flex-col gap-3 pb-4">
               <Fragment key={clearCount}>{children}</Fragment>

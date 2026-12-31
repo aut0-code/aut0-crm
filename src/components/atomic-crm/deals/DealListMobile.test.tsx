@@ -363,7 +363,7 @@ describe("DealListMobile", () => {
       await expect.poll(cardNames).toEqual(["Bayline group rollout"]);
       await expect
         .element(page.getByRole("button", { name: "Filter deals" }))
-        .toHaveTextContent("1");
+        .toHaveAccessibleDescription("1 applied");
       await expectAddress(screen, "/deals?stage=initial");
 
       await openFilters();
@@ -494,7 +494,7 @@ describe("DealListMobile", () => {
         path: linkWithFilter({ sales_id: OTHER_OWNER_ID }),
       });
       const trigger = screen.getByRole("button", { name: "Filter deals" });
-      await expect.element(trigger).toHaveTextContent("1");
+      await expect.element(trigger).toHaveAccessibleDescription("1 applied");
       const ownedCount = parityDb.deals.filter(
         ({ sales_id }) => sales_id === OTHER_OWNER_ID,
       ).length;

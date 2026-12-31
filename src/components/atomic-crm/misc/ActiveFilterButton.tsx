@@ -1,10 +1,9 @@
 import React from "react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useListContext, useTranslate } from "ra-core";
 import matches from "lodash/matches";
 import pickBy from "lodash/pickBy";
-import { CircleX } from "lucide-react";
+import { X } from "lucide-react";
 
 /**
  * A button that renders only if a specific filter is on, and allows to remove the filter.
@@ -21,14 +20,10 @@ import { CircleX } from "lucide-react";
  */
 export const ActiveFilterButton = ({
   label,
-  size = "sm",
   value,
-  className,
 }: {
   label: React.ReactElement | string;
   value: any;
-  className?: string;
-  size?: "default" | "sm" | "lg" | "icon" | null | undefined;
 }) => {
   const { filterValues, setFilters } = useListContext();
   const translate = useTranslate();
@@ -36,17 +31,12 @@ export const ActiveFilterButton = ({
   const handleClick = () => setFilters(toggleFilter(value, filterValues));
   return isSelected ? (
     <Button
-      variant="secondary"
+      variant="outline"
       onClick={handleClick}
-      className={cn(
-        "cursor-pointer",
-        "flex flex-row items-center justify-between gap-2 px-2 w-full h-8",
-        className,
-      )}
-      size={size}
+      className="h-auto min-h-9 max-w-full shrink gap-2.5 rounded-lg border-selected-border bg-selected px-3 text-left text-[14px] leading-[1.45] font-medium whitespace-normal text-chip-blue-fg hover:bg-selected hover:text-chip-blue-fg"
     >
       {typeof label === "string" ? translate(label, { _: label }) : label}
-      <CircleX className="opacity-50" />
+      <X aria-hidden className="size-3.5" strokeWidth={1.75} />
     </Button>
   ) : null;
 };
