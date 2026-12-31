@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyContactsMobile.tsx`
+- `src/components/atomic-crm/companies/CompanyShow.tsx`, `CompanyHeader.tsx`, `CompanyTypePill.tsx`, `CompanyContactsMobile.tsx`
 - `src/components/atomic-crm/companies/CompanyRoster.tsx`, `useCompanyRoster.ts`
 - `src/components/atomic-crm/companies/CompanyEdit.tsx`, `CompanyInputs.tsx`, `CompanyVendorInputs.tsx`, `vendorFacts.ts`
 - `src/components/atomic-crm/companies/AccountLinks.tsx`, `useAccountLinks.ts`
@@ -85,18 +85,18 @@ console.log("deals of the group:", count);
 READ
 ```
 
-Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile account page has no **Edit company** button. On mobile, the edit page opens only by its address, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. On desktop, the roster is in the contacts tab. On mobile, it is in the Contacts section of the page.
+Run steps 1 to 9 at 1280×800 and 390×844. Run step 10 at 1280×800 only, because the mobile account page has no **Edit company** button. On mobile, the edit page opens only by its address, `http://127.0.0.1:<app_port>/#/companies/<id>`. The steps end in the state they started from, so one seed serves both. An account page is `http://127.0.0.1:<app_port>/#/companies/<id>/show`. The roster is in the **Contacts** tab. The billing links are behind **More company actions** (the `...` button in the header), then **Billing relationships**, which opens a dialog. Following a link in the dialog opens that account and closes the dialog, and a reload closes it too, so open it again on each page.
 
-1. Open the group. Its roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`. The desktop tab reads `3 contacts`.
-2. Under **Billing / RCM firms**, open Ledger RCM. Its **Client practices** are the group and Northside Practice.
+1. Open the group. Its tabs read `Overview`, `Contacts 3`, `Deals 1` and `Activity`. Open **Contacts**. The roster lists Avery and Blake once each as `Doctor`, and Morgan once as `RCM manager`.
+2. Open **Billing relationships** from the header menu. Under **Billing / RCM firms**, open Ledger RCM. The dialog closes. Open **Billing relationships** again: its **Client practices** are the group and Northside Practice.
 3. Open Northside Practice from there. Its roster lists Morgan as `RCM manager` and neither doctor. Open Ledger RCM from its **Billing / RCM firms**, then the group from **Client practices**.
-4. On the group, press **Unlink** next to Ledger RCM and reload. The page still says `No billing or RCM firm is linked yet.` Run the independent read: only the Northside link is left, and everything else matches the baseline.
-5. Open Northside Practice. It still lists Ledger RCM and Morgan. Open Avery's contact page: the note is still there.
-6. On the group, keep **Add as** on `Billing / RCM firm`, choose Ledger RCM under **Company**, press **Link** and reload. Ledger RCM is listed once. The independent read matches the whole baseline.
-7. Repeat steps 4 and 6 with only the keyboard. Focus stays visible.
-8. Open Empty Annex. It says `No contacts found`, `No billing or RCM firm is linked yet.` and `No client practice is linked yet.`
-9. Open the group in two tabs. Unlink Ledger RCM in the first, then reload the second. Choose Ledger RCM in both and press **Link** in the first, then in the second. The second says `These accounts are already linked.`, and the independent read matches the baseline.
-10. On the group, press **Edit** on the **Details** card. **Type (required)** reads `Provider`. Set it to `RCM company` and press **Save company**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type (required)** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type (required)** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
+4. On the group, open **Billing relationships**, press **Unlink** next to Ledger RCM and reload. **Billing relationships** still says `No billing or RCM firm is linked yet.` Run the independent read: only the Northside link is left, and everything else matches the baseline.
+5. Open Northside Practice. **Billing relationships** still lists Ledger RCM, and the **Contacts** tab still lists Morgan. Open Avery's contact page: the note is still there.
+6. On the group, open **Billing relationships**, keep **Add as** on `Billing / RCM firm`, choose Ledger RCM under **Company**, press **Link** and reload. **Billing relationships** lists Ledger RCM once. The independent read matches the whole baseline.
+7. Repeat steps 4 and 6 with only the keyboard, from the header menu on. Focus stays visible, and **Escape** closes the dialog and returns to **More company actions**.
+8. Open Empty Annex. The **Contacts** tab says `No contacts found`. **Billing relationships** says `No billing or RCM firm is linked yet.` and `No client practice is linked yet.`
+9. Open the group in two browser tabs. Unlink Ledger RCM in the first, then reload the second. In **Billing relationships**, choose Ledger RCM in both and press **Link** in the first, then in the second. The second says `These accounts are already linked.`, and the independent read matches the baseline.
+10. On the group, press **Edit** on the **Details** card of the **Overview** tab. **Type (required)** reads `Provider`. Set it to `RCM company` and press **Save company**. Close the `Element updated` notification, because the change is sent when it closes. Open the edit page again and reload it. **Type (required)** reads `RCM company`, and there is no **Current vendor** section. In the independent read, `company_type` of the group is `rcm` and everything else matches the baseline: the links, memberships, notes, activities and `deals of the group: 1`. Then set **Type (required)** back to `Provider`, save and close the notification the same way. The independent read matches the whole baseline.
 
 ## Teardown and evidence
 

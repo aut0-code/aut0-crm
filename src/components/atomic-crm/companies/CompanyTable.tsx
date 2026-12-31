@@ -1,4 +1,3 @@
-import { Building2, type LucideIcon, Stethoscope } from "lucide-react";
 import {
   RecordContextProvider,
   useCreatePath,
@@ -10,11 +9,11 @@ import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { cn } from "@/lib/utils";
 
-import { CHIP_TONES, type ChipTone } from "../misc/redesign/chipTones";
 import { TableShell } from "../misc/redesign/TableShell";
 import { useConfigurationContext } from "../root/ConfigurationContext";
-import type { Company, CompanyType } from "../types";
+import type { Company } from "../types";
 import { CompanyAvatar } from "./CompanyAvatar";
+import { CompanyTypePill } from "./CompanyTypePill";
 import {
   companyLocation,
   VENDOR_LABELS,
@@ -22,11 +21,6 @@ import {
 } from "./companyWording";
 
 const TILE_SIZE = 36;
-
-const TYPE_PILLS: Record<CompanyType, { tone: ChipTone; icon: LucideIcon }> = {
-  provider: { tone: "green", icon: Stethoscope },
-  rcm: { tone: "blue", icon: Building2 },
-};
 
 const NARROW_COLUMNS = cn(
   "max-xl:[&_:is(th,td):is(:nth-child(3),:nth-child(5),:nth-child(6))]:hidden",
@@ -36,22 +30,6 @@ const NARROW_COLUMNS = cn(
   "max-xl:[&_thead_th:nth-child(7)]:w-[20%]!",
   "max-lg:[&_:is(th,td):nth-child(7)]:hidden",
 );
-
-const TypePill = ({ type }: { type: CompanyType }) => {
-  const translate = useTranslate();
-  const { tone, icon: Icon } = TYPE_PILLS[type];
-  return (
-    <span
-      className={cn(
-        "inline-flex h-6 items-center gap-[5px] rounded-full border px-[9px] text-[12.5px] font-medium whitespace-nowrap",
-        CHIP_TONES[tone],
-      )}
-    >
-      <Icon aria-hidden size={13} strokeWidth={2} className="shrink-0" />
-      {translate(`resources.companies.company_types.${type}`)}
-    </span>
-  );
-};
 
 const CurrentVendor = ({ company }: { company: Company }) => {
   const translate = useTranslate();
@@ -114,7 +92,7 @@ const CompanyRow = ({ company }: { company: Company }) => {
         </Link>
       </th>
       <td>
-        <TypePill type={company.company_type ?? "provider"} />
+        <CompanyTypePill type={company.company_type ?? "provider"} />
       </td>
       <td className="truncate">{companyLocation(company)}</td>
       <td className="truncate">

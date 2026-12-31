@@ -5,6 +5,24 @@ const en = {
   new: "New company",
   search: "Search companies",
   load_error: "Companies could not be loaded.",
+  show: {
+    more_actions: "More company actions",
+    new_deal: "New deal",
+    sector_in_place: "%{sector} in %{place}",
+    sizes: {
+      1: "1 employee",
+      10: "2 to 9 employees",
+      50: "10 to 49 employees",
+      250: "50 to 249 employees",
+      500: "250 or more employees",
+    },
+    tabs: {
+      overview: "Overview",
+      contacts: "Contacts %{count}",
+      deals: "Deals %{count}",
+      activity: "Activity",
+    },
+  },
   contacts: {
     table_label: "Contacts at %{name}",
     name: "Name",
@@ -101,6 +119,24 @@ const fr = {
   new: "Nouvelle entreprise",
   search: "Rechercher des entreprises",
   load_error: "Impossible de charger les entreprises.",
+  show: {
+    more_actions: "Autres actions sur l'entreprise",
+    new_deal: "Nouvelle affaire",
+    sector_in_place: "%{sector} à %{place}",
+    sizes: {
+      1: "1 employé",
+      10: "2 à 9 employés",
+      50: "10 à 49 employés",
+      250: "50 à 249 employés",
+      500: "250 employés ou plus",
+    },
+    tabs: {
+      overview: "Vue d'ensemble",
+      contacts: "Contacts %{count}",
+      deals: "Affaires %{count}",
+      activity: "Activité",
+    },
+  },
   contacts: {
     table_label: "Contacts de %{name}",
     name: "Nom",

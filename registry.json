@@ -1375,6 +1375,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/CompanyTypePill.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/CompanyTable.tsx",
           "type": "registry:component"
         },
@@ -1404,6 +1408,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyHeader.tsx",
           "type": "registry:component"
         },
         {
