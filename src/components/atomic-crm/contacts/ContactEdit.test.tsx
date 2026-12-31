@@ -1,11 +1,14 @@
+import type { ComponentProps } from "react";
 import { render } from "vitest-browser-react";
 import {
   buildCompany,
   buildContact,
   buildSale,
+  createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
-import type { Contact } from "../types";
+import { createDataProvider } from "../providers/fakerest";
+import type { Db } from "../providers/fakerest/dataGenerator/types";
 import {
   ContactEditBasic,
   ContactEditWithEmailsAndPhones,
@@ -28,36 +31,56 @@ const buildPicture = async () => {
   return new File([blob], "ada.png", { type: "image/png" });
 };
 
-const renderLena = (path: string, overrides: Partial<Contact> = {}) => {
+const LENA_DATA: Partial<Db> = {
+  companies: [buildCompany({ id: 1, name: "Summit Ortho" })],
+  contacts: [
+    buildContact({
+      id: 1,
+      first_name: "Lena",
+      last_name: "Ortiz",
+      company_id: 1,
+      tags: [2, 1],
+    }),
+  ],
+  tags: [
+    { id: 1, name: "Colorado", color: "#eddcd2" },
+    { id: 2, name: "Owner operator", color: "#fff1e6" },
+    { id: 3, name: "Referral", color: "#c5dedd" },
+  ],
+};
+
+const renderLena = (
+  path: string,
+  dataProvider: ComponentProps<typeof StoryWrapper>["dataProvider"] = {},
+) => {
   const update = vi.fn(async (_resource: string, { data }: any) => ({ data }));
   const screen = render(
     <StoryWrapper
       silent
       initialEntries={[path]}
-      data={{
-        companies: [buildCompany({ id: 1, name: "Summit Ortho" })],
-        contacts: [
-          buildContact({
-            id: 1,
-            first_name: "Lena",
-            last_name: "Ortiz",
-            company_id: 1,
-            tags: [2, 1],
-            ...overrides,
-          }),
-        ],
-        tags: [
-          { id: 1, name: "Colorado", color: "#eddcd2" },
-          { id: 2, name: "Owner operator", color: "#fff1e6" },
-          { id: 3, name: "Referral", color: "#c5dedd" },
-        ],
-      }}
-      dataProvider={{ update: update as any }}
+      data={LENA_DATA}
+      dataProvider={{ ...dataProvider, update: update as any }}
     >
       {null}
     </StoryWrapper>,
   );
   return { screen, update };
+};
+
+const LATE_ANSWER_MS = 500;
+
+// Every input loads its own choices, so any of them can be the last to appear.
+const answerLate = (resource: string, data: Partial<Db>) => {
+  const { getList } = createDataProvider({
+    db: createCrmDb(data),
+    silent: true,
+  });
+  return (async (requested, params) => {
+    if (requested === resource) {
+      await new Promise((resolve) => setTimeout(resolve, LATE_ANSWER_MS));
+    }
+    return getList(requested, params);
+  }) as typeof getList;
 };
 
 const toneOf = (element: Element) => {
@@ -167,15 +190,32 @@ describe("ContactEdit", () => {
       expect(managerField.querySelectorAll("button")).toHaveLength(1);
     });
 
-    it("shows the tags beside Account manager and saves a changed set", async () => {
+    it.each(["sales", "tags"])(
+      "shows the tags beside Account manager when the %s answer last",
+      async (resource) => {
+        const screen = await renderLena("/contacts/1", {
+          getList: answerLate(resource, LENA_DATA),
+        }).screen;
+        const manager = screen.getByRole("combobox", {
+          name: "Account manager",
+        });
+        const tags = screen.getByRole("combobox", { name: "Tags" });
+        await expect
+          .element(tags)
+          .toHaveTextContent("Owner operator, Colorado");
+        await expect.element(manager).toHaveTextContent("Jane Doe");
+
+        expect(tags.element().getBoundingClientRect().y).toBe(
+          manager.element().getBoundingClientRect().y,
+        );
+      },
+    );
+
+    it("saves a changed set of tags", async () => {
       const { screen: rendering, update } = renderLena("/contacts/1");
       const screen = await rendering;
-      const manager = screen.getByRole("combobox", { name: "Account manager" });
       const tags = screen.getByRole("combobox", { name: "Tags" });
       await expect.element(tags).toHaveTextContent("Owner operator, Colorado");
-      expect(tags.element().getBoundingClientRect().y).toBe(
-        manager.element().getBoundingClientRect().y,
-      );
 
       await tags.click();
       await screen.getByRole("option", { name: "Referral" }).click();
