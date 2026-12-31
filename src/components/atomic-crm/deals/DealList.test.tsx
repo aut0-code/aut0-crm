@@ -21,7 +21,10 @@ import {
   CONFIGURATION_STORE_KEY,
   type ConfigurationContextValue,
 } from "../root/ConfigurationContext";
-import { defaultConfiguration } from "../root/defaultConfiguration";
+import {
+  defaultConfiguration,
+  defaultDealStages,
+} from "../root/defaultConfiguration";
 import type { Deal } from "../types";
 import DealList from "./DealList";
 
@@ -817,6 +820,38 @@ describe("moving a card on the board", () => {
       lost: [],
     });
   });
+
+  it.each([
+    {
+      name: "no Lost stage",
+      dealStages: defaultDealStages.filter(({ value }) => value !== "lost"),
+      board: { initial: [1], "in-discussion": [], won: [], lost: [2] },
+    },
+    {
+      name: "no stages",
+      dealStages: [],
+      board: { initial: [1], lost: [2] },
+    },
+  ])(
+    "keeps each deal in its own stage when the settings have $name",
+    async ({ dealStages, board }) => {
+      const { screen, readBoard } = await renderBoard(
+        [
+          buildDeal({ id: 1, stage: "initial" }),
+          buildDeal({ id: 2, stage: "lost" }),
+        ],
+        {
+          store: memoryStore({
+            [CONFIGURATION_STORE_KEY]: { ...defaultConfiguration, dealStages },
+          }),
+        },
+      );
+
+      expect(readBoard()).toEqual(board);
+      const lost = screen.getByRole("region", { name: "Lost" });
+      await expect.element(lost.getByText("No longer counted")).toBeVisible();
+    },
+  );
 
   it("saves a new order inside a column", async () => {
     const { readBoard, readStoredDeals, drag } =
