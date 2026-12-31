@@ -36,15 +36,17 @@ const CONTACTABILITY_FILTERS = [
 
 const API_MAX_ROWS = 1000;
 
+// Pages follow the unique id: with a name shared across a page boundary, sorting
+// by name can repeat one record and skip another.
 const readAll = async <Row extends Company | Contact>(
   dataProvider: DataProvider,
   resource: string,
-  field: string,
+  field: keyof Row & string,
   page = 1,
 ): Promise<Row[]> => {
   const { data } = await dataProvider.getList<Row>(resource, {
     pagination: { page, perPage: API_MAX_ROWS },
-    sort: { field, order: "ASC" },
+    sort: { field: "id", order: "ASC" },
     filter: {},
     meta: { columns: ["id", field] },
   });
@@ -57,12 +59,16 @@ const readAll = async <Row extends Company | Contact>(
 
 const useAllRecords = <Row extends Company | Contact>(
   resource: string,
-  field: string,
+  field: keyof Row & string,
 ) => {
   const dataProvider = useDataProvider();
   return useQuery({
     queryKey: [resource, "filterChoices", field],
-    queryFn: () => readAll<Row>(dataProvider, resource, field),
+    queryFn: async () => {
+      const records = await readAll<Row>(dataProvider, resource, field);
+      const getText = (record: Row) => String(record[field] ?? "");
+      return [...records].sort((a, b) => getText(a).localeCompare(getText(b)));
+    },
   });
 };
 

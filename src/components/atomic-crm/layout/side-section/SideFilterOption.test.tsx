@@ -103,6 +103,25 @@ describe("SideFilterOption", () => {
       .toHaveFocus();
   });
 
+  it.each([
+    ["a value no option offers", { status: "archived" }, 1],
+    ["an owner the options do not list", { sales_id: 7 }, 1],
+    [
+      "both ends of a date range as one filter",
+      { ...SINCE_WEEK_START, ...BEFORE_WEEK_START },
+      1,
+    ],
+    ["two filters", { status: "archived", ...SINCE_WEEK_START }, 2],
+  ])("counts and clears %s", async (_, filter, count) => {
+    const screen = await renderFilters({ ...PAGE_FILTERS, ...filter });
+    const clear = screen.getByRole("button", { name: /^Clear/ });
+
+    await expect.element(clear).toHaveTextContent(`Clear ${count}`);
+    await clear.click();
+
+    await expectAddressFilter(screen, PAGE_FILTERS);
+  });
+
   it("does not apply an option whose value is not known yet", async () => {
     const screen = await renderFilters({ status: "hot" });
 

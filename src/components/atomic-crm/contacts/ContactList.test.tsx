@@ -12,6 +12,7 @@ import {
   Prospects,
   ProspectsMobile,
   ProspectsOverTwoPages,
+  ProspectsWithTwinPractices,
   BulkTagButton,
   NonAdminAccountManagerFilter,
 } from "./ContactList.stories";
@@ -22,6 +23,7 @@ import {
 } from "./ContactList.mobile.stories";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -166,6 +168,40 @@ describe("ContactList", () => {
       .toHaveValue("test");
   });
 
+  it("counts one date filter when two presets share the same cutoff", async () => {
+    vi.setSystemTime(new Date(2026, 10, 3, 12));
+    const cutoff = new Date(2026, 10, 1).toISOString();
+    const screen = await render(<Prospects />);
+    const clear = screen.getByRole("button", { name: /^Clear \d/ });
+
+    await screen.getByRole("button", { name: "Before this month" }).click();
+
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ "last_seen@lte": cutoff });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+    await clear.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({});
+  });
+
+  it("counts a saved date filter that no longer matches a preset", async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12));
+    const cutoff = new Date(2026, 11, 20).toISOString();
+    const screen = await render(
+      <Prospects filter={{ "last_seen@lte": cutoff }} />,
+    );
+    const clear = screen.getByRole("button", { name: /^Clear \d/ });
+    await expect.element(clear).toHaveTextContent("Clear 1");
+
+    await screen
+      .getByRole("button", { name: "Contactable", exact: true })
+      .click();
+
+    await expect.element(clear).toHaveTextContent("Clear 2");
+    await clear.click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({});
+  });
+
   it("offers each specialty once, and names one from an old link", async () => {
     const screen = await render(
       <Prospects filter={{ "title@ilike": "dermat" }} />,
@@ -190,6 +226,20 @@ describe("ContactList", () => {
     await pickSideFilter(screen, "Specialty", "Urology");
 
     await expect.element(screen.getByText("1 prospect")).toBeVisible();
+  });
+
+  it("offers both practices of the same name on either side of a page boundary", async () => {
+    const screen = await render(<ProspectsWithTwinPractices />);
+    await screen.getByRole("button", { name: "Practice", exact: true }).click();
+    await screen.getByPlaceholder("Search", { exact: true }).fill("Twin");
+    const twins = screen.getByRole("option", { name: "Twin Practice" });
+
+    await expect.poll(() => twins.elements()).toHaveLength(2);
+    await twins.nth(1).click();
+
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ company_id: 1001 });
   });
 
   it("keeps the switch on screen when no prospect matches", async () => {

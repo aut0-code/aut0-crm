@@ -22,7 +22,7 @@ export const SideFilterOption = ({
 }) => {
   const { filterValues, setFilters } = useListContext();
   const applied = isFilterApplied(value, filterValues);
-  useRegisterSideFilter({ keys: Object.keys(value), applied });
+  useRegisterSideFilter(Object.keys(value));
 
   return (
     <button

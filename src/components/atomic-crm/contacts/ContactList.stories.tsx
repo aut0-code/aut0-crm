@@ -1,5 +1,9 @@
 import type { Meta } from "@storybook/react-vite";
-import { ResourceContextProvider } from "ra-core";
+import {
+  ResourceContextProvider,
+  type GetListParams,
+  type RaRecord,
+} from "ra-core";
 import type { ComponentProps, ReactNode } from "react";
 import { useLocation } from "react-router";
 
@@ -163,6 +167,47 @@ const contactsOverTwoPages = [
 
 export const ProspectsOverTwoPages = () => (
   <DesktopStory data={{ contacts: contactsOverTwoPages }} />
+);
+
+const TWIN_PRACTICE = "Twin Practice";
+const practicesOverTwoPages = [
+  ...Array.from({ length: API_MAX_ROWS - 1 }, (_, index) =>
+    buildCompany({ id: index + 1, name: "Practice" }),
+  ),
+  buildCompany({ id: API_MAX_ROWS, name: TWIN_PRACTICE }),
+  buildCompany({ id: API_MAX_ROWS + 1, name: TWIN_PRACTICE }),
+];
+
+// Postgres may order rows with equal sort values differently for each page.
+const getPageWithUnstableTies = <Row extends RaRecord>(
+  rows: Row[],
+  { pagination, sort }: GetListParams,
+) => {
+  const { page = 1, perPage = API_MAX_ROWS } = pagination ?? {};
+  const field = sort?.field ?? "id";
+  const tieDirection = page % 2 === 0 ? -1 : 1;
+  const sorted = [...rows].sort((a, b) => {
+    if (a[field] === b[field]) return tieDirection * (+a.id - +b.id);
+    return a[field] < b[field] ? -1 : 1;
+  });
+  return {
+    data: sorted.slice((page - 1) * perPage, page * perPage),
+    total: rows.length,
+  };
+};
+
+export const ProspectsWithTwinPractices = () => (
+  <DesktopStory
+    dataProvider={{
+      getList: async (resource: string, params: GetListParams) => {
+        const rows: Record<string, RaRecord[]> = {
+          companies: practicesOverTwoPages,
+          contacts: successContacts,
+        };
+        return getPageWithUnstableTies(rows[resource] ?? [], params);
+      },
+    }}
+  />
 );
 
 export const ProspectsMobile = () => (

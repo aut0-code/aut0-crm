@@ -2,6 +2,7 @@ import { useContext, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ListContext, useTranslate } from "ra-core";
 import {
+  countAppliedFilters,
   removeFilterKeys,
   SideFilterRegistryContext,
   useSideFilterRegistry,
@@ -24,7 +25,11 @@ export const SideSection = ({
   const listContext = useContext(ListContext);
   const translate = useTranslate();
   const regionRef = useRef<HTMLDivElement>(null);
-  const { register, appliedCount, keys } = useSideFilterRegistry();
+  const { register, keys } = useSideFilterRegistry();
+  const appliedCount = countAppliedFilters(
+    listContext?.filterValues ?? {},
+    keys,
+  );
 
   if (!slot) return null;
 
