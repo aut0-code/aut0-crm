@@ -65,7 +65,13 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
     await dismissToast("Element created");
   }
 
-  await expect(page.locator(isMobile ? "h2" : "h5")).toHaveText("Jane Smith");
+  await expect(
+    page.getByRole("heading", {
+      level: isMobile ? 2 : 5,
+      name: "Jane Smith",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(page.getByText("CEO at Smith Corp")).toBeVisible();
 
   await menu.goToDashboard();
