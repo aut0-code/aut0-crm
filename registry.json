@@ -632,11 +632,31 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/index.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/formatDateLabel.ts",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/misc/redesign/avatarUtils.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/redesign/Toast.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/redesign/ListSkeleton.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/redesign/EmptyState.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/redesign/AlertBanner.tsx",
           "type": "registry:component"
         },
         {

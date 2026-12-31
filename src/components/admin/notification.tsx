@@ -3,6 +3,7 @@ import { useCallback, useEffect } from "react";
 import type { ToasterProps } from "sonner";
 import { Toaster, toast } from "sonner";
 import { useTheme } from "@/components/admin/use-theme";
+import { Toast } from "@/components/atomic-crm/misc/redesign";
 import {
   CloseNotificationContext,
   useNotificationContext,
@@ -58,21 +59,15 @@ export const Notification = (props: ToasterProps) => {
 
         const mutation = takeMutation();
 
-        const handleExited = () => {
-          if (undoable) {
-            if (mutation) {
-              mutation({ isUndo: false });
-            }
-            window.removeEventListener("beforeunload", beforeunload);
-          }
-        };
-
-        const handleUndo = () => {
-          if (mutation) {
-            mutation({ isUndo: true });
-          }
+        // Sonner also reports a dismissal after an undo, which must not save.
+        let isSettled = false;
+        const settle = (isUndo: boolean) => {
+          if (!undoable || isSettled) return;
+          isSettled = true;
+          mutation?.({ isUndo });
           window.removeEventListener("beforeunload", beforeunload);
         };
+        const handleExited = () => settle(false);
 
         const finalMessage = message
           ? typeof message === "string"
@@ -85,17 +80,38 @@ export const Notification = (props: ToasterProps) => {
         const duration =
           autoHideDuration === null ? Infinity : autoHideDuration;
 
-        toast[type](finalMessage, {
-          duration,
-          action: undoable
-            ? {
-                label: translate("ra.action.undo"),
-                onClick: handleUndo,
+        toast.custom(
+          (id) => (
+            <Toast
+              type={type}
+              message={finalMessage}
+              action={
+                undoable
+                  ? {
+                      label: translate("ra.action.undo"),
+                      onClick: () => {
+                        settle(true);
+                        toast.dismiss(id);
+                      },
+                    }
+                  : undefined
               }
-            : undefined,
-          onDismiss: handleExited,
-          onAutoClose: handleExited,
-        });
+              onClose={() => {
+                handleExited();
+                toast.dismiss(id);
+              }}
+              closeLabel="Close toast"
+            />
+          ),
+          {
+            duration,
+            // Above 600px, sonner sizes only the toasts it styles itself.
+            className:
+              "w-full data-[expanded=false]:data-[front=false]:overflow-hidden",
+            onDismiss: handleExited,
+            onAutoClose: handleExited,
+          },
+        );
       }
     }
   }, [notifications, takeMutation, takeNotification, translate]);
@@ -112,6 +128,7 @@ export const Notification = (props: ToasterProps) => {
         theme={theme}
         closeButton
         position="bottom-center"
+        style={{ fontFamily: "var(--font-sans)" }}
         {...props}
       />
     </CloseNotificationContext.Provider>
