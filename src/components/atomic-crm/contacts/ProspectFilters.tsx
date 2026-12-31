@@ -1,6 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { Building2, PhoneCall, Stethoscope } from "lucide-react";
 import {
+  type DataProvider,
   FilterLiveForm,
+  useDataProvider,
   useGetOne,
   useListContext,
   useTranslate,
@@ -12,8 +15,13 @@ import { ToggleFilterButton } from "@/components/admin/toggle-filter-button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 import { FilterCategory } from "../filters/FilterCategory";
+import {
+  SideFilterGroup,
+  SideFilterOption,
+  SideFilterSelect,
+} from "../layout/side-section";
 import { ActiveFilterButton } from "../misc/ActiveFilterButton";
-import type { Company } from "../types";
+import type { Company, Contact } from "../types";
 
 const CONTACTABILITY_FILTERS = [
   {
@@ -25,6 +33,93 @@ const CONTACTABILITY_FILTERS = [
     value: { prospect_contactable: false },
   },
 ];
+
+const API_MAX_ROWS = 1000;
+
+const readAll = async <Row extends Company | Contact>(
+  dataProvider: DataProvider,
+  resource: string,
+  field: string,
+  page = 1,
+): Promise<Row[]> => {
+  const { data } = await dataProvider.getList<Row>(resource, {
+    pagination: { page, perPage: API_MAX_ROWS },
+    sort: { field, order: "ASC" },
+    filter: {},
+    meta: { columns: ["id", field] },
+  });
+  if (data.length < API_MAX_ROWS) return data;
+  return [
+    ...data,
+    ...(await readAll<Row>(dataProvider, resource, field, page + 1)),
+  ];
+};
+
+const useAllRecords = <Row extends Company | Contact>(
+  resource: string,
+  field: string,
+) => {
+  const dataProvider = useDataProvider();
+  return useQuery({
+    queryKey: [resource, "filterChoices", field],
+    queryFn: () => readAll<Row>(dataProvider, resource, field),
+  });
+};
+
+export const ProspectSideFilters = () => {
+  const translate = useTranslate();
+  const { filterValues } = useListContext();
+  const { data: practices } = useAllRecords<Company>("companies", "name");
+  const { data: contacts } = useAllRecords<Contact>("contacts", "title");
+  const specialties =
+    contacts &&
+    new Set(
+      [
+        ...contacts.map(({ title }) => title?.trim()),
+        filterValues["title@ilike"],
+      ].filter(Boolean),
+    );
+
+  return (
+    <>
+      <SideFilterGroup
+        icon={Building2}
+        label={translate("resources.contacts.filters.practice")}
+      >
+        <SideFilterSelect
+          source="company_id"
+          placeholder={translate("crm.contacts.side.any_practice")}
+          choices={practices?.map(({ id, name }) => ({ id, label: name }))}
+        />
+      </SideFilterGroup>
+      <SideFilterGroup
+        icon={Stethoscope}
+        label={translate("resources.contacts.filters.specialty")}
+      >
+        <SideFilterSelect
+          source="title@ilike"
+          placeholder={translate("crm.contacts.side.any_specialty")}
+          choices={
+            specialties &&
+            [...specialties].map((title) => ({ id: title, label: title }))
+          }
+        />
+      </SideFilterGroup>
+      <SideFilterGroup
+        icon={PhoneCall}
+        label={translate("resources.contacts.filters.contactability")}
+      >
+        {CONTACTABILITY_FILTERS.map(({ label, value }) => (
+          <SideFilterOption
+            key={label}
+            label={translate(label)}
+            value={value}
+          />
+        ))}
+      </SideFilterGroup>
+    </>
+  );
+};
 
 export const ProspectFilters = () => {
   const translate = useTranslate();

@@ -1,6 +1,9 @@
 import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
+import type { ComponentProps, ReactNode } from "react";
+import { useLocation } from "react-router";
 
+import { SideSectionSlot } from "../layout/side-section";
 import { ContactList, ContactListMobile } from "./ContactList";
 
 import {
@@ -19,6 +22,30 @@ const meta = {
 
 export default meta;
 
+const SideMenuLayout = ({ children }: { children: ReactNode }) => (
+  <div className="flex">
+    <aside className="flex h-screen w-58 flex-none flex-col bg-sidebar-gradient px-3.5 text-white">
+      <SideSectionSlot />
+    </aside>
+    <main className="min-w-0 flex-1 px-8">
+      {children}
+      <output aria-label="Address filter">
+        {new URLSearchParams(useLocation().search).get("filter")}
+      </output>
+    </main>
+  </div>
+);
+
+const DesktopStory = (
+  props: Omit<ComponentProps<typeof StoryWrapper>, "children" | "layout">,
+) => (
+  <StoryWrapper {...props} layout={SideMenuLayout}>
+    <ResourceContextProvider value="contacts">
+      <ContactList />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
 const successContacts = [
   buildContact({
     first_name: "Ada",
@@ -36,24 +63,14 @@ const successContacts = [
   }),
 ];
 
-export const DesktopEmpty = () => (
-  <StoryWrapper>
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
-);
+export const DesktopEmpty = () => <DesktopStory />;
 
 export const DesktopSuccess = () => (
-  <StoryWrapper data={{ contacts: successContacts }}>
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
+  <DesktopStory data={{ contacts: successContacts }} />
 );
 
 export const DesktopLoading = () => (
-  <StoryWrapper
+  <DesktopStory
     dataProvider={{
       getList: async (resource) => {
         if (resource === "contacts") {
@@ -62,15 +79,11 @@ export const DesktopLoading = () => (
         return { data: [], total: 0 };
       },
     }}
-  >
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
+  />
 );
 
 export const DesktopError = () => (
-  <StoryWrapper
+  <DesktopStory
     dataProvider={{
       getList: async (resource) => {
         if (resource === "contacts") {
@@ -79,11 +92,7 @@ export const DesktopError = () => (
         return { data: [], total: 0 };
       },
     }}
-  >
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
+  />
 );
 
 // FakeRest compares filters with record fields, so the records carry the filter keys.
@@ -124,14 +133,36 @@ const prospects = [
 const dataForProspects = {
   companies: [buildCompany({ id: 1, name: "Harbor" })],
   contacts: prospects,
+  sales: [
+    buildSale({ first_name: "Jane", id: 0 }),
+    buildSale({ first_name: "Marie", id: 1, last_name: "Curie", user_id: "1" }),
+  ],
+  tags: [{ color: "#A5B4FC", id: 1, name: "VIP" }],
 };
 
-export const Prospects = () => (
-  <StoryWrapper data={dataForProspects}>
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
+export const Prospects = ({
+  filter = {},
+}: {
+  filter?: Record<string, unknown>;
+}) => (
+  <DesktopStory
+    data={dataForProspects}
+    initialEntries={[
+      `/?${new URLSearchParams({ filter: JSON.stringify(filter) })}`,
+    ]}
+  />
+);
+
+const API_MAX_ROWS = 1000;
+const contactsOverTwoPages = [
+  ...Array.from({ length: API_MAX_ROWS }, (_, index) =>
+    buildContact({ id: index + 1, title: "Dermatology" }),
+  ),
+  buildContact({ id: API_MAX_ROWS + 1, title: "Urology" }),
+];
+
+export const ProspectsOverTwoPages = () => (
+  <DesktopStory data={{ contacts: contactsOverTwoPages }} />
 );
 
 export const ProspectsMobile = () => (
@@ -160,13 +191,7 @@ const dataForBulkAddTag = {
   tags: [{ color: "#A5B4FC", id: 1, name: "VIP" }],
 };
 
-export const BulkTagButton = () => (
-  <StoryWrapper data={dataForBulkAddTag}>
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
-);
+export const BulkTagButton = () => <DesktopStory data={dataForBulkAddTag} />;
 
 const dataForAccountManagerFilter = {
   contacts: [
@@ -197,22 +222,22 @@ const dataForAccountManagerFilter = {
 };
 
 export const AdminAccountManagerFilter = () => (
+  <DesktopStory data={dataForAccountManagerFilter} />
+);
+
+export const AdminAccountManagerFilterMobile = () => (
   <StoryWrapper data={dataForAccountManagerFilter}>
     <ResourceContextProvider value="contacts">
-      <ContactList />
+      <ContactListMobile />
     </ResourceContextProvider>
   </StoryWrapper>
 );
 
 export const NonAdminAccountManagerFilter = () => (
-  <StoryWrapper
+  <DesktopStory
     authProvider={{
       canAccess: async ({ resource }) => resource !== "sales",
     }}
     data={dataForAccountManagerFilter}
-  >
-    <ResourceContextProvider value="contacts">
-      <ContactList />
-    </ResourceContextProvider>
-  </StoryWrapper>
+  />
 );
