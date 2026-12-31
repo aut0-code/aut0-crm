@@ -4,10 +4,17 @@ import { render } from "vitest-browser-react";
 import {
   buildCompany,
   buildContact,
+  buildDeal,
   buildDealWithRequiredFieldsOnly,
+  createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
+import { createDataProvider } from "../providers/fakerest";
+import { i18nProvider } from "../providers/commons/i18nProvider";
 import { config } from "../root/config";
+import type { Company, Contact, Deal, ProspectChannelStatus } from "../types";
+import { AccountLinksDialog } from "./AccountLinks";
+import { CompanyContactsTable, CompanyRoster } from "./CompanyRoster";
 import { CompanyShow } from "./CompanyShow";
 
 const mockIsMobile = vi.hoisted(() => vi.fn(() => true));
@@ -185,6 +192,437 @@ describe("CompanyShow on desktop", () => {
   });
 });
 
+describe("CompanyShow right column", () => {
+  const summit: Partial<Company> = {
+    id: 1,
+    name: "Summit Ortho",
+    address: "",
+    city: "Denver",
+    state_abbr: "CO",
+    zipcode: "",
+    country: "",
+    website: "summitortho.example",
+    phone_number: "(555) 010-0140",
+    created_at: "2026-12-01T14:00:00.000Z",
+    description: "Physician-owned group with four surgeons.",
+    nb_deals: 2,
+    vendor_arrangement: "outside_vendor",
+    vendor_name: "Meridian Claims Law",
+    vendor_type: "law_firm",
+    vendor_handles: "NSA disputes",
+    vendor_known: "Works on contingency.",
+    vendor_source: "Learned on a call",
+    vendor_learned_on: "2026-12-17",
+    vendor_recorded_by: 0,
+  };
+  const pilot: Partial<Deal> = {
+    id: 1,
+    name: "Summit Ortho pilot",
+    stage: "in-discussion",
+    expected_closing_date: "2027-01-29",
+    amount: 90720,
+    cases_per_month: 60,
+    win_rate_percent: 70,
+    average_award: 1200,
+    fee_percent: 15,
+  };
+  const addOn: Partial<Deal> = {
+    id: 2,
+    name: "Hand surgery add-on",
+    stage: "initial",
+    expected_closing_date: "2027-03-12",
+    amount: 18000,
+    fee_percent: 15,
+  };
+
+  const renderCompany = (
+    company: Partial<Company>,
+    {
+      deals = [],
+      path = "/companies/1/show",
+      ...props
+    }: { deals?: Partial<Deal>[]; path?: string } & Partial<
+      Parameters<typeof StoryWrapper>[0]
+    > = {},
+  ) =>
+    render(
+      <StoryWrapper
+        data={{
+          companies: [
+            buildCompany(company),
+            buildCompany({ id: 9, name: "Clearpath", company_type: "rcm" }),
+          ],
+          deals: deals.map((deal) => buildDeal(deal)),
+        }}
+        initialEntries={[path]}
+        {...props}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+  const buildDeals = (prefix: string, count: number): Partial<Deal>[] =>
+    Array.from({ length: count }, (_, index) => ({
+      id: index + 1,
+      index,
+      name: `${prefix} ${String(index + 1).padStart(2, "0")}`,
+    }));
+
+  const buildArchivedDeals = (count: number): Partial<Deal>[] =>
+    buildDeals("Archived", count).map((deal) => ({
+      ...deal,
+      id: Number(deal.id) + 100,
+      archived_at: "2026-12-01T09:00:00.000Z",
+    }));
+
+  // The activity panel links to the deals too, and stays mounted for a moment
+  // after the switch to the deals tab.
+  const dealsPanel = (
+    screen: Awaited<ReturnType<typeof renderCompany>>,
+    count: number,
+  ) => screen.getByRole("tabpanel", { name: `${count} deals`, exact: true });
+
+  const listedDeals = (panel: ReturnType<typeof dealsPanel>, prefix: string) =>
+    panel.getByRole("link", { name: new RegExp(`^${prefix} \\d`) }).elements();
+
+  const expectText = (region: string) =>
+    expect.poll(
+      () =>
+        document.querySelector(`[data-region="${region}"]`)?.textContent ??
+        null,
+    );
+
+  beforeEach(() => {
+    mockIsMobile.mockReturnValue(false);
+    vi.setSystemTime(new Date("2026-12-30T15:05:00.000Z"));
+    return async () => {
+      vi.useRealTimers();
+      await i18nProvider.changeLocale("en");
+    };
+  });
+
+  it("shows the deals with fee, stage, expected date and estimate, those in discussion first", async () => {
+    const screen = await renderCompany(summit, { deals: [addOn, pilot] });
+
+    await expectText("deals").toBeTruthy();
+    await expect
+      .element(screen.getByRole("link", { name: /Summit Ortho pilot 15%/ }))
+      .toHaveAttribute("href", "/deals/1/show");
+    await expectText("deals").toContain(
+      "DealsSummit Ortho pilot15% of winsIn discussion, expected Jan 29. Est. $91K a year" +
+        "Hand surgery add-on15% of winsInitial, expected Mar 12. Est. $18K a year",
+    );
+    await expect
+      .element(
+        screen.getByRole("img", {
+          name: "Progress: In discussion, step 2 of 5",
+        }),
+      )
+      .toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<Deal>, string]>([
+    ["no amount", { amount: null }, "No estimate yet"],
+    ["the former default amount", { amount: 0 }, "No estimate yet"],
+    [
+      "an amount worked out as 0",
+      { ...pilot, win_rate_percent: 0, amount: 0 },
+      "Est. $0 a year",
+    ],
+    ["less than a thousand", { amount: 500 }, "Est. $500 a year"],
+    ["more than a million", { amount: 1250400 }, "Est. $1.25M a year"],
+  ])(
+    "shows the estimate of a deal with %s on the overview and the deals tab",
+    async (_, deal, expected) => {
+      const screen = await renderCompany(
+        { id: 1, nb_deals: 1 },
+        { deals: [{ ...deal, id: 1, name: "Only deal" }] },
+      );
+      await expectText("deals").toContain(expected);
+
+      await screen.getByRole("tab", { name: "1 deal" }).click();
+
+      const link = screen.getByRole("link", { name: /^Only deal/ });
+      await expect
+        .poll(() => link.query()?.textContent)
+        .toContain(`${expected}, Other`);
+    },
+  );
+
+  it("leaves out the fee of a deal that has none", async () => {
+    await renderCompany({ id: 1 }, { deals: [{ fee_percent: null }] });
+
+    await expectText("deals").toContain("Acme deal");
+    await expectText("deals").not.toContain("of wins");
+  });
+
+  it.each<[string, Partial<Deal>, string, string]>([
+    [
+      "signed",
+      { stage: "won", signed_on: "2026-12-19" },
+      "Won, signed Dec 19.",
+      "Progress: Won, step 3 of 5",
+    ],
+    [
+      "onboarded",
+      { stage: "won", signed_on: "2026-12-19", onboarded_on: "2026-12-28" },
+      "Won, onboarded Dec 28.",
+      "Progress: Onboarded, step 4 of 5",
+    ],
+    [
+      "used",
+      {
+        stage: "won",
+        onboarded_on: "2026-12-28",
+        first_used_on: "2026-12-29",
+      },
+      "Won, in use since Dec 29.",
+      "Progress: First use, step 5 of 5",
+    ],
+  ])("shows how far a %s deal is", async (_, deal, status, progress) => {
+    const screen = await renderCompany({ id: 1 }, { deals: [deal] });
+
+    await expectText("deals").toContain(status);
+    await expect
+      .element(screen.getByRole("img", { name: progress, exact: true }))
+      .toBeInTheDocument();
+  });
+
+  it("shows why a deal was lost, without progress", async () => {
+    const screen = await renderCompany(
+      { id: 1 },
+      { deals: [{ stage: "lost", lost_reason: "Chose another vendor." }] },
+    );
+
+    await expectText("deals").toContain("Lost, Chose another vendor. Est.");
+    await expect
+      .element(screen.getByRole("img", { name: /Progress/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("shows five deals without the archived one, and opens the deals tab for the rest", async () => {
+    const deals = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      index,
+      name: `Deal ${index + 1}`,
+    }));
+    const archived = {
+      id: 7,
+      name: "Archived deal",
+      archived_at: "2026-12-01T09:00:00.000Z",
+    };
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 7 },
+      { deals: [...deals, archived] },
+    );
+    await expectText("deals").toContain("Deal 5");
+    await expectText("deals").not.toContain("Deal 6");
+    await expectText("deals").not.toContain("Archived deal");
+
+    await screen.getByRole("link", { name: "View all deals (6)" }).click();
+
+    await expect
+      .element(dealsPanel(screen, 6).getByRole("link", { name: /^Deal 6/ }))
+      .toBeVisible();
+  });
+
+  it("reaches all the deals the card counts when archived ones would fill the page", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 26 },
+      { deals: [...buildDeals("Deal", 6), ...buildArchivedDeals(20)] },
+    );
+
+    await screen.getByRole("link", { name: "View all deals (6)" }).click();
+
+    const panel = dealsPanel(screen, 6);
+    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(6);
+    expect(listedDeals(panel, "Archived")).toHaveLength(0);
+    await expect
+      .element(screen.getByRole("tab", { name: "6 deals" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Go to next page" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("reaches the deals past the first page", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 26 },
+      { deals: buildDeals("Deal", 26) },
+    );
+    await screen.getByRole("link", { name: "View all deals (26)" }).click();
+    const panel = dealsPanel(screen, 26);
+    await expect.poll(() => listedDeals(panel, "Deal")).toHaveLength(25);
+
+    await screen.getByRole("link", { name: "Go to next page" }).click();
+
+    await expect
+      .element(panel.getByRole("link", { name: /^Deal 26/ }))
+      .toBeVisible();
+    expect(listedDeals(panel, "Deal")).toHaveLength(1);
+  });
+
+  it("says that a company with only archived deals has none on the deals tab", async () => {
+    const screen = await renderCompany(
+      { id: 1, nb_deals: 2 },
+      { deals: buildArchivedDeals(2), path: "/companies/1/show/deals" },
+    );
+
+    await expect.element(screen.getByText("No deals yet.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: /deal/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("says that a company has no deals", async () => {
+    await renderCompany({ id: 1 });
+
+    await expectText("deals").toContain("No deals yet.");
+  });
+
+  it("loads the deals again after a failure", { timeout: 30000 }, async () => {
+    let isFailing = true;
+    const screen = await renderCompany(
+      { id: 1 },
+      {
+        dataProvider: {
+          getManyReference: async () => {
+            if (isFailing) throw new Error("raw error");
+            return { data: [buildDeal()] as any[], total: 1 };
+          },
+        },
+      },
+    );
+    await expect
+      .element(screen.getByText("Deals could not be loaded."), {
+        timeout: 20000,
+      })
+      .toBeVisible();
+
+    isFailing = false;
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    await expect
+      .element(screen.getByRole("link", { name: /Acme deal/ }))
+      .toBeVisible();
+  });
+
+  it("shows what we know about the current vendor and where we learned it", async () => {
+    const screen = await renderCompany(summit);
+
+    await expectText("current-vendor").toMatch(
+      /^Current vendorEditNSA disputesMeridian Claims LawLaw firmWorks on contingency\.Learned on a call, Dec 17, Jane DoeFor our own context\. Nothing is connected to this vendor\.$/,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "Meridian Claims Law" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("link", { name: "Edit" }).first())
+      .toHaveAttribute("href", "/companies/1");
+  });
+
+  it.each([
+    ["the recorded name", "Clearpath RCM", "Clearpath RCM"],
+    ["the company name when none was recorded", null, "Clearpath"],
+  ])(
+    "links a vendor we track to its company with %s",
+    async (_, vendor_name, name) => {
+      const screen = await renderCompany({
+        ...summit,
+        vendor_name,
+        vendor_company_id: 9,
+      });
+
+      await expect
+        .element(screen.getByRole("link", { name, exact: true }))
+        .toHaveAttribute("href", "/companies/9/show");
+    },
+  );
+
+  it("shows that a provider handles disputes in house", async () => {
+    await renderCompany({ id: 1, vendor_arrangement: "in_house" });
+
+    await expectText("current-vendor").toContain(
+      "In houseFor our own context. Nothing is connected to this vendor.",
+    );
+  });
+
+  it.each([undefined, null, "not_known" as const])(
+    "asks for the vendor when the arrangement is %s",
+    async (vendor_arrangement) => {
+      const screen = await renderCompany({ id: 1, vendor_arrangement });
+
+      await expectText("not-known-yet").toContain(
+        "We do not know who handles their billing or NSA disputes.",
+      );
+      await expect
+        .element(screen.getByRole("link", { name: "Add what you know" }))
+        .toHaveAttribute("href", "/companies/1");
+      await expectText("current-vendor").toBeNull();
+    },
+  );
+
+  it("shows no vendor card on an RCM company", async () => {
+    const screen = await renderCompany({ id: 1, company_type: "rcm" });
+
+    await expectText("details").toBeTruthy();
+    await expect
+      .element(screen.getByRole("heading", { name: "Current vendor" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("lists the details and the description", async () => {
+    const screen = await renderCompany(summit);
+
+    await expectText("details").toMatch(
+      /^DetailsEditWebsitesummitortho\.examplePhone\(555\) 010-0140AddressDenver, COAccount managerJane DoeAddedDec 1$/,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "summitortho.example" }))
+      .toHaveAttribute("href", "https://summitortho.example");
+    await expectText("about").toContain(
+      "AboutPhysician-owned group with four surgeons.",
+    );
+  });
+
+  it("writes a full address on one line, and shows no About card without a description", async () => {
+    await renderCompany({ id: 1 });
+
+    await expectText("details").toContain(
+      "1 Infinite Loop, Cupertino, CA 95014, USA",
+    );
+    await expectText("about").toBeNull();
+  });
+
+  it("speaks French", async () => {
+    await i18nProvider.changeLocale("fr");
+    await renderCompany(summit, { deals: [pilot], i18nProvider });
+
+    await expectText("deals").toMatch(
+      /15 % des dossiers gagnés.*prévue le 29 janv\.\. Est\. 91\sk\s\$ par an/,
+    );
+    await expectText("current-vendor").toContain("Prestataire actuel");
+  });
+
+  it.each([768, 1024, 1440, 1920])(
+    "does not scroll sideways at %i px",
+    async (width) => {
+      await page.viewport(width, 900);
+      onTestFinished(() => page.viewport(1280, 800));
+      const long = "Unbroken".repeat(30);
+
+      await renderCompany(
+        { ...summit, vendor_name: long, description: long },
+        { deals: [{ ...pilot, name: long }] },
+      );
+
+      await expectText("about").toBeTruthy();
+      await expectText("deals").toContain(long);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+});
+
 describe("CompanyShow account roster and billing links", () => {
   type Row = Record<string, unknown>;
 
@@ -251,13 +689,17 @@ describe("CompanyShow account roster and billing links", () => {
     return reply(200, tables[table].filter(isMatch));
   };
 
-  const renderPage = (path: string) =>
+  const renderPage = (
+    path: string,
+    props: Partial<Parameters<typeof StoryWrapper>[0]> = {},
+  ) =>
     render(
       <StoryWrapper
         data={{ companies: [group, firm], contacts: [doctor, manager] }}
         initialEntries={[path]}
+        {...props}
       >
-        {null}
+        {props.children ?? null}
       </StoryWrapper>,
     );
 
@@ -281,8 +723,13 @@ describe("CompanyShow account roster and billing links", () => {
   const rosterLoading = (screen: Screen) =>
     screen.getByRole("status", { name: "Loading...", exact: true });
 
-  const openLinkedAccount = (screen: Screen, name: string) =>
-    screen.getByRole("region").getByRole("link", { name }).click();
+  // Waits for the new page, or the next click could land on the previous one.
+  const openLinkedAccount = async (screen: Screen, name: string) => {
+    await screen.getByRole("region").getByRole("link", { name }).click();
+    await expect
+      .element(screen.getByRole("heading", { name, exact: true }))
+      .toBeVisible();
+  };
 
   const billingFirms = (screen: Screen) =>
     screen.getByRole("region", { name: "Billing / RCM firms" });
@@ -339,7 +786,7 @@ describe("CompanyShow account roster and billing links", () => {
       await page.viewport(width, height);
     });
 
-    // A company opened for the first time starts on the desktop Activity tab.
+    // A company opened from a link starts on the desktop Activity tab.
     const openRoster = async (screen: Screen) => {
       if (!isMobile)
         await screen.getByRole("tab", { name: /contact/i }).click();
@@ -364,6 +811,24 @@ describe("CompanyShow account roster and billing links", () => {
         .toBeVisible();
       expect(doctorLink.elements()).toHaveLength(1);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    });
+
+    it("lists a contact without any activity after the recent ones", async () => {
+      tables.contacts_summary = [
+        { ...doctor, last_seen: null },
+        { ...manager, last_seen: "2026-12-09T14:00:00+00:00" },
+      ];
+
+      const screen = await renderPage(rosterPath);
+
+      await expect
+        .poll(() =>
+          screen
+            .getByRole("link", { name: /Avery Test|Casey Sample/ })
+            .elements()
+            .map(({ textContent }) => textContent?.match(/Avery|Casey/)?.[0]),
+        )
+        .toEqual(["Casey", "Avery"]);
     });
 
     it("explains that the roster is empty", async () => {
@@ -439,6 +904,7 @@ describe("CompanyShow account roster and billing links", () => {
       await expect.element(screen.getByText("No contacts found")).toBeVisible();
 
       await openLinkedAccount(screen, "Test Group");
+      await openRoster(screen);
 
       await expect.element(rosterLoading(screen)).toBeVisible();
       await expect
@@ -471,6 +937,7 @@ describe("CompanyShow account roster and billing links", () => {
         await expect.element(previousContact).toBeVisible();
 
         await openLinkedAccount(screen, "Test Firm");
+        await openRoster(screen);
         failingTable = "contact_company_memberships";
         releaseRoster();
 
@@ -540,6 +1007,371 @@ describe("CompanyShow account roster and billing links", () => {
     });
   });
 
+  describe("contacts table", () => {
+    const SUMMIT = 3;
+    const QUERY_RETRIES_TIMEOUT_MS = 20000;
+    const contactsPath = `/companies/${SUMMIT}/show/contacts`;
+    const summit = buildCompany({ id: SUMMIT, name: "Summit Ortho" });
+    const buildSummitContact = (
+      id: number,
+      name: [first: string, last: string],
+      overrides: Partial<Contact>,
+    ) =>
+      buildContact({
+        id,
+        company_id: SUMMIT,
+        first_name: name[0],
+        last_name: name[1],
+        ...overrides,
+      });
+    const reachable = (channel_status: ProspectChannelStatus) => ({
+      channel_status,
+      outreach_channel: null,
+    });
+    const people = [
+      buildSummitContact(31, ["Summit Billing", "Office"], {
+        title: "Shared inbox",
+        status: "cold",
+        last_seen: "2026-12-04T14:00:00+00:00",
+        prospect: reachable("shared"),
+      }),
+      buildSummitContact(32, ["Ravi", "Menon"], {
+        title: "Hand surgery",
+        status: "warm",
+        last_seen: "2026-12-09T14:00:00+00:00",
+        prospect: reachable("shared"),
+      }),
+      buildSummitContact(33, ["Tomas", "Berg"], {
+        title: "Practice administrator",
+        status: "in-contract",
+        last_seen: "2026-12-17T14:00:00+00:00",
+        prospect: reachable("direct"),
+      }),
+      buildSummitContact(34, ["Lena", "Ortiz"], {
+        title: "Orthopedic surgery",
+        status: "hot",
+        last_seen: "2026-12-30T14:40:00+00:00",
+        prospect: reachable("direct"),
+      }),
+    ];
+
+    const renderContacts = (
+      contacts: Contact[],
+      props: Parameters<typeof renderPage>[1] = {},
+    ) => {
+      tables.contacts_summary = contacts.map(
+        ({ prospect: _prospect, ...contact }) => contact,
+      );
+      return renderPage(contactsPath, {
+        data: { companies: [summit], contacts },
+        ...props,
+      });
+    };
+
+    const cellsOf = (table: Element | null) =>
+      [...(table?.querySelectorAll("tbody tr") ?? [])].map((row) =>
+        [...row.children].map((cell) => (cell as HTMLElement).innerText),
+      );
+    const findTable = () => document.querySelector('[data-region="contacts"]');
+
+    beforeEach(async () => {
+      mockIsMobile.mockReturnValue(false);
+      await page.viewport(1440, 1270);
+      vi.setSystemTime(new Date("2026-12-30T15:05:00.000Z"));
+      return async () => {
+        vi.useRealTimers();
+        await i18nProvider.changeLocale("en");
+      };
+    });
+
+    it("lists the people of Summit Ortho by last activity, with reach and status", async () => {
+      const screen = await renderContacts(people);
+
+      await expect
+        .poll(() => cellsOf(findTable()))
+        .toEqual([
+          ["LO\nLena Ortiz\nOrthopedic surgery", "Direct", "Hot", "Today"],
+          [
+            "TB\nTomas Berg\nPractice administrator",
+            "Direct",
+            "In contract",
+            "Dec 17",
+          ],
+          ["RM\nRavi Menon\nHand surgery", "Shared office", "Warm", "Dec 9"],
+          [
+            "SB\nSummit Billing Office\nShared inbox",
+            "Shared office",
+            "Cold",
+            "Dec 4",
+          ],
+        ]);
+      const table = screen.getByRole("table", {
+        name: "Contacts at Summit Ortho",
+      });
+      expect(
+        table
+          .getByRole("columnheader")
+          .elements()
+          .map(({ textContent }) => textContent),
+      ).toEqual(["Name", "Reach", "Status", "Last activity"]);
+      expect(table.element().outerHTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    });
+
+    it("keeps a missing date last when the activity sort is reversed", async () => {
+      tables.contacts_summary = [
+        people[0],
+        { ...people[1], last_seen: null },
+        people[2],
+      ];
+      const screen = await renderPage(contactsPath, {
+        data: { companies: [summit], contacts: people },
+      });
+      const activityDates = () =>
+        cellsOf(findTable()).map(([, , , lastActivity]) => lastActivity);
+      await expect.poll(activityDates).toEqual(["Dec 17", "Dec 4", ""]);
+
+      await screen.getByRole("button", { name: /Sort by/ }).click();
+      await screen.getByRole("menuitem", { name: /Last seen/ }).click();
+
+      await expect.poll(activityDates).toEqual(["Dec 4", "Dec 17", ""]);
+    });
+
+    it("tells people who must not be contacted from people without a channel", async () => {
+      await renderContacts([
+        { ...people[3], prospect: reachable("blocked") },
+        { ...people[2], prospect: reachable("none") },
+      ]);
+
+      await expect
+        .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+        .toEqual(["Do not contact", "No channel"]);
+    });
+
+    it("speaks French", async () => {
+      await i18nProvider.changeLocale("fr");
+      await renderContacts(
+        [people[3], { ...people[1], prospect: reachable("blocked") }],
+        { i18nProvider },
+      );
+
+      await expect
+        .poll(() => cellsOf(findTable()))
+        .toEqual([
+          [
+            "LO\nLena Ortiz\nOrthopedic surgery",
+            "Direct",
+            "Hot",
+            "Aujourd'hui",
+          ],
+          [
+            "RM\nRavi Menon\nHand surgery",
+            "Ne pas contacter",
+            "Warm",
+            "9 déc.",
+          ],
+        ]);
+    });
+
+    it(
+      "shows no reach rather than a guess when it fails to load, and recovers with Retry",
+      { timeout: 30000 },
+      async () => {
+        let isFailing = true;
+        const provider = createDataProvider({
+          db: createCrmDb({ companies: [summit], contacts: people }),
+          silent: true,
+        });
+        const screen = await renderContacts(people, {
+          dataProvider: {
+            getList: async (resource, params) => {
+              if (isFailing && params.meta?.prospect) throw new Error("raw");
+              return provider.getList(resource, params);
+            },
+          },
+        });
+        await expect
+          .element(
+            screen
+              .getByRole("alert")
+              .filter({ hasText: "Reach could not be loaded." }),
+            { timeout: QUERY_RETRIES_TIMEOUT_MS },
+          )
+          .toBeVisible();
+        expect(cellsOf(findTable()).map(([, reach]) => reach)).toEqual([
+          "",
+          "",
+          "",
+          "",
+        ]);
+
+        isFailing = false;
+        await screen.getByRole("button", { name: "Retry" }).click();
+
+        await expect
+          .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+          .toEqual(["Direct", "Direct", "Shared office", "Shared office"]);
+        await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      },
+    );
+
+    it("shows the first five contacts and leads to the others", async () => {
+      const contacts = Array.from({ length: 6 }, (_, index) =>
+        buildSummitContact(41 + index, ["Person", `${index + 1}`], {
+          last_seen: `2026-12-${20 - index}T14:00:00+00:00`,
+          prospect: reachable("direct"),
+        }),
+      );
+      tables.contacts_summary = contacts;
+      const screen = await renderPage("/", {
+        data: { companies: [summit], contacts },
+        children: (
+          <CompanyRoster companyId={SUMMIT}>
+            <CompanyContactsTable
+              companyName="Summit Ortho"
+              limit={5}
+              viewAllTo={contactsPath}
+            />
+          </CompanyRoster>
+        ),
+      });
+      await expect.poll(() => cellsOf(findTable())).toHaveLength(5);
+      await expect
+        .element(screen.getByRole("link", { name: /Person 6/ }))
+        .not.toBeInTheDocument();
+
+      await screen.getByRole("link", { name: "View all contacts (6)" }).click();
+
+      await expect.poll(() => cellsOf(findTable())).toHaveLength(6);
+      await expect
+        .element(screen.getByRole("link", { name: /View all contacts/ }))
+        .not.toBeInTheDocument();
+    });
+
+    it("lists the contacts of the demo, which has no outreach data", async () => {
+      config.isDemo = true;
+      const { prospect: _prospect, ...demoContact } = people[3];
+
+      await renderContacts([
+        demoContact,
+        { ...demoContact, id: 35, last_seen: "", email_jsonb: [] },
+      ]);
+
+      await expect
+        .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+        .toEqual(["Direct", "No channel"]);
+    });
+
+    it.each([768, 1024, 1280, 1440, 1920])(
+      "keeps long values inside their cells at %i px",
+      async (width) => {
+        await page.viewport(width, 900);
+        const long = "Unbroken".repeat(12);
+        await renderContacts([
+          { ...people[2], prospect: reachable("blocked") },
+          { ...people[0], first_name: long, last_name: long, title: long },
+        ]);
+        await expect.poll(() => cellsOf(findTable())).toHaveLength(2);
+        await expect
+          .poll(() => cellsOf(findTable())[0][1])
+          .toBe("Do not contact");
+
+        const overflowing = [
+          ...findTable()!.querySelectorAll("tbody :is(th, td)"),
+        ].filter((cell) => {
+          const { right } = cell.getBoundingClientRect();
+          return [...cell.querySelectorAll("*")].some(
+            (child) => child.getBoundingClientRect().right > right,
+          );
+        });
+
+        expect(overflowing).toEqual([]);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      },
+    );
+  });
+
+  describe.each([
+    { device: "desktop", isMobile: false, width: 1280, height: 800 },
+    { device: "mobile", isMobile: true, width: 390, height: 844 },
+  ])("billing links dialog on $device", ({ isMobile, width, height }) => {
+    const LinksDialog = () => {
+      const [isOpen, setIsOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setIsOpen(true)}>Open links</button>
+          <AccountLinksDialog
+            companyId={GROUP}
+            open={isOpen}
+            onOpenChange={setIsOpen}
+          />
+        </>
+      );
+    };
+
+    const linksDialog = (screen: Screen) =>
+      screen.getByRole("dialog", { name: "Billing relationships" });
+
+    const openDialog = async () => {
+      const screen = await renderPage("/", { children: <LinksDialog /> });
+      await screen.getByRole("button", { name: "Open links" }).click();
+      await expect.element(linksDialog(screen)).toBeVisible();
+      return screen;
+    };
+
+    beforeEach(async () => {
+      mockIsMobile.mockReturnValue(isMobile);
+      await page.viewport(width, height);
+    });
+
+    it("reads the links only once it opens", async () => {
+      const requests = vi.fn(fakePostgrest);
+      vi.stubGlobal("fetch", requests);
+      const screen = await renderPage("/", { children: <LinksDialog /> });
+      const open = screen.getByRole("button", { name: "Open links" });
+      await expect.element(open).toBeVisible();
+      expect(requests).not.toHaveBeenCalled();
+
+      await open.click();
+
+      await expect
+        .element(screen.getByText("No client practice is linked yet."))
+        .toBeVisible();
+    });
+
+    it("links and unlinks a billing firm", async () => {
+      const screen = await openDialog();
+
+      await linkFirm(screen);
+      expect(tables.rcm_practice_links).toEqual([
+        { rcm_company_id: FIRM, practice_company_id: GROUP },
+      ]);
+      await unlinkFirm(screen);
+
+      expect(tables.rcm_practice_links).toEqual([]);
+      await expect
+        .element(
+          linksDialog(screen).getByRole("heading", {
+            name: "Billing relationships",
+          }),
+        )
+        .toHaveFocus();
+    });
+
+    it("closes when a linked company opens", async () => {
+      tables.rcm_practice_links = [
+        { rcm_company_id: FIRM, practice_company_id: GROUP },
+      ];
+      const screen = await openDialog();
+
+      await billingFirms(screen).getByRole("link").click();
+
+      await expect
+        .element(screen.getByRole("heading", { name: "Test Firm" }))
+        .toBeVisible();
+      await expect.element(linksDialog(screen)).not.toBeInTheDocument();
+    });
+  });
+
   it("counts the roster members in the desktop contacts tab", async () => {
     mockIsMobile.mockReturnValue(false);
 
@@ -578,7 +1410,7 @@ describe("CompanyShow account roster and billing links", () => {
 
     await expect.element(name).toHaveValue("Unsaved name");
     await expect
-      .element(screen.getByRole("button", { name: "Save" }))
+      .element(screen.getByRole("button", { name: "Save company" }))
       .toBeEnabled();
   });
 

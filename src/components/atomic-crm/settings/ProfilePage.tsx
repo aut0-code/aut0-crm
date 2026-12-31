@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Check, CircleX, Copy, Pencil, Save } from "lucide-react";
+import { Check, Copy, Pencil } from "lucide-react";
 import {
   email,
   Form,
@@ -12,14 +12,14 @@ import {
   useRecordContext,
   useTranslate,
 } from "ra-core";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useFormState } from "react-hook-form";
 import { ArrayInput } from "@/components/admin/array-input";
-import { RecordField } from "@/components/admin/record-field";
+import { SaveButton } from "@/components/admin/form";
 import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
 import { TextInput } from "@/components/admin/text-input";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -33,8 +33,16 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useIsMobile } from "@/hooks/use-mobile";
 
+import { FormSaveBar } from "../layout/FormToolbar";
+import { MobileContent } from "../layout/MobileContent";
+import MobileHeader from "../layout/MobileHeader";
 import ImageEditorField from "../misc/ImageEditorField";
+import { MobileTitle } from "../misc/MobileTitle";
+import { DetailItem, DetailList } from "../misc/redesign/DetailList";
+import { FormCard, FormRow, FormSection } from "../misc/redesign/FormSection";
+import { PageTitle } from "../misc/redesign/PageTitle";
 import type { CrmDataProvider } from "../providers/types";
 import { config } from "../root/config";
 import { getSalesErrorNotification } from "../sales/salesErrorNotification";
@@ -47,6 +55,7 @@ export const ProfilePage = () => {
     id: identity?.id,
   });
   const translate = useTranslate();
+  const isMobile = useIsMobile();
   const notify = useNotify();
   const dataProvider = useDataProvider<CrmDataProvider>();
 
@@ -89,11 +98,28 @@ export const ProfilePage = () => {
     mutate(values);
   };
 
+  const title = translate("crm.profile.title");
+  const form = (
+    <Form onSubmit={handleOnSubmit} record={data}>
+      <ProfileForm isEditMode={isEditMode} setEditMode={setEditMode} />
+    </Form>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        <MobileHeader>
+          <MobileTitle>{title}</MobileTitle>
+        </MobileHeader>
+        <MobileContent>{form}</MobileContent>
+      </>
+    );
+  }
+
   return (
-    <div className="max-w-lg mx-auto mt-8">
-      <Form onSubmit={handleOnSubmit} record={data}>
-        <ProfileForm isEditMode={isEditMode} setEditMode={setEditMode} />
-      </Form>
+    <div className="flex flex-col gap-6">
+      <PageTitle title={title} />
+      {form}
     </div>
   );
 };
@@ -178,106 +204,66 @@ const ProfileForm = ({
   };
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardContent>
-          <div className="mb-4 flex flex-row justify-between">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("crm.profile.title")}
-            </h2>
-          </div>
-
-          <div className="space-y-4 mb-4">
-            <ImageEditorField
-              source="avatar"
-              type="avatar"
-              onSave={handleAvatarUpdate}
-              linkPosition="right"
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TextRender source="first_name" isEditMode={isEditMode} />
-              <TextRender source="last_name" isEditMode={isEditMode} />
-            </div>
-            <TextRender source="email" isEditMode={isEditMode} />
-            <SecondaryEmailsRender isEditMode={isEditMode} />
-            <LanguageSelector />
-          </div>
-
-          <div className="flex flex-row justify-end gap-2">
-            {!isEditMode && (
-              <>
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={handleClickOpenPasswordChange}
-                >
-                  {translate("crm.profile.password.change")}
-                </Button>
-              </>
-            )}
-
-            <Button
-              type="button"
-              variant={isEditMode ? "ghost" : "outline"}
-              onClick={() => setEditMode(!isEditMode)}
-              className="flex items-center"
-            >
-              {isEditMode ? <CircleX /> : <Pencil />}
-              {isEditMode
-                ? translate("ra.action.cancel")
-                : translate("ra.action.edit")}
-            </Button>
-
-            {isEditMode && (
-              <Button type="submit" disabled={!isDirty} variant="outline">
-                <Save />
-                {translate("ra.action.save")}
+    <FormCard
+      footer={
+        <FormSaveBar
+          start={
+            !isEditMode && (
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={handleClickOpenPasswordChange}
+              >
+                {translate("crm.profile.password.change")}
               </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+            )
+          }
+        >
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setEditMode(!isEditMode)}
+          >
+            {!isEditMode && <Pencil />}
+            {isEditMode
+              ? translate("ra.action.cancel")
+              : translate("ra.action.edit")}
+          </Button>
+          {isEditMode && <SaveButton disabled={!isDirty} />}
+        </FormSaveBar>
+      }
+    >
+      <FormSection title={translate("crm.forms.contact_details_section")}>
+        <ImageEditorField
+          source="avatar"
+          type="avatar"
+          onSave={handleAvatarUpdate}
+          linkPosition="right"
+        />
+        {isEditMode ? <ProfileInputs /> : <ProfileDetails />}
+        <LanguageSelector />
+      </FormSection>
       {config.inboundEmail && (
-        <Card>
-          <CardContent>
-            <div className="space-y-4 justify-between">
-              <h2 className="text-xl font-semibold text-muted-foreground">
-                {translate("crm.profile.inbound.title")}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {translate("crm.profile.inbound.description", {
-                  _: "You can start sending emails to your server's inbound email address, e.g. by adding it to the Cc: field. aut0 CRM will process the emails and add notes to the corresponding contacts.",
-                  field: "Cc:",
-                })}
-              </p>
-              <CopyPaste value={config.inboundEmail} />
-            </div>
-          </CardContent>
-        </Card>
+        <FormSection
+          title={translate("crm.profile.inbound.title")}
+          note={translate("crm.profile.inbound.description", { field: "Cc:" })}
+        >
+          <CopyPaste value={config.inboundEmail} />
+        </FormSection>
       )}
-      <Card>
-        <CardContent>
-          <div className="space-y-4 justify-between">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("crm.profile.mcp.title", {
-                _: "MCP Server",
-              })}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {translate("crm.profile.mcp.description", {
-                _: "Use this URL to connect your AI assistant to your CRM data via the Model Context Protocol (MCP).",
-              })}
-            </p>
-            <CopyPaste value={`${config.supabaseUrl}/functions/v1/mcp`} />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+      <FormSection
+        title={translate("crm.profile.mcp.title")}
+        note={translate("crm.profile.mcp.description")}
+      >
+        <CopyPaste value={`${config.supabaseUrl}/functions/v1/mcp`} />
+      </FormSection>
+    </FormCard>
   );
 };
 
 const LanguageSelector = () => {
   const translate = useTranslate();
+  const id = useId();
   const locales = useLocales();
   const [locale, setLocale] = useLocaleState();
 
@@ -291,16 +277,14 @@ const LanguageSelector = () => {
   }));
 
   return (
-    <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">
-        {translate("crm.language")}
-      </p>
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{translate("crm.language")}</Label>
       <Select
         value={locale}
         onValueChange={(value) => value && setLocale(value)}
         items={localeItems}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -315,40 +299,37 @@ const LanguageSelector = () => {
   );
 };
 
-const TextRender = ({
-  source,
-  isEditMode,
-  className,
-}: {
-  source: string;
-  isEditMode: boolean;
-  className?: string;
-}) => {
-  const label = `resources.sales.fields.${source}`;
-  if (isEditMode) {
-    return (
-      <TextInput
-        source={source}
-        label={label}
-        helperText={false}
-        className={className}
-      />
-    );
-  }
-  return (
-    <div className={className}>
-      <RecordField source={source} label={label} />
-    </div>
-  );
-};
+const PAIRED_FIELD = "min-w-0 flex-[1_1_220px]";
 
-const SecondaryEmailsRender = ({ isEditMode }: { isEditMode: boolean }) => {
+const ProfileInputs = () => {
   const translate = useTranslate();
-  const label = "resources.sales.fields.secondary_emails";
-
-  if (isEditMode) {
-    return (
-      <ArrayInput source="secondary_emails" label={label} helperText={false}>
+  return (
+    <>
+      <FormRow className="items-start">
+        <TextInput
+          source="first_name"
+          label="resources.sales.fields.first_name"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+        <TextInput
+          source="last_name"
+          label="resources.sales.fields.last_name"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+      </FormRow>
+      <TextInput
+        source="email"
+        label="resources.sales.fields.email"
+        helperText={false}
+      />
+      <ArrayInput
+        source="secondary_emails"
+        label="resources.sales.fields.secondary_emails"
+        helperText={false}
+        className="[&>label]:text-foreground"
+      >
         <SimpleFormIterator
           resource="sales"
           disableReordering
@@ -364,16 +345,29 @@ const SecondaryEmailsRender = ({ isEditMode }: { isEditMode: boolean }) => {
           />
         </SimpleFormIterator>
       </ArrayInput>
-    );
-  }
+    </>
+  );
+};
 
+const ProfileDetails = () => {
+  const translate = useTranslate();
+  const record = useRecordContext<Sale>();
   return (
-    <RecordField
-      source="secondary_emails"
-      label={label}
-      render={(record: Sale) => record.secondary_emails?.join(", ")}
-      empty={translate("crm.profile.no_secondary_emails")}
-    />
+    <DetailList className="mt-0">
+      <DetailItem label={translate("resources.sales.fields.first_name")}>
+        {record?.first_name}
+      </DetailItem>
+      <DetailItem label={translate("resources.sales.fields.last_name")}>
+        {record?.last_name}
+      </DetailItem>
+      <DetailItem label={translate("resources.sales.fields.email")}>
+        {record?.email}
+      </DetailItem>
+      <DetailItem label={translate("resources.sales.fields.secondary_emails")}>
+        {record?.secondary_emails?.join(", ") ||
+          translate("crm.profile.no_secondary_emails")}
+      </DetailItem>
+    </DetailList>
   );
 };
 
@@ -395,17 +389,13 @@ const CopyPaste = ({ value }: { value: string }) => {
             <Button
               type="button"
               onClick={handleCopy}
-              variant="ghost"
-              className="normal-case justify-between w-full"
+              variant="secondary"
+              className="w-full justify-between"
             />
           }
         >
-          <span className="overflow-hidden text-ellipsis">{value}</span>
-          {copied ? (
-            <Check className="h-4 w-4 ml-2" />
-          ) : (
-            <Copy className="h-4 w-4 ml-2" />
-          )}
+          <span className="truncate">{value}</span>
+          {copied ? <Check /> : <Copy />}
         </TooltipTrigger>
         <TooltipContent>
           <p>

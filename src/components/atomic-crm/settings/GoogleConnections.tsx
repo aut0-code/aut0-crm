@@ -1,19 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, RefreshCw, Unlink } from "lucide-react";
+import { Link2, RefreshCw, RotateCcw, Unlink } from "lucide-react";
 import { HttpError, useNotify, useTranslate } from "ra-core";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 
-import { LoadError } from "../companies/AccountLinks";
 import {
   isSupabaseBackend,
   useRejectExpiredSession,
 } from "../companies/useAccountLinks";
 import { RelativeDate } from "../misc/RelativeDate";
+import { AlertBanner } from "../misc/redesign/AlertBanner";
+import { ListSkeleton } from "../misc/redesign/ListSkeleton";
+import { StatusChip } from "../misc/redesign/StatusChip";
 import {
   completeGoogleConnection,
   disconnectGoogleConnection,
@@ -27,6 +26,7 @@ import {
   type GoogleConsentReturn,
   type GoogleSyncState,
 } from "../providers/supabase/workspace-access";
+import { SettingsCard, SettingsRow, SettingsRows } from "./SettingsCard";
 
 const CONNECTIONS_QUERY_KEY = ["google-connections"];
 
@@ -38,11 +38,11 @@ const PRIVATE_QUERY_OPTIONS = {
   meta: { persist: false },
 };
 
-const STATUS_VARIANTS = {
-  not_connected: "outline",
-  connected: "secondary",
-  reconnect_needed: "destructive",
-  disconnected: "outline",
+const STATUS_MEANINGS = {
+  not_connected: "none",
+  connected: "approved",
+  reconnect_needed: "blocked",
+  disconnected: "rejected",
 } as const;
 
 const SCOPE_LABELS = new Map([
@@ -154,7 +154,6 @@ export const GoogleConnections = () =>
 const GoogleConnectionsCard = () => {
   const translate = useTranslateGoogle();
   const translateMessage = useTranslate();
-  const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { isCompleting, error: consentError } = useConsentReturn(headingRef);
   const { data, error, isPending, refetch } =
@@ -164,65 +163,58 @@ const GoogleConnectionsCard = () => {
   const focusHeading = () => headingRef.current?.focus();
 
   return (
-    <section id="google-connections" aria-labelledby={headingId}>
-      <Card>
-        <CardContent className="space-y-4">
-          <div>
-            <h2
-              id={headingId}
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-xl font-semibold text-muted-foreground"
-            >
-              {translateMessage("crm.settings.sections.google_connections")}
-            </h2>
-            <p className="text-muted-foreground">{translate("description")}</p>
-          </div>
-          {consentError != null && (
-            <ChangeError error={consentError} fallbackKey="complete" />
-          )}
-          {error && (
-            <LoadError
-              message={translateMessage(
-                formatGoogleConnectError(
-                  error,
-                  "crm.settings.google.errors.load",
-                ),
-              )}
-              onRetry={() => {
+    <SettingsCard
+      id="google-connections"
+      title={translateMessage("crm.settings.sections.google_connections")}
+      description={translate("description")}
+      headingRef={headingRef}
+    >
+      {consentError != null && (
+        <ChangeError error={consentError} fallbackKey="complete" />
+      )}
+      {error && (
+        <AlertBanner
+          tone="error"
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
                 focusHeading();
                 refetch();
               }}
-            />
-          )}
-          {isPending && (
-            <div
-              role="status"
-              aria-label={translate(isCompleting ? "completing" : "loading")}
-              className="space-y-2"
             >
-              <Skeleton className="h-20" />
-              <Skeleton className="h-20" />
-            </div>
+              <RotateCcw />
+              {translateMessage("crm.common.retry")}
+            </Button>
+          }
+        >
+          {translateMessage(
+            formatGoogleConnectError(error, "crm.settings.google.errors.load"),
           )}
-          {connections?.length === 0 && (
-            <p className="text-muted-foreground">{translate("empty")}</p>
-          )}
-          {connections && connections.length > 0 && (
-            <ul className="divide-y">
-              {connections.map((connection) => (
-                <ConnectionItem
-                  key={connection.accountId}
-                  connection={connection}
-                  isApprover={isApprover === true}
-                  onControlsRemoved={focusHeading}
-                />
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-    </section>
+        </AlertBanner>
+      )}
+      {isPending && (
+        <ListSkeleton
+          aria-label={translate(isCompleting ? "completing" : "loading")}
+        />
+      )}
+      {connections?.length === 0 && (
+        <p className="text-muted-foreground">{translate("empty")}</p>
+      )}
+      {connections && connections.length > 0 && (
+        <SettingsRows>
+          {connections.map((connection) => (
+            <ConnectionItem
+              key={connection.accountId}
+              connection={connection}
+              isApprover={isApprover === true}
+              onControlsRemoved={focusHeading}
+            />
+          ))}
+        </SettingsRows>
+      )}
+    </SettingsCard>
   );
 };
 
@@ -239,14 +231,13 @@ const ConnectionItem = ({
   const { accountEmail, status, scopes, reconnectReason, sync } = connection;
 
   return (
-    <li className="space-y-3 py-3">
+    <SettingsRow className="flex flex-col gap-3 py-3.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p className="min-w-0 font-medium text-foreground wrap-anywhere">
-          {accountEmail}
-        </p>
-        <Badge variant={STATUS_VARIANTS[status]}>
-          {translate(`status.${status}`)}
-        </Badge>
+        <p className="min-w-0 font-medium wrap-anywhere">{accountEmail}</p>
+        <StatusChip
+          meaning={STATUS_MEANINGS[status]}
+          label={translate(`status.${status}`)}
+        />
       </div>
       {reconnectReason && (
         <p className="text-muted-foreground">
@@ -256,13 +247,15 @@ const ConnectionItem = ({
       {scopes.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {scopes.map((scope) => (
-            <Badge key={scope} variant="outline">
-              {translate(`scopes.${SCOPE_LABELS.get(scope) ?? "other"}`)}
-            </Badge>
+            <StatusChip
+              key={scope}
+              meaning="tag"
+              label={translate(`scopes.${SCOPE_LABELS.get(scope) ?? "other"}`)}
+            />
           ))}
         </div>
       )}
-      <dl className="grid gap-x-4 gap-y-2 text-sm md:grid-cols-2">
+      <dl className="grid gap-x-4 gap-y-2 md:grid-cols-2">
         {sync.map((state) => (
           <SyncState key={state.source} state={state} />
         ))}
@@ -272,7 +265,7 @@ const ConnectionItem = ({
         isApprover={isApprover}
         onControlsRemoved={onControlsRemoved}
       />
-    </li>
+    </SettingsRow>
   );
 };
 
@@ -287,7 +280,7 @@ const SyncState = ({
       <dt className="text-muted-foreground">
         {translate(`sources.${source}`)}
       </dt>
-      <dd className="text-foreground">
+      <dd>
         {translate(`sync.${status}`)}
         {lastErrorCode && `, ${translate(`sync_errors.${lastErrorCode}`)}`}
       </dd>
@@ -378,8 +371,7 @@ const ConnectionActions = ({
         <>
           <Button
             type="button"
-            variant={status === "connected" ? "outline" : "default"}
-            size="sm"
+            variant={status === "connected" ? "secondary" : "default"}
             aria-label={translate(`${connectKey}_account`, {
               account: accountEmail,
             })}
@@ -393,8 +385,7 @@ const ConnectionActions = ({
           {hasGrant && (
             <Button
               type="button"
-              variant="outline"
-              size="sm"
+              variant="secondary"
               aria-label={translate("disconnect_account", {
                 account: accountEmail,
               })}
@@ -428,7 +419,7 @@ const ChangeError = ({
 }) => {
   const translate = useTranslate();
   return (
-    <p role="alert" className="w-full text-destructive">
+    <p role="alert" className="w-full text-sm leading-[1.45] text-destructive">
       {translate(
         formatGoogleConnectError(
           error,

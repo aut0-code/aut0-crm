@@ -1,4 +1,6 @@
 import type { Deal } from "../types";
+import { getDealEstimate, type DealEstimate } from "./dealUtils";
+import { getMoveRefusal, getNextStages } from "./stages";
 
 export const PROGRESS_STEPS = [
   "initial",
@@ -37,6 +39,26 @@ export const getProgressStep = (deal: SigningDates): ProgressStep | null => {
   return deal.stage === "in-discussion" ? "in_discussion" : "initial";
 };
 
+type ProgressDates = SigningDates & Pick<Deal, "created_at" | "signed_on">;
+
+export type AgreementSteps = {
+  steps: { key: ProgressStep; date?: string | null }[];
+  current: number;
+};
+
+export const getAgreementSteps = (deal: ProgressDates): AgreementSteps => {
+  const dates: Partial<Record<ProgressStep, string | null>> = {
+    initial: deal.created_at,
+    won: deal.signed_on,
+    onboarded: deal.onboarded_on,
+    first_use: deal.first_used_on,
+  };
+  return {
+    steps: PROGRESS_STEPS.map((key) => ({ key, date: dates[key] })),
+    current: PROGRESS_STEPS.indexOf(getProgressStep(deal) ?? "initial"),
+  };
+};
+
 const ONE_THOUSAND = 1_000;
 // Enough to keep the thousands of an amount shown in trillions
 const MAX_COMPACT_DIGITS = 9;
@@ -55,4 +77,28 @@ export const formatEstimate = (
     minimumFractionDigits: 0,
     maximumFractionDigits: MAX_COMPACT_DIGITS,
   }).format(Math.round(amount / unit) * unit);
+};
+
+export type EstimateSummary = {
+  total: number;
+  counted: number;
+  size: number;
+};
+
+export const summarizeEstimates = (deals: DealEstimate[]): EstimateSummary => {
+  const estimates = deals
+    .map(getDealEstimate)
+    .filter((estimate) => estimate != null);
+  return {
+    total: estimates.reduce((sum, estimate) => sum + estimate, 0),
+    counted: estimates.length,
+    size: deals.length,
+  };
+};
+
+export type DropRule = "accepts" | "asks" | "refuses";
+
+export const getDropRule = (from: string, to: string): DropRule => {
+  if (getMoveRefusal(from, to) === null) return "accepts";
+  return getNextStages(from).includes(to) ? "asks" : "refuses";
 };

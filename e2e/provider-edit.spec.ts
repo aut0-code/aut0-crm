@@ -186,7 +186,7 @@ const channelOnRecord = (page: Page, value: string) =>
   page.getByRole("group", { name: value, exact: true });
 
 const saveButton = (page: Page) =>
-  page.getByRole("button", { name: "Save", exact: true });
+  page.getByRole("button", { name: /^Save( contact)?$/ });
 
 const refuseChannelReads = (page: Page) =>
   page.route(CHANNEL_READ, (route) =>
@@ -219,14 +219,14 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByText(NO_CHANNEL_IN_FORM)).toBeVisible();
       await page.getByLabel("First name").fill("Avery");
       await page.getByLabel("Last name").fill(lastName);
-      const company = page.getByRole("combobox", { name: "Company" });
+      const company = page.getByRole("combobox", { name: "Practice" });
       await company.click();
       await page.getByPlaceholder("Search...", { exact: true }).fill(practice);
       await page.getByText(`Create ${practice}`).click();
       await expect(company).toContainText(practice);
-      await expect(page.getByLabel("Account manager *")).toHaveText(
-        "Riley Operator",
-      );
+      await expect(
+        page.getByLabel("Account manager", { exact: true }),
+      ).toHaveText("Riley Operator");
       await save("Element created");
 
       await expect(page.getByText(NO_CHANNEL_ON_RECORD)).toBeVisible();
@@ -332,7 +332,7 @@ for (const viewport of VIEWPORTS) {
       await seedProtectedRows(id, marker);
       const protectedRows = await readProtectedRows(id);
       const original = await readEditable(id);
-      const title = page.getByLabel("Title", { exact: true });
+      const title = page.getByLabel("Title or specialty");
       const channel = page.getByLabel("Email or phone number");
       const conflict = page
         .getByRole("alert")
@@ -374,7 +374,7 @@ for (const viewport of VIEWPORTS) {
       await expect(conflict).toBeFocused();
       await expect(title).toHaveValue("My title");
       await expect(channel).toHaveValue(emailValue);
-      await expect(page.getByLabel(/^Background info/)).toHaveValue(
+      await expect(page.getByLabel("Background", { exact: true })).toHaveValue(
         theirs.background,
       );
       expect(await readEditable(id)).toEqual({

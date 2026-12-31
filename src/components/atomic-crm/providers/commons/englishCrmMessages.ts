@@ -54,7 +54,6 @@ export const englishCrmMessages = {
       action: {
         create: "Create Company",
         edit: "Edit company",
-        new: "New Company",
         show: "Show company",
       },
       added_on: "Added on %{date}",
@@ -127,10 +126,7 @@ export const englishCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Background info",
-        identity: "Identity",
-        misc: "Misc",
         personal_info: "Personal info",
-        position: "Position",
       },
       fields: {
         first_name: "First name",
@@ -219,7 +215,6 @@ export const englishCrmMessages = {
         error: "Failed to merge contacts",
         merging: "Merging...",
         no_additional_data: "No additional data to merge",
-        select_target: "Please select a contact to merge with",
         success: "Contacts merged successfully",
         target_contact: "Target Contact (will be kept)",
         title: "Merge Contact",
@@ -458,7 +453,6 @@ export const englishCrmMessages = {
       truncated:
         "Showing %{loaded} of %{total} deals. Stage counts and amounts cover only the deals shown. Filter the board to find the others.",
       load_error: "Deals could not be loaded.",
-      not_yet: "Not yet",
       stage_actions: {
         start_discussion: "Move to In discussion",
         mark_won: "Mark won",
@@ -610,7 +604,6 @@ export const englishCrmMessages = {
         edit_for: "Edit task for %{name}",
       },
       empty: "No tasks yet",
-      empty_list_hint: "Tasks added to your contacts will appear here.",
       filters: {
         later: "Later",
         overdue: "Overdue",
@@ -707,7 +700,6 @@ export const englishCrmMessages = {
       load_more: "Load more activity",
     },
     dashboard: {
-      deals_chart: "Upcoming Deal Revenue",
       deals_pipeline: "Deals Pipeline",
       latest_activity: "Latest Activity",
       latest_activity_error: "Error loading latest activity",
@@ -718,7 +710,6 @@ export const englishCrmMessages = {
         progress: "%{step}/3 done",
         whats_next: "What's next?",
       },
-      upcoming_tasks: "Upcoming Tasks",
     },
     data_import: {
       button: "Import CSV",

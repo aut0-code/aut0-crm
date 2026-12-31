@@ -3,6 +3,7 @@ import type { Meta } from "@storybook/react-vite";
 import { ContactCreate } from "./ContactCreate";
 import { buildContact, StoryWrapper } from "@/test/StoryWrapper";
 import type { DataProvider } from "ra-core";
+import type { Company } from "../types";
 
 const meta = {
   title: "Atomic CRM/Contacts/Contact Create",
@@ -17,15 +18,18 @@ const meta = {
 export default meta;
 
 export const ContactCreateBasic = ({
+  companies = [],
   dataProvider = {},
   silent,
 }: {
+  companies?: Company[];
   dataProvider?: Partial<DataProvider>;
   silent?: boolean;
 }) => (
   <StoryWrapper
     initialEntries={["/contacts/create"]}
     data={{
+      companies,
       contacts: [
         buildContact({
           id: 1,

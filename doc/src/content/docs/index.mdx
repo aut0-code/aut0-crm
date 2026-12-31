@@ -228,40 +228,29 @@ export type Contact = {
 ```
 
 You will modify the contact creation and edition form to include an input for the `referred_by` field.
-To do so, open the `src/components/atomic-crm/contacts/ContactInputs.tsx` file to edit the `<ContactInputs>` component and add a new `<TextInput>`.
+To do so, open the `src/components/atomic-crm/contacts/ContactInputs.tsx` file to edit the `<ContactContextInputs>` component and add a new `<TextInput>`.
 
-```tsx {5-8}
-const ContactMiscInputs = () => {
+```tsx {8-11}
+const ContactContextInputs = () => {
+  const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">Misc</h6>
+    <FormSection
+      title={translate("crm.forms.contact.context")}
+      note={translate("crm.forms.contact.context_note")}
+    >
       <TextInput
         source="referred_by"
         helperText={false}
       />
       <TextInput
         source="background"
-        label="Background info (bio, how you met, etc)"
+        label="crm.forms.contact.background"
+        inputClassName="h-20 resize-y"
         multiline
         helperText={false}
       />
-      <BooleanInput source="has_newsletter" helperText={false} />
-      <ReferenceInput
-        reference="sales"
-        source="sales_id"
-        sort={{ field: "last_name", order: "ASC" }}
-        filter={{
-          "disabled@neq": true,
-        }}
-      >
-        <SelectInput
-          helperText={false}
-          label="Account manager"
-          optionText={saleOptionRenderer}
-          validate={required()}
-        />
-      </ReferenceInput>
-    </div>
+      {/* ... */}
+    </FormSection>
   );
 };
 ```

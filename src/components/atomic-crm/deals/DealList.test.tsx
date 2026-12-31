@@ -99,19 +99,14 @@ describe("DealList", () => {
           companies: [buildCompany()],
           deals: [buildDeal({ amount: 0, categories: [] })],
         }}
-        initialEntries={["/deals/1/show"]}
+        initialEntries={["/deals"]}
       >
         {null}
       </StoryWrapper>,
     );
 
-    const deal = screen.getByRole("dialog");
-    await expect
-      .element(deal.getByText("Stage", { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(deal.getByText("Yearly estimate"))
-      .not.toBeInTheDocument();
+    const card = screen.getByRole("button", { name: /Acme deal/ });
+    await expect.element(card.getByText("No estimate yet")).toBeVisible();
   });
 
   it("shows an estimate of $0 worked out from all four numbers", async () => {
@@ -129,15 +124,14 @@ describe("DealList", () => {
             }),
           ],
         }}
-        initialEntries={["/deals/1/show"]}
+        initialEntries={["/deals"]}
       >
         {null}
       </StoryWrapper>,
     );
 
-    const deal = screen.getByRole("dialog");
-    await expect.element(deal.getByText("Yearly estimate")).toBeVisible();
-    await expect.element(deal.getByText(/^\$0/)).toBeVisible();
+    const card = screen.getByRole("button", { name: /Acme deal/ });
+    await expect.element(card.getByText("Est. $0 a year")).toBeVisible();
   });
 
   it("shows the number of deals per stage", async () => {
@@ -405,14 +399,33 @@ describe("deal cards", () => {
     }
   });
 
+  const readColumnHeader = (stage: string) =>
+    document
+      .querySelector<HTMLElement>(`[data-region="column-${stage}"]`)
+      ?.innerText.split(/\n+/)
+      .slice(0, 3);
+
+  it.each([
+    ["initial", ["Initial", "3 deals", "Est. $82K a year from 2"]],
+    ["in-discussion", ["In discussion", "3 deals", "Est. $306K a year"]],
+    ["won", ["Won", "3 deals", "Est. $207K a year"]],
+    ["lost", ["Lost", "2 deals", "No longer counted"]],
+  ])("shows the header of the %s column as designed", async (stage, header) => {
+    await renderCards(parityDeals);
+
+    expect(readColumnHeader(stage)).toEqual(header);
+  });
+
   it("shows no amount without Est.", async () => {
     await renderCards(parityDeals);
 
-    const cards = [
-      ...document.querySelectorAll<HTMLElement>("[data-rfd-draggable-id]"),
-    ].map((card) => card.innerText);
-    const amounts = cards.flatMap((text) => text.match(/.{0,5}[$€£]\d/g) ?? []);
-    expect(amounts).toHaveLength(8);
+    const columns = [
+      ...document.querySelectorAll<HTMLElement>('[data-region^="column-"]'),
+    ].map((column) => column.innerText);
+    const amounts = columns.flatMap(
+      (text) => text.match(/.{0,5}[$€£]\d/g) ?? [],
+    );
+    expect(amounts).toHaveLength(11);
     expect(amounts.filter((amount) => !amount.startsWith("Est. "))).toEqual([]);
   });
 
@@ -427,6 +440,11 @@ describe("deal cards", () => {
     await expect
       .element(card.getByText(/of wins|Est\./))
       .not.toBeInTheDocument();
+    expect(readColumnHeader("initial")).toEqual([
+      "Initial",
+      "1 deal",
+      "No estimate yet",
+    ]);
   });
 
   it("keeps the decimals of a fee and shows an estimate of a million or more in millions", async () => {
@@ -557,7 +575,6 @@ describe("moving a card on the board", () => {
       keys: "{ArrowRight}",
       why: /use Mark won with a signature date/,
     },
-    { name: "Initial", keys: "{ArrowLeft}", why: /earlier stage/ },
   ])(
     "changes no deal and says why when a discussed deal is dropped on $name",
     async ({ keys, why }) => {

@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
   Handshake,
@@ -11,20 +10,12 @@ import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { cn } from "@/lib/utils";
 
-import {
-  isSupabaseBackend,
-  useRejectExpiredSession,
-} from "../companies/useAccountLinks";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
-import {
-  fetchPendingApprovalCount,
-  formatApprovalCount,
-  PENDING_APPROVAL_COUNT_QUERY_KEY,
-} from "../providers/supabase/approval-queue";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { defaultTitle } from "../root/defaultConfiguration";
 import { PersonCard } from "./PersonCard";
 import { SideSectionSlot } from "./side-section";
+import { useApprovalBadge } from "./useApprovalBadge";
 
 type Section = {
   to: string;
@@ -60,18 +51,6 @@ const SECTIONS: Section[] = [
     Icon: Handshake,
   },
 ];
-
-const useApprovalBadge = () => {
-  const rejectExpiredSession = useRejectExpiredSession();
-  const { data, isError } = useQuery({
-    queryKey: PENDING_APPROVAL_COUNT_QUERY_KEY,
-    queryFn: () => fetchPendingApprovalCount().catch(rejectExpiredSession),
-    enabled: isSupabaseBackend(),
-    retry: false,
-    meta: { persist: false },
-  });
-  return isError ? null : formatApprovalCount(data);
-};
 
 export const Sidebar = () => {
   const translate = useTranslate();

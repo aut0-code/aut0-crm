@@ -2,7 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, SearchX } from "lucide-react";
 import {
   HttpError,
-  InfiniteListBase,
   ShowBase,
   useDataProvider,
   useNotify,
@@ -14,27 +13,16 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { DeleteButton } from "@/components/admin/delete-button";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
-import { NoteCreate } from "../notes/NoteCreate";
-import { NotesIterator } from "../notes/NotesIterator";
-import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
+import { DealDetails } from "./DealDetails";
+import { DealNotes } from "./DealNotes";
 import { DealOutcome } from "./DealOutcome";
 import { DealParticipants } from "./DealParticipants";
 import { DealSheetHeader } from "./DealSheetHeader";
-import { DealStageActions } from "./DealStageActions";
-import {
-  findDealLabel,
-  formatDealCategories,
-  formatISODateString,
-  getDealEstimate,
-  isPastISODateString,
-} from "./dealUtils";
 
 const findDealCard = (id?: string) =>
   id &&
@@ -86,8 +74,8 @@ const DealShowContent = () => {
   return (
     <>
       <DealSheetHeader deal={deal} />
-      <div className="min-h-1/2 flex-1 overflow-x-hidden overflow-y-auto py-2 wrap-break-word md:px-3">
-        {deal ? <DealBody record={deal} /> : <DealUnavailable />}
+      <div className="min-h-1/2 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 wrap-break-word md:px-7">
+        {deal ? <DealBody key={deal.id} record={deal} /> : <DealUnavailable />}
       </div>
     </>
   );
@@ -103,17 +91,11 @@ const DealUnavailable = () => {
   const { error, refetch } = useShowContext<Deal>();
 
   if (!error)
-    return (
-      <ListSkeleton
-        aria-label={translate("crm.deals.sheet.loading")}
-        className="m-4"
-      />
-    );
+    return <ListSkeleton aria-label={translate("crm.deals.sheet.loading")} />;
   if (isNotFoundError(error)) return <DealNotFound />;
   return (
     <AlertBanner
       tone="error"
-      className="m-4"
       action={
         <Button variant="outline" onClick={() => refetch()}>
           {translate("crm.common.retry")}
@@ -142,117 +124,25 @@ const DealNotFound = () => {
       icon={SearchX}
       title={translate("crm.deals.sheet.not_found_title")}
       description={translate("crm.deals.sheet.not_found_description")}
-      className="m-4"
     />
   );
 };
 
-const DealBody = ({ record }: { record: Deal }) => {
-  const translate = useTranslate();
-  const { dealStages, dealCategories, currency } = useConfigurationContext();
-  const closingDate = record.expected_closing_date;
-  const estimate = getDealEstimate(record);
-
-  return (
-    <>
-      {record.archived_at ? <ArchivedBanner record={record} /> : null}
-
-      <div className="flex flex-wrap gap-8 m-4">
-        <div className="flex flex-col">
-          <span className="text-xs text-muted-foreground tracking-wide">
-            {translate("resources.deals.fields.expected_closing_date")}
-          </span>
-          <div className="flex items-center gap-2">
-            <span className="text-sm">
-              {closingDate == null
-                ? translate("resources.deals.no_closing_date")
-                : (formatISODateString(closingDate) ??
-                  translate("resources.deals.invalid_date"))}
-            </span>
-            {isPastISODateString(closingDate) ? (
-              <Badge variant="destructive">
-                {translate("crm.common.past")}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-
-        {estimate != null && (
-          <div className="flex flex-col">
-            <span className="text-xs text-muted-foreground tracking-wide">
-              {translate("resources.deals.fields.amount")}
-            </span>
-            <span className="text-sm">
-              {estimate.toLocaleString("en-US", {
-                notation: "compact",
-                style: "currency",
-                currency,
-                currencyDisplay: "narrowSymbol",
-                minimumSignificantDigits: 3,
-              })}
-            </span>
-          </div>
-        )}
-
-        {!!record.categories?.length && (
-          <div className="flex flex-col">
-            <span className="text-xs text-muted-foreground tracking-wide">
-              {translate("resources.deals.fields.categories")}
-            </span>
-            <span className="text-sm">
-              {formatDealCategories(dealCategories, record.categories)}
-            </span>
-          </div>
-        )}
-
-        <div className="flex flex-col">
-          <span className="text-xs text-muted-foreground tracking-wide">
-            {translate("resources.deals.fields.stage")}
-          </span>
-          <DealStageActions
-            deal={record}
-            stageLabel={findDealLabel(dealStages, record.stage)}
-          />
-        </div>
-      </div>
-
-      <DealOutcome deal={record} />
-
-      <DealParticipants deal={record} />
-
-      {record.description && (
-        <div className="m-4 whitespace-pre-line">
-          <span className="text-xs text-muted-foreground tracking-wide">
-            {translate("resources.deals.fields.description")}
-          </span>
-          <p className="text-sm leading-6">{record.description}</p>
-        </div>
-      )}
-
-      <div className="m-4">
-        <Separator className="mb-4" />
-        <InfiniteListBase
-          resource="deal_notes"
-          filter={{ deal_id: record.id }}
-          sort={{ field: "date", order: "DESC" }}
-          perPage={25}
-          disableSyncWithLocation
-          storeKey={false}
-          empty={<NoteCreate reference={"deals"} />}
-        >
-          <NotesIterator reference="deals" />
-        </InfiniteListBase>
-      </div>
-    </>
-  );
-};
+const DealBody = ({ record }: { record: Deal }) => (
+  <div className="flex flex-col gap-[26px]">
+    {record.archived_at ? <ArchivedBanner record={record} /> : null}
+    <DealOutcome deal={record} />
+    <DealDetails deal={record} />
+    <DealParticipants deal={record} />
+    <DealNotes deal={record} />
+  </div>
+);
 
 const ArchivedBanner = ({ record }: { record: Deal }) => {
   const translate = useTranslate();
   return (
     <AlertBanner
       tone="warning"
-      className="m-4"
       action={
         <div className="flex flex-wrap gap-2">
           <UnarchiveButton record={record} />

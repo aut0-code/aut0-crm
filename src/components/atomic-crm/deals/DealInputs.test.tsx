@@ -33,7 +33,7 @@ describe("DealInputs", () => {
       .element(sheet.getByLabelText(/last name/i))
       .toHaveValue("Hopper");
     await expect
-      .element(sheet.getByRole("combobox", { name: /company/i }))
+      .element(sheet.getByRole("combobox", { name: /practice/i }))
       .toHaveTextContent("Smith Corp");
 
     await sheet.getByRole("button", { name: /^save$/i }).click();

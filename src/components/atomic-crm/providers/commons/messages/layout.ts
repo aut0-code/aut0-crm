@@ -17,6 +17,9 @@ const en = {
   more_page: {
     follow_ups: "Follow-ups",
     follow_ups_count: "%{overdue} overdue, %{today} today",
+    providers_count: "%{smart_count} provider |||| %{smart_count} providers",
+    rcm_companies_count:
+      "%{smart_count} RCM company |||| %{smart_count} RCM companies",
     deals_count: "%{smart_count} open",
     settings_hint: "Theme and preferences",
     sign_out: "Sign out",
@@ -46,6 +49,10 @@ const fr = {
   more_page: {
     follow_ups: "Relances",
     follow_ups_count: "%{overdue} en retard, %{today} aujourd’hui",
+    providers_count:
+      "%{smart_count} prestataire de soins |||| %{smart_count} prestataires de soins",
+    rcm_companies_count:
+      "%{smart_count} société RCM |||| %{smart_count} sociétés RCM",
     deals_count: "%{smart_count} ouverte |||| %{smart_count} ouvertes",
     settings_hint: "Thème et préférences",
     sign_out: "Se déconnecter",

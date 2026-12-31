@@ -12,6 +12,38 @@ const en = {
     load_error: "This deal could not be loaded.",
     not_found_title: "Deal not found",
     not_found_description: "It may have been deleted or merged.",
+    add_participant: "Add",
+    details: {
+      title: "Details",
+      fee: "Fee",
+      fee_value: "%{percent}% of the cases we win",
+      term: "Term",
+      term_years:
+        "%{smart_count} year, from signature |||| %{smart_count} years, from signature",
+      term_months:
+        "%{smart_count} month, from signature |||| %{smart_count} months, from signature",
+      term_not_set: "Term not set",
+      expected_closing: "Expected closing",
+      up_against: "Up against",
+      no_categories: "None",
+      no_account_manager: "Not assigned",
+    },
+    notes: {
+      empty_description: "Add the first note about this deal.",
+      more_actions: "More note actions",
+    },
+    progress: {
+      label: "Agreement progress",
+      now: "Now",
+      rule: "Won needs a signature date and evidence. Lost needs a reason. A closed deal cannot be reopened.",
+      mark_onboarded: "Mark onboarded",
+      record_first_use: "Record first use",
+      date_saved: "Date saved",
+      future_date: "The date cannot be in the future",
+      date_invalid:
+        "Not saved: the date was not accepted. Use a date between 1900 and today.",
+      date_error: "The date could not be saved. Try again.",
+    },
   },
   card: {
     fee: "%{fee}% of wins",
@@ -31,6 +63,10 @@ const en = {
       first_use: "First use",
     },
   },
+  column: {
+    estimate_from: "Est. %{amount} a year from %{counted}",
+    not_counted: "No longer counted",
+  },
 } as const;
 
 const fr = {
@@ -46,6 +82,37 @@ const fr = {
     load_error: "Impossible de charger cette affaire.",
     not_found_title: "Affaire introuvable",
     not_found_description: "Elle a peut-être été supprimée ou fusionnée.",
+    add_participant: "Ajouter",
+    details: {
+      title: "Détails",
+      fee: "Honoraires",
+      fee_value: "%{percent} % des dossiers gagnés",
+      term: "Durée",
+      term_years:
+        "%{smart_count} an à partir de la signature |||| %{smart_count} ans à partir de la signature",
+      term_months: "%{smart_count} mois à partir de la signature",
+      term_not_set: "Durée non définie",
+      expected_closing: "Clôture prévue",
+      up_against: "Face à",
+      no_categories: "Aucune",
+      no_account_manager: "Non attribué",
+    },
+    notes: {
+      empty_description: "Ajoutez la première note sur cette affaire.",
+      more_actions: "Plus d'actions sur la note",
+    },
+    progress: {
+      label: "Progression de l'accord",
+      now: "En cours",
+      rule: "Une affaire gagnée exige une date et une preuve de signature. Une affaire perdue exige un motif. Une affaire clôturée ne peut pas être rouverte.",
+      mark_onboarded: "Marquer comme intégrée",
+      record_first_use: "Enregistrer la première utilisation",
+      date_saved: "Date enregistrée",
+      future_date: "La date ne peut pas être dans le futur",
+      date_invalid:
+        "Non enregistré : la date n'a pas été acceptée. Indiquez une date entre 1900 et aujourd'hui.",
+      date_error: "La date n'a pas pu être enregistrée. Réessayez.",
+    },
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",
@@ -64,6 +131,10 @@ const fr = {
       onboarded: "Intégrée",
       first_use: "Première utilisation",
     },
+  },
+  column: {
+    estimate_from: "Est. %{amount} par an sur %{counted}",
+    not_counted: "Ne comptent plus",
   },
 } satisfies MessageSchema<typeof en>;
 

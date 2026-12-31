@@ -16,6 +16,7 @@ const ENGLISH = {
   day: "MMM d",
   weekday: "EEE, MMM d",
   year: "MMM d, yyyy",
+  weekdayYear: "EEE, MMM d, yyyy",
 };
 
 const FRENCH: typeof ENGLISH = {
@@ -24,6 +25,7 @@ const FRENCH: typeof ENGLISH = {
   day: "d MMM",
   weekday: "EEE d MMM",
   year: "d MMM yyyy",
+  weekdayYear: "EEE d MMM yyyy",
 };
 
 /**
@@ -31,8 +33,10 @@ const FRENCH: typeof ENGLISH = {
  * - `due`: a follow-up. An overdue one keeps its date instead of `Yesterday`.
  * - `day`: a calendar day without a time, such as a signature date.
  * - `relative-day`: the day something happened, as `Today` or `Yesterday` when recent.
+ * - `weekday`: a `day` that also names its weekday.
  */
-export type DateLabelKind = "event" | "due" | "day" | "relative-day";
+export type DateLabelKind =
+  "event" | "due" | "day" | "relative-day" | "weekday";
 
 export type DateLabelOptions = {
   now: Date;
@@ -53,8 +57,9 @@ export const formatDateLabel = (
     format(date, pattern, { locale: patterns.locale });
   const daysAgo = differenceInCalendarDays(now, date);
 
+  const isCalendarDay = kind === "day" || kind === "weekday";
   if (kind === "relative-day" && daysAgo === 0) return today;
-  if (kind !== "day" && daysAgo === 0) return formatAs(patterns.time);
+  if (!isCalendarDay && daysAgo === 0) return formatAs(patterns.time);
   if ((kind === "event" || kind === "relative-day") && daysAgo === 1) {
     return yesterday;
   }
@@ -69,7 +74,11 @@ export const formatDateLabel = (
   // Both startOfDay calls matter: a clock change can skip midnight today or `now`'s hour next year.
   const isWithinNextYear =
     daysAgo <= 0 && isBefore(date, startOfDay(addMonths(startOfDay(now), 12)));
+  const [shortPattern, longPattern] =
+    kind === "weekday"
+      ? [patterns.weekday, patterns.weekdayYear]
+      : [patterns.day, patterns.year];
   return formatAs(
-    isSameYear(date, now) || isWithinNextYear ? patterns.day : patterns.year,
+    isSameYear(date, now) || isWithinNextYear ? shortPattern : longPattern,
   );
 };

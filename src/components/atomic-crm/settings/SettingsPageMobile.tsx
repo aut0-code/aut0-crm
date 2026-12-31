@@ -1,16 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "@/components/admin/use-theme";
-import { ChevronRight, KeyRound } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import {
-  Item,
-  ItemContent,
-  ItemTitle,
-  ItemActions,
-  ItemGroup,
-  ItemSeparator,
-} from "@/components/ui/item";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -18,8 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Check, Copy, LogOut, Moon, Smartphone, Sun } from "lucide-react";
+import { ChevronRight, KeyRound, LogOut } from "lucide-react";
 import {
   email,
   Form,
@@ -34,24 +25,26 @@ import {
   useNotify,
   useTranslate,
 } from "ra-core";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { useCallback, useId } from "react";
 
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { ChangelogPage } from "../misc/ChangelogPage";
 import ImageEditorField from "../misc/ImageEditorField";
+import { MobileTitle } from "../misc/MobileTitle";
+import { SegmentedControl } from "../misc/redesign/SegmentedControl";
 import type { CrmDataProvider } from "../providers/types";
 import { config } from "../root/config";
 import { getSalesErrorNotification } from "../sales/salesErrorNotification";
 import type { SalesFormData } from "../types";
 import { AccessSettings } from "./AccessSettings";
 import { GoogleConnections } from "./GoogleConnections";
+import {
+  SettingsCard,
+  SettingsFieldRow,
+  SettingsFieldRows,
+} from "./SettingsCard";
+import { CopyPasteRow, InlineEditRow, ROW_CONTENT } from "./SettingsMobileRows";
 
 const ChangePasswordButton = () => {
   const translate = useTranslate();
@@ -84,12 +77,8 @@ const ChangePasswordButton = () => {
   });
 
   return (
-    <Button
-      variant="outline"
-      className="w-full h-12 text-base"
-      onClick={() => updatePassword()}
-    >
-      <KeyRound className="size-5 mr-3" />
+    <Button type="button" variant="secondary" onClick={() => updatePassword()}>
+      <KeyRound />
       {translate("crm.profile.password.change")}
     </Button>
   );
@@ -105,33 +94,26 @@ export const SettingsPageMobile = () => {
   return (
     <>
       <MobileHeader>
-        <h1 className="text-xl font-semibold">
-          {translate("crm.settings.title")}
-        </h1>
+        <MobileTitle>{translate("crm.settings.title")}</MobileTitle>
       </MobileHeader>
       <MobileContent>
-        <div className="flex flex-col min-h-[calc(100dvh-4.5rem-6rem)]">
-          <div className="space-y-6">
-            <ProfileSection />
-            <AccessSettings />
-            <GoogleConnections />
-            <PreferencesSection />
-            <InboundEmailSection />
-            <McpServerSection />
-            <AboutSection />
-          </div>
-
-          <div className="mt-auto pt-6 space-y-3">
-            <ChangePasswordButton />
-            <Button
-              variant="destructive"
-              className="w-full h-12 text-base"
-              onClick={() => logout({}, undefined, false)}
-            >
-              <LogOut className="size-5 mr-3" />
-              <Translate i18nKey="ra.auth.logout">Log out</Translate>
-            </Button>
-          </div>
+        <div className="flex flex-col gap-4">
+          <ProfileSection />
+          <AccessSettings />
+          <GoogleConnections />
+          <PreferencesSection />
+          <InboundEmailSection />
+          <McpServerSection />
+          <AboutSection />
+          <ChangePasswordButton />
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => logout({}, undefined, false)}
+          >
+            <LogOut />
+            <Translate i18nKey="ra.auth.logout">Log out</Translate>
+          </Button>
         </div>
       </MobileContent>
     </>
@@ -139,20 +121,6 @@ export const SettingsPageMobile = () => {
 };
 
 SettingsPageMobile.path = "/settings";
-
-// A bordered list of rows split by separators: ItemGroup's own gap and the
-// separators' margin would leave empty space under every row.
-const SettingsGroup = ({ children }: { children: React.ReactNode }) => (
-  <ItemGroup className="gap-0! rounded-lg border overflow-hidden *:data-[slot=item-separator]:my-0">
-    {children}
-  </ItemGroup>
-);
-
-const SectionLabel = ({ children }: { children: React.ReactNode }) => (
-  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1 mb-1.5">
-    {children}
-  </p>
-);
 
 const ProfileSection = () => {
   const { identity, refetch: refetchIdentity } = useGetIdentity();
@@ -226,59 +194,44 @@ const ProfileSection = () => {
 
   if (!identity || !data) return null;
 
-  const title = translate("crm.profile.title", { _: "Profile" });
-
   return (
-    <section aria-label={title}>
-      <SectionLabel>{title}</SectionLabel>
-      <SettingsGroup>
-        <Form record={data}>
-          <Item size="sm">
-            <ItemContent>
-              <ImageEditorField
-                source="avatar"
-                type="avatar"
-                onSave={handleAvatarUpdate}
-                linkPosition="right"
-              />
-            </ItemContent>
-          </Item>
-        </Form>
-
-        <ItemSeparator />
-
+    <SettingsCard title={translate("crm.profile.title")}>
+      <SettingsFieldRows>
+        <SettingsFieldRow className="flex items-center py-2">
+          <Form record={data}>
+            <ImageEditorField
+              source="avatar"
+              type="avatar"
+              onSave={handleAvatarUpdate}
+              linkPosition="right"
+            />
+          </Form>
+        </SettingsFieldRow>
         <InlineEditRow
           label={translate("resources.sales.fields.first_name")}
           value={data.first_name ?? ""}
           onSave={(v) => saveField("first_name", v)}
         />
-
-        <ItemSeparator />
-
         <InlineEditRow
           label={translate("resources.sales.fields.last_name")}
           value={data.last_name ?? ""}
           onSave={(v) => saveField("last_name", v)}
         />
-
-        <ItemSeparator />
-
         <InlineEditRow
           label={translate("resources.sales.fields.email")}
           value={data.email ?? ""}
           onSave={(v) => saveField("email", v)}
           type="email"
         />
-
         <SecondaryEmailRows
           emails={data.secondary_emails ?? []}
           onSave={(emails) => saveField("secondary_emails", emails)}
         />
-      </SettingsGroup>
-      <p className="text-xs text-muted-foreground px-1 mt-1.5">
+      </SettingsFieldRows>
+      <p className="text-sm leading-[1.45] text-muted-foreground">
         {translate("crm.profile.secondary_emails_help")}
       </p>
-    </section>
+    </SettingsCard>
   );
 };
 
@@ -312,24 +265,21 @@ const SecondaryEmailRows = ({
   return (
     <>
       {emails.map((email, index) => (
-        <Fragment key={index}>
-          <ItemSeparator />
-          <InlineEditRow
-            label={`${label} ${index + 1}`}
-            value={email}
-            type="email"
-            onSave={(value) =>
-              saveValidated(
-                value,
-                value
-                  ? emails.map((current, i) => (i === index ? value : current))
-                  : emails.filter((_, i) => i !== index),
-              )
-            }
-          />
-        </Fragment>
+        <InlineEditRow
+          key={index}
+          label={`${label} ${index + 1}`}
+          value={email}
+          type="email"
+          onSave={(value) =>
+            saveValidated(
+              value,
+              value
+                ? emails.map((current, i) => (i === index ? value : current))
+                : emails.filter((_, i) => i !== index),
+            )
+          }
+        />
       ))}
-      <ItemSeparator />
       <InlineEditRow
         key={`add-${emails.length}`}
         label={translate("crm.profile.add_secondary_email")}
@@ -341,118 +291,22 @@ const SecondaryEmailRows = ({
   );
 };
 
-const InlineEditRow = ({
-  label,
-  value,
-  onSave,
-  type = "text",
-}: {
-  label: string;
-  value: string;
-  onSave: (value: string) => void;
-  type?: string;
-}) => {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(value);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setEditValue(value);
-  }, [value]);
-
-  useEffect(() => {
-    if (isEditing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [isEditing]);
-
-  const handleSave = useCallback(() => {
-    setIsEditing(false);
-    const trimmed = editValue.trim();
-    if (trimmed !== value) {
-      onSave(trimmed);
-    }
-  }, [editValue, value, onSave]);
-
-  const handleCancel = useCallback(() => {
-    setEditValue(value);
-    setIsEditing(false);
-  }, [value]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        inputRef.current?.blur();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        handleCancel();
-      }
-    },
-    [handleCancel],
-  );
-
-  if (isEditing) {
-    return (
-      <Item size="sm">
-        <ItemContent>
-          <ItemTitle className="font-normal text-muted-foreground">
-            {label}
-          </ItemTitle>
-        </ItemContent>
-        <ItemActions>
-          <input
-            ref={inputRef}
-            type={type}
-            value={editValue}
-            onChange={(e) => setEditValue(e.target.value)}
-            onBlur={handleSave}
-            onKeyDown={handleKeyDown}
-            className="bg-transparent text-right !text-base outline-none w-48"
-          />
-        </ItemActions>
-      </Item>
-    );
-  }
-
-  return (
-    <Item
-      size="sm"
-      className="cursor-pointer"
-      onClick={() => setIsEditing(true)}
-    >
-      <ItemContent>
-        <ItemTitle className="font-normal text-muted-foreground">
-          {label}
-        </ItemTitle>
-      </ItemContent>
-      <ItemActions>
-        <span className="min-h-6 text-base">{value}</span>
-      </ItemActions>
-    </Item>
-  );
-};
-
 const PreferencesSection = () => {
   const translate = useTranslate();
 
   return (
-    <div>
-      <SectionLabel>
-        {translate("crm.settings.preferences", { _: "Preferences" })}
-      </SectionLabel>
-      <SettingsGroup>
+    <SettingsCard title={translate("crm.settings.preferences")}>
+      <SettingsFieldRows>
         <LanguageRow />
-        <ItemSeparator />
         <ThemeRow />
-      </SettingsGroup>
-    </div>
+      </SettingsFieldRows>
+    </SettingsCard>
   );
 };
 
 const LanguageRow = () => {
   const translate = useTranslate();
+  const id = useId();
   const locales = useLocales();
   const [locale, setLocale] = useLocaleState();
 
@@ -464,82 +318,51 @@ const LanguageRow = () => {
   }));
 
   return (
-    <Item size="sm">
-      <ItemContent>
-        <ItemTitle className="font-normal text-muted-foreground">
-          {translate("crm.language")}
-        </ItemTitle>
-      </ItemContent>
-      <ItemActions>
-        <Select
-          value={locale}
-          onValueChange={(value) => value && setLocale(value)}
-          items={localeItems}
-        >
-          <SelectTrigger
-            size="sm"
-            className="w-auto !h-auto py-0 pr-0 border-none shadow-none text-base"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {locales.map((language) => (
-              <SelectItem key={language.locale} value={language.locale}>
-                {language.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </ItemActions>
-    </Item>
+    <SettingsFieldRow className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
+      <Label htmlFor={id}>{translate("crm.language")}</Label>
+      <Select
+        value={locale}
+        onValueChange={(value) => value && setLocale(value)}
+        items={localeItems}
+      >
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {locales.map((language) => (
+            <SelectItem key={language.locale} value={language.locale}>
+              {language.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingsFieldRow>
   );
 };
+
+const THEMES = ["system", "light", "dark"] as const;
 
 const ThemeRow = () => {
   const translate = useTranslate();
   const { theme, setTheme } = useTheme();
+  const labelId = useId();
 
   return (
-    <Item size="sm" className="flex-col items-stretch gap-2">
-      <ItemTitle className="font-normal text-muted-foreground">
-        {translate("crm.theme.label", { _: "Theme" })}
-      </ItemTitle>
-      <ToggleGroup
-        value={theme ? [theme] : []}
-        onValueChange={([value]) =>
-          value && setTheme(value as "light" | "dark" | "system")
-        }
-        size="lg"
-        variant="outline"
-        spacing={0}
-        className="w-full"
-      >
-        <ToggleGroupItem
-          value="system"
-          aria-label={translate("crm.theme.system")}
-          className="flex-1 gap-2"
-        >
-          <Smartphone className="size-4" />
-          {translate("crm.theme.system")}
-        </ToggleGroupItem>
-        <ToggleGroupItem
-          value="light"
-          aria-label={translate("crm.theme.light")}
-          className="flex-1 gap-2"
-        >
-          <Sun className="size-4" />
-          {translate("crm.theme.light")}
-        </ToggleGroupItem>
-        <ToggleGroupItem
-          value="dark"
-          aria-label={translate("crm.theme.dark")}
-          className="flex-1 gap-2"
-        >
-          <Moon className="size-4" />
-          {translate("crm.theme.dark")}
-        </ToggleGroupItem>
-      </ToggleGroup>
-    </Item>
+    <SettingsFieldRow className="flex flex-col gap-2 py-3.5">
+      <p id={labelId} className="text-sm leading-[1.45] font-medium">
+        {translate("crm.theme.label")}
+      </p>
+      <SegmentedControl
+        aria-labelledby={labelId}
+        className="flex [&>button]:flex-1 [&>button]:px-1"
+        options={THEMES.map((value) => ({
+          value,
+          label: translate(`crm.theme.${value}`),
+        }))}
+        value={theme}
+        onChange={setTheme}
+      />
+    </SettingsFieldRow>
   );
 };
 
@@ -549,18 +372,16 @@ const InboundEmailSection = () => {
   if (!config.inboundEmail) return null;
 
   return (
-    <div>
-      <SectionLabel>{translate("crm.profile.inbound.title")}</SectionLabel>
-      <p className="text-sm text-muted-foreground mb-2 px-1">
-        {translate("crm.profile.inbound.description", {
-          _: "You can start sending emails to your server's inbound email address, e.g. by adding it to the Cc: field. aut0 CRM will process the emails and add notes to the corresponding contacts.",
-          field: "Cc:",
-        })}
-      </p>
-      <SettingsGroup>
+    <SettingsCard
+      title={translate("crm.profile.inbound.title")}
+      description={translate("crm.profile.inbound.description", {
+        field: "Cc:",
+      })}
+    >
+      <SettingsFieldRows>
         <CopyPasteRow value={config.inboundEmail} />
-      </SettingsGroup>
-    </div>
+      </SettingsFieldRows>
+    </SettingsCard>
   );
 };
 
@@ -568,19 +389,14 @@ const McpServerSection = () => {
   const translate = useTranslate();
 
   return (
-    <div>
-      <SectionLabel>
-        {translate("crm.profile.mcp.title", { _: "MCP Server" })}
-      </SectionLabel>
-      <p className="text-sm text-muted-foreground mb-2 px-1">
-        {translate("crm.profile.mcp.description", {
-          _: "Use this URL to connect your AI assistant to your CRM data via the Model Context Protocol (MCP).",
-        })}
-      </p>
-      <SettingsGroup>
+    <SettingsCard
+      title={translate("crm.profile.mcp.title")}
+      description={translate("crm.profile.mcp.description")}
+    >
+      <SettingsFieldRows>
         <CopyPasteRow value={`${config.supabaseUrl}/functions/v1/mcp`} />
-      </SettingsGroup>
-    </div>
+      </SettingsFieldRows>
+    </SettingsCard>
   );
 };
 
@@ -588,70 +404,15 @@ const AboutSection = () => {
   const translate = useTranslate();
 
   return (
-    <div>
-      <SectionLabel>{translate("crm.settings.about")}</SectionLabel>
-      <SettingsGroup>
-        <Item
-          size="sm"
-          className="cursor-pointer"
-          render={<Link to={ChangelogPage.path} />}
-        >
-          <ItemContent>
-            <ItemTitle className="font-normal">
-              {translate("crm.changelog.title")}
-            </ItemTitle>
-          </ItemContent>
-          <ItemActions>
-            <ChevronRight className="size-4 text-muted-foreground" />
-          </ItemActions>
-        </Item>
-      </SettingsGroup>
-    </div>
-  );
-};
-
-const CopyPasteRow = ({ value }: { value: string }) => {
-  const translate = useTranslate();
-  const [copied, setCopied] = useState(false);
-  const handleCopy = () => {
-    setCopied(true);
-    navigator.clipboard.writeText(value);
-    setTimeout(() => {
-      setCopied(false);
-    }, 1500);
-  };
-
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Item
-              size="sm"
-              className="cursor-pointer flex-nowrap"
-              onClick={handleCopy}
-            />
-          }
-        >
-          <ItemContent className="overflow-hidden">
-            <ItemTitle className="font-normal truncate">{value}</ItemTitle>
-          </ItemContent>
-          <ItemActions className="shrink-0">
-            {copied ? (
-              <Check className="size-4 text-muted-foreground" />
-            ) : (
-              <Copy className="size-4 text-muted-foreground" />
-            )}
-          </ItemActions>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>
-            {copied
-              ? translate("crm.common.copied")
-              : translate("crm.common.copy")}
-          </p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <SettingsCard title={translate("crm.settings.about")}>
+      <SettingsFieldRows>
+        <SettingsFieldRow className="p-1">
+          <Link to={ChangelogPage.path} className={ROW_CONTENT}>
+            {translate("crm.changelog.title")}
+            <ChevronRight className="size-[18px] shrink-0 stroke-[1.75] text-muted-foreground" />
+          </Link>
+        </SettingsFieldRow>
+      </SettingsFieldRows>
+    </SettingsCard>
   );
 };

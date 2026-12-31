@@ -23,7 +23,9 @@ const FIXTURES = `
       '{"first_name":"Avery","last_name":"Approver"}', '{"crm_role":"approver"}');
   insert into public.contacts (id, first_name, last_name) values
     (3821, 'Jordan', 'Prospect'), (3822, 'Morgan', 'Prospect'),
-    (3823, 'Casey', 'Prospect');
+    (3823, 'Casey', 'Prospect'),
+    (3824, 'Maximiliana-Alexandrina', 'Featherstonehaugh-Cholmondeley of the Northern Region');
+  insert into public.companies (id, name) values (3820, 'Harborview Office');
 `;
 
 const RESET = `
@@ -47,7 +49,7 @@ const ERROR_STATUS: Record<string, number> = {
 };
 
 const EMBED = /(\w+):(\w+)\(([\w,]+)\)/g;
-const FILTER = /^(not\.)?(eq|in|is)\.(.*)$/;
+const FILTER = /^(not\.)?(eq|gte|in|is)\.(.*)$/;
 
 let opened: Promise<PGlite> | undefined;
 
@@ -84,6 +86,9 @@ const toSelect = (table: string, params: URLSearchParams) => {
       }
       if (operator === "eq" && !not) {
         return `${column} = $${values.push(operand)}`;
+      }
+      if (operator === "gte" && !not) {
+        return `${column} >= $${values.push(operand)}`;
       }
       if (operator === "in" && !not) {
         return `${column} = any($${values.push(operand.slice(1, -1).split(","))})`;
@@ -162,9 +167,27 @@ const restrictContact = async (
   );
 };
 
+const resetHeldReplies = async (
+  _context: unknown,
+  replies: { sourceEventId: string; summary: string }[],
+) => {
+  const database = await openDatabase();
+  await database.exec(
+    "delete from public.crm_match_queue; delete from public.crm_activity_events;",
+  );
+  for (const { sourceEventId, summary } of replies) {
+    await database.query(
+      `insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary)
+       values ('gmail', $1, 'email', 'inbound', now() - interval '1 hour', $2)`,
+      [sourceEventId, summary],
+    );
+  }
+};
+
 export const approvalCommands = {
   requestCrm,
   readSavedRows,
   resetApprovals,
   restrictContact,
+  resetHeldReplies,
 };

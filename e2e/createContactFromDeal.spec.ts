@@ -62,7 +62,7 @@ test.describe("user creating a contact from the deal form", () => {
     await expect(contactSheet.getByLabel("First name")).toHaveValue("Grace");
     await expect(contactSheet.getByLabel("Last name")).toHaveValue("Hopper");
     await expect(
-      contactSheet.getByRole("combobox", { name: "Company" }),
+      contactSheet.getByRole("combobox", { name: "Practice" }),
     ).toContainText("Smith Corp");
 
     await contactSheet

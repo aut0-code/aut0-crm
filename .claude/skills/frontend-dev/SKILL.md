@@ -45,9 +45,9 @@ Resources are registered in `root/CRM.tsx` via `<Resource name="contacts" {...co
 
 - Forms use `Form` from ra-core + `FormToolbar` for submit/cancel actions.
 - Ra-core's `Form` uses React Hook Form under the hood. Use `useFormContext()` for imperative operations (`setValue`, `reset`, `getValues`).
-- Top-level resource forms use full-page `CreateBase`/`EditBase` with `Card` (e.g. contacts), or `Dialog` (e.g. deals).
+- Top-level resource forms use full-page `CreateBase`/`EditBase` with `FormCard` (e.g. contacts), or `Dialog` (e.g. deals).
 - On mobile, inline/sub-resource forms use `CreateSheet`/`EditSheet` from `misc/` (e.g. notes, tasks).
-- Split form fields into semantic sub-components (e.g. `ContactIdentityInputs`, `ContactPositionInputs`).
+- Split form fields into semantic sub-components (e.g. `ContactPersonInputs`, `ContactReachInputs`).
 
 ## Filters
 

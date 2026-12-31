@@ -1,28 +1,35 @@
-import { CircleCheck } from "lucide-react";
+import { CircleCheck, ListFilter } from "lucide-react";
 import { useTranslate } from "ra-core";
-import { Link, Navigate, Outlet, useMatch } from "react-router";
+import { Link, Navigate, Outlet, useLocation, useMatch } from "react-router";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { EmptyState, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
-import type {
-  ApprovalQueueData,
-  ApprovalQueueItem,
+import type { ApprovalFilters as Filters } from "../providers/supabase/approval-filters";
+import {
+  getQueueSections,
+  type ApprovalQueueData,
+  type ApprovalQueueItem,
 } from "../providers/supabase/approval-queue";
+import { ApprovalFilters } from "./ApprovalFilters";
 import {
   ApprovalLoadStatus,
   ApprovalQueue,
   QueueItemText,
   QueueLimit,
 } from "./ApprovalQueue";
+import { useApprovalFilters } from "./useApprovalFilters";
 import { useApprovalQueue } from "./useApprovalQueue";
 
 export const ApprovalsSplit = () => {
   const translate = useTranslate();
-  const { queue, error, refetch } = useApprovalQueue();
+  const { filters, setFilters } = useApprovalFilters();
+  const { queue, error, refetch } = useApprovalQueue(filters);
 
   return (
     <div className="flex flex-col gap-6">
+      <ApprovalFilters />
       <PageTitle
         title={translate("crm.approvals.title")}
         subtitle={translate("crm.approvals.subtitle")}
@@ -30,7 +37,11 @@ export const ApprovalsSplit = () => {
       <div className="flex flex-wrap items-start gap-6">
         <div className="min-w-0 flex-[1_1_320px]">
           {queue ? (
-            <QueuePanel queue={queue} />
+            <QueuePanel
+              queue={queue}
+              filters={filters}
+              onClearFilters={() => setFilters({})}
+            />
           ) : (
             <ApprovalLoadStatus
               error={error}
@@ -57,6 +68,7 @@ export const ApprovalsSplit = () => {
 export const FirstPendingRedirect = () => {
   const translate = useTranslate();
   const { queue, error, isFetching } = useApprovalQueue();
+  const { search } = useLocation();
 
   if (!queue && error && !isFetching) return null;
   if (queue && queue.pending.length === 0) {
@@ -74,26 +86,56 @@ export const FirstPendingRedirect = () => {
   }
   return (
     <Navigate
-      to={`${ApprovalQueue.path}/${queue.pending[0].draftId}`}
+      to={{
+        pathname: `${ApprovalQueue.path}/${queue.pending[0].draftId}`,
+        search,
+      }}
       replace
     />
   );
 };
 
-const QueuePanel = ({ queue }: { queue: ApprovalQueueData }) => {
+const QueuePanel = ({
+  queue,
+  filters,
+  onClearFilters,
+}: {
+  queue: ApprovalQueueData;
+  filters: Filters;
+  onClearFilters: () => void;
+}) => {
   const translate = useTranslate();
+  const isFiltered = Object.keys(filters).length > 0;
+  const { hasPending, hasDecided } = getQueueSections(filters);
+
+  if (isFiltered && queue.pending.length + queue.decided.length === 0) {
+    return (
+      <EmptyState
+        icon={ListFilter}
+        title={translate("crm.approvals.filters.no_match")}
+        description={translate("crm.approvals.filters.no_match_description")}
+        actions={
+          <Button variant="secondary" onClick={onClearFilters}>
+            {translate("crm.approvals.filters.clear")}
+          </Button>
+        }
+      />
+    );
+  }
   return (
     <div
       data-region="queue"
       className="overflow-hidden rounded-xl border bg-card leading-[1.45] text-card-foreground"
     >
       <div className="-mb-px">
-        <PanelSection
-          title={translate("crm.approvals.pending")}
-          count={queue.pending.length}
-          items={queue.pending}
-        />
-        {queue.decided.length > 0 && (
+        {hasPending && (
+          <PanelSection
+            title={translate("crm.approvals.pending")}
+            count={queue.pending.length}
+            items={queue.pending}
+          />
+        )}
+        {hasDecided && queue.decided.length > 0 && (
           <PanelSection
             title={translate("crm.approvals.decided")}
             items={queue.decided}
@@ -113,6 +155,7 @@ const PanelSection = ({
   count?: number;
   items: ApprovalQueueItem[];
 }) => {
+  const { search } = useLocation();
   const openDraftId = useMatch(`${ApprovalQueue.path}/:id`)?.params.id;
   return (
     <section aria-label={title} className="group">
@@ -131,7 +174,10 @@ const PanelSection = ({
           return (
             <li key={item.draftId}>
               <Link
-                to={`${ApprovalQueue.path}/${item.draftId}`}
+                to={{
+                  pathname: `${ApprovalQueue.path}/${item.draftId}`,
+                  search,
+                }}
                 state={{ _scrollToTop: true }}
                 aria-current={isOpen || undefined}
                 className={cn(

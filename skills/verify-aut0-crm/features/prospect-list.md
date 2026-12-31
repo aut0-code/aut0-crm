@@ -69,7 +69,7 @@ Run every step at 1280×800 and 390×844. On desktop, the filters are in the sid
 6. Filter by Specialty Dermatology and press **Priority**: only Avery is listed. Open Avery, then return with **Contacts** in the navigation (on mobile, the back arrow in the header). **Priority** is still pressed, the filter is still on (in the side menu on desktop, above the list on mobile) and the list reads `1 prospect`. Open Avery again and return with the browser's Back button: same result.
 7. Get a list without results: at 1280×800, type `UnmatchedQuery` in the search box; at 390×844, enter `No such specialty` as Specialty and confirm. The list says `No contacts found`. Press **Clear search and filters**, once with the pointer and once with the keyboard. **All** is pressed, the search box and filters are empty and the three prospects are back.
 8. With no filter, Avery's row has an **Email** link to `mailto:avery-<marker>@example.invalid` and Blake's a **Call** link to `tel:+15550100100`. Casey's row has neither, and on desktop its Next step reads `Unavailable`. Do not activate the links.
-9. Open Casey (on mobile, then the **Details** tab). The page shows `Blocked` and the phone number `+1 555 010 0199` as plain text, without a `tel:` or `mailto:` link. At 1280×800, press **Edit contact**: the panel beside the form has no such link either.
+9. Open Casey (on mobile, then the **Details** tab). The page shows `Blocked` and the phone number `+1 555 010 0199` as plain text, without a `tel:` or `mailto:` link. At 1280×800, press **Edit contact**: the page has no panel beside the form and no such link either.
 
 ## Teardown and evidence
 
