@@ -3,7 +3,7 @@
 ## Source paths
 
 - `src/components/atomic-crm/deals/DealList.tsx`, `DealListContent.tsx`, `DealColumn.tsx`, `DealCard.tsx`, `dealBoard.ts`
-- `src/components/atomic-crm/deals/DealShow.tsx`, `DealSheetHeader.tsx`, `DealStageActions.tsx`, `DealOutcome.tsx`, `DealCreate.tsx`, `DealEdit.tsx`, `DealDialog.tsx`, `DealInputs.tsx`, `stages.ts`, `DealParticipants.tsx`, `useDealParticipants.ts`
+- `src/components/atomic-crm/deals/DealShow.tsx`, `DealSheetHeader.tsx`, `DealStageActions.tsx`, `DealOutcome.tsx`, `DealCreate.tsx`, `DealEdit.tsx`, `DealDialog.tsx`, `DealInputs.tsx`, `stages.ts`, `DealParticipants.tsx`, `useDealParticipants.ts`, `EstimateCard.tsx`, `EstimateDialog.tsx`, `estimateInput.ts`
 - `src/components/atomic-crm/providers/supabase/deal-pipeline.ts`
 - `public.link_deal_participant`, `public.move_deal_stage` and `crm_private.set_deal_estimate` in `supabase/schemas/02_functions.sql`
 - `e2e/deal-pipeline.spec.ts`
@@ -81,6 +81,12 @@ Then mark one deal won and the other lost, at the same two sizes. `<caseyDeal>` 
 
 15. Open Avery's contact at `/#/contacts/<avery>/show`. Press **Add task** on desktop, or **Create** then **Task** on mobile. **Type** still offers `Site visit`, and the saved task types still include it.
 
+Then edit a yearly estimate, at the same two sizes. Run the seed again first, and use the ids it prints.
+
+16. Open Avery's deal at `/#/deals/<averyDeal>/show`. Under **Estimated fees**, press **Add estimate**. The dialog says `A forecast for planning. It is not part of the contract.`, and its result line reads `Not enough to estimate yet`. Enter 60 for **Cases a month**, 70 for **Expected win rate, %**, 1,200 for **Average award, $** and 15 for **Fee, % of wins**. The result line changes to `About $91K a year` before you save. Press **Save estimate**. The sheet shows `About $91K a year` with the four numbers, and its header reads `15% of wins`.
+17. Reload. The sheet shows the same estimate. Press **Close deal**: Avery's card in Initial reads `15% of wins` and `Est. $91K a year`. The read in step 8 shows `amount` 90720 and `fee_percent` 15.
+18. Open the deal again, press **Edit estimate**, clear all four numbers and press **Save estimate**. The dialog asks once whether to remove the estimate, and nothing is saved yet. Press **Remove estimate** and reload. The sheet offers **Add estimate** again, and its header shows no fee.
+
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the first board, Avery's deal before and after adding Blake, the board after the reload, both open deals, the refused unsigned win, the reloaded Won and Lost deals, both adoption dates and the task types. Keep the saved rows, the fixture marker and the tested commit. Discard the lane. The Playwright fixtures reset data, so run `e2e/deal-pipeline.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the first board, Avery's deal before and after adding Blake, the board after the reload, both open deals, the refused unsigned win, the reloaded Won and Lost deals, both adoption dates, the task types, the estimate dialog before saving, and the reloaded sheet and card with the estimate. Keep the saved rows, the fixture marker and the tested commit. Discard the lane. The Playwright fixtures reset data, so run `e2e/deal-pipeline.spec.ts` in a separate test instance from the observation session.

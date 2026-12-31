@@ -1,12 +1,21 @@
+import { commands } from "vitest/browser";
 import {
+  AFTER_SIGNING_OPTIONS,
+  EXPECTED_CLOSE_OPTIONS,
   countOpenDeals,
   formatEstimate,
   getAfterSigning,
   getAgreementSteps,
   getDropRule,
+  getExpectedCloseRange,
   getProgressStep,
+  isAfterSigning,
+  isExpectedClose,
+  matchesAfterSigning,
+  matchesExpectedClose,
   summarizeEstimates,
 } from "./dealBoard";
+import type { Deal } from "../types";
 
 describe("formatEstimate", () => {
   it.each([
@@ -147,5 +156,95 @@ describe("getDropRule", () => {
     ["older-custom-stage", ["accepts", "accepts", "refuses", "asks"]],
   ])("from %s to each stage: %j", (from, rules) => {
     expect(STAGES.map((to) => getDropRule(from, to))).toEqual(rules);
+  });
+});
+
+describe("expected close", () => {
+  const findBuckets = (
+    expected_closing_date: string | null,
+    now: Date,
+    stage = "initial",
+  ) =>
+    EXPECTED_CLOSE_OPTIONS.filter((bucket) =>
+      matchesExpectedClose(
+        { stage, expected_closing_date } as Deal,
+        bucket,
+        now,
+      ),
+    );
+
+  it.each([
+    ["2026-12-30", "2026-12-29", "past-due"],
+    ["2026-12-30", "2026-12-30", "this-month"],
+    ["2026-12-30", "2026-12-31", "this-month"],
+    ["2026-12-30", "2027-01-01", "next-month"],
+    ["2026-12-30", "2027-01-31", "next-month"],
+    ["2026-12-30", "2027-02-01", "later"],
+    ["2026-11-30", "2026-12-31", "next-month"],
+    ["2026-11-30", "2027-01-01", "later"],
+    ["2026-12-31", "2026-12-31", "this-month"],
+    ["2027-01-01", "2026-12-31", "past-due"],
+    ["2027-01-31", "2027-02-01", "next-month"],
+    ["2027-01-31", "2027-02-28", "next-month"],
+    ["2027-01-31", "2027-03-01", "later"],
+    ["2028-01-31", "2028-02-29", "next-month"],
+    ["2028-02-01", "2028-02-29", "this-month"],
+    ["2028-02-29", "2028-03-01", "next-month"],
+  ])("on %s, puts a deal closing on %s in %s only", (today, date, bucket) => {
+    expect(findBuckets(date, new Date(`${today}T12:00:00`))).toEqual([bucket]);
+  });
+
+  it.each([
+    ["won", "2026-12-31"],
+    ["lost", "2026-12-31"],
+    ["initial", null],
+  ])("leaves out a deal in %s expected on %s", (stage, date) => {
+    expect(findBuckets(date, new Date("2026-12-30T12:00:00"), stage)).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    ["America/New_York", "2026-12-31"],
+    ["UTC", "2027-01-01"],
+  ])("starts the day at midnight in %s", async (timezone, today) => {
+    await commands.setTimezone(timezone);
+    onTestFinished(() => commands.setTimezone(""));
+
+    const now = new Date("2027-01-01T02:00:00Z");
+
+    expect(getExpectedCloseRange("past-due", now)).toEqual({ lt: today });
+  });
+
+  it("accepts only its own options", () => {
+    expect(EXPECTED_CLOSE_OPTIONS.every(isExpectedClose)).toBe(true);
+    expect(["needs-onboarding", "", null].some(isExpectedClose)).toBe(false);
+  });
+});
+
+describe("after signing", () => {
+  it.each([
+    ["won", null, null, ["needs-onboarding"]],
+    ["won", "2026-12-15", null, ["waiting-first-use"]],
+    ["won", "2026-12-15", "2026-12-20", ["in-use"]],
+    ["won", null, "2026-12-20", ["in-use"]],
+    ["in-discussion", null, null, []],
+    ["lost", "2026-12-15", "2026-12-20", []],
+  ])(
+    "matches a %s deal onboarded %s and first used %s with %j",
+    (stage, onboarded_on, first_used_on, options) => {
+      const deal = { stage, onboarded_on, first_used_on };
+
+      expect(
+        AFTER_SIGNING_OPTIONS.filter((option) =>
+          matchesAfterSigning(deal, option),
+        ),
+      ).toEqual(options);
+    },
+  );
+
+  it("accepts only its own options", () => {
+    expect(AFTER_SIGNING_OPTIONS.every(isAfterSigning)).toBe(true);
+    expect(["past-due", "", null].some(isAfterSigning)).toBe(false);
   });
 });

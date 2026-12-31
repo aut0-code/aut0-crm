@@ -307,6 +307,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/dealSideFilter.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/deal-pipeline.ts",
           "type": "registry:component"
         },
@@ -339,11 +343,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/fakerest/yearlyEstimate.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/fakerest/search.ts",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/providers/fakerest/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/fakerest/dealSideFilter.ts",
           "type": "registry:component"
         },
         {
@@ -935,6 +947,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/estimateInput.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/dealUtils.ts",
           "type": "registry:component"
         },
@@ -943,11 +959,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/EstimateDialog.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealSideSection.tsx",
           "type": "registry:component"
         },
         {
@@ -1488,6 +1512,18 @@
         },
         {
           "path": "src/components/atomic-crm/companies/AccountLinks.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/useDraftDecisions.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/TimelineEntry.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/RecordTimeline.tsx",
           "type": "registry:component"
         },
         {

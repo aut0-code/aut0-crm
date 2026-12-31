@@ -7,12 +7,16 @@ import {
   buildSale,
 } from "@/test/StoryWrapper";
 
+import { Layout } from "../layout/Layout";
 import { DEFAULT_USER } from "../providers/fakerest/authProvider";
 
 const OTHER_OWNER_ID = 1;
 
-const renderBoardAt = async (filter: Record<string, unknown>) => {
-  await page.viewport(1440, 920);
+const renderBoardAt = async (
+  filter: Record<string, unknown>,
+  { isPhone = false } = {},
+) => {
+  await page.viewport(isPhone ? 390 : 1440, 920);
   return render(
     <StoryWrapper
       data={{
@@ -39,6 +43,7 @@ const renderBoardAt = async (filter: Record<string, unknown>) => {
       initialEntries={[
         `/deals?filter=${encodeURIComponent(JSON.stringify(filter))}`,
       ]}
+      layout={isPhone ? undefined : Layout}
     >
       {null}
     </StoryWrapper>,
@@ -46,11 +51,9 @@ const renderBoardAt = async (filter: Record<string, unknown>) => {
 };
 
 // The board has no control for these filters, but links saved before it lost
-// its search, company, category and account manager filters still carry them
+// its search and account manager filters still carry them
 const SAVED_FILTERS = [
   { name: "a search", filter: { q: "Summit pilot" } },
-  { name: "a company", filter: { company_id: 2 } },
-  { name: "a category", filter: { "categories@ov": '{"print-project"}' } },
   { name: "another owner", filter: { sales_id: OTHER_OWNER_ID } },
 ];
 
@@ -96,6 +99,42 @@ describe("a board opened from a link with a saved filter", () => {
         .toBeVisible();
     },
   );
+
+  it.each([
+    ["company", "Summit Ortho", { company_id: 2 }],
+    ["category", "Print project", { "categories@ov": '{"print-project"}' }],
+  ])(
+    "names the %s of the link in the side menu and clears it there",
+    async (_, label, filter) => {
+      const screen = await renderBoardAt(filter);
+      await expect
+        .element(screen.getByText("1 deal, 1 still open"))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "All deals" }))
+        .toHaveAttribute("aria-pressed", "true");
+
+      await screen
+        .getByRole("button", { name: `Remove filter ${label}` })
+        .click();
+
+      await expect
+        .element(screen.getByText("3 deals, 2 still open"))
+        .toBeVisible();
+    },
+  );
+
+  it("drops a company filter with All deals on a phone, which has no side menu", async () => {
+    const screen = await renderBoardAt({ company_id: 2 }, { isPhone: true });
+    const all = screen.getByRole("button", { name: "All deals" });
+    await expect.element(screen.getByText("Summit pilot")).toBeVisible();
+    await expect.element(all).toHaveAttribute("aria-pressed", "false");
+
+    await all.click();
+
+    await expect.element(screen.getByText("My first deal")).toBeVisible();
+    await expect.element(all).toHaveAttribute("aria-pressed", "true");
+  });
 
   it("does not present a searched part of my deals as My deals", async () => {
     const screen = await renderBoardAt({

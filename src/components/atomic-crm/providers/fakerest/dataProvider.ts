@@ -30,7 +30,9 @@ import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getContactTimeline } from "./contactTimeline";
+import { applyDealSideFilter } from "./dealSideFilter";
 import { getSearchResults } from "./search";
+import { withYearlyEstimate } from "./yearlyEstimate";
 import type { CrmDataProvider } from "../types";
 import {
   authProvider as defaultAuthProvider,
@@ -207,7 +209,11 @@ export const createDataProvider = ({
         const { page, perPage } = params.pagination;
         const all = await getContactTimeline(
           withSupabaseFilterAdapter(baseDataProvider),
-          getContactTimelineFilter(params.filter),
+          {
+            ...getContactTimelineFilter(params.filter),
+            // The Supabase filter adapter around this provider renames it.
+            "entry_kind@neq": params.filter?.entry_kind_neq,
+          },
         );
         const start = (page - 1) * perPage;
         return { data: all.slice(start, start + perPage), total: all.length };
@@ -216,6 +222,12 @@ export const createDataProvider = ({
         return baseDataProvider.getList(
           resource,
           await applyCompanyVendorFilter(params, baseDataProvider),
+        );
+      }
+      if (resource === "deals") {
+        return baseDataProvider.getList(
+          resource,
+          await applyDealSideFilter(params, baseDataProvider),
         );
       }
       return baseDataProvider.getList(resource, params);
@@ -649,7 +661,7 @@ export const createDataProvider = ({
           return {
             ...params,
             data: {
-              ...params.data,
+              ...withYearlyEstimate(params.data),
               created_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
             },
@@ -666,7 +678,7 @@ export const createDataProvider = ({
           return {
             ...params,
             data: {
-              ...params.data,
+              ...withYearlyEstimate(params.data, params.previousData),
               updated_at: new Date().toISOString(),
             },
           };

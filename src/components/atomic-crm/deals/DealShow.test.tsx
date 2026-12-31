@@ -330,27 +330,29 @@ describe("DealShow", () => {
       )
       .toBeVisible();
     await expect
-      .element(screen.getByRole("link", { name: "Add estimate" }))
-      .toHaveAttribute("href", "/deals/1");
+      .element(screen.getByRole("button", { name: "Add estimate" }))
+      .toBeVisible();
     await expect
       .element(screen.getByText(/^About .* a year$/))
       .not.toBeInTheDocument();
   });
 
-  it("does not offer to add an estimate to an archived deal", async () => {
-    const screen = await render(
-      <Terms
-        deal={{ amount: null, archived_at: "2026-01-10T09:00:00.000Z" }}
-      />,
-    );
+  it.each([
+    { amount: null, shown: /to see a yearly estimate/ },
+    { amount: 48000, shown: "About $48K a year" },
+  ])(
+    "offers no estimate change on an archived deal with an amount of $amount",
+    async ({ amount, shown }) => {
+      const screen = await render(
+        <Terms deal={{ amount, archived_at: "2026-01-10T09:00:00.000Z" }} />,
+      );
 
-    await expect
-      .element(screen.getByText(/to see a yearly estimate/))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("link", { name: "Add estimate" }))
-      .not.toBeInTheDocument();
-  });
+      await expect.element(screen.getByText(shown)).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: /(Add|Edit) estimate/ }))
+        .not.toBeInTheDocument();
+    },
+  );
 
   it("starts each section at the design's fraction of a pixel, which sets its captured height", async () => {
     const screen = await render(<BoardDeal />);

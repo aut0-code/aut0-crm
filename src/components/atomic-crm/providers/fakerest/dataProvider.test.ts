@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ContactTimelineEntry } from "../../types";
 import type { Db } from "./dataGenerator/types";
@@ -345,6 +345,66 @@ describe("fakerest dataProvider", () => {
     });
   });
 
+  describe("deals filtered from the side menu", () => {
+    const deal = { stage: "initial", sales_id: 0 };
+    const dataProvider = createDataProvider({
+      db: {
+        deals: [
+          { ...deal, id: 1, expected_closing_date: "2026-12-29" },
+          { ...deal, id: 2, expected_closing_date: "2026-12-31" },
+          { ...deal, id: 3, expected_closing_date: "2027-01-01", sales_id: 1 },
+          { ...deal, id: 4, expected_closing_date: "2027-01-31" },
+          { ...deal, id: 5, expected_closing_date: "2027-02-01" },
+          { ...deal, id: 6, expected_closing_date: null },
+          {
+            id: 7,
+            stage: "won",
+            expected_closing_date: "2026-12-29",
+            onboarded_on: null,
+            first_used_on: null,
+          },
+          { id: 8, stage: "won", onboarded_on: "2026-12-15" },
+          { id: 9, stage: "won", first_used_on: "2026-12-20" },
+          { id: 10, stage: "lost", expected_closing_date: "2027-01-01" },
+        ],
+      } as unknown as Db,
+      latency: 0,
+      silent: true,
+    });
+
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2026, 11, 30, 10, 5));
+      return () => {
+        vi.useRealTimers();
+      };
+    });
+
+    it.each([
+      [{ expected_close: "past-due" }, [1]],
+      [{ expected_close: "this-month" }, [2]],
+      [{ expected_close: "next-month" }, [3, 4]],
+      [{ expected_close: "later" }, [5]],
+      [{ after_signing: "needs-onboarding" }, [7]],
+      [{ after_signing: "waiting-first-use" }, [8]],
+      [{ after_signing: "in-use" }, [9]],
+      [{ expected_close: "next-month", sales_id: 0 }, [4]],
+      [{ expected_close: "next-month", "id@in": "(4,5)" }, [4]],
+      [{ expected_close: "past-due", after_signing: "needs-onboarding" }, []],
+      [{ expected_close: "someday" }, []],
+      [{ after_signing: "someday" }, []],
+      [{ expected_close: "", "id@in": "(1,7)" }, [1, 7]],
+    ])("returns the deals that match %j", async (filter, ids) => {
+      const { data, total } = await dataProvider.getList("deals", {
+        filter,
+        pagination: { page: 1, perPage: 100 },
+        sort: { field: "id", order: "ASC" },
+      });
+
+      expect(data.map(({ id }) => id)).toEqual(ids);
+      expect(total).toBe(ids.length);
+    });
+  });
+
   describe("company logo", () => {
     const createProvider = () =>
       createDataProvider({
@@ -533,6 +593,19 @@ describe("fakerest dataProvider", () => {
           summary: null,
         },
       ]);
+    });
+
+    it("leaves an excluded kind out before it counts and pages", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        contact_id: 1,
+        "entry_kind@neq": "contact_added",
+      });
+
+      expect(data.map(({ id }) => id)).toEqual([
+        "contact_note.1.1",
+        "deal.5.1",
+      ]);
+      expect(total).toBe(2);
     });
 
     it("filters by group", async () => {
