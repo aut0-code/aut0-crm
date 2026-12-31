@@ -718,7 +718,6 @@ export const englishCrmMessages = {
         progress: "%{step}/3 done",
         whats_next: "What's next?",
       },
-      upcoming_tasks: "Upcoming Tasks",
     },
     data_import: {
       button: "Import CSV",

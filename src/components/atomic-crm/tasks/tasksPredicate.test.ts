@@ -6,6 +6,7 @@ import {
   isDueThisWeek,
   isDueLater,
   getPostponedDueDate,
+  groupFollowUps,
 } from "./tasksPredicate";
 import { startOfToday } from "date-fns/startOfToday";
 import { endOfToday } from "date-fns/endOfToday";
@@ -257,5 +258,70 @@ describe("tasksPredicate", () => {
       expect(isDueToday(due)).toBe(false);
       expect(isDueTomorrow(due)).toBe(false);
     });
+  });
+
+  describe("groupFollowUps at a week boundary", () => {
+    const dueOn = (day: number, month = 11, year = 2026) => ({
+      due_date: new Date(year, month, day, 10).toISOString(),
+    });
+    const THURSDAY = dueOn(31);
+    const FRIDAY = dueOn(1, 0, 2027);
+    const SATURDAY = dueOn(2, 0, 2027);
+    const SUNDAY = dueOn(3, 0, 2027);
+    const MONDAY = dueOn(4, 0, 2027);
+    const NEXT_SATURDAY = dueOn(9, 0, 2027);
+    const NEXT_SUNDAY = dueOn(10, 0, 2027);
+
+    it.each([
+      {
+        now: "Wednesday",
+        date: new Date(2026, 11, 30, 10, 5),
+        tasks: [THURSDAY, FRIDAY, SATURDAY, SUNDAY],
+        expected: [
+          { key: "tomorrow", tasks: [THURSDAY] },
+          { key: "this_week", tasks: [FRIDAY, SATURDAY] },
+          { key: "later", tasks: [SUNDAY] },
+        ],
+      },
+      {
+        now: "Friday",
+        date: new Date(2027, 0, 1, 10, 5),
+        tasks: [THURSDAY, FRIDAY, SATURDAY, SUNDAY],
+        expected: [
+          { key: "overdue", tasks: [THURSDAY] },
+          { key: "today", tasks: [FRIDAY] },
+          { key: "tomorrow", tasks: [SATURDAY] },
+          { key: "later", tasks: [SUNDAY] },
+        ],
+      },
+      {
+        now: "Saturday",
+        date: new Date(2027, 0, 2, 10, 5),
+        tasks: [SATURDAY, SUNDAY, MONDAY],
+        expected: [
+          { key: "today", tasks: [SATURDAY] },
+          { key: "tomorrow", tasks: [SUNDAY] },
+          { key: "later", tasks: [MONDAY] },
+        ],
+      },
+      {
+        now: "Sunday",
+        date: new Date(2027, 0, 3, 10, 5),
+        tasks: [SATURDAY, MONDAY, NEXT_SATURDAY, NEXT_SUNDAY],
+        expected: [
+          { key: "overdue", tasks: [SATURDAY] },
+          { key: "tomorrow", tasks: [MONDAY] },
+          { key: "this_week", tasks: [NEXT_SATURDAY] },
+          { key: "later", tasks: [NEXT_SUNDAY] },
+        ],
+      },
+    ])(
+      "puts each follow-up in one group on a $now",
+      ({ date, tasks, expected }) => {
+        vi.setSystemTime(date);
+
+        expect(groupFollowUps(tasks)).toEqual(expected);
+      },
+    );
   });
 });
