@@ -249,6 +249,7 @@ export type ContactTimelineGroup = "note" | "outreach" | "record";
 export interface ContactTimelineFilter {
   contact_id: Identifier;
   entry_group?: ContactTimelineGroup;
+  "entry_kind@neq"?: ContactTimelineEntry["entry_kind"];
 }
 
 export interface ContactTimelineEntry {

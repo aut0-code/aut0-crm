@@ -207,7 +207,11 @@ export const createDataProvider = ({
         const { page, perPage } = params.pagination;
         const all = await getContactTimeline(
           withSupabaseFilterAdapter(baseDataProvider),
-          getContactTimelineFilter(params.filter),
+          {
+            ...getContactTimelineFilter(params.filter),
+            // The Supabase filter adapter around this provider renames it.
+            "entry_kind@neq": params.filter?.entry_kind_neq,
+          },
         );
         const start = (page - 1) * perPage;
         return { data: all.slice(start, start + perPage), total: all.length };

@@ -223,6 +223,19 @@ export const fetchPendingApprovalCount = async (): Promise<number> => {
   return count ?? 0;
 };
 
+export type DraftDecision = "pending" | "approved" | "rejected";
+
+export const fetchDraftDecisions = (draftIds: Identifier[]) =>
+  readRows<{
+    draft_id: Identifier;
+    decision: Exclude<DraftDecision, "pending"> | null;
+  }>(
+    getSupabaseClient()
+      .from("crm_outreach_approval_state")
+      .select("draft_id, decision")
+      .in("draft_id", draftIds),
+  );
+
 /** The sidebar outlives route changes, so opening a page does not reload its count. */
 export const refreshPendingApprovalCount = (client: QueryClient): void => {
   void client.invalidateQueries({ queryKey: PENDING_APPROVAL_COUNT_QUERY_KEY });
