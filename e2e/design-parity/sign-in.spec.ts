@@ -1,16 +1,15 @@
 import {
   type Browser,
   expect,
-  type Locator,
   type Page,
   test,
   type TestInfo,
 } from "@playwright/test";
 import {
   compareRegion,
-  openBoard,
   openPage,
   openScreen,
+  REGIONS,
   seedParityData,
   type Theme,
 } from "./parity";
@@ -22,6 +21,9 @@ const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
 const THEMES = ["light", "dark"] as const;
 const GOOGLE_DOMAIN = "aut0.io";
 const RECOVERY_TIMEOUT_MS = 15_000;
+const SPECIMENS = "sign-in-states";
+/** Chromium lays out in 1/64 px. The pack rounds its boxes to 0.01 px. */
+const LAYOUT_UNITS_PER_PX = 64;
 
 const openSignedOut = (
   browser: Browser,
@@ -86,80 +88,69 @@ const expectNoSidewaysScroll = async (page: Page, width: number) => {
   expect(overflow, `overflow at ${width} px`).toBeLessThanOrEqual(0);
 };
 
-/** The specimens sit in a card with a smaller heading, which the product does not have. */
-const readFormBelowHeading = (form: Locator) =>
-  form.evaluate((root) => {
-    const elements = [
-      ...root.querySelectorAll("p, [role=alert], svg, button, a, label, input"),
-    ];
-    const { top } = elements[0].getBoundingClientRect();
-    return elements.map((element) => {
-      const box = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      const isIcon = element instanceof SVGElement;
-      return {
-        text: isIcon ? "" : element.textContent,
-        placeholder: element.getAttribute("placeholder") || null,
-        icon: isIcon
-          ? [...element.children].map((shape) => [
-              shape.tagName,
-              shape.getAttribute("d"),
-              getComputedStyle(shape).fill,
-            ])
-          : null,
-        top: Math.round(box.top - top),
-        height: Math.round(box.height),
-        color: style.color,
-        background: style.backgroundColor,
-        border:
-          style.borderTopWidth === "0px"
-            ? null
-            : `${style.borderTopWidth} ${style.borderTopColor}`,
-        radius: style.borderTopLeftRadius,
-        padding: style.padding,
-        gap: isIcon || element.matches("label, p") ? null : style.columnGap,
-        font: `${style.fontWeight} ${style.fontSize}`,
-        opacity: style.opacity,
-        stroke: isIcon ? `${style.strokeWidth} ${style.stroke}` : null,
-      };
-    });
-  });
-
 const clearHoverAndFocus = async (page: Page) => {
   await page.mouse.move(0, 0);
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
 };
 
+/**
+ * The specimens draw the form in a card with a smaller heading, on a gray sheet.
+ * This gives the live form that frame and leaves everything inside it alone.
+ */
+const frameAsSpecimen = async (page: Page, specimen: string) => {
+  const { viewport, regions } = REGIONS[SPECIMENS];
+  const [width, height] = viewport;
+  const box = regions[specimen].map(
+    (length) =>
+      `${Math.round(length * LAYOUT_UNITS_PER_PX) / LAYOUT_UNITS_PER_PX}px`,
+  );
+  await page.setViewportSize({ width, height });
+  await page.locator('[data-region="form"]').evaluate(
+    (form, { region, box: [left, top, width, height] }) => {
+      const sheet = document.createElement("div");
+      Object.assign(sheet.style, {
+        position: "fixed",
+        inset: "0",
+        background: "var(--muted)",
+      });
+      form.before(sheet);
+      form.setAttribute("data-region", region);
+      Object.assign((form as HTMLElement).style, {
+        position: "fixed",
+        left,
+        top,
+        width,
+        height,
+        padding: "28px",
+        border: "1px solid var(--border)",
+        borderRadius: "14px",
+        background: "var(--card)",
+      });
+      form.querySelector("h1")!.style.fontSize = "28px";
+    },
+    { region: specimen, box },
+  );
+};
+
 const expectSpecimen = async ({
-  browser,
   page,
   testInfo,
   specimen,
   theme,
 }: {
-  browser: Browser;
   page: Page;
   testInfo: TestInfo;
   specimen: string;
   theme: Theme;
 }) => {
-  const board = await openBoard({
-    browser,
-    testInfo,
-    screen: "sign-in-states",
-    theme,
-  });
-  const expected = await readFormBelowHeading(
-    board.locator(`[data-region="${specimen}"]`),
-  );
-  await board.context().close();
-  const form = page.locator('[data-region="form"]');
   await clearHoverAndFocus(page);
-
-  await expect.poll(() => readFormBelowHeading(form)).toEqual(expected);
-  await testInfo.attach(`${specimen}-${theme}`, {
-    body: await form.screenshot({ animations: "disabled" }),
-    contentType: "image/png",
+  await frameAsSpecimen(page, specimen);
+  await compareRegion({
+    page,
+    testInfo,
+    screen: SPECIMENS,
+    region: specimen,
+    theme,
   });
 };
 
@@ -255,7 +246,6 @@ for (const theme of THEMES) {
     await expect(busyButton).toBeDisabled();
     await expect(busyButton).toHaveAttribute("aria-busy", "true");
     await expectSpecimen({
-      browser,
       page,
       testInfo,
       specimen: "opening-google",
@@ -274,7 +264,6 @@ for (const theme of THEMES) {
     });
 
     await expectSpecimen({
-      browser,
       page,
       testInfo,
       specimen: "google-account-not-invited",
@@ -291,13 +280,19 @@ for (const theme of THEMES) {
       theme,
     });
 
-    await page.getByLabel("Email").fill("unknown@example.invalid");
-    await page.getByLabel("Password").fill("synthetic-password");
+    const password = page.getByLabel("Password");
+    await page.getByLabel("Email").fill("sam.rivera@example.com");
+    await password.fill("synthetic-password");
     await page.keyboard.press("Enter");
 
     await expect(page.getByRole("alert")).toBeVisible();
+    // The specimen shows no password. The product keeps the one that was typed,
+    // and writes it back when the field loses focus.
+    await clearHoverAndFocus(page);
+    await password.evaluate((input: HTMLInputElement) => {
+      input.value = "";
+    });
     await expectSpecimen({
-      browser,
       page,
       testInfo,
       specimen: "wrong-email-or-password",

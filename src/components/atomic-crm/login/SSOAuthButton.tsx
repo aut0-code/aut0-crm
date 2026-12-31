@@ -155,7 +155,7 @@ export const GoogleSignInButton = ({
       onClick={handleClick}
       disabled={isPending}
       aria-busy={isPending || undefined}
-      className="flex h-[46px] w-full items-center justify-center gap-2.5 rounded-lg border border-google-border bg-google-surface px-3 text-[15px] leading-[1.45] font-medium text-google-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-busy:opacity-75"
+      className="flex h-[46px] w-full items-center justify-center gap-2.5 rounded-lg border border-google-border bg-google-surface px-3 text-[15px] leading-[1.45] font-medium text-google-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-busy:leading-[normal] aria-busy:opacity-75"
     >
       {isPending ? (
         <LoaderCircle
