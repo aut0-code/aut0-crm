@@ -260,8 +260,7 @@
           "scope": "direct",
           "type": "Work"
         }
-      ],
-      "preferred_next_step": "phone"
+      ]
     },
     {
       "key": "dana",
@@ -303,8 +302,7 @@
           "scope": "shared",
           "type": "Work"
         }
-      ],
-      "preferred_next_step": "phone"
+      ]
     },
     {
       "key": "aisha",
