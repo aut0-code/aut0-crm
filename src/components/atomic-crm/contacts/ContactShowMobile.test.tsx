@@ -33,6 +33,8 @@ const PHONE = "(263) 963-6427";
 const RETRIES_TIMEOUT_MS = 12_000;
 const NOTE = "Confirmed the office line";
 const FOLLOW_UP = "Send the sample summary";
+const ADDED_FOLLOW_UP = "Call about the pilot";
+const UNCHECKED = "Contact restrictions are not confirmed.";
 
 const contact = {
   ...buildContact({
@@ -138,6 +140,30 @@ const tab = (screen: Screen, name: string) =>
 const compose = (screen: Screen) =>
   screen.getByRole("button", { name: "Compose draft" });
 
+const checks = ["restrictions", "prospect status"] as const;
+
+/** Each check answers until it is told to fail, as after a lost connection. */
+const renderWithFailingCheck = async (check: (typeof checks)[number]) => {
+  const base = createDataProvider({ db: createCrmDb(data), silent: true });
+  let isProspectFailing = false;
+  const screen = await renderPhone({
+    dataProvider: {
+      getOne: async (resource, params) => {
+        if (isProspectFailing && params.meta?.prospect) {
+          throw new Error("Synthetic failure");
+        }
+        return base.getOne(resource, params);
+      },
+    },
+  });
+  await expect.element(compose(screen)).toBeEnabled();
+  const setFailing = (isFailing: boolean) => {
+    if (check === "restrictions") hasFailedCheck = isFailing;
+    else isProspectFailing = isFailing;
+  };
+  return { screen, setFailing };
+};
+
 const phoneLinks = () => document.querySelectorAll('a[href^="tel:"]').length;
 
 describe("ContactShow on a phone", () => {
@@ -223,6 +249,100 @@ describe("ContactShow on a phone", () => {
       .element(screen.getByRole("button", { name: "Call" }))
       .toBeDisabled();
     expect(phoneLinks()).toBe(0);
+  });
+
+  it.each(checks)(
+    "withdraws Compose draft and Call while a failed refresh of the %s is retried",
+    async (check) => {
+      const { screen, setFailing } = await renderWithFailingCheck(check);
+
+      setFailing(true);
+      await tab(screen, "Details").click();
+
+      await expect
+        .element(screen.getByRole("button", { name: "Call" }))
+        .toBeDisabled();
+      expect(compose(screen).first().element()).toBeDisabled();
+      await expect
+        .element(screen.getByText(/Contact restrictions could not be loaded/))
+        .not.toBeInTheDocument();
+
+      setFailing(false);
+
+      await expect
+        .element(compose(screen).first(), { timeout: RETRIES_TIMEOUT_MS })
+        .toBeEnabled();
+      await expect
+        .element(screen.getByRole("link", { name: "Call" }))
+        .toBeVisible();
+    },
+  );
+
+  it("warns in both draft steps while a failed restriction check is retried", async () => {
+    const { screen, setFailing } = await renderWithFailingCheck("restrictions");
+    const dialog = screen.getByRole("dialog");
+    const warning = dialog.getByText(UNCHECKED);
+
+    setFailing(true);
+    await tab(screen, "Details").click();
+    await expect
+      .element(screen.getByRole("button", { name: "Call" }))
+      .toBeDisabled();
+    await compose(screen).last().click();
+    await expect.element(dialog).toBeVisible();
+
+    // Not awaited: the warning also shows once the retries have run out.
+    expect(warning.query()).toBeVisible();
+    await dialog.getByLabelText(/Subject/).fill("Hello Ada");
+    await dialog.getByLabelText(/Message/).fill("Synthetic text");
+    await dialog.getByRole("button", { name: "Review draft" }).click();
+    await expect
+      .element(dialog.getByRole("button", { name: "Save draft" }))
+      .toBeVisible();
+    expect(warning.query()).toBeVisible();
+  });
+
+  it("keeps the Follow-ups count current as follow-ups are added, done, reopened and deleted", async () => {
+    const base = createDataProvider({ db: createCrmDb(data), silent: true });
+    const screen = await renderPhone({
+      search: "?tab=tasks",
+      dataProvider: {
+        ...base,
+        // Like the contacts table, which has no count: only the summary read does.
+        update: async (resource, params) => {
+          const result = await base.update(resource, params);
+          if (resource !== "contacts") return result;
+          const { nb_tasks: _count, ...row } = result.data;
+          return { ...result, data: row };
+        },
+      } as DataProvider,
+    });
+    await expect.element(tab(screen, "Follow-ups 1")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Add follow-up" }).click();
+    const dialog = screen.getByRole("dialog");
+    await dialog.getByLabelText(/description/i).fill(ADDED_FOLLOW_UP);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect.element(screen.getByText(ADDED_FOLLOW_UP)).toBeVisible();
+    await expect.element(tab(screen, "Follow-ups 2")).toBeVisible();
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: new RegExp(ADDED_FOLLOW_UP),
+    });
+    await checkbox.click();
+    // The follow-up is only saved as done once its undo toast closes.
+    await expect
+      .element(screen.getByRole("button", { name: "Undo" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Close toast" }).first().click();
+    await expect.element(tab(screen, "Follow-ups 1")).toBeVisible();
+
+    await checkbox.click();
+    await expect.element(tab(screen, "Follow-ups 2")).toBeVisible();
+
+    await screen.getByRole("button", { name: ADDED_FOLLOW_UP }).click();
+    await screen.getByRole("menuitem", { name: "Delete" }).click();
+    await expect.element(tab(screen, "Follow-ups 1")).toBeVisible();
   });
 
   it.each([

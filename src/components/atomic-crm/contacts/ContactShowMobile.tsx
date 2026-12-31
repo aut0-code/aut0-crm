@@ -13,6 +13,8 @@ import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { AsideSection } from "../misc/AsideSection";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
+import { isDone } from "../tasks/tasksPredicate";
+import { useTasksByDueDate } from "../tasks/useFollowUps";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
@@ -180,12 +182,16 @@ const ContactPosition = ({ record }: { record: Contact }) => {
 const ContactTabs = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   const [searchParams, setSearchParams] = useSearchParams();
+  // Saving a follow-up refreshes this list, but not the count on the cached contact.
+  const { data: tasks } = useTasksByDueDate({ filterByContact: record.id });
+  const openCount =
+    tasks?.filter((task) => !isDone(task)).length ?? record.nb_tasks ?? 0;
   const tabs: { value: PhoneTab; label: string }[] = [
     { value: "timeline", label: translate("crm.contacts.timeline.title") },
     {
       value: "tasks",
       label: translate("crm.contacts.phone.follow_ups", {
-        count: record.nb_tasks ?? 0,
+        count: openCount,
       }),
     },
     { value: "details", label: translate("crm.common.details") },

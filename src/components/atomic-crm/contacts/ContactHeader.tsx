@@ -140,8 +140,7 @@ const isContactRestricted = ({ prospect, outreach }: OutreachStatus) =>
       )));
 
 const canCompose = (status: OutreachStatus) =>
-  !status.isChecking &&
-  !status.isError &&
+  status.isTrusted &&
   status.outreach != null &&
   status.outreach.channels.length > 0 &&
   !isContactRestricted(status);

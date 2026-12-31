@@ -31,7 +31,8 @@ export const useContactOutreach = (contact?: Contact) => {
     enabled: isEnabled && !hasUnsavedEdit,
   });
   // Between two retries a cached answer may be out of date.
-  const isTrusted = data != null && !isError && failureCount === 0;
+  const isTrusted =
+    prospect.isTrusted && data != null && !isError && failureCount === 0;
   return {
     prospect: prospect.prospect,
     outreach: data,
