@@ -12,7 +12,7 @@ import {
   type ReactNode,
   useRef,
 } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useHref, useNavigate } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,7 @@ const COMPACT_CELLS =
 const HIDDEN_WHEN_NARROW = "@max-[700px]:hidden";
 
 const ROW_CONTROLS = "a, button, input, label";
+const MIDDLE_BUTTON = 1;
 
 export const ContactTable = ({ contacts }: { contacts: Contact[] }) => {
   const translate = useTranslate();
@@ -159,6 +160,17 @@ const useRowSelection = (contacts: Contact[]) => {
   return { selectedIds, onSelect, toggleItem };
 };
 
+const isOnRowControl = (event: MouseEvent) =>
+  (event.target as Element).closest(ROW_CONTROLS) !== null;
+
+const isNewTabClick = ({ button, ctrlKey, metaKey, shiftKey }: MouseEvent) =>
+  button === MIDDLE_BUTTON || ctrlKey || metaKey || shiftKey;
+
+const preventTextSelectionAndAutoscroll = (event: MouseEvent) => {
+  if (isOnRowControl(event)) return;
+  if (event.shiftKey || event.button === MIDDLE_BUTTON) event.preventDefault();
+};
+
 const ContactRow = ({
   contact,
   isSelected,
@@ -173,17 +185,28 @@ const ContactRow = ({
   const dateLabel = useDateLabel();
   const name = useContactLabel()(contact);
   const recordPath = `/contacts/${contact.id}/show`;
+  const recordHref = useHref(recordPath);
   const channelStatus = contact.prospect?.channel_status;
 
-  const openRecord = (event: MouseEvent<HTMLTableRowElement>) => {
-    const isOnControl = (event.target as Element).closest(ROW_CONTROLS);
+  const openRecord = (event: MouseEvent) => {
     const isSelectingText = !window.getSelection()?.isCollapsed;
-    if (isOnControl || isSelectingText) return;
+    if (isOnRowControl(event) || isSelectingText) return;
+    if (isNewTabClick(event)) {
+      window.open(recordHref, "_blank", "noopener");
+      return;
+    }
     navigate(recordPath);
   };
 
   return (
-    <tr className="cursor-pointer" onClick={openRecord}>
+    <tr
+      className="cursor-pointer"
+      onMouseDown={preventTextSelectionAndAutoscroll}
+      onClick={openRecord}
+      onAuxClick={(event) => {
+        if (event.button === MIDDLE_BUTTON) openRecord(event);
+      }}
+    >
       <th scope="row">
         <SelectionCell
           label={translate("crm.contacts.table.select_one", { name })}
@@ -230,7 +253,8 @@ const ContactRow = ({
           />
         )}
       </td>
-      <td>
+      {/* At some widths, "In contract" needs part of the cell's padding. */}
+      <td className="pr-1!">
         <ContactStatusChip status={contact.status} />
       </td>
       <td className={HIDDEN_WHEN_NARROW}>
@@ -263,6 +287,7 @@ const ContactStatusChip = ({ status }: { status: string }) => {
     <StatusChip
       meaning={STATUS_MEANINGS[status] ?? CUSTOM_STATUS_MEANING}
       label={label ?? null}
+      isTruncated
     />
   );
 };

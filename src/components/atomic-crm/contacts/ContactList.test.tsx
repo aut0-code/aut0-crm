@@ -18,6 +18,8 @@ import {
   BulkTagButton,
   NonAdminAccountManagerFilter,
   LONG_NAME,
+  LONG_STATUS,
+  LongStatus,
   SelectableContacts,
   TABLE_ROWS_NOW,
   TableRows,
@@ -320,6 +322,30 @@ describe("ContactList", () => {
     },
   );
 
+  it.each([1024, 1280, 1920])(
+    "keeps a long status in its column, with its full text, at %i px",
+    async (width) => {
+      await page.viewport(width, 800);
+      onTestFinished(() => page.viewport(1280, 800));
+      const screen = await render(<LongStatus />);
+      const status = rowOf(screen, "Ada Lovelace").getByText(LONG_STATUS);
+      const standardStatus = rowOf(screen, "Grace Hopper").getByText(
+        "In contract",
+      );
+      await expect.element(status).toBeVisible();
+      const row = rowOf(screen, "Ada Lovelace").element();
+      const cell = status.element().closest("td")!;
+
+      expect(textRight(status.element())).toBeLessThanOrEqual(
+        cell.getBoundingClientRect().right,
+      );
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+      expect(row.getBoundingClientRect().height).toBe(64);
+      await expect.element(status).toHaveAttribute("title", LONG_STATUS);
+      expect(isCutOff(standardStatus.element())).toBe(false);
+    },
+  );
+
   it("opens the record from anywhere in the row", async () => {
     const screen = await render(<Prospects />);
 
@@ -328,6 +354,42 @@ describe("ContactList", () => {
     await expect
       .element(screen.getByLabelText("Address path"))
       .toHaveTextContent("/contacts/3/show");
+  });
+
+  it.each([
+    { click: "Control-click", options: { modifiers: ["Control"] } },
+    { click: "Meta-click", options: { modifiers: ["Meta"] } },
+    { click: "Shift-click", options: { modifiers: ["Shift"] } },
+    { click: "middle click", options: { button: "middle" } },
+  ] as const)(
+    "opens the record in a new tab on a $click, keeping the list",
+    async ({ options }) => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const screen = await render(<Prospects />);
+      const avery = rowOf(screen, "Avery Test");
+      await screen.getByText("3 prospects").click();
+
+      await avery.getByText("Direct").click(options);
+
+      expect(open.mock.calls.map(([url]) => url)).toEqual(["/contacts/1/show"]);
+      expect(screen.getByLabelText("Address path").element().textContent).toBe(
+        "/",
+      );
+    },
+  );
+
+  it("does not open the record on a right click", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const screen = await render(<Prospects />);
+
+    await rowOf(screen, "Avery Test")
+      .getByText("Direct")
+      .click({ button: "right" });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Address path").element().textContent).toBe(
+      "/",
+    );
   });
 
   it("keeps the action of the practice link, the outreach link and the checkbox", async () => {
@@ -791,6 +853,18 @@ const getSelectionCheckboxes = (container: HTMLElement) =>
 
 const rowOf = (screen: Screen, name: string) =>
   screen.getByRole("row", { name, exact: false });
+
+const textRight = (element: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const clip = element.getBoundingClientRect().right;
+  const isClipped = getComputedStyle(element).overflowX === "hidden";
+  const { right } = range.getBoundingClientRect();
+  return isClipped ? Math.min(right, clip) : right;
+};
+
+const isCutOff = (element: Element) =>
+  element.scrollWidth > element.clientWidth;
 
 const readRow = (screen: Screen, name: string) => {
   const headers = screen.getByRole("columnheader").elements();

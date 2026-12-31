@@ -1,6 +1,7 @@
 import type { Meta } from "@storybook/react-vite";
 import { subDays } from "date-fns";
 import {
+  memoryStore,
   ResourceContextProvider,
   type GetListParams,
   type RaRecord,
@@ -9,6 +10,11 @@ import type { ComponentProps, ReactNode } from "react";
 import { useLocation } from "react-router";
 
 import { SideSectionSlot } from "../layout/side-section";
+import { CONFIGURATION_STORE_KEY } from "../root/ConfigurationContext";
+import {
+  defaultConfiguration,
+  defaultNoteStatuses,
+} from "../root/defaultConfiguration";
 import { ContactList, ContactListMobile } from "./ContactList";
 
 import {
@@ -285,6 +291,33 @@ export const TableRows = () => (
         }),
       ],
       contacts: contactsForTable,
+    }}
+  />
+);
+
+export const LONG_STATUS = "Waiting for response";
+
+export const LongStatus = () => (
+  <DesktopStory
+    store={memoryStore({
+      [CONFIGURATION_STORE_KEY]: {
+        ...defaultConfiguration,
+        noteStatuses: defaultNoteStatuses.map((status) =>
+          status.value === "warm" ? { ...status, label: LONG_STATUS } : status,
+        ),
+      },
+    })}
+    data={{
+      contacts: [
+        buildContact({ nb_tasks: 3, status: "warm" }),
+        buildContact({
+          first_name: "Grace",
+          id: 2,
+          last_name: "Hopper",
+          nb_tasks: 1,
+          status: "in-contract",
+        }),
+      ],
     }}
   />
 );
