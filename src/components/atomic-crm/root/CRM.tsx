@@ -23,6 +23,7 @@ import {
 } from "../dashboard/ApprovalsSplit";
 import { Dashboard } from "../dashboard/Dashboard";
 import { MobileDashboard } from "../dashboard/MobileDashboard";
+import { ReplyReview } from "../dashboard/ReplyReview";
 import deals from "../deals";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
@@ -289,6 +290,7 @@ const DesktopAdmin = (
           <Route index element={<FirstPendingRedirect />} />
           <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
         </Route>
+        <Route path={ReplyReview.path} element={<ReplyReview />} />
       </CustomRoutes>
       <Resource name="deals" {...deals} />
       <Resource name="contacts" {...contacts} />
@@ -344,6 +346,7 @@ const MobileAdmin = ({
           <Route path={ChangelogPage.path} element={<ChangelogPage />} />
           <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />
           <Route path={ApprovalDetail.path} element={<ApprovalDetail />} />
+          <Route path={ReplyReview.path} element={<ReplyReview />} />
         </CustomRoutes>
         <Resource
           name="contacts"
