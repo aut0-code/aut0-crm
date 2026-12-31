@@ -50,14 +50,14 @@ export const createFakeSupabaseServer = (members: Partial<Sale>[]) => {
       refresh_token: "synthetic-refresh-token",
       token_type: "bearer",
       expires_in: 3600,
-      user: { id: sale.user_id, email: sale.email },
+      user: { id: sale.user_id, email: sale.email, app_metadata: {} },
     });
   };
 
   const getUser = (init?: RequestInit) => {
     const token = new Headers(init?.headers).get("Authorization") ?? "";
     const { sub } = JSON.parse(atob(token.split(".")[1]));
-    return reply(200, { id: sub });
+    return reply(200, { id: sub, app_metadata: {} });
   };
 
   const respond = async (url: URL, init?: RequestInit) => {

@@ -1,6 +1,6 @@
-import { useRefresh, useLoading } from "ra-core";
+import { useLoading, useRefresh, useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
-import { LoaderCircle, RotateCw } from "lucide-react";
+import { LoaderCircle, RefreshCw } from "lucide-react";
 
 /**
  * A button that refreshes the current view's data.
@@ -13,6 +13,7 @@ import { LoaderCircle, RotateCw } from "lucide-react";
 export const RefreshButton = () => {
   const refresh = useRefresh();
   const loading = useLoading();
+  const translate = useTranslate();
 
   const handleRefresh = () => {
     refresh();
@@ -24,8 +25,9 @@ export const RefreshButton = () => {
       variant="ghost"
       size="icon"
       className="hidden sm:inline-flex"
+      aria-label={translate("ra.action.refresh", { _: "Refresh" })}
     >
-      {loading ? <LoaderCircle className="animate-spin" /> : <RotateCw />}
+      {loading ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
     </Button>
   );
 };

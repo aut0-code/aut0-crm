@@ -1,0 +1,18 @@
+[data-region="side-section"] {
+  --side-text: #c9d4e2;
+  --side-label: #a9b9cd;
+  --side-strong: #ffffff;
+  --side-accent: #8eb4f5;
+  --side-active: rgba(142, 180, 245, 0.18);
+  --side-hover: rgba(255, 255, 255, 0.06);
+  --side-control: rgba(255, 255, 255, 0.05);
+  --side-control-border: rgba(255, 255, 255, 0.16);
+  --side-divider: rgba(255, 255, 255, 0.13);
+  --side-scrollbar: rgba(255, 255, 255, 0.28);
+  scrollbar-width: thin;
+  scrollbar-color: var(--side-scrollbar) transparent;
+}
+
+[data-region="side-section"] > * {
+  flex: none;
+}

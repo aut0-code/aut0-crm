@@ -25,6 +25,9 @@ export default defineConfig({
         plugins: [react(), tailwindcss()],
         optimizeDeps: {
           exclude: ["playwright", "playwright-core"],
+          // CI restores node_modules, with Vite's dependency cache in it, by lockfile. That cache misses a
+          // dependency the branch is the first to import, and Vite then reloads the page in the middle of the tests.
+          force: Boolean(process.env.CI),
         },
         resolve: {
           preserveSymlinks: true,
