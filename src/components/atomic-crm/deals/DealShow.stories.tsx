@@ -1,7 +1,7 @@
 import type { Meta } from "@storybook/react-vite";
 import { ResourceContextProvider } from "ra-core";
 
-import type { Deal } from "../types";
+import type { Company, Deal, DealNote } from "../types";
 import { DealShow } from "./DealShow";
 
 import {
@@ -67,6 +67,110 @@ export const Lost = () => (
   <ClosedDeal
     outcome={{ stage: "lost", lost_reason: "Chose another vendor" }}
   />
+);
+
+export const LINKED_VENDOR_ID = 2;
+
+const OpenDeal = ({
+  company,
+  deal,
+  notes = [],
+}: {
+  company?: Partial<Company>;
+  deal?: Partial<Deal>;
+  notes?: DealNote[];
+}) => (
+  <StoryWrapper
+    data={{
+      companies: [
+        buildCompany(company),
+        buildCompany({
+          id: LINKED_VENDOR_ID,
+          name: "Example RCM",
+          company_type: "rcm",
+        }),
+      ],
+      deals: [buildDeal({ fee_percent: 15, term_months: 12, ...deal })],
+      deal_notes: notes,
+    }}
+  >
+    <ResourceContextProvider value="deals">
+      <DealShow open id="1" />
+    </ResourceContextProvider>
+  </StoryWrapper>
+);
+
+export const Terms = ({ deal }: { deal?: Partial<Deal> }) => (
+  <OpenDeal deal={deal} />
+);
+
+export const VendorKnown = ({ company }: { company?: Partial<Company> }) => (
+  <OpenDeal
+    company={{
+      vendor_arrangement: "outside_vendor",
+      vendor_name: "Example Claims Law",
+      vendor_handles: "NSA disputes",
+      ...company,
+    }}
+  />
+);
+
+export const RcmCompany = () => (
+  <VendorKnown company={{ company_type: "rcm" }} />
+);
+
+export const WithNotes = ({ notes }: { notes?: Partial<DealNote>[] }) => (
+  <OpenDeal
+    notes={(notes ?? [{}]).map((note, index) => ({
+      id: index + 1,
+      deal_id: 1,
+      sales_id: 0,
+      date: "2025-01-10T09:00:00.000Z",
+      text: "Earlier note",
+      ...note,
+    }))}
+  />
+);
+
+/** The deal of the design board, with the same rows in every section. */
+export const BoardDeal = () => (
+  <StoryWrapper
+    data={{
+      companies: [
+        buildCompany({
+          vendor_arrangement: "outside_vendor",
+          vendor_name: "Example Claims Law",
+          vendor_handles: "NSA disputes",
+        }),
+      ],
+      contacts: [
+        buildContact({ id: 1, status: "hot" }),
+        buildContact({ id: 2, status: "in-contract" }),
+      ],
+      deals: [
+        buildDeal({
+          stage: "in-discussion",
+          fee_percent: 15,
+          term_months: 12,
+          description: "Four surgeons at two locations.",
+          contact_ids: [1, 2],
+        }),
+      ],
+      deal_notes: [
+        {
+          id: 1,
+          deal_id: 1,
+          sales_id: 0,
+          date: "2025-01-10T09:00:00.000Z",
+          text: "Earlier note",
+        },
+      ],
+    }}
+  >
+    <ResourceContextProvider value="deals">
+      <DealShow open id="1" />
+    </ResourceContextProvider>
+  </StoryWrapper>
 );
 
 const DELETED_CONTACT_ID = 99;

@@ -5,10 +5,11 @@ import { config } from "../root/config";
 import type { Contact, ContactNote } from "../types";
 import { DashboardActivityLog } from "./DashboardActivityLog";
 import { DashboardStepper } from "./DashboardStepper";
-import { DealsChart } from "./DealsChart";
 import { DecisionBand } from "./DecisionBand";
 import { HotContacts } from "./HotContacts";
+import { InterestedReplies } from "./InterestedReplies";
 import { RecentlyOpened } from "./RecentlyOpened";
+import { ReplyReviewEntry } from "./ReplyReview";
 import { TasksList } from "./TasksList";
 import { useTodayLabel } from "./useTodayLabel";
 import { Welcome } from "./Welcome";
@@ -36,14 +37,7 @@ const DashboardContent = () => {
       pagination: { page: 1, perPage: 1 },
     });
 
-  const { total: totalDeal, isPending: isPendingDeal } = useGetList<Contact>(
-    "deals",
-    {
-      pagination: { page: 1, perPage: 1 },
-    },
-  );
-
-  const isPending = isPendingContact || isPendingContactNotes || isPendingDeal;
+  const isPending = isPendingContact || isPendingContactNotes;
 
   const setupTitle = (
     <h1 className="sr-only">{translate("crm.layout.nav.today")}</h1>
@@ -82,8 +76,9 @@ const DashboardContent = () => {
             <DashboardActivityLog />
           </div>
           <div className="flex min-w-0 flex-[2_1_320px] flex-col gap-6">
+            <ReplyReviewEntry />
+            <InterestedReplies />
             {config.isDemo ? <Welcome /> : null}
-            {totalDeal ? <DealsChart /> : null}
             <HotContacts />
           </div>
         </div>

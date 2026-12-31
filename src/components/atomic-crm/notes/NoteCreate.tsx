@@ -6,12 +6,12 @@ import {
   useNotify,
   useRecordContext,
   useResourceContext,
-  useTranslate,
   useUpdate,
   type Identifier,
   type RaRecord,
 } from "ra-core";
 import { useFormContext } from "react-hook-form";
+import type { ReactNode } from "react";
 import { SaveButton } from "@/components/admin/form";
 import { cn } from "@/lib/utils";
 
@@ -23,10 +23,14 @@ export const NoteCreate = ({
   reference,
   showStatus,
   className,
+  autoFocus,
+  onCreated,
 }: {
   reference: "contacts" | "deals";
   showStatus?: boolean;
   className?: string;
+  autoFocus?: boolean;
+  onCreated?: () => void;
 }) => {
   const resource = useResourceContext();
   const record = useRecordContext();
@@ -40,30 +44,44 @@ export const NoteCreate = ({
     <CreateBase resource={resource} redirect={false}>
       <Form>
         <div className={cn("space-y-3", className)}>
-          <NoteInputs defaultStatus={defaultStatus} showStatus={showStatus} />
-          <NoteCreateButton
+          <NoteInputs
             defaultStatus={defaultStatus}
-            record={record}
-            reference={reference}
+            showStatus={showStatus}
+            autoFocus={autoFocus}
           />
+          <div className="flex justify-end">
+            <NoteCreateButton
+              defaultStatus={defaultStatus}
+              record={record}
+              reference={reference}
+              onSuccess={onCreated}
+            />
+          </div>
         </div>
       </Form>
     </CreateBase>
   );
 };
 
-const NoteCreateButton = ({
+export const NoteCreateButton = ({
   defaultStatus,
   reference,
   record,
+  label = "resources.notes.action.add_this",
+  icon,
+  className,
+  onSuccess,
 }: {
   defaultStatus?: string;
   reference: "contacts" | "deals";
   record: RaRecord<Identifier>;
+  label?: string;
+  icon?: ReactNode;
+  className?: string;
+  onSuccess?: () => void;
 }) => {
   const [update] = useUpdate();
   const notify = useNotify();
-  const translate = useTranslate();
   const { identity } = useGetIdentity();
   const { reset } = useFormContext();
   const { refetch } = useListContext();
@@ -102,23 +120,24 @@ const NoteCreateButton = ({
         _: "Note added",
       },
     });
+    onSuccess?.();
   };
 
   return (
-    <div className="flex justify-end">
-      <SaveButton
-        type="button"
-        label={translate("resources.notes.action.add_this")}
-        transform={(data) => ({
-          ...data,
-          [foreignKeyMapping[reference]]: record.id,
-          sales_id: identity.id,
-          date: new Date(data.date || getCurrentDate()).toISOString(),
-        })}
-        mutationOptions={{
-          onSuccess: handleSuccess,
-        }}
-      />
-    </div>
+    <SaveButton
+      type="button"
+      label={label}
+      icon={icon}
+      className={className}
+      transform={(data) => ({
+        ...data,
+        [foreignKeyMapping[reference]]: record.id,
+        sales_id: identity.id,
+        date: new Date(data.date || getCurrentDate()).toISOString(),
+      })}
+      mutationOptions={{
+        onSuccess: handleSuccess,
+      }}
+    />
   );
 };

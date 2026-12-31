@@ -1,8 +1,9 @@
 import { FileText, Settings, Upload, User, Users } from "lucide-react";
 import { CanAccess, useTranslate, useUserMenu } from "ra-core";
-import { Link } from "react-router";
+import { Link, matchPath, useLocation } from "react-router";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
+import { useDataImportContext } from "../dataImport/DataImportProvider";
 import { ImportPage } from "../misc/ImportPage";
 import { ChangelogPage } from "../misc/ChangelogPage";
 
@@ -16,6 +17,7 @@ export const UserMenuEntries = () => (
       <SettingsMenu />
     </CanAccess>
     <ImportFromJsonMenuItem />
+    <ImportCompaniesMenuItem />
     <ChangelogMenuItem />
   </>
 );
@@ -84,6 +86,23 @@ const ImportFromJsonMenuItem = () => {
     >
       <Upload />
       {translate("crm.header.import_data")}
+    </DropdownMenuItem>
+  );
+};
+
+/** The design leaves no import button on a companies page that has records. */
+const ImportCompaniesMenuItem = () => {
+  const translate = useTranslate();
+  const { isImporting, openDialog } = useDataImportContext();
+  const { pathname } = useLocation();
+  if (!matchPath("/companies", pathname)) return null;
+  return (
+    <DropdownMenuItem
+      disabled={isImporting}
+      onClick={() => openDialog("companies")}
+    >
+      <Upload />
+      {translate("resources.companies.import.title")}
     </DropdownMenuItem>
   );
 };

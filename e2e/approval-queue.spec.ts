@@ -16,8 +16,10 @@ const EMPTY_QUEUE = "No drafts are waiting for approval";
 interface Message {
   contact_id: number;
   recipient_address: string;
-  subject: string;
+  subject: string | null;
   body: string;
+  channel_scope?: "shared";
+  company_id?: number;
 }
 
 interface Draft {
@@ -27,13 +29,19 @@ interface Draft {
   messages: Message[];
 }
 
+interface People {
+  companyId: number;
+  jordan: { id: number; first_name: string };
+  morgan: { id: number; first_name: string };
+}
+
 interface Scope {
   marker: string;
   taylor: Member;
   avery: Member;
 }
 
-const createDrafts = async ({ marker, taylor }: Scope): Promise<Draft[]> => {
+const createPeople = async ({ marker, taylor }: Scope): Promise<People> => {
   const company = unwrap(
     await taylor.client
       .from("companies")
@@ -61,12 +69,32 @@ const createDrafts = async ({ marker, taylor }: Scope): Promise<Draft[]> => {
       .select("id, first_name")
       .order("id"),
   );
+  return { companyId: company.id, jordan, morgan };
+};
+
+const createDraft = async (
+  { taylor }: Scope,
+  messages: Message[],
+  channel: "email" | "text" = "email",
+): Promise<Draft> => {
+  const draft = unwrap(
+    await taylor.client
+      .rpc("create_outreach_draft", {
+        p_draft: { channel, recipients: messages },
+      })
+      .single<Omit<Draft, "messages">>(),
+  );
+  return { ...draft, messages };
+};
+
+const createDrafts = async (scope: Scope): Promise<Draft[]> => {
+  const { jordan, morgan } = await createPeople(scope);
   const write = (
     { id, first_name }: { id: number; first_name: string },
     topic: string,
   ): Message => ({
     contact_id: id,
-    recipient_address: `${first_name.toLowerCase()}-${marker}@example.invalid`,
+    recipient_address: `${first_name.toLowerCase()}-${scope.marker}@example.invalid`,
     subject: `${topic} for ${first_name}`,
     body: `Hello ${first_name},\n\nThis is the full synthetic ${topic.toLowerCase()} text.\n\nLast line for ${first_name}.`,
   });
@@ -76,14 +104,7 @@ const createDrafts = async ({ marker, taylor }: Scope): Promise<Draft[]> => {
     [write(morgan, "Follow-up")],
     [write(jordan, "Joint update"), write(morgan, "Joint update")],
   ]) {
-    const draft = unwrap(
-      await taylor.client
-        .rpc("create_outreach_draft", {
-          p_draft: { channel: "email", recipients: messages },
-        })
-        .single<Omit<Draft, "messages">>(),
-    );
-    drafts.push({ ...draft, messages });
+    drafts.push(await createDraft(scope, messages));
   }
   return drafts;
 };
@@ -136,6 +157,18 @@ const test = base.extend<{ scope: Scope; localOnly: void }>({
     { auto: true },
   ],
 });
+
+const reviewHeader = (page: Page) =>
+  page.locator('[data-region="review-header"]');
+
+const expectMessage = async (page: Page, { subject, body }: Message) => {
+  const text = subject ? `${subject}\n\n${body}` : body;
+  await expect
+    .poll(async () =>
+      (await section(page, "Message").innerText()).endsWith(text),
+    )
+    .toBe(true);
+};
 
 const draftLink = (page: Page, { draft_id }: Draft) =>
   page.locator(`a[href="#/approvals/${draft_id}"]`);
@@ -204,21 +237,24 @@ test("approver sees pending drafts with every recipient text", async ({
 
     await expect(page).toHaveURL(new RegExp(`/#/approvals/${draft.draft_id}$`));
     await expect(
-      page.getByText(`Version 1 · Prepared by ${PREPARER} ·`),
+      reviewHeader(page).getByText(
+        new RegExp(`^Version 1, prepared by ${PREPARER} at [^.]+$`),
+      ),
     ).toBeVisible();
     const recipients = section(page, "Recipients").getByRole("listitem");
     await expect(recipients).toHaveCount(draft.messages.length);
     for (const [index, message] of draft.messages.entries()) {
-      const recipient = recipients.nth(index);
-      await expect(recipient).toContainText(message.recipient_address);
-      await expect(
-        recipient.getByRole("heading", { name: message.subject, exact: true }),
-      ).toBeVisible();
-      expect(await recipient.getByRole("paragraph").innerText()).toBe(
-        message.body,
+      await expect(recipients.nth(index)).toContainText(
+        message.recipient_address,
       );
+      if (index > 0) {
+        await openWithKeyboard(
+          page,
+          page.getByRole("button", { name: "Next recipient" }),
+        );
+      }
+      await expectMessage(page, message);
     }
-    await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
     await expect(decisionButtons(page)).toHaveText(
       draft.messages.length === 1
         ? ["Approve", "Reject"]
@@ -246,37 +282,49 @@ test("approver decides two drafts individually and an exact two-recipient draft 
       decision: "approved",
       badge: "Approved",
       reason: "Checked the synthetic intro",
+      outcome: "You approved version 1. Any edit needs a new decision.",
     },
     {
       button: "Reject",
       decision: "rejected",
       badge: "Rejected",
       reason: "The synthetic follow-up is too early",
+      outcome: "You rejected version 1. Any edit needs a new decision.",
     },
     {
       button: "Approve all 2 recipients",
       decision: "approved",
       badge: "Approved",
       reason: "Checked both synthetic texts",
+      outcome:
+        "You approved version 1 for all 2 recipients. Any edit needs a new decision.",
     },
   ];
   await openQueue(page, scope.avery);
 
-  for (const [index, { button, badge, reason }] of choices.entries()) {
+  for (const [
+    index,
+    { button, decision, reason, outcome },
+  ] of choices.entries()) {
     await openWithKeyboard(
       page,
       section(page, "Pending").locator(draftLink(page, drafts[index])),
     );
-    const recipients = section(page, "Recipients");
-    for (const { body } of drafts[index].messages) {
-      await expect(recipients).toContainText(body);
+    for (const [position, message] of drafts[index].messages.entries()) {
+      if (position > 0) {
+        await page.getByRole("button", { name: "Next recipient" }).click();
+      }
+      await expectMessage(page, message);
     }
     await page.getByLabel("Reason").fill(reason);
     await openWithKeyboard(
       page,
       page.getByRole("button", { name: button, exact: true }),
     );
-    await expect(section(page, "Decision history")).toContainText(badge);
+    await expect(reviewHeader(page)).toContainText(
+      `Version 1 was ${decision} by ${APPROVER} at `,
+    );
+    await expect(section(page, "Decision")).toHaveText(outcome);
     await expect(decisionButtons(page)).toHaveCount(0);
     await page.goto("/#/approvals");
   }
@@ -298,17 +346,18 @@ test("approver decides two drafts individually and an exact two-recipient draft 
 
   await page.reload();
   await expect(page.getByText(EMPTY_QUEUE)).toBeVisible();
-  for (const [index, { badge, reason }] of choices.entries()) {
+  for (const [index, { badge, decision, reason }] of choices.entries()) {
     const decided = section(page, "Decided").locator(
       draftLink(page, drafts[index]),
     );
     await expect(decided).toContainText(`${badge} by ${APPROVER}, `);
 
     await openWithKeyboard(page, decided);
-    const history = section(page, "Decision history").getByRole("listitem");
-    await expect(history).toHaveCount(1);
-    for (const fact of [badge, "Version 1", `Decided by ${APPROVER}`, reason]) {
-      await expect(history).toContainText(fact);
+    for (const fact of [
+      `Version 1 was ${decision} by ${APPROVER} at `,
+      `: "${reason}"`,
+    ]) {
+      await expect(reviewHeader(page)).toContainText(fact);
     }
     await page.goto("/#/approvals");
   }
@@ -320,12 +369,13 @@ test("ordinary teammate sees no approval action", async ({ page, scope }) => {
 
   await section(page, "Pending").locator(draftLink(page, draft)).click();
 
-  await expect(section(page, "Recipients")).toContainText(
-    draft.messages[0].body,
-  );
-  await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
+  await expectMessage(page, draft.messages[0]);
+  await expect(reviewHeader(page)).not.toContainText(/approved|rejected/);
   await expect(decisionButtons(page)).toHaveCount(0);
   await expect(page.getByLabel("Reason")).toHaveCount(0);
+  await expect(section(page, "Decision")).toHaveText(
+    "You cannot decide this draft. Only a designated approver who did not prepare it can.",
+  );
   const { error } = await scope.taylor.client.rpc("decide_outreach_draft", {
     p_draft_id: draft.draft_id,
     p_revision_id: draft.revision_id,
@@ -346,8 +396,7 @@ test("stale approval is refused with no decision and no delivery", async ({
   const revisedBody = "This is the second synthetic version.";
   await openQueue(page, scope.avery);
   await section(page, "Pending").locator(draftLink(page, draft)).click();
-  const recipients = section(page, "Recipients");
-  await expect(recipients).toContainText(message.body);
+  await expectMessage(page, message);
   unwrap(
     await scope.taylor.client.rpc("revise_outreach_draft", {
       p_draft_id: draft.draft_id,
@@ -363,13 +412,13 @@ test("stale approval is refused with no decision and no delivery", async ({
     "This draft changed after you opened it. Nothing was approved or sent.",
   );
   await expect(alert).toBeFocused();
-  await expect(recipients).toContainText(message.body);
+  await expectMessage(page, message);
   await expect(decisionButtons(page)).toHaveCount(0);
   expect(await readDecisions(draft)).toEqual([]);
 
   await page.getByRole("button", { name: "Load the new version" }).click();
-  await expect(recipients).toContainText(revisedBody);
-  await expect(page.getByText("Version 2 ·")).toBeVisible();
+  await expectMessage(page, { ...message, body: revisedBody });
+  await expect(reviewHeader(page)).toContainText("Version 2, prepared by ");
   await expect(alert).toHaveCount(0);
   await expect(decisionButtons(page)).toHaveText(["Approve", "Reject"]);
   expect(await readDecisions(draft)).toEqual([]);
@@ -385,6 +434,163 @@ test("stale approval is refused with no decision and no delivery", async ({
     { revision_number: 1, actor_sales_id: scope.taylor.id },
     { revision_number: 2, actor_sales_id: scope.taylor.id },
   ]);
+});
+
+test("keyboard steps through every message beside the full recipient list", async ({
+  page,
+  scope,
+}) => {
+  const { companyId, jordan, morgan } = await createPeople(scope);
+  const officeAddress = `${"front-desk.".repeat(4)}${scope.marker}@${"northern-region.".repeat(6)}example.invalid`;
+  const messages: Message[] = [
+    {
+      contact_id: jordan.id,
+      recipient_address: `jordan-${scope.marker}@example.invalid`,
+      subject: "Intro for Jordan",
+      body: "Hello Jordan,\n\nThe first synthetic text.",
+    },
+    {
+      contact_id: morgan.id,
+      recipient_address: officeAddress,
+      subject: "Intro for Morgan",
+      body: "Hello Morgan,\n\nThe second synthetic text.",
+      channel_scope: "shared",
+      company_id: companyId,
+    },
+  ];
+  const draft = await createDraft(scope, messages);
+  await openQueue(page, scope.avery);
+  await page.goto(`/#/approvals/${draft.draft_id}`);
+
+  const rows = section(page, "Recipients").getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Direct");
+  await expect(rows.nth(1)).toContainText("Shared office");
+  for (const text of [`Morgan Prospect-${scope.marker}`, officeAddress]) {
+    const cell = rows.nth(1).getByText(text, { exact: true });
+    await expect(cell).toBeVisible();
+    await expect(cell).toHaveCSS("text-overflow", "clip");
+    expect(
+      await cell.evaluate(
+        ({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth,
+      ),
+    ).toBe(true);
+  }
+
+  const expectShown = async (position: number) => {
+    await expect(section(page, "Message")).toContainText(
+      `${position + 1} of 2`,
+    );
+    await expectMessage(page, messages[position]);
+  };
+  const next = page.getByRole("button", { name: "Next recipient" });
+  const previous = page.getByRole("button", { name: "Previous recipient" });
+  await expectShown(0);
+
+  await openWithKeyboard(page, next);
+  await expectShown(1);
+  await page.keyboard.press("Shift+Tab");
+  await expect(previous).toBeFocused();
+  for (const position of [0, 1]) {
+    await page.keyboard.press("Enter");
+    await expectShown(position);
+  }
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expectShown(0);
+});
+
+test("earlier decisions open from Show history, newest first", async ({
+  page,
+  scope,
+}) => {
+  const { jordan } = await createPeople(scope);
+  const write = (body: string): Message => ({
+    contact_id: jordan.id,
+    recipient_address: `jordan-${scope.marker}@example.invalid`,
+    subject: "Intro for Jordan",
+    body,
+  });
+  let draft = await createDraft(scope, [write("First synthetic text.")]);
+  for (const [reason, nextBody] of [
+    ["Shorten the opening.", "Second synthetic text."],
+    ["Too early", "Third synthetic text."],
+  ]) {
+    unwrap(
+      await scope.avery.client.rpc("decide_outreach_draft", {
+        p_draft_id: draft.draft_id,
+        p_revision_id: draft.revision_id,
+        p_content_hash: draft.content_hash,
+        p_decision: "rejected",
+        p_reason: reason,
+      }),
+    );
+    const messages = [write(nextBody)];
+    const revision = unwrap(
+      await scope.taylor.client
+        .rpc("revise_outreach_draft", {
+          p_draft_id: draft.draft_id,
+          p_expected_revision_id: draft.revision_id,
+          p_recipients: messages,
+        })
+        .single<Omit<Draft, "messages">>(),
+    );
+    draft = { ...revision, messages };
+  }
+  await openQueue(page, scope.avery);
+  await page.goto(`/#/approvals/${draft.draft_id}`);
+  await expect(reviewHeader(page)).toContainText(
+    /Version 3, prepared by .+\. Version 2 was rejected at .+: "Too early"/,
+  );
+  await expect(reviewHeader(page)).not.toContainText("Version 1");
+
+  await openWithKeyboard(
+    page,
+    page.getByRole("button", { name: "Show history" }),
+  );
+
+  await expect(
+    page.getByRole("list", { name: "Decision history" }).getByRole("listitem"),
+  ).toHaveText([
+    new RegExp(`^Version 2 was rejected by ${APPROVER} at .+: "Too early"$`),
+    new RegExp(
+      `^Version 1 was rejected by ${APPROVER} at .+: "Shorten the opening\\."$`,
+    ),
+  ]);
+  await expect(
+    page.getByRole("button", { name: "Hide history" }),
+  ).toBeVisible();
+});
+
+test("text message has a phone chip and no subject", async ({
+  page,
+  scope,
+}) => {
+  const { jordan } = await createPeople(scope);
+  const message: Message = {
+    contact_id: jordan.id,
+    recipient_address: "(555) 010-0151",
+    subject: null,
+    body: "Hello Jordan,\n\nThis is a synthetic text.",
+  };
+  const draft = await createDraft(scope, [message], "text");
+  await openQueue(page, scope.avery);
+  await page.goto(`/#/approvals/${draft.draft_id}`);
+
+  await expect(section(page, "Recipients")).toContainText(
+    message.recipient_address,
+  );
+  await expect(
+    reviewHeader(page).getByRole("heading", { name: "Text message" }),
+  ).toBeVisible();
+  await expect(reviewHeader(page).locator("svg.lucide-phone")).toBeVisible();
+  await expect(reviewHeader(page).locator("svg.lucide-mail")).toHaveCount(0);
+  await expect
+    .poll(() => section(page, "Message").innerText())
+    .toMatch(
+      /^Message to Jordan Prospect-\w+\s+Hello Jordan,\n\nThis is a synthetic text\.$/,
+    );
 });
 
 test("empty queue shows the no-drafts state", async ({ page, scope }) => {
@@ -436,9 +642,7 @@ test.describe("queue beside the open draft", () => {
     );
     const newestPending = pending.locator(draftLink(page, newest));
     await expect(newestPending).toHaveAttribute("aria-current", "true");
-    await expect(section(page, "Recipients")).toContainText(
-      newest.messages[0].body,
-    );
+    await expectMessage(page, newest.messages[0]);
 
     await page
       .getByRole("button", { name: "Approve all 2 recipients" })
@@ -452,18 +656,14 @@ test.describe("queue beside the open draft", () => {
     await expect(page).toHaveURL(
       new RegExp(`/#/approvals/${newest.draft_id}$`),
     );
-    await expect(section(page, "Recipients")).toContainText(
-      newest.messages[0].body,
-    );
+    await expectMessage(page, newest.messages[0]);
 
     await page.goto(`/#/approvals/${intro.draft_id}`);
     await expect(pending.locator(draftLink(page, intro))).toHaveAttribute(
       "aria-current",
       "true",
     );
-    await expect(section(page, "Recipients")).toContainText(
-      intro.messages[0].body,
-    );
+    await expectMessage(page, intro.messages[0]);
   });
 
   test("has the designed column widths and never scrolls sideways", async ({

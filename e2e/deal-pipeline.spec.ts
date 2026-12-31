@@ -97,13 +97,16 @@ const dealSheet = (page: Page, dealName: string) =>
   page.getByRole("dialog", { name: dealName, exact: true });
 
 const participantsOf = (page: Page) =>
-  page.getByRole("dialog").getByRole("region", { name: /^Participants/ });
+  page.getByRole("dialog").getByRole("region", { name: "Participants" });
 
 const addParticipant = async (
   page: Page,
   name: DoctorName,
   { marker }: Practice,
 ) => {
+  await participantsOf(page)
+    .getByRole("button", { name: "Add", exact: true })
+    .click();
   await participantsOf(page)
     .getByRole("combobox", { name: "Add someone from this practice" })
     .click();
@@ -119,11 +122,6 @@ const expectParticipants = async (
   { marker, doctors }: Practice,
 ) => {
   const participants = participantsOf(page);
-  await expect(
-    participants.getByRole("heading", {
-      name: `Participants (${names.length})`,
-    }),
-  ).toBeVisible();
   await expect(participants.getByRole("link")).toHaveCount(names.length);
   for (const name of names) {
     await expect(
@@ -264,26 +262,39 @@ test("shows the empty board when there are no deals", async ({
   expect(await readDeals()).toEqual([]);
 });
 
-const closeForm = (page: Page, action: "Mark won" | "Mark lost") =>
+type DealAction =
+  "Mark won" | "Mark lost" | "Mark onboarded" | "Record first use";
+
+const actionForm = (page: Page, action: DealAction) =>
   page.getByRole("dialog", { name: action });
 
 const expectField = (page: Page, name: string, value: string) =>
   expect(page.getByRole("group", { name, exact: true })).toContainText(value);
 
-const setDealDate = async (
+const progressStep = (page: Page, name: string) =>
+  page
+    .getByRole("group", { name: "Agreement progress" })
+    .getByRole("listitem")
+    .filter({ hasText: name });
+
+const expectStep = (page: Page, name: string, date: string) =>
+  expect(progressStep(page, name)).toHaveText(
+    new RegExp(`^${name}\\s*${date}`),
+  );
+
+const expectUndatedStep = (page: Page, name: string) =>
+  expect(progressStep(page, name)).toHaveText(name);
+
+const recordDate = async (
   page: Page,
-  dealName: string,
+  action: DealAction,
   label: string,
   date: string,
 ) => {
-  await dealSheet(page, dealName).getByRole("link", { name: "Edit" }).click();
-  // The closing sheet still holds a field with the same label while it slides out.
-  const editForm = page
-    .getByRole("dialog")
-    .filter({ has: page.getByRole("link", { name: "Back to deal" }) });
-  await editForm.getByLabel(label).fill(date);
-  await editForm.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dealSheet(page, dealName)).toBeVisible();
+  await page.getByRole("button", { name: action }).click();
+  await actionForm(page, action).getByLabel(label).fill(date);
+  await actionForm(page, action).getByRole("button", { name: "Save" }).click();
+  await expect(actionForm(page, action)).toBeHidden();
 };
 
 const readOutcome = async (dealId: number) => {
@@ -365,10 +376,10 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   await openDeal(page, wonDealId, harbor);
   await page.getByRole("button", { name: "Move to In discussion" }).click();
   await page.getByRole("button", { name: "Mark won" }).click();
-  await closeForm(page, "Mark won")
+  await actionForm(page, "Mark won")
     .getByRole("button", { name: "Save" })
     .click();
-  await expect(closeForm(page, "Mark won").getByText("Required")).toHaveCount(
+  await expect(actionForm(page, "Mark won").getByText("Required")).toHaveCount(
     2,
   );
   expect(await winWithoutEvidence(wonDealId, practice)).toMatchObject({
@@ -376,42 +387,51 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   });
   expect(await readOutcome(wonDealId)).toEqual(OPEN_OUTCOME);
 
-  await closeForm(page, "Mark won").getByLabel("Signed on").fill("2026-01-15");
-  await closeForm(page, "Mark won")
+  await actionForm(page, "Mark won").getByLabel("Signed on").fill("2026-01-15");
+  await actionForm(page, "Mark won")
     .getByLabel("Signature evidence")
     .fill("Countersigned agreement on file");
-  await closeForm(page, "Mark won")
+  await actionForm(page, "Mark won")
     .getByRole("button", { name: "Save" })
     .click();
-  await expect(closeForm(page, "Mark won")).toBeHidden();
+  await expect(actionForm(page, "Mark won")).toBeHidden();
   await openDeal(page, lostDealId, harbor);
   await page.getByRole("button", { name: "Mark lost" }).click();
-  await closeForm(page, "Mark lost")
+  await actionForm(page, "Mark lost")
     .getByLabel("Lost reason")
     .fill("Chose another vendor");
-  await closeForm(page, "Mark lost")
+  await actionForm(page, "Mark lost")
     .getByRole("button", { name: "Save" })
     .click();
-  await expect(closeForm(page, "Mark lost")).toBeHidden();
+  await expect(actionForm(page, "Mark lost")).toBeHidden();
 
   await page.reload();
   await expectField(page, "Lost reason", "Chose another vendor");
   await openDeal(page, wonDealId, harbor);
   await page.reload();
-  await expectField(page, "Signed on", "Jan 15, 2026");
+  await expectStep(page, "Won", "Jan 15");
   await expectField(
     page,
     "Signature evidence",
     "Countersigned agreement on file",
   );
-  await expectField(page, "Onboarded on", "Not yet");
+  await expectUndatedStep(page, "Onboarded");
+  const recordFirstUse = page.getByRole("button", { name: "Record first use" });
+  await expect(recordFirstUse).toBeHidden();
 
-  await setDealDate(page, harbor, "Onboarded on", "2026-02-10");
-  await expectField(page, "Onboarded on", "Feb 10, 2026");
-  await expectField(page, "First used on", "Not yet");
-  await setDealDate(page, harbor, "First used on", "2026-03-05");
-  await expectField(page, "Onboarded on", "Feb 10, 2026");
-  await expectField(page, "First used on", "Mar 5, 2026");
+  await recordDate(page, "Mark onboarded", "Onboarded on", "2026-02-10");
+  await expectStep(page, "Onboarded", "Feb 10");
+  await expectUndatedStep(page, "First use");
+  await expect(recordFirstUse).toBeVisible();
+  expect(await readOutcome(wonDealId)).toMatchObject({
+    stage: "won",
+    onboarded_on: "2026-02-10",
+    first_used_on: null,
+  });
+  await recordDate(page, "Record first use", "First used on", "2026-03-05");
+  await expectStep(page, "Onboarded", "Feb 10");
+  await expectStep(page, "First use", "Mar 5");
+  await expect(recordFirstUse).toBeHidden();
   await closeDeal(page, harbor);
   await expect(stageColumn(page, "Won")).toContainText("1 deal");
   await expect(stageColumn(page, "Lost")).toContainText("1 deal");

@@ -2,6 +2,7 @@ import {
   countOpenDeals,
   formatEstimate,
   getAfterSigning,
+  getAgreementSteps,
   getDropRule,
   getProgressStep,
   summarizeEstimates,
@@ -47,6 +48,40 @@ describe("progress after signing", () => {
       expect(getProgressStep(deal)).toBe(step);
     },
   );
+});
+
+describe("getAgreementSteps", () => {
+  const created_at = "2026-12-19T14:00:00Z";
+  const signed_on = "2026-12-22";
+  const onboarded_on = "2026-12-28";
+  const first_used_on = "2026-12-30";
+  const none = undefined;
+
+  it.each([
+    [{ stage: "initial" }, 0, [created_at, none, none, none, none]],
+    [{ stage: "in-discussion" }, 1, [created_at, none, none, none, none]],
+    [{ stage: "won", signed_on }, 2, [created_at, none, signed_on, none, none]],
+    [
+      { stage: "won", signed_on, onboarded_on },
+      3,
+      [created_at, none, signed_on, onboarded_on, none],
+    ],
+    [
+      { stage: "won", signed_on, onboarded_on, first_used_on },
+      4,
+      [created_at, none, signed_on, onboarded_on, first_used_on],
+    ],
+    [{ stage: "lost" }, 0, [created_at, none, none, none, none]],
+  ])("dates each reached step of %j", (deal, current, dates) => {
+    const progress = getAgreementSteps({ created_at, ...deal });
+
+    expect(progress.current).toBe(current);
+    expect(progress.steps).toEqual(
+      ["initial", "in_discussion", "won", "onboarded", "first_use"].map(
+        (key, index) => ({ key, date: dates[index] }),
+      ),
+    );
+  });
 });
 
 describe("summarizeEstimates", () => {

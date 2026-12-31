@@ -2,7 +2,26 @@ import type { MessageSchema } from "./types";
 
 const en = {
   title: "Companies",
+  new: "New company",
+  search: "Search companies",
   load_error: "Companies could not be loaded.",
+  contacts: {
+    table_label: "Contacts at %{name}",
+    name: "Name",
+    status: "Status",
+    last_activity: "Last activity",
+    today: "Today",
+    view_all: "View all contacts (%{total})",
+    empty_description: "Add the first person who works here.",
+    reach_error: "Reach could not be loaded.",
+    reach: {
+      title: "Reach",
+      direct: "Direct",
+      shared: "Shared office",
+      blocked: "Do not contact",
+      none: "No channel",
+    },
+  },
   deals: {
     empty: "No deals yet.",
     view_all: "View all deals (%{total})",
@@ -23,6 +42,45 @@ const en = {
   about: {
     title: "About",
   },
+  totals: {
+    both: "%{providers} and %{rcm}",
+    providers: "%{smart_count} provider |||| %{smart_count} providers",
+    rcm: "%{smart_count} RCM company |||| %{smart_count} RCM companies",
+  },
+  types: {
+    label: "Company type",
+    all: "All",
+    provider: "Providers",
+    rcm: "RCM companies",
+  },
+  sort: {
+    label: "Sort by: %{field}",
+    fields: {
+      name: "Name",
+      created_at: "Date added",
+      nb_contacts: "Contacts",
+    },
+  },
+  table: {
+    company: "Company",
+    location: "Location",
+    vendor_does_not_apply: "Does not apply",
+  },
+  pager: {
+    range:
+      "%{from} to %{to} of %{smart_count} company |||| %{from} to %{to} of %{smart_count} companies",
+    previous: "Previous",
+    next: "Next",
+  },
+  empty: {
+    title: "No companies yet",
+    description: "Import a list or add the first company by hand.",
+  },
+  no_match: {
+    title: "No companies match these filters",
+    description: "Remove a filter to see more companies.",
+    clear: "Clear filters",
+  },
   filters: {
     title: "Filter companies",
     label: "Companies tools",
@@ -40,7 +98,26 @@ const en = {
 
 const fr = {
   title: "Entreprises",
+  new: "Nouvelle entreprise",
+  search: "Rechercher des entreprises",
   load_error: "Impossible de charger les entreprises.",
+  contacts: {
+    table_label: "Contacts de %{name}",
+    name: "Nom",
+    status: "Statut",
+    last_activity: "Dernière activité",
+    today: "Aujourd'hui",
+    view_all: "Voir tous les contacts (%{total})",
+    empty_description: "Ajoutez la première personne qui travaille ici.",
+    reach_error: "Impossible de charger les accès aux contacts.",
+    reach: {
+      title: "Accès",
+      direct: "Direct",
+      shared: "Cabinet partagé",
+      blocked: "Ne pas contacter",
+      none: "Aucun canal",
+    },
+  },
   deals: {
     empty: "Aucune affaire pour le moment.",
     view_all: "Voir toutes les affaires (%{total})",
@@ -61,6 +138,46 @@ const fr = {
   },
   about: {
     title: "À propos",
+  },
+  totals: {
+    both: "%{providers} et %{rcm}",
+    providers:
+      "%{smart_count} prestataire de soins |||| %{smart_count} prestataires de soins",
+    rcm: "%{smart_count} société RCM |||| %{smart_count} sociétés RCM",
+  },
+  types: {
+    label: "Type d'entreprise",
+    all: "Toutes",
+    provider: "Prestataires de soins",
+    rcm: "Sociétés RCM",
+  },
+  sort: {
+    label: "Trier par : %{field}",
+    fields: {
+      name: "Nom",
+      created_at: "Date d'ajout",
+      nb_contacts: "Contacts",
+    },
+  },
+  table: {
+    company: "Entreprise",
+    location: "Lieu",
+    vendor_does_not_apply: "Sans objet",
+  },
+  pager: {
+    range:
+      "%{from} à %{to} sur %{smart_count} entreprise |||| %{from} à %{to} sur %{smart_count} entreprises",
+    previous: "Précédent",
+    next: "Suivant",
+  },
+  empty: {
+    title: "Aucune entreprise pour le moment",
+    description: "Importez une liste ou ajoutez la première entreprise.",
+  },
+  no_match: {
+    title: "Aucune entreprise ne correspond à ces filtres",
+    description: "Retirez un filtre pour voir plus d'entreprises.",
+    clear: "Effacer les filtres",
   },
   filters: {
     title: "Filtrer les entreprises",

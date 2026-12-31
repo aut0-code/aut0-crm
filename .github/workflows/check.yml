@@ -78,8 +78,9 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # Every project in playwright.config.ts belongs to exactly one entry. Each entry has its own stack,
-                # so --no-deps can skip the ordering that a shared database needs.
+                # Every project in playwright.config.ts belongs to exactly one entry, except design-parity, which is split
+                # by the first letter of the spec file.
+                # Each entry has its own stack, so --no-deps can skip the ordering that a shared database needs.
                 include:
                     - name: desktop
                       args: --no-deps --project=chromium
@@ -87,8 +88,14 @@ jobs:
                       args: --no-deps --project="Mobile Chrome"
                     - name: contacts
                       args: --no-deps --project=prospect-list --project=compose-draft --project=provider-edit
-                    - name: design-parity
-                      args: --no-deps --project=design-parity
+                    - name: design-parity a-c
+                      args: --no-deps --project=design-parity "design-parity/[a-c]"
+                    - name: design-parity d-h
+                      args: --no-deps --project=design-parity "design-parity/[d-h]"
+                    - name: design-parity i-r
+                      args: --no-deps --project=design-parity "design-parity/[i-r]"
+                    - name: design-parity other
+                      args: --no-deps --project=design-parity "design-parity/[^a-r]"
         steps:
             - name: 📥 Checkout repo
               uses: actions/checkout@v7

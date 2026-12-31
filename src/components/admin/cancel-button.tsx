@@ -28,7 +28,10 @@ import { Button } from "../ui/button";
  *   </Edit>
  * );
  */
-export function CancelButton(props: React.ComponentProps<"button">) {
+export function CancelButton({
+  icon = defaultIcon,
+  ...props
+}: React.ComponentProps<typeof Button> & { icon?: React.ReactNode }) {
   const navigate = useNavigate();
   return (
     <Button
@@ -38,8 +41,10 @@ export function CancelButton(props: React.ComponentProps<"button">) {
       className="cursor-pointer"
       {...props}
     >
-      <CircleX />
+      {icon}
       <Translate i18nKey="ra.action.cancel">Cancel</Translate>
     </Button>
   );
 }
+
+const defaultIcon = <CircleX />;

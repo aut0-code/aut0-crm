@@ -1,20 +1,12 @@
-import { AlertCircleIcon } from "lucide-react";
 import { Form, required, useTranslate } from "ra-core";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Spinner } from "@/components/ui/spinner";
 import { FileField, FileInput } from "@/components/admin";
+
+import { AlertBanner } from "./redesign/AlertBanner";
+import { PageTitle } from "./redesign/PageTitle";
+import { SectionCard } from "./redesign/SectionCard";
+import { TableShell } from "./redesign/TableShell";
 import { DataImportButton } from "../dataImport/DataImportButton";
 import {
   type ImportFromJsonErrorState,
@@ -30,12 +22,13 @@ export const ImportPage = () => {
   const [importState, importFile, reset] = useImportFromJson();
 
   return (
-    <div className="max-w-2xl mx-auto mt-8">
-      <Card>
-        <CardHeader>
-          <CardTitle>{translate("crm.import.title")}</CardTitle>
-        </CardHeader>
-        <CardContent>
+    <div className="flex flex-col gap-6">
+      <PageTitle title={translate("crm.header.import_data")} />
+      <SectionCard
+        title={translate("crm.import.title")}
+        className="max-w-[1000px]"
+      >
+        <div className="mt-2 flex flex-col gap-4">
           {importState.status === "idle" ? (
             <ImportFromJsonIdle importFile={importFile} translate={translate} />
           ) : importState.status === "error" ? (
@@ -56,8 +49,8 @@ export const ImportPage = () => {
               translate={translate}
             />
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </SectionCard>
     </div>
   );
 };
@@ -72,18 +65,18 @@ const ImportFromJsonIdle = ({
   translate: (key: string, options?: any) => string;
 }) => (
   <>
-    <div className="mb-4">
-      <p className="text-sm">
+    <div>
+      <p>
         {translate("crm.import.idle.description_1", {
           _: "You can import sales, companies, contacts, companies, notes, and tasks.",
         })}
       </p>
-      <p className="text-sm">
+      <p>
         {translate("crm.import.idle.description_2", {
           _: "Data must be in a JSON file matching the following sample:",
         })}{" "}
         <a
-          className="underline"
+          className="text-link underline"
           download="import-sample.json"
           href={sampleFile}
         >
@@ -94,7 +87,7 @@ const ImportFromJsonIdle = ({
     <ImportFromJsonForm importFile={importFile} translate={translate} />
     <div className="mt-6 flex flex-col items-start gap-3 border-t pt-6">
       <p className="text-sm">{translate("crm.import.idle.csv")}</p>
-      <DataImportButton label="crm.data_import.button" />
+      <DataImportButton label={translate("crm.data_import.button")} />
     </div>
   </>
 );
@@ -109,17 +102,9 @@ const ImportFromJsonError = ({
   translate: (key: string, options?: any) => string;
 }) => (
   <>
-    <Alert variant="destructive" className="mb-4">
-      <AlertCircleIcon />
-      <AlertTitle>
-        {translate("crm.import.error.unable", {
-          _: "Unable to import this file.",
-        })}
-      </AlertTitle>
-      <AlertDescription>
-        <p>{importState.error.message}</p>
-      </AlertDescription>
-    </Alert>
+    <AlertBanner tone="error">
+      {translate("crm.import.error.unable")} {importState.error.message}
+    </AlertBanner>
     <ImportFromJsonForm importFile={importFile} translate={translate} />
   </>
 );
@@ -132,14 +117,15 @@ const ImportFromJsonForm = ({
   translate: (key: string, options?: any) => string;
 }) => (
   <Form
+    className="flex flex-col gap-4"
     onSubmit={(values: any) => {
       importFile(values.file.rawFile);
     }}
   >
-    <FileInput className="mt-4" source="file" validate={required()}>
+    <FileInput source="file" validate={required()}>
       <FileField source="src" title="title" />
     </FileInput>
-    <div className="flex justify-end mt-4">
+    <div className="flex justify-end">
       <Button type="submit">{translate("crm.import.action.import")}</Button>
     </div>
   </Form>
@@ -154,7 +140,7 @@ const ImportFromJsonStatus = ({
 }) => (
   <>
     <Spinner />
-    <p className="my-4 text-sm text-center text-muted-foreground">
+    <p className="text-center text-muted-foreground">
       {translate("crm.import.status.in_progress", {
         _: "Import in progress, please don't navigate away from this page.",
       })}
@@ -173,7 +159,7 @@ const ImportFromJsonSuccess = ({
   translate: (key: string, options?: any) => string;
 }) => (
   <>
-    <p className="mb-4 text-sm">
+    <p>
       {translate("crm.import.status.complete")}{" "}
       {hasFailedImports(importState.failedImports) ? (
         <>
@@ -196,8 +182,8 @@ const ImportFromJsonSuccess = ({
       )}
     </p>
     <ImportStats importState={importState} translate={translate} />
-    <div className="flex justify-end mt-4">
-      <Button variant="outline" onClick={reset}>
+    <div className="flex justify-end">
+      <Button variant="secondary" onClick={reset}>
         {translate("crm.import.action.import_another", {
           _: "Import another file",
         })}
@@ -225,7 +211,7 @@ const DownloadErrorFileButton = ({
 }) => {
   return (
     <a
-      className="font-semibold"
+      className="font-medium text-link"
       onClick={async (event) => {
         const json = JSON.stringify(failedImports);
         const blob = new Blob([json], { type: "octet/stream" });
@@ -276,39 +262,35 @@ const ImportStats = ({
     },
   ];
   return (
-    <Table>
-      <TableCaption className="sr-only">
-        {translate("crm.import.status.table_caption")}
-      </TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-25"></TableHead>
-          <TableHead className="text-right">
-            {translate("crm.import.status.imported")}
-          </TableHead>
-          <TableHead className="text-right">
-            {translate("crm.import.status.failed")}
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {data.map((record) => (
-          <TableRow key={record.entity}>
-            <TableCell className="font-medium">{record.entity}</TableCell>
-            <TableCell className="text-right text-success">
-              {record.imported}
-            </TableCell>
-            <TableCell
-              className={cn(
-                "text-right",
-                record.failed > 0 && "text-destructive",
-              )}
-            >
-              {record.failed}
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <TableShell
+      label={translate("crm.import.status.table_caption")}
+      columns={[
+        { id: "entity", header: null },
+        {
+          id: "imported",
+          header: translate("crm.import.status.imported"),
+          align: "right",
+        },
+        {
+          id: "failed",
+          header: translate("crm.import.status.failed"),
+          align: "right",
+        },
+      ]}
+    >
+      {data.map((record) => (
+        <tr key={record.entity}>
+          <th scope="row">{record.entity}</th>
+          <td className="text-right">{record.imported}</td>
+          <td
+            className={
+              record.failed > 0 ? "text-right text-destructive" : "text-right"
+            }
+          >
+            {record.failed}
+          </td>
+        </tr>
+      ))}
+    </TableShell>
   );
 };

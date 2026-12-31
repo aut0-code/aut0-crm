@@ -63,6 +63,36 @@ const revokeAccess = async ({ user_id }: Member) => {
   );
 };
 
+const createInvitationLink = async (appUrl: string) => {
+  const id = crypto.randomUUID();
+  const email = `invitee-${id.slice(0, 8)}@example.invalid`;
+  const invitation = await adminSupabase
+    .from("user_invitations")
+    .insert({ user_id: id });
+  if (invitation.error) throw invitation.error;
+  const account = await adminSupabase.auth.admin.createUser({
+    id,
+    email,
+    user_metadata: { first_name: "Nia", last_name: "Newcomer" },
+  });
+  if (account.error) throw account.error;
+  // Supabase Auth only returns to the host of its site URL.
+  const callback = new URL("/auth-callback.html", appUrl);
+  callback.hostname = "localhost";
+  const { data, error } = await adminSupabase.auth.admin.generateLink({
+    type: "invite",
+    email,
+    options: { redirectTo: callback.href },
+  });
+  if (error) throw error;
+  return { email, link: data.properties.action_link };
+};
+
+const followLink = async (page: Page, link: string) => {
+  const reply = await fetch(link, { redirect: "manual" });
+  await page.goto(reply.headers.get("location")!);
+};
+
 const test = base.extend<{ scenario: Scenario; noMail: void }>({
   scenario: async ({ createSales, createCompany, createContact }, cb) => {
     const marker = crypto.randomUUID().slice(0, 8);
@@ -272,6 +302,35 @@ test("opens a deep-linked record only after an invited user signs in", async ({
   await expect(page.getByText("Latest Activity")).toBeVisible();
   await page.goto(recordPath(scenario));
   await expectRecord(page, scenario);
+});
+
+test("joins from an invitation link, which then no longer works", async ({
+  page,
+  baseURL,
+  scenario: _scenario,
+}) => {
+  const { email, link } = await createInvitationLink(baseURL!);
+
+  await followLink(page, link);
+  await expect(
+    page.getByRole("heading", { name: "Join aut0 CRM" }),
+  ).toBeVisible();
+  await expect(page.getByText("Nia Newcomer")).toBeVisible();
+  await expect(page.getByText(email)).toBeVisible();
+  await expect(page).toHaveURL(/\/#\/set-password$/);
+  await page.getByLabel("New password").fill(PASSWORD);
+  await page.getByLabel("Confirm password").fill(PASSWORD);
+  await page
+    .getByRole("button", { name: "Save password and continue" })
+    .click();
+  await expect(page.getByText("Latest Activity")).toBeVisible();
+  await expect(page).toHaveURL(/\/#\/$/);
+
+  await followLink(page, link);
+  await expect(
+    page.getByRole("heading", { name: "This link no longer works" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to sign in" })).toBeVisible();
 });
 
 test("denies revoked and unknown users, then lets an invited user retry", async ({

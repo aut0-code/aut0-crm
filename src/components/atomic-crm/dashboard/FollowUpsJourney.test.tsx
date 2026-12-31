@@ -124,7 +124,7 @@ describe("Follow-ups on Today", () => {
 
     await page.getByRole("link", { name: "Add note" }).click();
     await page.getByPlaceholder("Add a note").fill("Synthetic note");
-    await page.getByRole("button", { name: "Add this note" }).click();
+    await page.getByRole("button", { name: "Save note" }).click();
     await expect.element(page.getByText("Note added")).toBeVisible();
     await openSection("Today");
 

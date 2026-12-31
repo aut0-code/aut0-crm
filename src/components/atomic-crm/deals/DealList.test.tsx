@@ -120,19 +120,14 @@ describe("DealList", () => {
           companies: [buildCompany()],
           deals: [buildDeal({ amount: 0, categories: [] })],
         }}
-        initialEntries={["/deals/1/show"]}
+        initialEntries={["/deals"]}
       >
         {null}
       </StoryWrapper>,
     );
 
-    const deal = screen.getByRole("dialog");
-    await expect
-      .element(deal.getByText("Stage", { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(deal.getByText("Yearly estimate"))
-      .not.toBeInTheDocument();
+    const card = screen.getByRole("button", { name: /Acme deal/ });
+    await expect.element(card.getByText("No estimate yet")).toBeVisible();
   });
 
   it("shows an estimate of $0 worked out from all four numbers", async () => {
@@ -150,15 +145,14 @@ describe("DealList", () => {
             }),
           ],
         }}
-        initialEntries={["/deals/1/show"]}
+        initialEntries={["/deals"]}
       >
         {null}
       </StoryWrapper>,
     );
 
-    const deal = screen.getByRole("dialog");
-    await expect.element(deal.getByText("Yearly estimate")).toBeVisible();
-    await expect.element(deal.getByText(/^\$0/)).toBeVisible();
+    const card = screen.getByRole("button", { name: /Acme deal/ });
+    await expect.element(card.getByText("Est. $0 a year")).toBeVisible();
   });
 
   it("shows the number of deals per stage", async () => {

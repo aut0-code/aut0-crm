@@ -304,7 +304,13 @@ export const FollowUpRow = ({
   );
 };
 
-const FollowUpContact = ({ task }: { task: TData }) => {
+export const FollowUpContact = ({
+  task,
+  isLinked = true,
+}: {
+  task: TData;
+  isLinked?: boolean;
+}) => {
   const translate = useTranslate();
   const { taskTypes } = useConfigurationContext();
   const getContactRepresentation = useGetRecordRepresentation("contacts");
@@ -323,12 +329,16 @@ const FollowUpContact = ({ task }: { task: TData }) => {
           {type
             ? translate("crm.today.follow_ups.type_with", { type })
             : translate("crm.today.follow_ups.with")}{" "}
-          <Link
-            to={`/contacts/${contact.id}/show`}
-            className="text-link hover:underline"
-          >
-            {getContactRepresentation(contact)}
-          </Link>
+          {isLinked ? (
+            <Link
+              to={`/contacts/${contact.id}/show`}
+              className="text-link hover:underline"
+            >
+              {getContactRepresentation(contact)}
+            </Link>
+          ) : (
+            getContactRepresentation(contact)
+          )}
         </>
       ) : (
         type

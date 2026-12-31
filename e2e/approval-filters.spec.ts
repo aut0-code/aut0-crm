@@ -269,24 +269,22 @@ test("a reload keeps the filters and the open draft", async ({
   await prepareDrafts(scope);
   await openQueue(page, scope.avery);
   await queueLinks(page).filter({ hasText: "Avery intro" }).click();
-  const recipients = section(page, "Recipients");
-  await expect(recipients).toContainText("Full synthetic text of Avery intro.");
+  const message = section(page, "Message");
+  await expect(message).toContainText("Full synthetic text of Avery intro.");
 
   await option(page, "Decision", "Rejected").click();
   await option(page, "Prepared by", "Grace Agent").click();
   await expect(queueLinks(page)).toContainText(["Agent reminder"]);
-  await expect(recipients).toContainText("Full synthetic text of Avery intro.");
+  await expect(message).toContainText("Full synthetic text of Avery intro.");
   await page.reload();
 
   await expect(queueLinks(page)).toContainText(["Agent reminder"]);
-  await expect(recipients).toContainText("Full synthetic text of Avery intro.");
+  await expect(message).toContainText("Full synthetic text of Avery intro.");
   await expect(
     sideMenu(page).getByRole("button", { pressed: true }),
   ).toHaveText(["Rejected", "Grace Agent"]);
 
   await queueLinks(page).click();
-  await expect(recipients).toContainText(
-    "Full synthetic text of Agent reminder.",
-  );
+  await expect(message).toContainText("Full synthetic text of Agent reminder.");
   await expect(queueLinks(page)).toContainText(["Agent reminder"]);
 });
