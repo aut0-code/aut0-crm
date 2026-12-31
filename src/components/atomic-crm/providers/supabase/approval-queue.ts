@@ -149,7 +149,7 @@ export const readRows = async <Row>(
   return data as Row[];
 };
 
-const readNames = async (
+export const readNames = async (
   table: "sales" | "contacts",
   ids: (Identifier | null)[],
 ): Promise<Names> => {
