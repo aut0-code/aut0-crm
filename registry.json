@@ -287,6 +287,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/reply-review.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/provider-edit.ts",
           "type": "registry:component"
         },
@@ -923,6 +927,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/EstimateCard.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/DealStageActions.tsx",
           "type": "registry:component"
         },
@@ -1039,6 +1047,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/dashboard/useTranslateReplies.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/dashboard/useTodayLabel.ts",
           "type": "registry:component"
         },
@@ -1068,6 +1080,14 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/TasksList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ReplyReview.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/dashboard/ReplyMatchForm.tsx",
           "type": "registry:component"
         },
         {

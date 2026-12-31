@@ -31,7 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { isSupabaseBackend } from "../companies/useAccountLinks";
-import { StatusChip, type ChipMeaning } from "../misc/redesign/StatusChip";
+import { StatusChip } from "../misc/redesign/StatusChip";
 import {
   isSameChannel,
   type ContactOutreach,
@@ -41,7 +41,7 @@ import { AddTask } from "../tasks/AddTask";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactMergeDialog } from "./ContactMergeButton";
-import { toTelHref } from "./contactModel";
+import { CONTACT_STATUS_MEANINGS, toTelHref } from "./contactModel";
 import { useOutreachDraftContext } from "./outreachDraftContext";
 import type { OutreachStatus } from "./OutreachDraftPreview";
 import { useContactStatusUpdate } from "./useContactStatusUpdate";
@@ -91,13 +91,6 @@ const ContactPosition = ({ record }: { record: Contact }) => {
   );
 };
 
-const STATUS_MEANINGS: Record<string, ChipMeaning> = {
-  cold: "cold",
-  warm: "warm",
-  hot: "hot",
-  "in-contract": "in-contract",
-};
-
 const ContactStatusChip = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   const { noteStatuses } = useConfigurationContext();
@@ -119,7 +112,10 @@ const ContactStatusChip = ({ record }: { record: Contact }) => {
         aria-label={`${translate("resources.notes.fields.status")}: ${label}`}
         className="inline-flex cursor-pointer rounded-full"
       >
-        <StatusChip meaning={STATUS_MEANINGS[status] ?? "tag"} label={label} />
+        <StatusChip
+          meaning={CONTACT_STATUS_MEANINGS[status] ?? "tag"}
+          label={label}
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={status} onValueChange={updateStatus}>
