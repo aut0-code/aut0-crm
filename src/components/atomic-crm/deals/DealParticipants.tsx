@@ -99,7 +99,7 @@ export const DealParticipants = ({ deal }: { deal: Deal }) => {
     <section
       data-region="participants"
       aria-labelledby={headingId}
-      className="m-4 min-w-0"
+      className="min-w-0"
     >
       <div className="flex min-h-8 items-center justify-between gap-3">
         <h2
@@ -272,7 +272,7 @@ const AddParticipantForm = ({
 
   return (
     <>
-      <Label id={labelId}>
+      <Label id={labelId} className="leading-5">
         {translate("resources.deals.participants.select_label")}
       </Label>
       <div className="mt-2 flex flex-wrap gap-2">

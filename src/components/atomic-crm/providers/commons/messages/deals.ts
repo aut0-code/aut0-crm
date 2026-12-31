@@ -13,6 +13,25 @@ const en = {
     not_found_title: "Deal not found",
     not_found_description: "It may have been deleted or merged.",
     add_participant: "Add",
+    details: {
+      title: "Details",
+      fee: "Fee",
+      fee_value: "%{percent}% of the cases we win",
+      term: "Term",
+      term_years:
+        "%{smart_count} year, from signature |||| %{smart_count} years, from signature",
+      term_months:
+        "%{smart_count} month, from signature |||| %{smart_count} months, from signature",
+      term_not_set: "Term not set",
+      expected_closing: "Expected closing",
+      up_against: "Up against",
+      no_categories: "None",
+      no_account_manager: "Not assigned",
+    },
+    notes: {
+      empty_description: "Add the first note about this deal.",
+      more_actions: "More note actions",
+    },
   },
   card: {
     fee: "%{fee}% of wins",
@@ -52,6 +71,24 @@ const fr = {
     not_found_title: "Affaire introuvable",
     not_found_description: "Elle a peut-être été supprimée ou fusionnée.",
     add_participant: "Ajouter",
+    details: {
+      title: "Détails",
+      fee: "Honoraires",
+      fee_value: "%{percent} % des dossiers gagnés",
+      term: "Durée",
+      term_years:
+        "%{smart_count} an à partir de la signature |||| %{smart_count} ans à partir de la signature",
+      term_months: "%{smart_count} mois à partir de la signature",
+      term_not_set: "Durée non définie",
+      expected_closing: "Clôture prévue",
+      up_against: "Face à",
+      no_categories: "Aucune",
+      no_account_manager: "Non attribué",
+    },
+    notes: {
+      empty_description: "Ajoutez la première note sur cette affaire.",
+      more_actions: "Plus d'actions sur la note",
+    },
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",

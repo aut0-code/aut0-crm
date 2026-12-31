@@ -14,6 +14,7 @@ import {
 
 export type DeleteButtonProps = {
   label?: string;
+  icon?: React.ReactNode;
   size?: "default" | "sm" | "lg" | "icon";
   onClick?: React.ReactEventHandler<HTMLButtonElement>;
   mutationOptions?: UseDeleteOptions;
@@ -45,6 +46,7 @@ export type DeleteButtonProps = {
 export const DeleteButton = (props: DeleteButtonProps) => {
   const {
     label: labelProp,
+    icon = defaultIcon,
     onClick,
     size,
     mutationOptions,
@@ -101,8 +103,10 @@ export const DeleteButton = (props: DeleteButtonProps) => {
       size={size}
       className={className}
     >
-      <Trash />
+      {icon}
       {label}
     </Button>
   );
 };
+
+const defaultIcon = <Trash />;

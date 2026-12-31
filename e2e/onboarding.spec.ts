@@ -24,11 +24,12 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
     .getByRole(isMobile ? "button" : "link", { name: "Add contact" })
     .click();
   await page.waitForLoadState("networkidle");
-  await page.getByRole("radio", { name: "She/Her" }).click();
+  await page.getByLabel("Gender").click();
+  await page.getByRole("option", { name: "She/Her" }).click();
   await page.getByLabel("First name").fill("Jane");
   await page.getByLabel("Last name").fill("Smith");
-  await page.getByLabel("Title").fill("CEO");
-  await page.getByLabel("Company").click();
+  await page.getByLabel("Title or specialty").fill("CEO");
+  await page.getByLabel("Practice").click();
   await page.getByPlaceholder("Search").fill("Smith Corp");
   await page.getByText("Create Smith Corp").click();
   const newChannels = page.getByRole("group", {
@@ -48,16 +49,14 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
   }
 
   await page
-    .getByLabel("LinkedIn URL")
+    .getByLabel("LinkedIn")
     .fill("https://www.linkedin.com/in/jane-smith");
 
-  await page
-    .getByLabel("Background info (bio, how you met, etc)")
-    .fill("Met at a conference.");
+  await page.getByLabel("Background").fill("Met at a conference.");
 
   await page.getByRole("switch", { name: "Has newsletter" }).check();
 
-  await expect(page.getByLabel("Account manager *")).toHaveText("John Doe");
+  await expect(page.getByLabel("Account manager")).toHaveText("John Doe");
 
   await page.getByRole("button", { name: "Save" }).click();
 

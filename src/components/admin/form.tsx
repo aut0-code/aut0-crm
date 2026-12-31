@@ -279,6 +279,7 @@ interface Props<
   disabled?: boolean;
   icon?: React.ReactNode;
   label?: string;
+  size?: React.ComponentProps<typeof Button>["size"];
   mutationOptions?: UseMutationOptions<
     RecordType,
     MutationOptionsError,

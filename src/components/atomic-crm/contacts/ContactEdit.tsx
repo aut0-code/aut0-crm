@@ -1,20 +1,23 @@
-import { Card, CardContent } from "@/components/ui/card";
+import { Trash2 } from "lucide-react";
 import {
   EditBase,
   Form,
-  RecordContextProvider,
   useEditContext,
-  useGetOne,
   useTranslate,
   type MutationMode,
 } from "ra-core";
+import { CancelButton } from "@/components/admin/cancel-button";
+import { DeleteButton } from "@/components/admin/delete-button";
+import { SaveButton } from "@/components/admin/form";
 
 import { isSupabaseBackend } from "../companies/useAccountLinks";
 import type { Contact } from "../types";
-import { ContactAside } from "./ContactAside";
 import { ContactInputs } from "./ContactInputs";
 import { ContactLoadStatus } from "./ContactLoadStatus";
-import { FormToolbar } from "../layout/FormToolbar";
+import { ContactMergeButton } from "./ContactMergeButton";
+import { ExportVCardButton } from "./ExportVCardButton";
+import { FormSaveBar } from "../layout/FormToolbar";
+import { FormCard } from "../misc/redesign/FormSection";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import {
   cleanupContactForEdit,
@@ -66,38 +69,37 @@ const ContactEditContent = () => {
         data-region="title"
         title={translate("crm.forms.edit_contact")}
       />
-      <div className="flex flex-wrap gap-8">
-        <Form
-          className="flex flex-1 flex-col gap-4"
-          record={normalizeContactArrayFields(record)}
+      <Form record={normalizeContactArrayFields(record)}>
+        <FormCard
+          data-region="form"
+          footer={
+            <FormSaveBar
+              start={
+                <DeleteButton
+                  label="crm.forms.contact.delete"
+                  icon={<Trash2 />}
+                  variant="destructive"
+                  size="lg"
+                  className=""
+                />
+              }
+            >
+              <CancelButton icon={null} variant="secondary" size="lg" />
+              <SaveButton
+                icon={null}
+                label="crm.forms.contact.save"
+                size="lg"
+              />
+            </FormSaveBar>
+          }
         >
-          <Card>
-            <CardContent>
-              <ContactInputs />
-              <FormToolbar />
-            </CardContent>
-          </Card>
-        </Form>
-
-        <ContactEditAside record={record} />
+          <ContactInputs />
+        </FormCard>
+      </Form>
+      <div className="flex flex-wrap gap-2">
+        <ExportVCardButton />
+        <ContactMergeButton />
       </div>
     </div>
-  );
-};
-
-/**
- * Status and tag changes only update the record that is cached without `meta`,
- * which is not the one that a provider edit reads.
- */
-const ContactEditAside = ({ record }: { record: Contact }) => {
-  const { data = record } = useGetOne<Contact>(
-    "contacts",
-    { id: record.id },
-    { enabled: isSupabaseBackend() },
-  );
-  return (
-    <RecordContextProvider value={data}>
-      <ContactAside link="show" />
-    </RecordContextProvider>
   );
 };

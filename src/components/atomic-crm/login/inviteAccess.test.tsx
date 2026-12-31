@@ -343,16 +343,14 @@ describe("invite access", () => {
     },
     {
       name: "accepts an invitation",
-      getPath: () => {
-        // The app would look for the token in Vitest's own query string.
-        window.history.replaceState(null, "", window.location.pathname);
-        return server.createInvitationLink(teammate);
-      },
+      getPath: () => server.createInvitationLink(teammate),
       startSession: async (screen: RenderResult) => {
-        for (const label of [/^Password/, /^Confirm/]) {
+        for (const label of ["New password", "Confirm password"]) {
           await screen.getByLabelText(label).fill(FAKE_PASSWORD);
         }
-        await screen.getByRole("button", { name: "Save" }).click();
+        await screen
+          .getByRole("button", { name: "Save password and continue" })
+          .click();
       },
     },
   ])(
@@ -370,7 +368,6 @@ describe("invite access", () => {
 
       const stopWatching = watchForPrivateTexts();
       await startSession(reloaded);
-      // ra-supabase-core repeats its redirect home until the dashboard replaces the set-password page.
       await expect.element(reloaded.getByText("Latest Activity")).toBeVisible();
       await expectPath("/");
       window.location.hash = "/settings";

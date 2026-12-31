@@ -23,10 +23,14 @@ export const NoteCreate = ({
   reference,
   showStatus,
   className,
+  autoFocus,
+  onCreated,
 }: {
   reference: "contacts" | "deals";
   showStatus?: boolean;
   className?: string;
+  autoFocus?: boolean;
+  onCreated?: () => void;
 }) => {
   const resource = useResourceContext();
   const record = useRecordContext();
@@ -40,11 +44,16 @@ export const NoteCreate = ({
     <CreateBase resource={resource} redirect={false}>
       <Form>
         <div className={cn("space-y-3", className)}>
-          <NoteInputs defaultStatus={defaultStatus} showStatus={showStatus} />
+          <NoteInputs
+            defaultStatus={defaultStatus}
+            showStatus={showStatus}
+            autoFocus={autoFocus}
+          />
           <NoteCreateButton
             defaultStatus={defaultStatus}
             record={record}
             reference={reference}
+            onCreated={onCreated}
           />
         </div>
       </Form>
@@ -56,10 +65,12 @@ const NoteCreateButton = ({
   defaultStatus,
   reference,
   record,
+  onCreated,
 }: {
   defaultStatus?: string;
   reference: "contacts" | "deals";
   record: RaRecord<Identifier>;
+  onCreated?: () => void;
 }) => {
   const [update] = useUpdate();
   const notify = useNotify();
@@ -102,6 +113,7 @@ const NoteCreateButton = ({
         _: "Note added",
       },
     });
+    onCreated?.();
   };
 
   return (

@@ -67,7 +67,7 @@ describe("ContactEdit", () => {
       await dialog.getByRole("button", { name: "Update Image" }).click();
       await expect.element(dialog).not.toBeInTheDocument();
 
-      await screen.getByRole("button", { name: /^save$/i }).click();
+      await screen.getByRole("button", { name: "Save contact" }).click();
       await expect
         .poll(() => screen.getByText("Element updated"))
         .toBeInTheDocument();
@@ -96,7 +96,7 @@ describe("ContactEdit", () => {
         .toBeInTheDocument();
 
       // Submit without filling anything
-      await screen.getByRole("button", { name: /^save$/i }).click();
+      await screen.getByRole("button", { name: "Save contact" }).click();
       await expect
         .poll(() => screen.getByText("Element updated"))
         .toBeInTheDocument();
@@ -134,7 +134,7 @@ describe("ContactEdit", () => {
       await emailInput.fill("ada@example.com");
 
       // Leave the phone input empty and submit
-      await screen.getByRole("button", { name: /^save$/i }).click();
+      await screen.getByRole("button", { name: "Save contact" }).click();
       await expect
         .poll(() => screen.getByText("Element updated"))
         .toBeInTheDocument();
@@ -174,7 +174,7 @@ describe("ContactEdit", () => {
       await expect.element(phoneInput).toHaveValue("0123456789");
 
       // Submit without changes
-      await screen.getByRole("button", { name: /^save$/i }).click();
+      await screen.getByRole("button", { name: "Save contact" }).click();
       await expect
         .poll(() => screen.getByText("Element updated"))
         .toBeInTheDocument();
