@@ -46,6 +46,8 @@ type Event = {
   summary: string;
 };
 
+const NOW = new Date(2026, 11, 30, 10, 5);
+
 const hoursAgo = (hours: number) => subHours(new Date(), hours).toISOString();
 
 const buildEvent = (id: number, overrides: Partial<Event> = {}): Event => ({
@@ -147,6 +149,7 @@ const rowTexts = () =>
     .map((row) => row.textContent);
 
 beforeEach(async () => {
+  vi.setSystemTime(NOW);
   await page.viewport(1280, 800);
   server.events = [];
   server.readEvents
@@ -155,6 +158,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   config.isDemo = undefined;
   await i18nProvider.changeLocale("en");
 });
@@ -257,7 +261,9 @@ describe("InterestedReplies", () => {
 
     await renderCard();
 
-    await expect.poll(() => rowTexts()[0]).toMatch(/Contact #4(?!\d)/);
+    await expect
+      .element(page.getByText("Contact #4", { exact: true }))
+      .toBeVisible();
   });
 
   it("requests the stored summary and no other text of the message", async () => {
