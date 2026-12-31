@@ -53,6 +53,12 @@ const en = {
     not_known: "We do not know who handles their billing or NSA disputes.",
     add: "Add what you know",
   },
+  providers_using: {
+    title: "Providers we think use them",
+    description:
+      "Taken from what we recorded on each provider. It does not change this company or its deals.",
+    show_all: "Show all",
+  },
   details: {
     title: "Details",
     phone: "Phone",
@@ -168,6 +174,12 @@ const fr = {
     not_known:
       "Nous ne savons pas qui gère leur facturation ou leurs litiges NSA.",
     add: "Ajouter ce que vous savez",
+  },
+  providers_using: {
+    title: "Prestataires de soins qui, selon nous, font appel à eux",
+    description:
+      "Informations notées sur chaque prestataire de soins. Cela ne change ni cette entreprise ni ses affaires.",
+    show_all: "Tout afficher",
   },
   details: {
     title: "Détails",

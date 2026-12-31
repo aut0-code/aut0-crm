@@ -25,7 +25,7 @@ import {
 import { Dashboard } from "../dashboard/Dashboard";
 import { MobileDashboard } from "../dashboard/MobileDashboard";
 import { ReplyReview } from "../dashboard/ReplyReview";
-import deals from "../deals";
+import deals, { DealListMobile } from "../deals";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
 import { MorePage } from "../layout/MorePage";
@@ -371,7 +371,7 @@ const MobileAdmin = ({
           show={CompanyShow}
           edit={companies.edit}
         />
-        <Resource name="deals" {...deals} />
+        <Resource name="deals" list={DealListMobile} />
         <Resource name="tasks" list={MobileTasksList} />
       </Admin>
     </PersistQueryClientProvider>

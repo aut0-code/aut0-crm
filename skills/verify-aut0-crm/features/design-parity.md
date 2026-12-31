@@ -76,7 +76,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
    node test-results/design-parity.mjs "http://127.0.0.1:<app_port>/#/contacts" contacts
    ```
 
-   The first line is `Wed Dec 30 2026 10:05:00 GMT-0500 (Eastern Standard Time)`. The first three contacts are Lena Ortiz, Priya Nair and Marcus Webb, in this order. The pager reads `1-25 of 214`. `test-results/design-parity-screen.png` shows the same list.
+   The first line is `Wed Dec 30 2026 10:05:00 GMT-0500 (Eastern Standard Time)`. The first three contacts are Lena Ortiz, Priya Nair and Marcus Webb, in this order. The pager reads `1 to 25 of 214 contacts`. `test-results/design-parity-screen.png` shows the same list.
 5. Check the comparison itself on the committed board of the same screen. It must print `MATCH: 0.000% of pixels changed`. If it does not, this lane cannot judge a region: report the setup, not the app.
 
    ```sh

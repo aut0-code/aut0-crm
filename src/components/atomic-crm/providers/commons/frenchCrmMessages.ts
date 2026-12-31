@@ -232,7 +232,6 @@ export const frenchCrmMessages = {
         practice: "Cabinet",
         specialty: "Spécialité",
         managed_by_me: "Géré par moi",
-        search: "Rechercher nom, entreprise...",
         this_week: "Cette semaine",
         today: "Aujourd'hui",
         tags: "Étiquettes",

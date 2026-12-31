@@ -8,6 +8,9 @@ import type { Deal, DealStage } from "../types";
 import { formatEstimate, summarizeEstimates, type DropRule } from "./dealBoard";
 import { DealCard } from "./DealCard";
 
+export const ACCEPTING_DROP_TARGET =
+  "border-dashed border-brand bg-chip-blue-bg";
+
 interface DealColumnProps {
   stage: DealStage;
   deals: Deal[];
@@ -33,11 +36,11 @@ export const DealColumn = ({
           aria-labelledby={headingId}
           data-region={`column-${stage.value}`}
           className={cn(
-            "flex min-h-[560px] flex-[1_1_230px] flex-col gap-2.5 rounded-xl border-2 border-transparent bg-muted px-2.5 py-3 text-[13.5px] leading-[1.45] transition-opacity duration-150 max-md:min-w-64 md:min-w-0 motion-reduce:transition-none",
+            "flex min-h-[560px] flex-[1_1_230px] flex-col gap-2.5 rounded-xl border-2 border-transparent bg-muted px-2.5 py-3 text-[13.5px] leading-[1.45] transition-opacity duration-150 min-w-0 motion-reduce:transition-none",
             dropRule === "refuses" && "opacity-50",
             dropRule === "accepts" &&
               snapshot.isDraggingOver &&
-              "border-dashed border-brand bg-chip-blue-bg",
+              ACCEPTING_DROP_TARGET,
           )}
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">

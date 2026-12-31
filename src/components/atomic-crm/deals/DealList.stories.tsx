@@ -1,7 +1,12 @@
 import type { Meta } from "@storybook/react-vite";
 import type { DataProvider } from "ra-core";
+import { cn } from "@/lib/utils";
 
+import pack from "../../../../docs/design/crm-redesign/regions.json";
+import { toLayoutStep } from "../misc/redesign/parts.stories";
 import { createDataProvider } from "../providers/fakerest";
+import { DealCardContent } from "./DealCard";
+import { ACCEPTING_DROP_TARGET } from "./DealColumn";
 
 import {
   StoryWrapper,
@@ -88,5 +93,35 @@ export const RequiredFieldsOnly = ({ path = "/deals" }: { path?: string }) => (
     initialEntries={[path]}
   >
     {null}
+  </StoryWrapper>
+);
+
+const ACCEPTING_STAGE = "dragging-to-a-stage-that-accepts-the-deal";
+const [left, top, width] =
+  pack.states.regions[ACCEPTING_STAGE].map(toLayoutStep);
+
+export const DraggingToAStageThatAcceptsTheDeal = () => (
+  <StoryWrapper
+    data={{ companies: [buildCompany({ name: "Bayline Surgical" })] }}
+  >
+    <div
+      data-region={ACCEPTING_STAGE}
+      className={cn(
+        "absolute flex flex-col gap-2.5 rounded-xl border-2 p-3.5 text-[15px] leading-[1.45]",
+        ACCEPTING_DROP_TARGET,
+      )}
+      style={{ left, top, width }}
+    >
+      <h2 className="font-semibold">In discussion</h2>
+      <DealCardContent
+        deal={buildDeal({
+          name: "Bayline group rollout",
+          amount: 64_000,
+          fee_percent: 15,
+          expected_closing_date: "2027-02-20",
+        })}
+        snapshot={{ isDragging: true }}
+      />
+    </div>
   </StoryWrapper>
 );

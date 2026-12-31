@@ -191,7 +191,7 @@ export type Task = {
   contact_id: Identifier;
   type: string;
   text: string;
-  due_date: string;
+  due_date?: string | null;
   done_date?: string | null;
   sales_id?: Identifier;
   created_at?: string;

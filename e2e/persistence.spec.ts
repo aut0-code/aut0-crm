@@ -152,7 +152,10 @@ const saveCall = async (
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("menuitem", { name: "Task" }).click();
   } else {
-    await page.getByRole("button", { name: "Add Task" }).click();
+    await page
+      .locator('[data-region="header"]')
+      .getByRole("button", { name: "Add follow-up" })
+      .click();
   }
   await page.getByLabel("Description *").fill(FOLLOW_UP);
   await page.getByLabel("Due date").fill(format(dueDate, "yyyy-MM-dd'T'HH:mm"));
@@ -203,13 +206,21 @@ const expectSavedOnce = async (
 
       const label = page.getByText(FOLLOW_UP);
       await expect(label).toHaveCount(1);
-      await expect(label).toHaveText(`Call ${FOLLOW_UP}`);
-      await expect(label.locator("..")).toContainText(
-        `due ${dueDate.toLocaleString("en-US")}`,
-      );
-      const taskIds = page.locator('[id^="checkbox-list-label-"]');
-      await expect(taskIds).toHaveCount(1);
-      await expect(taskIds).toHaveId(`checkbox-list-label-${row.id}`);
+      if (viewport === "desktop") {
+        const followUp = page
+          .locator('[data-region="follow-ups"]')
+          .getByRole("listitem");
+        await expect(followUp).toHaveCount(1);
+        await expect(followUp).toContainText(format(dueDate, "MMM d"));
+      } else {
+        await expect(label).toHaveText(`Call ${FOLLOW_UP}`);
+        await expect(label.locator("..")).toContainText(
+          `due ${dueDate.toLocaleString("en-US")}`,
+        );
+        const taskIds = page.locator('[id^="checkbox-list-label-"]');
+        await expect(taskIds).toHaveCount(1);
+        await expect(taskIds).toHaveId(`checkbox-list-label-${row.id}`);
+      }
       await page.context().close();
     });
   }

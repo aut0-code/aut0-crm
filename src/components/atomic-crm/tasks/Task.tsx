@@ -151,7 +151,7 @@ export const Task = ({
   );
 };
 
-const TaskActionsMenu = ({
+export const TaskActionsMenu = ({
   task,
   trigger,
 }: {
@@ -280,14 +280,16 @@ export const FollowUpRow = ({
         <span className="text-[15px] font-medium">{task.text}</span>
         <FollowUpContact task={task} />
       </div>
-      <span
-        className={cn(
-          "pt-px text-[13.5px] font-medium whitespace-nowrap",
-          isOverdue ? "text-chip-orange-fg" : "text-foreground-soft",
-        )}
-      >
-        {dateLabel(task.due_date, { kind: "due" })}
-      </span>
+      {task.due_date && (
+        <span
+          className={cn(
+            "pt-px text-[13.5px] font-medium whitespace-nowrap",
+            isOverdue ? "text-chip-orange-fg" : "text-foreground-soft",
+          )}
+        >
+          {dateLabel(task.due_date, { kind: "due" })}
+        </span>
+      )}
       <TaskActionsMenu
         task={task}
         trigger={

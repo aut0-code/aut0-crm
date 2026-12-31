@@ -143,7 +143,7 @@ export const ContactPersonalInfo = () => {
   );
 };
 
-export const NewsletterNote = ({ record }: { record: Contact }) => {
+const NewsletterNote = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   if (!record.has_newsletter) return null;
   return (
@@ -153,7 +153,7 @@ export const NewsletterNote = ({ record }: { record: Contact }) => {
   );
 };
 
-export const GenderRow = ({ record }: { record: Contact }) => {
+const GenderRow = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   const gender = contactGender.find(({ value }) => value === record.gender);
   if (!gender) return null;

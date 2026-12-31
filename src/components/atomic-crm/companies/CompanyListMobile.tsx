@@ -9,10 +9,10 @@ import {
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
+import { SideFiltersInSheet } from "../layout/side-section";
 import { InfinitePagination } from "../misc/InfinitePagination";
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
 import { ResponsiveFilters } from "../misc/ResponsiveFilters";
@@ -28,12 +28,6 @@ import { useReturnToPlace } from "./useReturnToPlace";
 
 const TILE_SIZE = 42;
 const FILTERS_OUTSIDE_SHEET = ["company_type"];
-
-const SIDE_FILTER_COLORS_ON_SHEET = cn(
-  "[--side-text:var(--foreground)] [--side-label:var(--muted-foreground)] [--side-strong:var(--foreground)]",
-  "[--side-accent:var(--link)] [--side-active:var(--muted)] [--side-hover:var(--accent)]",
-  "[--side-control:var(--card)] [--side-control-border:var(--input)]",
-);
 
 const queryOptions = {
   onError: () => {
@@ -85,17 +79,12 @@ const CompanyListLayoutMobile = () => {
 };
 
 const CompanySheetFilters = () => (
-  <div
-    className={cn(
-      "flex flex-col gap-4 [&_button]:min-h-11 [&_input]:h-11",
-      SIDE_FILTER_COLORS_ON_SHEET,
-    )}
-  >
+  <SideFiltersInSheet>
     <FilterLiveForm>
       <SearchField />
     </FilterLiveForm>
     <CompanyFilterGroups />
-  </div>
+  </SideFiltersInSheet>
 );
 
 const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {

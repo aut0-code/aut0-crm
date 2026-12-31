@@ -99,3 +99,26 @@ export const useMarkTaskDone = () => {
     });
   };
 };
+
+export const useReopenTask = () => {
+  const notify = useNotify();
+  const queryClient = useQueryClient();
+  const [update, { isPending: isReopening }] = useUpdate<Task>(
+    "tasks",
+    {},
+    {
+      onSuccess: () =>
+        queryClient.invalidateQueries({ queryKey: ["tasks", "getList"] }),
+      onError: () =>
+        notify("crm.today.follow_ups.reopen_error", { type: "error" }),
+    },
+  );
+  const reopen = (task: Task) =>
+    update("tasks", {
+      id: task.id,
+      data: { done_date: null },
+      previousData: task,
+    });
+
+  return { reopen, isReopening };
+};

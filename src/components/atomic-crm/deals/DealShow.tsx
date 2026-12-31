@@ -28,10 +28,20 @@ import { EstimateCard } from "./EstimateCard";
 const findDealCard = (id?: string) =>
   id &&
   document.querySelector<HTMLElement>(
-    `[data-rfd-drag-handle-draggable-id="${CSS.escape(id)}"]`,
+    ["data-rfd-drag-handle-draggable-id", "data-deal-id"]
+      .map((attribute) => `[${attribute}="${CSS.escape(id)}"]`)
+      .join(),
   );
 
-export const DealShow = ({ open, id }: { open: boolean; id?: string }) => {
+export const DealShow = ({
+  open,
+  id,
+  closeTo = "/deals",
+}: {
+  open: boolean;
+  id?: string;
+  closeTo?: string;
+}) => {
   const redirect = useRedirect();
   const { pathname } = useLocation();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -39,7 +49,7 @@ export const DealShow = ({ open, id }: { open: boolean; id?: string }) => {
   if (id && id !== lastOpenId) setLastOpenId(id);
 
   const handleClose = () => {
-    redirect("/deals", undefined, undefined, undefined, {
+    redirect(closeTo, undefined, undefined, undefined, {
       _scrollToTop: false,
     });
   };

@@ -43,6 +43,7 @@ const SideMenuLayout = ({ children }: { children: ReactNode }) => (
       <output aria-label="Address filter">
         {new URLSearchParams(useLocation().search).get("filter")}
       </output>
+      <output aria-label="Address search">{useLocation().search}</output>
       <output aria-label="Address path">{useLocation().pathname}</output>
     </main>
   </div>
@@ -89,6 +90,18 @@ export const DesktopLoading = () => (
           await new Promise(() => {});
         }
         return { data: [], total: 0 };
+      },
+    }}
+  />
+);
+
+export const DesktopLoadingFiltered = () => (
+  <DesktopStory
+    dataProvider={{
+      getList: async (resource: string, { filter }: GetListParams) => {
+        if (resource !== "contacts") return { data: [], total: 0 };
+        if (Object.keys(filter ?? {}).length) await new Promise(() => {});
+        return { data: successContacts as RaRecord[], total: 2 };
       },
     }}
   />
@@ -331,8 +344,9 @@ const selectableContacts = Array.from({ length: 5 }, (_, index) =>
   }),
 );
 
-export const SelectableContacts = () => (
+export const SelectableContacts = ({ search = "" }: { search?: string }) => (
   <DesktopStory
+    initialEntries={[`/?${search}`]}
     data={{
       contacts: selectableContacts,
       tags: [{ color: "#A5B4FC", id: 1, name: "VIP" }],

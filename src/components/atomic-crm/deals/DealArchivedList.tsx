@@ -23,15 +23,28 @@ export const DealArchivedList = () => {
         <Archive />
         {translate("crm.deals.list.archived.trigger")}
       </Button>
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="lg:max-w-4xl overflow-y-auto max-h-9/10 top-1/20 translate-y-0">
-          <DialogTitle>
-            {translate("resources.deals.archived.list_title")}
-          </DialogTitle>
-          <ArchivedDeals />
-        </DialogContent>
-      </Dialog>
+      <DealArchivedDialog open={isOpen} onOpenChange={setIsOpen} />
     </>
+  );
+};
+
+export const DealArchivedDialog = ({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) => {
+  const translate = useTranslate();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="lg:max-w-4xl overflow-y-auto max-h-9/10 top-1/20 translate-y-0">
+        <DialogTitle>
+          {translate("resources.deals.archived.list_title")}
+        </DialogTitle>
+        <ArchivedDeals />
+      </DialogContent>
+    </Dialog>
   );
 };
 

@@ -9,6 +9,7 @@ import {
   useRedirect,
   useTranslate,
 } from "ra-core";
+import { Link } from "react-router";
 import { ReferenceField } from "@/components/admin/reference-field";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +24,10 @@ import {
   PROGRESS_STEPS,
 } from "./dealBoard";
 import { getDealEstimate } from "./dealUtils";
+
+const CARD_CLASS =
+  "flex scroll-my-2 cursor-pointer flex-col gap-[11px] rounded-[10px] border bg-card p-[14px] text-[13.5px] leading-[1.45] wrap-anywhere text-foreground outline-offset-2 outline-ring transition-shadow duration-150 focus-visible:outline-2 motion-reduce:transition-none";
+const RESTING_CARD_CLASS = "shadow-xs hover:shadow-resting";
 
 export const DealCard = ({ deal, index }: { deal: Deal; index: number }) => {
   if (!deal) return null;
@@ -42,7 +47,7 @@ export const DealCardContent = ({
   deal,
 }: {
   provided?: DraggableProvided;
-  snapshot?: DraggableStateSnapshot;
+  snapshot?: Pick<DraggableStateSnapshot, "isDragging">;
   deal: Deal;
 }) => {
   const redirect = useRedirect();
@@ -59,38 +64,48 @@ export const DealCardContent = ({
       ref={provided?.innerRef}
       onClick={handleClick}
       className={cn(
-        "flex scroll-my-2 cursor-pointer flex-col gap-[11px] rounded-[10px] border bg-card p-[14px] text-[13.5px] leading-[1.45] wrap-anywhere text-foreground outline-offset-2 outline-ring transition-shadow duration-150 focus-visible:outline-2 motion-reduce:transition-none",
-        snapshot?.isDragging
-          ? "shadow-lifted"
-          : "shadow-xs hover:shadow-resting",
+        CARD_CLASS,
+        snapshot?.isDragging ? "shadow-lifted" : RESTING_CARD_CLASS,
       )}
     >
-      <RecordContextProvider value={deal}>
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[15px] leading-[1.3] font-medium">
-            {deal.name}
-          </span>
-          {deal.company_id != null && (
-            <span className="min-h-[1.45em] text-muted-foreground">
-              <ReferenceField
-                source="company_id"
-                reference="companies"
-                link={false}
-              />
-            </span>
-          )}
-        </div>
-        <DealProgress deal={deal} />
-        <div className="flex flex-wrap justify-between gap-x-2.5 gap-y-1 text-foreground-soft">
-          <DealFee deal={deal} />
-          <DealTiming deal={deal} />
-        </div>
-        {deal.stage !== "lost" && <DealEstimateLine deal={deal} />}
-        <DealFollowUp deal={deal} />
-      </RecordContextProvider>
+      <DealCardBody deal={deal} />
     </div>
   );
 };
+
+export const DealCardLink = ({ deal }: { deal: Deal }) => (
+  <Link
+    to={`/deals/${deal.id}/show`}
+    data-deal-id={deal.id}
+    className={cn(CARD_CLASS, RESTING_CARD_CLASS, "no-underline")}
+  >
+    <DealCardBody deal={deal} />
+  </Link>
+);
+
+const DealCardBody = ({ deal }: { deal: Deal }) => (
+  <RecordContextProvider value={deal}>
+    <div className="flex flex-col gap-0.5">
+      <span className="text-[15px] leading-[1.3] font-medium">{deal.name}</span>
+      {deal.company_id != null && (
+        <span className="min-h-[1.45em] text-muted-foreground">
+          <ReferenceField
+            source="company_id"
+            reference="companies"
+            link={false}
+          />
+        </span>
+      )}
+    </div>
+    <DealProgress deal={deal} />
+    <div className="flex flex-wrap justify-between gap-x-2.5 gap-y-1 text-foreground-soft">
+      <DealFee deal={deal} />
+      <DealTiming deal={deal} />
+    </div>
+    {deal.stage !== "lost" && <DealEstimateLine deal={deal} />}
+    <DealFollowUp deal={deal} />
+  </RecordContextProvider>
+);
 
 const DealProgress = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();

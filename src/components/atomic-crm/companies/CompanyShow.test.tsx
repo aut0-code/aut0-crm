@@ -569,6 +569,23 @@ describe("CompanyShow right column", () => {
       .not.toBeInTheDocument();
   });
 
+  it("introduces an RCM company by place and size, and lists no address", async () => {
+    await renderCompany({
+      ...summit,
+      company_type: "rcm",
+      city: "Austin",
+      state_abbr: "TX",
+      size: 250,
+    });
+
+    await expectText("header").toMatch(
+      /RCM companyAustin, TX, 50 to 249 employeesAdd contact/,
+    );
+    await expectText("details").toMatch(
+      /^DetailsEditWebsitesummitortho\.examplePhone\(555\) 010-0140Account managerJane DoeAddedDec 1$/,
+    );
+  });
+
   it("lists the details and the description", async () => {
     const screen = await renderCompany(summit);
 
@@ -716,6 +733,32 @@ describe("CompanyShow Overview layout", () => {
     expect(boxOf("contacts").top).toBe(boxOf("deals").top);
     expect(boxOf("deals").left - boxOf("contacts").right).toBeCloseTo(24);
   });
+
+  it.each([
+    { device: "desktop", size: DESKTOP },
+    { device: "a phone", size: PHONE },
+  ])(
+    "shows who uses an RCM company between its deals and details on $device",
+    async ({ size }) => {
+      const regions = ["deals", "providers-using", "details"];
+      await renderOverview(size, {
+        data: {
+          companies: [
+            buildCompany({ id: 1, company_type: "rcm" }),
+            buildCompany({ id: 2, name: LONG, vendor_company_id: 1 }),
+          ],
+          deals: [buildDeal()],
+        },
+      });
+
+      await waitForRegions(regions);
+
+      expectInOrder(regions);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        size.width,
+      );
+    },
+  );
 
   it("stacks every region in one column on a phone", async () => {
     const regions = [
@@ -1281,6 +1324,43 @@ describe("CompanyShow account roster and billing links", () => {
         .not.toBeInTheDocument();
       expect(requests).not.toHaveBeenCalled();
     });
+  });
+
+  it("lists on an RCM company the providers from our intel, not its linked practices", async () => {
+    mockIsMobile.mockReturnValue(false);
+    tables.rcm_practice_links = [
+      { rcm_company_id: FIRM, practice_company_id: GROUP },
+    ];
+    const screen = await renderPage(`/companies/${FIRM}/show`, {
+      data: {
+        companies: [
+          group,
+          { ...firm, company_type: "rcm" },
+          buildCompany({
+            id: 3,
+            name: "Bayline Surgical",
+            vendor_company_id: FIRM,
+          }),
+        ],
+        contacts: [manager],
+      },
+    });
+    await expect
+      .element(screen.getByRole("link", { name: "Bayline Surgical" }))
+      .toBeVisible();
+
+    await openBillingLinks(screen);
+
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Client practices" })
+          .getByRole("link", { name: "Test Group" }),
+      )
+      .toBeVisible();
+    const providers = document.querySelector('[data-region="providers-using"]');
+    expect(providers?.textContent).toContain("Bayline Surgical");
+    expect(providers?.textContent).not.toContain("Test Group");
   });
 
   describe("header and tabs", () => {

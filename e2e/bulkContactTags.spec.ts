@@ -60,7 +60,7 @@ test("user adds a tag to several contacts", async ({
     .getByRole("button", { name: "Prospect", exact: true });
   await tagFilter.click();
   await expect(tagFilter).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("2 prospects", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^2 of \d+ people$/)).toBeVisible();
   await expect(page.getByRole("row", { name: "Ada Lovelace" })).toBeVisible();
   await expect(page.getByRole("row", { name: "Grace Hopper" })).toBeVisible();
 });

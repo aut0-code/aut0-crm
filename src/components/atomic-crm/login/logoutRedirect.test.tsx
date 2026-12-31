@@ -105,7 +105,7 @@ describe("page opened by a sign-in retry", () => {
 
   it.each([
     { path: "/contacts", content: "Ada Lovelace" },
-    { path: "/contacts/1/show", content: "Background info" },
+    { path: "/contacts/1/show", content: "First seen" },
     { path: "/companies/1/show", content: "Activity" },
   ])(
     "is the dashboard after logging out from $path on desktop",

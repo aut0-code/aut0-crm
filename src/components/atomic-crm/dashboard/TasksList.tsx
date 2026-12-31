@@ -1,12 +1,12 @@
-import { Plus, RefreshCw } from "lucide-react";
-import { useTimeout, useTranslate } from "ra-core";
+import { Plus } from "lucide-react";
+import { useTranslate } from "ra-core";
 import { useState } from "react";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { AlertBanner, ListSkeleton } from "../misc/redesign";
+import { CardLoadFailure, CardSkeleton } from "../misc/redesign/CardLoadStates";
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { AddTask } from "../tasks/AddTask";
 import { PhoneFollowUpRow } from "../tasks/PhoneFollowUpRow";
@@ -53,8 +53,15 @@ export const TasksList = ({ variant = "desktop" }: { variant?: Variant }) => {
       action={<CardAction variant={variant} />}
       className={cn(isPhone && "scroll-mb-24 p-4 text-[15px] leading-[1.45]")}
     >
-      {isPending && <LoadingFollowUps />}
-      {error && <LoadFailure onRetry={() => refetch()} />}
+      {isPending && (
+        <CardSkeleton label={translate("crm.today.follow_ups.loading")} />
+      )}
+      {error && (
+        <CardLoadFailure
+          message={translate("crm.today.follow_ups.load_error")}
+          onRetry={() => refetch()}
+        />
+      )}
       {openTasks?.length === 0 && (
         <>
           <p className="pt-2.5 text-[15px] text-muted-foreground">
@@ -155,35 +162,5 @@ const FollowUpGroup = ({
         </Button>
       )}
     </div>
-  );
-};
-
-const LoadingFollowUps = () => {
-  const translate = useTranslate();
-  const oneSecondHasPassed = useTimeout(1000);
-  if (!oneSecondHasPassed) return null;
-  return (
-    <ListSkeleton
-      aria-label={translate("crm.today.follow_ups.loading")}
-      className="border-0 p-0"
-    />
-  );
-};
-
-const LoadFailure = ({ onRetry }: { onRetry: () => void }) => {
-  const translate = useTranslate();
-  return (
-    <AlertBanner
-      tone="error"
-      className="mt-2.5"
-      action={
-        <Button type="button" variant="secondary" onClick={onRetry}>
-          <RefreshCw aria-hidden />
-          {translate("crm.common.retry")}
-        </Button>
-      }
-    >
-      {translate("crm.today.follow_ups.load_error")}
-    </AlertBanner>
   );
 };

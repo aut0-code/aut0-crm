@@ -775,6 +775,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/CardLoadStates.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/AlertBanner.tsx",
           "type": "registry:component"
         },
@@ -911,6 +915,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/layout/side-section/SideFiltersInSheet.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/layout/side-section/SideFilterTags.tsx",
           "type": "registry:component"
         },
@@ -996,6 +1004,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealNotes.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealListMobile.tsx",
           "type": "registry:component"
         },
         {
@@ -1223,6 +1235,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useContactTagEdits.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/useContactStatusUpdate.ts",
           "type": "registry:component"
         },
@@ -1240,6 +1256,10 @@
         },
         {
           "path": "src/components/atomic-crm/contacts/useContactImport.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useContactDeals.ts",
           "type": "registry:component"
         },
         {
@@ -1375,6 +1395,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactDetailsCard.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactCreateSheet.tsx",
           "type": "registry:component"
         },
@@ -1444,6 +1468,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/companyWording.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/ProvidersUsingCard.tsx",
           "type": "registry:component"
         },
         {

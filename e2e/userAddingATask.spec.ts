@@ -19,7 +19,10 @@ const openTaskForm = async (page: Page, isMobile: boolean) => {
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("menuitem", { name: "Task" }).click();
   } else {
-    await page.getByRole("button", { name: "Add Task" }).click();
+    await page
+      .locator('[data-region="header"]')
+      .getByRole("button", { name: "Add follow-up" })
+      .click();
   }
 };
 
@@ -97,7 +100,10 @@ test.describe("user adding a task", () => {
       await page.getByRole("button", { name: "Create" }).click();
       await page.getByRole("menuitem", { name: "Task" }).click();
     } else {
-      await page.getByRole("button", { name: "Add Task" }).click();
+      await page
+        .locator('[data-region="header"]')
+        .getByRole("button", { name: "Add follow-up" })
+        .click();
     }
     await page.getByLabel("Description *").fill("Follow up with Jane");
     await page.getByLabel("Due date").fill("2026-04-11T21:00");
@@ -119,14 +125,12 @@ test.describe("user adding a task", () => {
       await expect(page.getByText("Follow up with Jane")).toBeVisible();
       await expect(page.getByText("due 4/11/2026, 9:00:00 PM")).toBeVisible();
     } else {
-      await expect(page.getByText("Tasks")).toBeVisible();
-
-      await expect(page.getByText("Tasks").locator("..")).toHaveText(
-        /Follow up with Jane/,
+      const followUps = page.locator('[data-region="follow-ups"]');
+      await expect(followUps.getByRole("listitem")).toContainText(
+        "Follow up with Jane",
       );
       await menu.goToDashboard();
 
-      const followUps = page.locator('[data-region="follow-ups"]');
       await expect(followUps.getByText("Follow up with Jane")).toBeVisible();
       await expect(followUps.getByText("Call with Jane Smith")).toBeVisible();
     }
@@ -165,7 +169,10 @@ test.describe("user adding a task", () => {
       await page.getByRole("button", { name: "Create" }).click();
       await page.getByRole("menuitem", { name: "Task" }).click();
     } else {
-      await page.getByRole("button", { name: "Add Task" }).click();
+      await page
+        .locator('[data-region="header"]')
+        .getByRole("button", { name: "Add follow-up" })
+        .click();
     }
 
     const dueDateInput = "2027-04-12T15:30";
@@ -199,10 +206,9 @@ test.describe("user adding a task", () => {
       ).toBeVisible();
       await expect(page.getByText("Confirm office line")).toBeVisible();
     } else {
-      await expect(page.getByText("Tasks")).toBeVisible();
-      await expect(page.getByText("Tasks").locator("..")).toHaveText(
-        /Verify practice contact\s+Confirm office line/,
-      );
+      await expect(
+        page.locator('[data-region="follow-ups"]').getByRole("listitem"),
+      ).toHaveText(/^Confirm office lineApr 12/);
     }
 
     const supabase = createClient(
@@ -302,7 +308,9 @@ test.describe("user adding a task", () => {
           }),
         ).toHaveCount(1);
         await expect(page.getByText("Confirm office line")).toHaveText(
-          "Verify practice contact Confirm office line",
+          isMobile
+            ? "Verify practice contact Confirm office line"
+            : "Confirm office line",
         );
       });
     }
