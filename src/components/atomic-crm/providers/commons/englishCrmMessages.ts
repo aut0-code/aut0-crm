@@ -281,6 +281,7 @@ export const englishCrmMessages = {
           "Contact restrictions could not be loaded, so the contact links are off.",
         practice_channels: "Shared by the practice",
         reach: "Reach",
+        main_line: "Practice main line",
         read_by_several: "Read by several people",
         reasons: {
           requested: "Do not contact: this person asked not to be contacted.",

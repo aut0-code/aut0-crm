@@ -76,7 +76,7 @@ Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the
 
 1. As the operator, open Devon. The email is a `mailto:` link and the phone number a `tel:` link. There is no restriction.
 2. Open Casey. The page says `Do not contact: this person asked not to be contacted.` The email and phone number are plain text, and the page has no `mailto:` or `tel:` link.
-3. Open Avery, then Blake. Both show `office-<marker>@example.invalid` as plain text. At 1280×800 it has the labels `Shared office` and `Read by several people`. At 390×844 it is under `Shared by the practice`, with `Unresolved shared address: a reply cannot be matched to one person.` Neither page has a `mailto:` link.
+3. Open Avery, then Blake. Both show `office-<marker>@example.invalid` as plain text with `Unresolved shared address: a reply cannot be matched to one person.` At 1280×800 it also has the labels `Shared office` and `Read by several people`. At 390×844 it is under `Shared by the practice`. Neither page has a `mailto:` link.
 4. Block requests to `/rest/v1/email_reply_matches` in the browser and reload Devon. After a few automatic retries, the page says that the contact restrictions could not be loaded and offers **Retry**. The email and phone number are plain text. Unblock the requests and press **Retry** with the keyboard: both links come back.
 5. Sign out, then sign in with the agent account that the seed printed. Open Devon, Casey and Avery. Each page says `Agent sessions cannot contact people. A teammate has to do it.` and has no `mailto:` or `tel:` link.
 

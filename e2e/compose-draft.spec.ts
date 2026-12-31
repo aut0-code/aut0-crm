@@ -360,6 +360,7 @@ for (const viewport of VIEWPORTS) {
         { provider: workspace.avery, restriction: UNRESOLVED },
       ]) {
         await openProvider(page, provider);
+        await expect(page.getByText(restriction).last()).toBeVisible();
         await composeInDrafts(page).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(restriction)).toBeVisible();

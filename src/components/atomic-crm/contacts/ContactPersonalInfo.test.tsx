@@ -1,5 +1,5 @@
 import { render } from "vitest-browser-react";
-import { page as browserPage } from "vitest/browser";
+import { page as browserPage, userEvent } from "vitest/browser";
 
 import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
 import {
@@ -44,6 +44,8 @@ const PHONE = "+1 555 010 0100";
 const OFFICE = "office@example.invalid";
 const HARBOR = 10;
 const MAIN_LINE = "(555) 010-0140";
+const UNRESOLVED =
+  "Unresolved shared address: a reply cannot be matched to one person.";
 const READS_BEFORE_ERROR = 4;
 
 const VIEWPORTS = [
@@ -187,15 +189,7 @@ describe.each(VIEWPORTS)("ContactPersonalInfo in the $surface", (viewport) => {
     });
 
     await expect.element(screen.getByText(OFFICE)).toBeVisible();
-    await expect
-      .element(
-        screen.getByText(
-          viewport.width < 768
-            ? /unresolved shared address/i
-            : "Read by several people",
-        ),
-      )
-      .toBeVisible();
+    await expect.element(screen.getByText(UNRESOLVED)).toBeVisible();
     expect(outreachHrefs()).toEqual([]);
     expect(screen.getByRole("button", { name: "Copy" }).query()).toBeNull();
   });
@@ -401,19 +395,79 @@ describe("Reach", () => {
     ]);
   });
 
-  it("leaves the practice's main line to its company for a contact with a number", async () => {
+  it.each([
+    { contact: "without another channel", channels: [] },
+    { contact: "with only a phone number", channels: [directChannels[1]] },
+    {
+      contact: "whose own email is restricted",
+      channels: [
+        {
+          ...directChannels[0],
+          is_eligible: false,
+          denial: "channel_restricted",
+        },
+      ],
+    },
+  ])(
+    "says why a shared inbox has no link for a contact $contact",
+    async ({ channels }) => {
+      serveViews({
+        contact_outreach_eligibility: [...channels, officeChannel],
+      });
+      const { screen } = await renderContact(desktop, {
+        email_jsonb: [],
+        phone_jsonb: [],
+      });
+
+      await expect
+        .element(screen.getByRole("group", { name: OFFICE }))
+        .toHaveTextContent(
+          `${OFFICE}Shared officeRead by several people${UNRESOLVED}`,
+        );
+    },
+  );
+
+  it("offers the practice's main line behind the contact's own number", async () => {
     const otherLine = { ...mainLine, value: "(555) 010-0141" };
     serveViews({
       contact_outreach_eligibility: [...directChannels, mainLine, otherLine],
     });
-    const { screen } = await renderContact(desktop);
+    const { screen, outreachHrefs } = await renderContact(desktop);
+    const line = screen.getByRole("group", { name: MAIN_LINE });
+    const toggle = screen.getByRole("button", { name: "Practice main line" });
 
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     await expect
       .element(screen.getByRole("group", { name: otherLine.value }))
       .toMatchTextContent("Shared officeRead by several people");
+    await expect.element(line).not.toBeInTheDocument();
+    expect(outreachHrefs()).toEqual([
+      `mailto:${EMAIL}`,
+      "tel:+15550100100",
+      "tel:5550100140",
+      "tel:5550100141",
+    ]);
+
+    (toggle.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     await expect
-      .element(screen.getByRole("group", { name: MAIN_LINE }))
-      .not.toBeInTheDocument();
+      .element(line.getByRole("link", { name: MAIN_LINE }))
+      .toBeVisible();
+    await userEvent.keyboard("{Tab}{Tab}");
+    expect(document.activeElement?.getAttribute("href")).toBe("tel:5550100140");
+  });
+
+  it("shows the main line as plain text to an agent session", async () => {
+    signIn({ actor_type: "agent", crm_role: "agent" });
+    serveViews({ contact_outreach_eligibility: [...directChannels, mainLine] });
+    const { screen, outreachHrefs } = await renderContact(desktop);
+
+    await screen.getByRole("button", { name: "Practice main line" }).click();
+
+    await expect.element(screen.getByText(MAIN_LINE)).toBeVisible();
+    expect(outreachHrefs()).toEqual([]);
   });
 
   it("links the practice's main line for a contact without a number", async () => {

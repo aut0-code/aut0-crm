@@ -285,6 +285,7 @@ export const frenchCrmMessages = {
           "Impossible de charger les restrictions de contact : les liens de contact sont désactivés.",
         practice_channels: "Partagés par le cabinet",
         reach: "Joindre",
+        main_line: "Ligne principale du cabinet",
         read_by_several: "Lu par plusieurs personnes",
         reasons: {
           requested:

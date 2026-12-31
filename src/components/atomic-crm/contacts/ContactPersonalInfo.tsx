@@ -166,6 +166,8 @@ export const GenderRow = ({ record }: { record: Contact }) => {
 };
 
 const REACH_ICON = "size-[17px] stroke-[1.75]";
+const ICON_BUTTON =
+  "block text-muted-foreground hover:text-foreground transition-colors cursor-pointer";
 
 type ReachChannel = {
   kind: ChannelKind;
@@ -207,33 +209,28 @@ const getReachChannels = (
     }));
 };
 
-/**
- * A practice's main line reaches no one in particular, so it stays on the company
- * record unless the contact has no other number to call or it is restricted.
- */
-const withoutSpareMainLine = (
-  channels: ReachChannel[],
-  mainLine: string | undefined,
-): ReachChannel[] => {
-  const isCallable = ({ kind, restrictions }: ReachChannel) =>
-    kind === "phone" && restrictions.length === 0;
-  const hasOwnNumber = channels.some(
-    (channel) => isCallable(channel) && channel.scopes.includes("direct"),
-  );
-  if (!mainLine || !hasOwnNumber) return channels;
-  return channels.filter(
-    (channel) =>
-      channel.scopes.includes("direct") ||
-      !isCallable(channel) ||
-      !isSameChannel(channel, { kind: "phone", value: mainLine }),
-  );
-};
+const isOwnUsable = (
+  { kind, scopes, restrictions }: ReachChannel,
+  wanted: ChannelKind,
+): boolean =>
+  kind === wanted && scopes.includes("direct") && restrictions.length === 0;
 
-/** "Read by several people" already says why a shared address has no owner. */
-const getNamedRestrictions = ({
-  scopes,
-  restrictions,
-}: ReachChannel): ChannelRestriction[] =>
+/** The main line reaches no one in particular, so it waits behind the contact's own number. */
+const isSpareMainLine = (
+  { kind, value, scopes, restrictions }: ReachChannel,
+  mainLine: string | undefined,
+): boolean =>
+  mainLine !== undefined &&
+  !scopes.includes("direct") &&
+  restrictions.length === 0 &&
+  isSameChannel({ kind, value }, { kind: "phone", value: mainLine });
+
+/** "Read by several people" is enough only beside an email that a reply can be matched to. */
+const getNamedRestrictions = (
+  { scopes, restrictions }: ReachChannel,
+  hasOwnEmail: boolean,
+): ChannelRestriction[] =>
+  hasOwnEmail &&
   !scopes.includes("direct") &&
   restrictions.every((code) => code === "unresolved_shared_address")
     ? []
@@ -250,10 +247,14 @@ export const ContactReach = () => {
   });
   if (!record) return null;
 
-  const channels = withoutSpareMainLine(
-    getReachChannels(record, status.outreach),
-    company?.phone_number,
-  );
+  const channels = getReachChannels(record, status.outreach);
+  const hasOwnEmail = channels.some((channel) => isOwnUsable(channel, "email"));
+  const ownPhone = channels.find((channel) => isOwnUsable(channel, "phone"));
+  const mainLines = ownPhone
+    ? channels.filter((channel) =>
+        isSpareMainLine(channel, company?.phone_number),
+      )
+    : [];
   return (
     <SectionCard
       data-region="reach"
@@ -261,13 +262,26 @@ export const ContactReach = () => {
     >
       <ContactRestrictionStatus record={record} status={status} isInReach />
       <div>
-        {channels.map((channel, index) => (
-          <ReachChannelRow
-            key={`${index}:${channel.kind}:${channel.value}`}
-            channel={channel}
-            isAllowed={status.isAllowed}
-          />
-        ))}
+        {channels
+          .filter((channel) => !mainLines.includes(channel))
+          .map((channel, index) => {
+            const key = `${index}:${channel.kind}:${channel.value}`;
+            return channel === ownPhone && mainLines.length > 0 ? (
+              <ReachPhoneWithMainLine
+                key={key}
+                channel={channel}
+                mainLines={mainLines}
+                isAllowed={status.isAllowed}
+              />
+            ) : (
+              <ReachChannelRow
+                key={key}
+                channel={channel}
+                namedRestrictions={getNamedRestrictions(channel, hasOwnEmail)}
+                isAllowed={status.isAllowed}
+              />
+            );
+          })}
         {record.linkedin_url && (
           <ReachRow icon={<Linkedin aria-hidden className={REACH_ICON} />}>
             <a
@@ -286,12 +300,58 @@ export const ContactReach = () => {
   );
 };
 
-const ReachChannelRow = ({
+const ReachPhoneWithMainLine = ({
   channel,
+  mainLines,
   isAllowed,
 }: {
   channel: ReachChannel;
+  mainLines: ReachChannel[];
   isAllowed: boolean;
+}) => {
+  const translate = useTranslate();
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <ReachChannelRow
+        channel={channel}
+        isAllowed={isAllowed}
+        icon={
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => setIsOpen(!isOpen)}
+            title={translate("resources.contacts.outreach.main_line")}
+            className={ICON_BUTTON}
+          >
+            <Phone aria-hidden className={REACH_ICON} />
+          </button>
+        }
+      />
+      {mainLines.map((mainLine) => (
+        <ReachChannelRow
+          key={mainLine.value}
+          channel={mainLine}
+          isAllowed={isAllowed}
+          hidden={!isOpen}
+        />
+      ))}
+    </>
+  );
+};
+
+const ReachChannelRow = ({
+  channel,
+  isAllowed,
+  namedRestrictions = channel.restrictions,
+  icon,
+  hidden,
+}: {
+  channel: ReachChannel;
+  isAllowed: boolean;
+  namedRestrictions?: ChannelRestriction[];
+  icon?: ReactNode;
+  hidden?: boolean;
 }) => {
   const translate = useTranslate();
   const { kind, value, type, scopes, restrictions } = channel;
@@ -309,12 +369,14 @@ const ReachChannelRow = ({
     <ReachRow
       role="group"
       aria-label={value}
+      hidden={hidden}
       icon={
-        isLinked && kind === "email" ? (
+        icon ??
+        (isLinked && kind === "email" ? (
           <CopyEmailButton email={value} iconClassName={REACH_ICON} />
         ) : (
           <Icon aria-hidden className={REACH_ICON} />
-        )
+        ))
       }
     >
       {isLinked ? (
@@ -344,7 +406,7 @@ const ReachChannelRow = ({
         </div>
       )}
       <ChannelRestrictions
-        restrictions={getNamedRestrictions(channel)}
+        restrictions={namedRestrictions}
         className="pb-0 pl-0"
       />
     </ReachRow>
@@ -357,7 +419,7 @@ const ReachRow = ({
   ...props
 }: ComponentProps<"div"> & { icon: ReactNode }) => (
   <div
-    className="flex items-start gap-3 border-b py-3 last:border-b-0"
+    className="flex items-start gap-3 border-t py-3 first:border-t-0"
     {...props}
   >
     <span className="shrink-0 pt-0.5 text-muted-foreground">{icon}</span>
@@ -452,7 +514,7 @@ const CopyEmailButton = ({
       type="button"
       onClick={handleCopy}
       title={translate("crm.common.copy")}
-      className="block text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+      className={ICON_BUTTON}
     >
       {copied ? (
         <Check className={cn("text-green-500", iconClassName)} />
