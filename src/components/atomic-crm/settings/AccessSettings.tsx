@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserX } from "lucide-react";
+import { RotateCcw, UserX } from "lucide-react";
 import {
   email,
   Form,
@@ -10,21 +10,21 @@ import {
   useNotify,
   useTranslate,
 } from "ra-core";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { FieldValues } from "react-hook-form";
 
 import { BooleanInput } from "@/components/admin/boolean-input";
 import { TextInput } from "@/components/admin/text-input";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 
-import { LoadError } from "../companies/AccountLinks";
 import {
   isSupabaseBackend,
   useRejectExpiredSession,
 } from "../companies/useAccountLinks";
+import { AlertBanner } from "../misc/redesign/AlertBanner";
+import { FormRow } from "../misc/redesign/FormSection";
+import { ListSkeleton } from "../misc/redesign/ListSkeleton";
+import { StatusChip } from "../misc/redesign/StatusChip";
 import {
   fetchWorkspaceRoster,
   formatWorkspaceAccessError,
@@ -32,13 +32,14 @@ import {
 } from "../providers/supabase/workspace-access";
 import type { CrmDataProvider } from "../providers/types";
 import type { SalesFormData } from "../types";
+import { SettingsCard, SettingsRow, SettingsRows } from "./SettingsCard";
 
 const ROSTER_QUERY_KEY = ["workspace-roster"];
 
-const STATUS_VARIANTS = {
-  invited: "outline",
-  active: "secondary",
-  revoked: "destructive",
+const STATUS_MEANINGS = {
+  invited: "pending",
+  active: "approved",
+  revoked: "rejected",
 } as const;
 
 const VALIDATE_REQUIRED = required();
@@ -69,7 +70,6 @@ export const AccessSettings = () =>
 
 const WorkspaceAccess = () => {
   const translate = useTranslate();
-  const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { data: members, error, isPending, refetch } = useWorkspaceRoster();
   const { canAccess: canManage = false } = useCanAccess({
@@ -81,67 +81,57 @@ const WorkspaceAccess = () => {
   const focusHeading = () => headingRef.current?.focus();
 
   return (
-    <section id="access" aria-labelledby={headingId}>
-      <Card>
-        <CardContent className="space-y-4">
-          <div>
-            <h2
-              id={headingId}
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-xl font-semibold text-muted-foreground"
-            >
-              {translate("crm.settings.sections.access")}
-            </h2>
-            <p className="text-muted-foreground">
-              {translate("crm.settings.access.description")}
-            </p>
-          </div>
-          {error && (
-            <LoadError
-              message={translate(
-                formatWorkspaceAccessError(
-                  error,
-                  "crm.settings.access.errors.load",
-                ).message,
-              )}
-              onRetry={() => {
+    <SettingsCard
+      id="access"
+      title={translate("crm.settings.sections.access")}
+      description={translate("crm.settings.access.description")}
+      headingRef={headingRef}
+    >
+      {error && (
+        <AlertBanner
+          tone="error"
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
                 focusHeading();
                 refetch();
               }}
-            />
-          )}
-          {isPending && (
-            <div
-              role="status"
-              aria-label={translate("crm.settings.access.loading")}
-              className="space-y-2"
             >
-              <Skeleton className="h-12" />
-              <Skeleton className="h-12" />
-            </div>
+              <RotateCcw />
+              {translate("crm.common.retry")}
+            </Button>
+          }
+        >
+          {translate(
+            formatWorkspaceAccessError(error, "crm.settings.access.errors.load")
+              .message,
           )}
-          {members?.length === 0 && (
-            <p className="text-muted-foreground">
-              {translate("crm.settings.access.empty")}
-            </p>
-          )}
-          {members && members.length > 0 && (
-            <ul className="divide-y">
-              {members.map((member) => (
-                <MemberItem
-                  key={member.saleId}
-                  member={member}
-                  canManage={canManage}
-                  onRevoked={focusHeading}
-                />
-              ))}
-            </ul>
-          )}
-          {members && canManage && <InviteMember onInvited={focusHeading} />}
-        </CardContent>
-      </Card>
-    </section>
+        </AlertBanner>
+      )}
+      {isPending && (
+        <ListSkeleton aria-label={translate("crm.settings.access.loading")} />
+      )}
+      {members?.length === 0 && (
+        <p className="text-muted-foreground">
+          {translate("crm.settings.access.empty")}
+        </p>
+      )}
+      {members && members.length > 0 && (
+        <SettingsRows>
+          {members.map((member) => (
+            <MemberItem
+              key={member.saleId}
+              member={member}
+              canManage={canManage}
+              onRevoked={focusHeading}
+            />
+          ))}
+        </SettingsRows>
+      )}
+      {members && canManage && <InviteMember onInvited={focusHeading} />}
+    </SettingsCard>
   );
 };
 
@@ -164,26 +154,33 @@ const MemberItem = ({
     String(identity.id) !== String(member.saleId);
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+    <SettingsRow className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
       <div className="min-w-0 wrap-anywhere">
-        <p className="font-medium text-foreground">{name}</p>
+        <p className="font-medium">{name}</p>
         <p className="text-muted-foreground">{member.email}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {member.administrator && (
-          <Badge>{translate("crm.settings.access.admin")}</Badge>
+          <StatusChip
+            meaning="tag"
+            label={translate("crm.settings.access.admin")}
+          />
         )}
         {member.isApprover && (
-          <Badge>{translate("crm.settings.access.approver")}</Badge>
+          <StatusChip
+            meaning="tag"
+            label={translate("crm.settings.access.approver")}
+          />
         )}
-        <Badge variant={STATUS_VARIANTS[member.status]}>
-          {translate(`crm.settings.access.${member.status}`)}
-        </Badge>
+        <StatusChip
+          meaning={STATUS_MEANINGS[member.status]}
+          label={translate(`crm.settings.access.${member.status}`)}
+        />
         {isRevocable && (
           <RevokeButton member={member} name={name} onRevoked={onRevoked} />
         )}
       </div>
-    </li>
+    </SettingsRow>
   );
 };
 
@@ -215,8 +212,7 @@ const RevokeButton = ({
     <>
       <Button
         type="button"
-        variant="outline"
-        size="sm"
+        variant="secondary"
         aria-label={translate("crm.settings.access.revoke_member", { name })}
         disabled={isPending}
         focusableWhenDisabled
@@ -257,31 +253,34 @@ const InviteMember = ({ onInvited }: { onInvited: () => void }) => {
   return (
     <Form
       key={invitationCount}
-      className="space-y-4 border-t pt-4"
+      className="flex flex-col items-start gap-4 border-t pt-4"
       onSubmit={(values: FieldValues) => mutate(values as SalesFormData)}
     >
-      <h3 className="text-lg font-medium text-muted-foreground">
+      <h3 className="text-[15px] font-semibold">
         {translate("crm.settings.access.invite_title")}
       </h3>
-      <div className="grid items-start gap-4 md:grid-cols-2">
+      <FormRow className="w-full items-start">
         <TextInput
           source="first_name"
           label="resources.sales.fields.first_name"
           validate={VALIDATE_REQUIRED}
           helperText={false}
+          className="flex-[1_1_220px]"
         />
         <TextInput
           source="last_name"
           label="resources.sales.fields.last_name"
           validate={VALIDATE_REQUIRED}
           helperText={false}
+          className="flex-[1_1_220px]"
         />
-      </div>
+      </FormRow>
       <TextInput
         source="email"
         label="resources.sales.fields.email"
         validate={VALIDATE_EMAIL}
         helperText={false}
+        className="w-full"
       />
       <BooleanInput
         source="administrator"
@@ -294,7 +293,12 @@ const InviteMember = ({ onInvited }: { onInvited: () => void }) => {
           fallbackMessage="crm.settings.access.errors.invite"
         />
       )}
-      <Button type="submit" disabled={isPending} focusableWhenDisabled>
+      <Button
+        type="submit"
+        variant="secondary"
+        disabled={isPending}
+        focusableWhenDisabled
+      >
         {translate("crm.settings.access.invite")}
       </Button>
     </Form>
@@ -311,7 +315,7 @@ const ChangeError = ({
   const translate = useTranslate();
   const { message, args } = formatWorkspaceAccessError(error, fallbackMessage);
   return (
-    <p role="alert" className="w-full text-destructive">
+    <p role="alert" className="w-full text-sm leading-[1.45] text-destructive">
       {translate(message, args)}
     </p>
   );

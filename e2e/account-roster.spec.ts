@@ -295,7 +295,7 @@ test("changes a company to RCM company and keeps its people, deals and links", a
   dismissToast,
   workspace: { group, firm },
 }) => {
-  test.skip(isMobile, "Companies are only edited on desktop");
+  test.skip(isMobile, "The mobile account page has no Edit company button");
   await linkInDatabase(firm, group);
   await insert("deals", {
     name: "Synthetic pilot",

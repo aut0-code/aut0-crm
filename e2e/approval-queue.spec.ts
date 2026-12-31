@@ -1,27 +1,17 @@
 import type { Locator, Page } from "@playwright/test";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { expect, test as base } from "./fixtures";
+import {
+  createMember,
+  type Member,
+  openQueue,
+  PASSWORD,
+  section,
+  unwrap,
+} from "./approvals";
+import { adminSupabase, expect, test as base } from "./fixtures";
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341";
-const AUTH_OPTIONS = {
-  auth: { autoRefreshToken: false, persistSession: false },
-};
-const PASSWORD = "synthetic-password";
 const PREPARER = "Taylor Teammate";
 const APPROVER = "Avery Approver";
 const EMPTY_QUEUE = "No drafts are waiting for approval";
-
-const adminSupabase = createClient(
-  SUPABASE_URL,
-  process.env.SERVICE_ROLE_KEY!,
-  AUTH_OPTIONS,
-);
-
-interface Member {
-  id: number;
-  email: string;
-  client: SupabaseClient;
-}
 
 interface Message {
   contact_id: number;
@@ -42,50 +32,6 @@ interface Scope {
   taylor: Member;
   avery: Member;
 }
-
-const unwrap = <T>({ data, error }: { data: T; error: unknown }) => {
-  if (error) throw error;
-  return data as NonNullable<T>;
-};
-
-const createMember = async (
-  runId: string,
-  email: string,
-  name: string,
-  app_metadata?: { crm_role: string },
-): Promise<Member> => {
-  const [first_name, last_name] = name.split(" ");
-  const id = crypto.randomUUID();
-  unwrap(await adminSupabase.from("user_invitations").insert({ user_id: id }));
-  const { error } = await adminSupabase.auth.admin.createUser({
-    id,
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-    user_metadata: { first_name, last_name },
-    app_metadata,
-  });
-  if (error) throw error;
-  const sale = unwrap(
-    await adminSupabase
-      .from("sales")
-      .update({ fixture_run_id: runId })
-      .eq("user_id", id)
-      .select("id")
-      .single(),
-  );
-  const client = createClient(
-    SUPABASE_URL,
-    process.env.VITE_SB_PUBLISHABLE_KEY!,
-    AUTH_OPTIONS,
-  );
-  const signIn = await client.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signIn.error) throw signIn.error;
-  return { id: sale.id, email, client };
-};
 
 const createDrafts = async ({ marker, taylor }: Scope): Promise<Draft[]> => {
   const company = unwrap(
@@ -190,17 +136,6 @@ const test = base.extend<{ scope: Scope; localOnly: void }>({
     { auto: true },
   ],
 });
-
-const openQueue = async (page: Page, member: Member) => {
-  await page.goto("/#/approvals");
-  await page.getByLabel("Email").fill(member.email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Approvals" })).toBeVisible();
-};
-
-const section = (page: Page, name: string) =>
-  page.getByRole("region", { name, exact: true });
 
 const draftLink = (page: Page, { draft_id }: Draft) =>
   page.locator(`a[href="#/approvals/${draft_id}"]`);

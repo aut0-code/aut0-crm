@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { HttpError, type Identifier } from "ra-core";
 
 import type { Contact, Sale } from "../../types";
+import type { ApprovalFilters } from "./approval-filters";
 import type { ContactRestrictionCode } from "./compose-draft";
 import { getSupabaseClient } from "./supabase";
 
@@ -110,6 +111,8 @@ type QueueRevisionRow = RevisionRow & {
   recipients: Pick<RecipientRow, "recipient_address" | "subject">[];
 };
 
+type QueueStateRow = { current_revision_id: Identifier };
+
 type Names = Map<Identifier, string>;
 
 export const APPROVAL_QUEUE_QUERY_KEY = ["approval-queue"] as const;
@@ -134,7 +137,7 @@ const DECISION_ERROR_KEYS: Record<string, DecisionErrorKey> = {
 const REVISION_COLUMNS =
   "id, draft_id, revision_number, recipient_count, prepared_at, actor_id, actor_sales_id, decisions:crm_outreach_approval_decisions(id, decision, reason, decided_at, decider_user_id, decider_sales_id)";
 
-const readRows = async <Row>(
+export const readRows = async <Row>(
   query: PromiseLike<{
     data: unknown;
     error: PostgrestError | null;
@@ -211,20 +214,11 @@ const sortNewestFirst = (
       Number(b.draftId) - Number(a.draftId),
   );
 
-const selectPendingStates = (
-  columns: string,
-  options?: { count: "exact"; head: true },
-) =>
-  getSupabaseClient()
-    .from("crm_outreach_approval_state")
-    .select(columns, options)
-    .is("decision_id", null);
-
 export const fetchPendingApprovalCount = async (): Promise<number> => {
-  const { count, error, status } = await selectPendingStates("draft_id", {
-    count: "exact",
-    head: true,
-  });
+  const { count, error, status } = await getSupabaseClient()
+    .from("crm_outreach_approval_state")
+    .select("draft_id", { count: "exact", head: true })
+    .is("decision_id", null);
   if (error) throw new HttpError(error.message, status, error);
   return count ?? 0;
 };
@@ -239,22 +233,58 @@ export const formatApprovalCount = (count = 0): string | null => {
   return count > MAX_SHOWN_COUNT ? `${MAX_SHOWN_COUNT}+` : String(count);
 };
 
-export const fetchApprovalQueue = async (): Promise<ApprovalQueueData> => {
+export const getQueueSections = ({ decision }: ApprovalFilters) => ({
+  hasPending: !decision || decision === "pending",
+  hasDecided: decision !== "pending",
+});
+
+const CURRENT_REVISION =
+  "revision:crm_outreach_draft_revisions!crm_outreach_drafts_current_revision_fkey!inner";
+const RECIPIENTS = "recipients:crm_outreach_draft_recipients!inner";
+
+/** The inner joins keep only matching drafts, so the limit counts matches. */
+const selectQueueStates = ({
+  prepared_by,
+  shared,
+  multiple,
+}: ApprovalFilters) => {
+  const isJoined = prepared_by || shared || multiple;
+  const revision = `${CURRENT_REVISION}(${shared ? `${RECIPIENTS}()` : ""})`;
+  let query = getSupabaseClient()
+    .from("crm_outreach_approval_state")
+    .select(
+      isJoined ? `current_revision_id, ${revision}` : "current_revision_id",
+    );
+  if (prepared_by) query = query.eq("revision.actor_sales_id", prepared_by);
+  if (shared) query = query.eq("revision.recipients.channel_scope", "shared");
+  if (multiple) query = query.gt("revision.recipient_count", 1);
+  return query.limit(QUEUE_SECTION_LIMIT);
+};
+
+const readPendingStates = (filters: ApprovalFilters) =>
+  readRows<QueueStateRow>(
+    selectQueueStates(filters)
+      .is("decision_id", null)
+      .order("current_revision_id", { ascending: false }),
+  );
+
+const readDecidedStates = ({ decision, ...filters }: ApprovalFilters) => {
+  const decided = selectQueueStates(filters)
+    .not("decision_id", "is", null)
+    .order("decided_at", { ascending: false });
+  return readRows<QueueStateRow>(
+    decision ? decided.eq("decision", decision) : decided,
+  );
+};
+
+export const fetchApprovalQueue = async (
+  filters: ApprovalFilters = {},
+): Promise<ApprovalQueueData> => {
   const supabase = getSupabaseClient();
+  const { hasPending, hasDecided } = getQueueSections(filters);
   const states = await Promise.all([
-    readRows<{ current_revision_id: Identifier }>(
-      selectPendingStates("current_revision_id")
-        .order("current_revision_id", { ascending: false })
-        .limit(QUEUE_SECTION_LIMIT),
-    ),
-    readRows<{ current_revision_id: Identifier }>(
-      supabase
-        .from("crm_outreach_approval_state")
-        .select("current_revision_id")
-        .not("decision_id", "is", null)
-        .order("decided_at", { ascending: false })
-        .limit(QUEUE_SECTION_LIMIT),
-    ),
+    hasPending ? readPendingStates(filters) : [],
+    hasDecided ? readDecidedStates(filters) : [],
   ]);
   // A draft decided between the two reads is in both.
   const revisionIds = [

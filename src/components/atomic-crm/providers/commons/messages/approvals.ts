@@ -44,6 +44,18 @@ const en = {
   reject: "Reject",
   direct: "Direct",
   shared: "Shared",
+  filters: {
+    title: "Filter drafts",
+    label: "Approvals tools",
+    decision: "Decision",
+    prepared_by: "Prepared by",
+    recipients: "Recipients",
+    shared: "Includes a shared inbox",
+    multiple: "More than one person",
+    no_match: "No drafts match these filters",
+    no_match_description: "Remove a filter to see more drafts.",
+    clear: "Clear filters",
+  },
   problems: {
     stale:
       "This draft changed after you opened it. Nothing was approved or sent. Review the new version.",
@@ -108,6 +120,18 @@ const fr = {
   reject: "Refuser",
   direct: "Directe",
   shared: "Partagée",
+  filters: {
+    title: "Filtrer les brouillons",
+    label: "Outils des approbations",
+    decision: "Décision",
+    prepared_by: "Préparé par",
+    recipients: "Destinataires",
+    shared: "Inclut une adresse partagée",
+    multiple: "Plusieurs personnes",
+    no_match: "Aucun brouillon ne correspond à ces filtres",
+    no_match_description: "Retirez un filtre pour voir plus de brouillons.",
+    clear: "Effacer les filtres",
+  },
   problems: {
     stale:
       "Ce brouillon a changé après son ouverture. Rien n’a été approuvé ni envoyé. Relisez la nouvelle version.",
