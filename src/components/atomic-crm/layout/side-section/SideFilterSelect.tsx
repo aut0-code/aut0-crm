@@ -31,11 +31,13 @@ export const SideFilterSelect = ({
   source,
   placeholder,
   choices,
+  clearKeys = [],
 }: {
   source: string;
   placeholder: string;
   /** Leave undefined while the list is loading or after it failed. */
   choices?: readonly SideFilterChoice[];
+  clearKeys?: readonly string[];
 }) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListContext();
@@ -48,10 +50,10 @@ export const SideFilterSelect = ({
   const applied = value !== undefined && value !== "";
   const selected = choices?.find(({ id }) => String(id) === String(value));
   const appliedLabel = selected?.label ?? name;
-  useRegisterSideFilter({ keys: [source], applied });
+  useRegisterSideFilter([source]);
 
   const handleSelect = (id: SideFilterChoice["id"]) => {
-    setFilters({ ...filterValues, [source]: id });
+    setFilters({ ...removeFilterKeys(filterValues, clearKeys), [source]: id });
     setIsOpen(false);
   };
 
@@ -92,7 +94,10 @@ export const SideFilterSelect = ({
           className="w-(--anchor-width) min-w-[180px] p-0"
         >
           <Command label={name} filter={matchLabel}>
-            <CommandInput placeholder={translate("crm.sideSection.search")} />
+            <CommandInput
+              placeholder={translate("crm.sideSection.search")}
+              className="h-full rounded-md px-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+            />
             <CommandList label={name}>
               {choices && (
                 <>

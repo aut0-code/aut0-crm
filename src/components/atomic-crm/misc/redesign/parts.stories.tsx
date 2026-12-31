@@ -19,7 +19,7 @@ import { UnderlineTabs } from "./UnderlineTabs";
  * pack are rounded to 1/100 px, so some would land one step before the board's.
  */
 const LAYOUT_STEPS_PER_PX = 64;
-const toLayoutStep = (length: number) =>
+export const toLayoutStep = (length: number) =>
   Math.round(length * LAYOUT_STEPS_PER_PX) / LAYOUT_STEPS_PER_PX;
 
 const specimensOf =
@@ -43,6 +43,7 @@ const Sheet = ({ children }: { children: ReactNode }) => (
 
 const meta = {
   title: "Redesign/Parts",
+  excludeStories: ["toLayoutStep"],
   beforeEach: () => {
     const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.classList.toggle("dark", isDark);

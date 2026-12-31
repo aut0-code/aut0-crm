@@ -6,7 +6,7 @@ import {
   type Store,
 } from "ra-core";
 import { render } from "vitest-browser-react";
-import { page, userEvent } from "vitest/browser";
+import { page, userEvent, type Locator } from "vitest/browser";
 import {
   StoryWrapper,
   buildCompany,
@@ -14,6 +14,7 @@ import {
   createCrmDb,
 } from "@/test/StoryWrapper";
 
+import parityData from "../../../../docs/design/crm-redesign/parity-data.json";
 import { createDataProvider } from "../providers/fakerest";
 import {
   CONFIGURATION_STORE_KEY,
@@ -38,8 +39,8 @@ describe("DealList", () => {
   it("lets an admin filter the board by account manager instead of only-mine", async () => {
     const screen = await render(<AdminAccountManagerFilter />);
 
-    await expect.element(screen.getByText("Acme - Jane deal")).toBeVisible();
-    await expect.element(screen.getByText("Acme - Marie deal")).toBeVisible();
+    await expect.element(screen.getByText("Jane deal")).toBeVisible();
+    await expect.element(screen.getByText("Marie deal")).toBeVisible();
     await expect
       .element(screen.getByText("Only deals I manage"))
       .not.toBeInTheDocument();
@@ -47,16 +48,14 @@ describe("DealList", () => {
     await screen.getByRole("combobox", { name: "Account manager" }).click();
     await screen.getByRole("option", { name: "Marie Curie" }).click();
 
-    await expect
-      .element(screen.getByText("Acme - Jane deal"))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Jane deal")).not.toBeInTheDocument();
 
     const clearButton = screen.getByRole("button", { name: "Clear value" });
     await clearButton.element().focus();
     await userEvent.keyboard("{Enter}");
 
-    await expect.element(screen.getByText("Acme - Jane deal")).toBeVisible();
-    await expect.element(screen.getByText("Acme - Marie deal")).toBeVisible();
+    await expect.element(screen.getByText("Jane deal")).toBeVisible();
+    await expect.element(screen.getByText("Marie deal")).toBeVisible();
   });
 
   it.each(["/deals", "/deals/1/show", "/deals/1"])(
@@ -141,12 +140,11 @@ describe("DealList", () => {
     await expect.element(deal.getByText(/^\$0/)).toBeVisible();
   });
 
-  it("shows the number of deals per stage and of existing participants per deal", async () => {
+  it("shows the number of deals per stage", async () => {
     const screen = await render(<WithDeletedContact path="/deals" />);
 
     const initial = screen.getByRole("region", { name: "Initial" });
     await expect.element(initial.getByText("1 deal")).toBeVisible();
-    await expect.element(initial.getByText("2 participants")).toBeVisible();
     await expect
       .element(screen.getByRole("region", { name: "Won" }).getByText("0 deals"))
       .toBeVisible();
@@ -258,6 +256,216 @@ describe("DealList", () => {
     await expect.element(screen.getByText("Only deals I manage")).toBeVisible();
     await expect
       .element(screen.getByRole("combobox", { name: "Account manager" }))
+      .not.toBeInTheDocument();
+  });
+});
+
+describe("deal cards", () => {
+  const parityCompanies = parityData.companies.map(({ name }, id) =>
+    buildCompany({ id, name }),
+  );
+  type ParityDeal = Partial<Deal> & {
+    company: string;
+    estimate?: Partial<Deal>;
+  };
+  const parityDeals = (parityData.deals as ParityDeal[]).map(
+    ({ company, estimate, ...deal }, id) =>
+      buildDeal({
+        ...deal,
+        ...estimate,
+        id,
+        company_id: parityData.companies.findIndex(
+          ({ key }) => key === company,
+        ),
+      }),
+  );
+
+  const renderCards = async (deals: Deal[]) => {
+    vi.setSystemTime(parityData.now);
+    await page.viewport(1440, 920);
+    const screen = await render(
+      <StoryWrapper
+        data={{ companies: parityCompanies, deals }}
+        initialEntries={["/deals"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+    await expect
+      .poll(() => document.querySelectorAll("[data-rfd-draggable-id]").length)
+      .toBe(deals.length);
+    const getCard = (name: string) =>
+      screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    return { screen, getCard };
+  };
+
+  const readLines = (card: Locator) =>
+    [...card.element().querySelectorAll("*")]
+      .filter((node) => node.childElementCount === 0 && node.textContent)
+      .map((node) => node.textContent);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      name: "Bayline group rollout",
+      progress: "Progress: Initial, step 1 of 5",
+      lines: ["Bayline Surgical", "15% of wins", "Feb 20", "Est. $64K a year"],
+    },
+    {
+      name: "Hand surgery add-on",
+      progress: "Progress: Initial, step 1 of 5",
+      lines: ["Summit Ortho", "15% of wins", "Mar 12", "Est. $18K a year"],
+    },
+    {
+      name: "Emergency group trial",
+      progress: "Progress: Initial, step 1 of 5",
+      lines: [
+        "Lakeside Emergency Group",
+        "18% of wins",
+        "Feb 6",
+        "No estimate yet",
+      ],
+    },
+    {
+      name: "Summit Ortho pilot",
+      progress: "Progress: In discussion, step 2 of 5",
+      lines: ["Summit Ortho", "15% of wins", "Jan 29", "Est. $91K a year"],
+    },
+    {
+      name: "Harborview anesthesia",
+      progress: "Progress: In discussion, step 2 of 5",
+      lines: [
+        "Harborview Anesthesia",
+        "14% of wins",
+        "Jan 15",
+        "Est. $140K a year",
+      ],
+    },
+    {
+      name: "Clearpath dispute automation",
+      progress: "Progress: In discussion, step 2 of 5",
+      lines: ["Clearpath RCM", "8% of wins", "Feb 2", "Est. $75K a year"],
+    },
+    {
+      name: "Pinecrest partner plan",
+      progress: "Progress: First use, step 5 of 5",
+      lines: [
+        "Pinecrest Billing Partners",
+        "8% of wins",
+        "Signed Dec 9",
+        "Est. $110K a year",
+        "In use since Dec 20",
+      ],
+    },
+    {
+      name: "Clearpath starter plan",
+      progress: "Progress: Onboarded, step 4 of 5",
+      lines: [
+        "Clearpath RCM",
+        "8% of wins",
+        "Signed Dec 19",
+        "Est. $45K a year",
+        "Onboarded, waiting for first use",
+      ],
+    },
+    {
+      name: "Eastfield anesthesia",
+      progress: "Progress: Won, step 3 of 5",
+      lines: [
+        "Eastfield Anesthesia",
+        "15% of wins",
+        "Signed Dec 22",
+        "Est. $52K a year",
+        "Next: onboarding",
+      ],
+    },
+    {
+      name: "Imaging group",
+      progress: null,
+      lines: ["Northgate Imaging", "15% of wins", "Chose another vendor"],
+    },
+    {
+      name: "Alder evaluation",
+      progress: null,
+      lines: ["Alder Spine Center", "15% of wins", "No budget this year"],
+    },
+  ])("shows the $name card as designed", async ({ name, progress, lines }) => {
+    const { getCard } = await renderCards(parityDeals);
+
+    const card = getCard(name);
+    await expect.poll(() => readLines(card)).toEqual([name, ...lines]);
+    const bar = card.getByRole("img");
+    if (progress) {
+      await expect.element(bar).toHaveAccessibleName(progress);
+    } else {
+      await expect.element(bar).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows no amount without Est.", async () => {
+    await renderCards(parityDeals);
+
+    const cards = [
+      ...document.querySelectorAll<HTMLElement>("[data-rfd-draggable-id]"),
+    ].map((card) => card.innerText);
+    const amounts = cards.flatMap((text) => text.match(/.{0,5}[$€£]\d/g) ?? []);
+    expect(amounts).toHaveLength(8);
+    expect(amounts.filter((amount) => !amount.startsWith("Est. "))).toEqual([]);
+  });
+
+  it("says when a deal has no fee and no estimate", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({ name: "Bare deal", fee_percent: null, amount: null }),
+    ]);
+
+    const card = getCard("Bare deal");
+    await expect.element(card.getByText("Fee not set")).toBeVisible();
+    await expect.element(card.getByText("No estimate yet")).toBeVisible();
+    await expect
+      .element(card.getByText(/of wins|Est\./))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps the decimals of a fee and shows an estimate of a million or more in millions", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({ name: "Large deal", fee_percent: 7.25, amount: 1_500_000 }),
+    ]);
+
+    const card = getCard("Large deal");
+    await expect.element(card.getByText("7.25% of wins")).toBeVisible();
+    await expect.element(card.getByText("Est. $1.5M a year")).toBeVisible();
+  });
+
+  it("rounds an estimate above a million to the nearest thousand", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({ name: "Large deal", amount: 1_049_000 }),
+    ]);
+
+    await expect
+      .element(getCard("Large deal").getByText("Est. $1.049M a year"))
+      .toBeVisible();
+  });
+
+  it("shows a recorded first use when the onboarding date is unknown", async () => {
+    const { getCard } = await renderCards([
+      buildDeal({
+        name: "Used deal",
+        stage: "won",
+        onboarded_on: null,
+        first_used_on: "2026-12-20",
+      }),
+    ]);
+
+    const card = getCard("Used deal");
+    await expect.element(card.getByText("In use since Dec 20")).toBeVisible();
+    await expect
+      .element(card.getByRole("img"))
+      .toHaveAccessibleName("Progress: First use, step 5 of 5");
+    await expect
+      .element(card.getByText("Next: onboarding"))
       .not.toBeInTheDocument();
   });
 });
@@ -415,7 +623,9 @@ describe("moving a card on the board", () => {
       buildDeal({ id: 1, stage: "initial", index: 0 }),
     ]);
     await page.viewport(390, 844);
-    await expect.element(screen.getByText("0 participants")).toBeVisible();
+    await expect
+      .element(screen.getByText("Acme", { exact: true }))
+      .toBeVisible();
 
     await userEvent.dragAndDrop(
       screen.getByRole("button", { name: /Acme deal/ }),

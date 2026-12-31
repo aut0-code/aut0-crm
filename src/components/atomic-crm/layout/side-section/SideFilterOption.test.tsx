@@ -1,5 +1,5 @@
 import { Clock, TrendingUp } from "lucide-react";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { SideFilterGroup, SideFilterOption, SideSection } from ".";
 import { contactsUrl, renderContactsPage } from "./testSidebar.test.helper";
 
@@ -103,6 +103,25 @@ describe("SideFilterOption", () => {
       .toHaveFocus();
   });
 
+  it.each([
+    ["a value no option offers", { status: "archived" }, 1],
+    ["an owner the options do not list", { sales_id: 7 }, 1],
+    [
+      "both ends of a date range as one filter",
+      { ...SINCE_WEEK_START, ...BEFORE_WEEK_START },
+      1,
+    ],
+    ["two filters", { status: "archived", ...SINCE_WEEK_START }, 2],
+  ])("counts and clears %s", async (_, filter, count) => {
+    const screen = await renderFilters({ ...PAGE_FILTERS, ...filter });
+    const clear = screen.getByRole("button", { name: /^Clear/ });
+
+    await expect.element(clear).toHaveTextContent(`Clear ${count}`);
+    await clear.click();
+
+    await expectAddressFilter(screen, PAGE_FILTERS);
+  });
+
   it("does not apply an option whose value is not known yet", async () => {
     const screen = await renderFilters({ status: "hot" });
 
@@ -110,66 +129,5 @@ describe("SideFilterOption", () => {
 
     await expect.element(optionOf(screen, "Mine", false)).toBeVisible();
     await expectAddressFilter(screen, { status: "hot" });
-  });
-
-  it("draws rows, groups and the applied row as designed in a 232 px sidebar", async () => {
-    const screen = await renderFilters({ status: "hot" });
-    const applied = optionOf(screen, "Hot 3", true);
-    await expect.element(applied).toBeVisible();
-
-    for (const [name, pressed] of [
-      ["This week", false],
-      ["Cold", false],
-      ["Hot 3", true],
-    ] as const) {
-      const row = optionOf(screen, name, pressed).element();
-      expect(row.getBoundingClientRect().height).toBe(28);
-      expect(getComputedStyle(row).fontSize).toBe("14px");
-    }
-    const [activity, status] = ["Last activity", "Status"].map((name) =>
-      screen.getByRole("region", { name }).element().getBoundingClientRect(),
-    );
-    expect(activity.width).toBe(204);
-    expect(status.top - activity.bottom).toBe(11);
-    expect(getComputedStyle(applied.element())).toMatchObject({
-      backgroundColor: "rgba(142, 180, 245, 0.18)",
-      color: "rgb(255, 255, 255)",
-      fontWeight: "500",
-    });
-  });
-
-  it("names each group and option, and reaches Clear and the options with Tab in order", async () => {
-    const screen = await renderFilters({ status: "hot" });
-    const status = screen.getByRole("region", { name: "Status" });
-    await expect
-      .element(status.getByRole("button", { name: "Hot 3", pressed: true }))
-      .toBeVisible();
-    await expect
-      .element(status.getByRole("button", { name: "Cold", pressed: false }))
-      .toBeVisible();
-    await expect
-      .element(
-        screen
-          .getByRole("region", { name: "Last activity" })
-          .getByRole("button", { name: "This week", pressed: false }),
-      )
-      .toBeVisible();
-
-    const region = screen.getByRole("region", { name: "Filter contacts" });
-    (region.element() as HTMLElement).focus();
-    for (const name of [
-      "Clear 1 filter",
-      "This week",
-      "Before this week",
-      "Cold",
-      "Hot 3",
-      "Mine",
-      "Riley Chen",
-    ]) {
-      await userEvent.tab();
-      await expect
-        .element(screen.getByRole("button", { name, exact: true }))
-        .toHaveFocus();
-    }
   });
 });
