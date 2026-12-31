@@ -1,4 +1,8 @@
-import { DragDropContext, type OnDragEndResponder } from "@hello-pangea/dnd";
+import {
+  DragDropContext,
+  type OnBeforeCaptureResponder,
+  type OnDragEndResponder,
+} from "@hello-pangea/dnd";
 import isEqual from "lodash/isEqual";
 import {
   useDataProvider,
@@ -8,12 +12,15 @@ import {
   type DataProvider,
 } from "ra-core";
 import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
 import { DealColumn } from "./DealColumn";
+import { getDropRule } from "./dealBoard";
 import type { DealsByStage, PositionedDeal } from "./stages";
 import { getColumnPositions, getDealsByStage, getMoveRefusal } from "./stages";
+import { useSingleRowKeyboardDrag } from "./useSingleRowKeyboardDrag";
 
 export const DealListContent = () => {
   const { dealStages } = useConfigurationContext();
@@ -32,6 +39,9 @@ export const DealListContent = () => {
   );
   // Restores the board after a refused move, when a refetch returns the same deals
   const [refusedMoves, setRefusedMoves] = useState(0);
+  const [draggedStage, setDraggedStage] = useState<string | null>(null);
+  const { boardRef, isSingleRow, sensors, endSingleRow } =
+    useSingleRowKeyboardDrag();
 
   useEffect(() => {
     if (unorderedDeals) {
@@ -48,7 +58,16 @@ export const DealListContent = () => {
   const loadedCount = unorderedDeals?.length ?? 0;
   const isTruncated = total != null && loadedCount < total;
 
+  const onBeforeCapture: OnBeforeCaptureResponder = ({ draggableId }) => {
+    const deal = Object.values(dealsByStage)
+      .flat()
+      .find(({ id }) => String(id) === draggableId);
+    setDraggedStage(deal?.stage ?? null);
+  };
+
   const onDragEnd: OnDragEndResponder = (result) => {
+    setDraggedStage(null);
+    endSingleRow();
     const { destination, source } = result;
 
     if (!destination) {
@@ -100,7 +119,12 @@ export const DealListContent = () => {
   };
 
   return (
-    <DragDropContext onDragEnd={onDragEnd}>
+    <DragDropContext
+      enableDefaultSensors={false}
+      sensors={sensors}
+      onBeforeCapture={onBeforeCapture}
+      onDragEnd={onDragEnd}
+    >
       {isTruncated && (
         <p className="mb-4 text-sm text-muted-foreground">
           {translate("resources.deals.truncated", {
@@ -109,12 +133,23 @@ export const DealListContent = () => {
           })}
         </p>
       )}
-      <div className="flex gap-4 max-md:-mx-4 max-lg:overflow-x-auto max-md:px-4">
+      <div
+        ref={boardRef}
+        className={cn(
+          "flex gap-3.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4",
+          !isSingleRow && "md:flex-wrap",
+        )}
+      >
         {dealStages.map((stage) => (
           <DealColumn
             stage={stage.value}
             deals={dealsByStage[stage.value]}
             isPartial={isTruncated}
+            dropRule={
+              draggedStage === null
+                ? null
+                : getDropRule(draggedStage, stage.value)
+            }
             key={stage.value}
           />
         ))}
