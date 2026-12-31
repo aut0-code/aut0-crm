@@ -27,9 +27,17 @@ export type MatchedReply = Reply & {
   hasEvent: boolean;
 };
 
+export type ReplyInterest = "expressed" | "meeting_accepted";
+
 export type InboundReply = Reply & {
   subject: ReplySubject;
-  interest: "expressed" | "meeting_accepted" | null;
+  interest: ReplyInterest | null;
+  source: string;
+  sourceEventId: string;
+  channel: string;
+  direction: string;
+  companyId: Identifier | null;
+  dealId: Identifier | null;
 };
 
 export type ReplyReviewData = {
@@ -60,6 +68,12 @@ type MatchedRow = ReplyRow & {
 type EventRow = ReplyRow & {
   contact_id: Identifier;
   interest: InboundReply["interest"];
+  source: string;
+  source_event_id: string;
+  channel: string;
+  direction: string;
+  company_id: Identifier | null;
+  deal_id: Identifier | null;
 };
 
 export const REPLY_REVIEW_QUERY_KEY = ["reply-review"] as const;
@@ -76,9 +90,11 @@ const ERROR_KEYS: Record<string, ReplyReviewErrorKey> = {
   crm_activity_invalid: "invalid",
   crm_match_not_found: "not_found",
   crm_match_conflict: "conflict",
+  crm_activity_conflict: "conflict",
 };
 
 const REPLY_COLUMNS = "id, occurred_at, summary, source_url";
+const EVENT_COLUMNS = `${REPLY_COLUMNS}, source, source_event_id, channel, direction, contact_id, company_id, deal_id, interest`;
 
 const getOldestShown = () => subDays(new Date(), SHOWN_DAYS).toISOString();
 
@@ -140,7 +156,7 @@ export const fetchReplyReview = async (): Promise<ReplyReviewData> => {
         .limit(REPLY_SECTION_LIMIT),
     ),
     readRows<EventRow>(
-      selectReplies(`${REPLY_COLUMNS}, contact_id, interest`)
+      selectReplies(EVENT_COLUMNS)
         .order("occurred_at", { ascending: false })
         .limit(REPLY_SECTION_LIMIT),
     ),
@@ -178,6 +194,12 @@ export const fetchReplyReview = async (): Promise<ReplyReviewData> => {
       ...toReply(row),
       subject: toContact(row.contact_id),
       interest: row.interest,
+      source: row.source,
+      sourceEventId: row.source_event_id,
+      channel: row.channel,
+      direction: row.direction,
+      companyId: row.company_id,
+      dealId: row.deal_id,
     })),
   };
 };
@@ -213,6 +235,27 @@ export const resolveHeldReply = async ({
     p_contact_id: subject.kind === "contact" ? subject.id : null,
     p_company_id: subject.kind === "company" ? subject.id : null,
     p_reason: reason.trim(),
+  });
+  if (error) throw new HttpError(error.message, status, error);
+};
+
+export const markReplyInterest = async (
+  reply: InboundReply,
+  interest: ReplyInterest,
+): Promise<void> => {
+  const { error, status } = await getSupabaseClient().rpc("log_crm_interest", {
+    p_event: {
+      source: reply.source,
+      source_event_id: reply.sourceEventId,
+      channel: reply.channel,
+      direction: reply.direction,
+      occurred_at: reply.occurredAt,
+      summary: reply.summary,
+      source_url: reply.sourceUrl,
+      contact_id: reply.subject.id,
+      company_id: reply.companyId,
+      interest,
+    },
   });
   if (error) throw new HttpError(error.message, status, error);
 };

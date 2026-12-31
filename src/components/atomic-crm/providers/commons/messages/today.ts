@@ -54,6 +54,14 @@ const en = {
     known: "Replies",
     known_empty: "No replies from known contacts in the last 30 days.",
     logged: "Logged as activity",
+    mark_interested: "Mark interested",
+    mark_meeting: "Meeting accepted",
+    agreement: "Initial agreement",
+    evidence: "Evidence",
+    interest_problems: {
+      conflict: "This reply was logged with other details. Reload the page.",
+      unknown: "The interest could not be confirmed. Try again.",
+    },
     open_email: "Open in Gmail",
     company: "Practice #%{id}",
     match: "Match",
@@ -152,6 +160,15 @@ const fr = {
     known_empty:
       "Aucune réponse de contacts connus au cours des 30 derniers jours.",
     logged: "Enregistrée comme activité",
+    mark_interested: "Marquer comme intéressé",
+    mark_meeting: "Rendez-vous accepté",
+    agreement: "Accord initial",
+    evidence: "Preuve",
+    interest_problems: {
+      conflict:
+        "Cette réponse a été enregistrée avec d'autres détails. Rechargez la page.",
+      unknown: "L'intérêt n'a pas pu être confirmé. Réessayez.",
+    },
     open_email: "Ouvrir dans Gmail",
     company: "Cabinet n° %{id}",
     match: "Associer",

@@ -9,6 +9,7 @@ describe("getReplyReviewErrorKey", () => {
     ["crm_activity_invalid", "invalid"],
     ["crm_match_not_found", "not_found"],
     ["crm_match_conflict", "conflict"],
+    ["crm_activity_conflict", "conflict"],
     ["another_hint", "unknown"],
   ])("names the refusal %s as %s", (hint, key) => {
     expect(

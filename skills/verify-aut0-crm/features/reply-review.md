@@ -1,13 +1,14 @@
 # Reply review
 
-This journey matches a held shared-inbox reply to the practice that a teammate chooses, and checks that it is logged once, as activity only.
+This journey matches a held shared-inbox reply to the practice that a teammate chooses, and checks that it is logged once, as activity only. It then records explicit interest on a known contact's reply and checks that one initial agreement opens, even when the first response is lost.
 
 ## Source paths
 
 - `src/components/atomic-crm/dashboard/ReplyReview.tsx`, `ReplyMatchForm.tsx`, `Dashboard.tsx`, `MobileDashboard.tsx`
 - `src/components/atomic-crm/root/CRM.tsx`
 - `src/components/atomic-crm/providers/supabase/reply-review.ts`
-- `public.resolve_crm_match` in `supabase/schemas/02_functions.sql`
+- `public.resolve_crm_match` and `public.log_crm_interest` in `supabase/schemas/02_functions.sql`
+- `e2e/reply-review.spec.ts`
 
 ## How to get to it
 
@@ -93,14 +94,57 @@ READ
 
 There is one event for `reply-<marker>-1`, with Harbor's id as `company_id` and a null `contact_id`. There is none for `reply-<marker>-2`, whose queue row has no resolution. The event `routine-<marker>` names Devon. Every `interest` and `deal_id` is null, and `deals` is 0.
 
+### Explicit interest
+
+Run every step at 1280×800, then clean up as in Teardown, seed again and repeat at 390×844. The held messages are not needed.
+
+1. Open `http://127.0.0.1:<app_port>/#/replies`. Devon's reply in **Replies** reads `Logged as activity` and has the buttons **Mark interested** and **Meeting accepted**. It has no **Initial agreement** link.
+2. Lose the next response after the server has saved it. With Playwright:
+
+   ```js
+   await page.route("**/rest/v1/rpc/log_crm_interest", async (route) => {
+     await route.fetch();
+     await route.abort("failed");
+   }, { times: 1 });
+   ```
+
+3. With only the keyboard, press **Mark interested**. The reply shows `The interest could not be confirmed. Try again.` and a **Retry** button.
+4. Press **Retry**. The reply shows `Interested`, **Initial agreement** and **Evidence**, and no buttons. The focus stays on the reply.
+5. Reload. The reply still shows the same state.
+6. Follow **Initial agreement**: it opens the deal `Eastgate <marker>`, in the `Initial` stage. Go back and follow **Evidence**: it opens Devon's record.
+
+After step 5, read the saved state independently:
+
+```sh
+MARKER=<marker> node --env-file=.env.e2e --input-type=module <<'READ'
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, SERVICE_ROLE_KEY: key, MARKER } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const db = createClient(url, key, { auth: { persistSession: false } });
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+console.log(await run(db.from("crm_activity_events").select("source_event_id, contact_id, interest, deal_id").eq("source_event_id", `routine-${MARKER}`)));
+console.log(await run(db.from("deals").select("id, stage, contact_ids")));
+for (const table of ["crm_outreach_drafts", "crm_delivery_attempts"]) {
+  console.log(table, (await run(db.from(table).select("id"))).length);
+}
+READ
+```
+
+There is one event, with `interest` `expressed`. There is one deal, in stage `initial`, with Devon's id as its only contact and its `id` equal to the event's `deal_id`. `crm_outreach_drafts` and `crm_delivery_attempts` are both 0.
+
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of Today, of the open form, of the refused reason and of the page after the reload. Keep the output of the independent read, the fixture marker and the tested commit. Between the two sizes, delete the fixtures by marker. After the last one, discard the lane.
+Keep sanitized desktop and mobile screenshots of Today, of the open form, of the refused reason, of the lost response with **Retry** and of each page after its reload. Keep the output of the independent read, the fixture marker and the tested commit. Between the two sizes, delete the fixtures by marker. After the last one, discard the lane.
 
 ```sh
 docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'CLEAN'
 delete from public.crm_match_queue where source_event_id like '%' || :'marker' || '%';
 delete from public.crm_activity_events where source_event_id like '%' || :'marker' || '%';
+delete from public.deals where contact_ids && array(select id from public.contacts where last_name = 'Reply-' || :'marker');
 delete from public.contacts where last_name = 'Reply-' || :'marker';
 delete from public.companies where name like '% ' || :'marker';
 CLEAN
