@@ -7,13 +7,13 @@ const SPECIMENS = "sign-in-states";
 /** Chromium lays out in 1/64 px. The pack rounds its boxes to 0.01 px. */
 const LAYOUT_UNITS_PER_PX = 64;
 
-export const turnGoogleOn = (page: Page) =>
+export const turnGoogleOn = (page: Page, domain = GOOGLE_DOMAIN) =>
   page.route("**/config.js", async (route) => {
     const response = await route.fetch();
     const script = await response.text();
     await route.fulfill({
       response,
-      body: `${script}\nwindow._atomicCrmConfig.googleSignInDomain = "${GOOGLE_DOMAIN}";`,
+      body: `${script}\nwindow._atomicCrmConfig.googleSignInDomain = "${domain}";`,
     });
   });
 

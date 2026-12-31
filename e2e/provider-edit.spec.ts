@@ -171,14 +171,22 @@ const openDetails = async (page: Page) => {
   if (isMobile(page)) await page.getByRole("tab", { name: "Details" }).click();
 };
 
+const VALUE_LABELS = { email: "Email address", phone: "Phone number" };
+
 const addChannel = async (
   page: Page,
-  { scope, kind, value }: { scope: string; kind: string; value: string },
+  {
+    scope,
+    kind,
+    value,
+  }: { scope: string; kind: keyof typeof VALUE_LABELS; value: string },
 ) => {
-  await page.getByRole("button", { name: "Add email or phone" }).click();
-  await page.getByRole("radio", { name: scope }).click();
-  await page.getByRole("radio", { name: kind }).click();
-  await page.getByLabel("Email or phone number").fill(value);
+  await page.getByRole("button", { name: `Add ${kind}` }).click();
+  const type = page.getByRole("combobox", { name: "Type", exact: true });
+  await type.click();
+  await page.getByRole("option", { name: scope }).click();
+  await expect(type).toHaveText(scope);
+  await page.getByLabel(VALUE_LABELS[kind], { exact: true }).fill(value);
 };
 
 const savedChannels = (page: Page) =>
@@ -250,7 +258,7 @@ for (const viewport of VIEWPORTS) {
       await expect(page.getByText(NO_CHANNEL_IN_FORM)).toBeVisible();
       await addChannel(page, {
         scope: "Shared office",
-        kind: "Email",
+        kind: "email",
         value: officeEmail,
       });
       await save("Element updated");
@@ -278,7 +286,7 @@ for (const viewport of VIEWPORTS) {
       ]);
       await addChannel(page, {
         scope: "Direct",
-        kind: "Phone",
+        kind: "phone",
         value: DIRECT_PHONE,
       });
       await save("Element updated");
@@ -335,7 +343,7 @@ for (const viewport of VIEWPORTS) {
       const protectedRows = await readProtectedRows(id);
       const original = await readEditable(id);
       const title = page.getByLabel("Title or specialty");
-      const channel = page.getByLabel("Email or phone number");
+      const channel = page.getByLabel("Email address", { exact: true });
       const conflict = page
         .getByRole("alert")
         .filter({ hasText: "Someone else changed this provider" });
@@ -346,7 +354,7 @@ for (const viewport of VIEWPORTS) {
       await title.fill("My title");
       await addChannel(page, {
         scope: "Direct",
-        kind: "Email",
+        kind: "email",
         value: "not-an-email",
       });
       await saveButton(page).click();

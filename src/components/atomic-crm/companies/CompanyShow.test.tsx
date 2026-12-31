@@ -6,11 +6,15 @@ import {
   buildContact,
   buildDeal,
   buildDealWithRequiredFieldsOnly,
+  createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
+import { createDataProvider } from "../providers/fakerest";
 import { i18nProvider } from "../providers/commons/i18nProvider";
 import { config } from "../root/config";
-import type { Company, Deal } from "../types";
+import type { Company, Contact, Deal, ProspectChannelStatus } from "../types";
+import { AccountLinksDialog } from "./AccountLinks";
+import { CompanyContactsTable, CompanyRoster } from "./CompanyRoster";
 import { CompanyShow } from "./CompanyShow";
 
 const mockIsMobile = vi.hoisted(() => vi.fn(() => true));
@@ -685,13 +689,17 @@ describe("CompanyShow account roster and billing links", () => {
     return reply(200, tables[table].filter(isMatch));
   };
 
-  const renderPage = (path: string) =>
+  const renderPage = (
+    path: string,
+    props: Partial<Parameters<typeof StoryWrapper>[0]> = {},
+  ) =>
     render(
       <StoryWrapper
         data={{ companies: [group, firm], contacts: [doctor, manager] }}
         initialEntries={[path]}
+        {...props}
       >
-        {null}
+        {props.children ?? null}
       </StoryWrapper>,
     );
 
@@ -803,6 +811,24 @@ describe("CompanyShow account roster and billing links", () => {
         .toBeVisible();
       expect(doctorLink.elements()).toHaveLength(1);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    });
+
+    it("lists a contact without any activity after the recent ones", async () => {
+      tables.contacts_summary = [
+        { ...doctor, last_seen: null },
+        { ...manager, last_seen: "2026-12-09T14:00:00+00:00" },
+      ];
+
+      const screen = await renderPage(rosterPath);
+
+      await expect
+        .poll(() =>
+          screen
+            .getByRole("link", { name: /Avery Test|Casey Sample/ })
+            .elements()
+            .map(({ textContent }) => textContent?.match(/Avery|Casey/)?.[0]),
+        )
+        .toEqual(["Casey", "Avery"]);
     });
 
     it("explains that the roster is empty", async () => {
@@ -978,6 +1004,371 @@ describe("CompanyShow account roster and billing links", () => {
         .element(screen.getByRole("heading", { name: "Billing relationships" }))
         .not.toBeInTheDocument();
       expect(requests).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("contacts table", () => {
+    const SUMMIT = 3;
+    const QUERY_RETRIES_TIMEOUT_MS = 20000;
+    const contactsPath = `/companies/${SUMMIT}/show/contacts`;
+    const summit = buildCompany({ id: SUMMIT, name: "Summit Ortho" });
+    const buildSummitContact = (
+      id: number,
+      name: [first: string, last: string],
+      overrides: Partial<Contact>,
+    ) =>
+      buildContact({
+        id,
+        company_id: SUMMIT,
+        first_name: name[0],
+        last_name: name[1],
+        ...overrides,
+      });
+    const reachable = (channel_status: ProspectChannelStatus) => ({
+      channel_status,
+      outreach_channel: null,
+    });
+    const people = [
+      buildSummitContact(31, ["Summit Billing", "Office"], {
+        title: "Shared inbox",
+        status: "cold",
+        last_seen: "2026-12-04T14:00:00+00:00",
+        prospect: reachable("shared"),
+      }),
+      buildSummitContact(32, ["Ravi", "Menon"], {
+        title: "Hand surgery",
+        status: "warm",
+        last_seen: "2026-12-09T14:00:00+00:00",
+        prospect: reachable("shared"),
+      }),
+      buildSummitContact(33, ["Tomas", "Berg"], {
+        title: "Practice administrator",
+        status: "in-contract",
+        last_seen: "2026-12-17T14:00:00+00:00",
+        prospect: reachable("direct"),
+      }),
+      buildSummitContact(34, ["Lena", "Ortiz"], {
+        title: "Orthopedic surgery",
+        status: "hot",
+        last_seen: "2026-12-30T14:40:00+00:00",
+        prospect: reachable("direct"),
+      }),
+    ];
+
+    const renderContacts = (
+      contacts: Contact[],
+      props: Parameters<typeof renderPage>[1] = {},
+    ) => {
+      tables.contacts_summary = contacts.map(
+        ({ prospect: _prospect, ...contact }) => contact,
+      );
+      return renderPage(contactsPath, {
+        data: { companies: [summit], contacts },
+        ...props,
+      });
+    };
+
+    const cellsOf = (table: Element | null) =>
+      [...(table?.querySelectorAll("tbody tr") ?? [])].map((row) =>
+        [...row.children].map((cell) => (cell as HTMLElement).innerText),
+      );
+    const findTable = () => document.querySelector('[data-region="contacts"]');
+
+    beforeEach(async () => {
+      mockIsMobile.mockReturnValue(false);
+      await page.viewport(1440, 1270);
+      vi.setSystemTime(new Date("2026-12-30T15:05:00.000Z"));
+      return async () => {
+        vi.useRealTimers();
+        await i18nProvider.changeLocale("en");
+      };
+    });
+
+    it("lists the people of Summit Ortho by last activity, with reach and status", async () => {
+      const screen = await renderContacts(people);
+
+      await expect
+        .poll(() => cellsOf(findTable()))
+        .toEqual([
+          ["LO\nLena Ortiz\nOrthopedic surgery", "Direct", "Hot", "Today"],
+          [
+            "TB\nTomas Berg\nPractice administrator",
+            "Direct",
+            "In contract",
+            "Dec 17",
+          ],
+          ["RM\nRavi Menon\nHand surgery", "Shared office", "Warm", "Dec 9"],
+          [
+            "SB\nSummit Billing Office\nShared inbox",
+            "Shared office",
+            "Cold",
+            "Dec 4",
+          ],
+        ]);
+      const table = screen.getByRole("table", {
+        name: "Contacts at Summit Ortho",
+      });
+      expect(
+        table
+          .getByRole("columnheader")
+          .elements()
+          .map(({ textContent }) => textContent),
+      ).toEqual(["Name", "Reach", "Status", "Last activity"]);
+      expect(table.element().outerHTML).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    });
+
+    it("keeps a missing date last when the activity sort is reversed", async () => {
+      tables.contacts_summary = [
+        people[0],
+        { ...people[1], last_seen: null },
+        people[2],
+      ];
+      const screen = await renderPage(contactsPath, {
+        data: { companies: [summit], contacts: people },
+      });
+      const activityDates = () =>
+        cellsOf(findTable()).map(([, , , lastActivity]) => lastActivity);
+      await expect.poll(activityDates).toEqual(["Dec 17", "Dec 4", ""]);
+
+      await screen.getByRole("button", { name: /Sort by/ }).click();
+      await screen.getByRole("menuitem", { name: /Last seen/ }).click();
+
+      await expect.poll(activityDates).toEqual(["Dec 4", "Dec 17", ""]);
+    });
+
+    it("tells people who must not be contacted from people without a channel", async () => {
+      await renderContacts([
+        { ...people[3], prospect: reachable("blocked") },
+        { ...people[2], prospect: reachable("none") },
+      ]);
+
+      await expect
+        .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+        .toEqual(["Do not contact", "No channel"]);
+    });
+
+    it("speaks French", async () => {
+      await i18nProvider.changeLocale("fr");
+      await renderContacts(
+        [people[3], { ...people[1], prospect: reachable("blocked") }],
+        { i18nProvider },
+      );
+
+      await expect
+        .poll(() => cellsOf(findTable()))
+        .toEqual([
+          [
+            "LO\nLena Ortiz\nOrthopedic surgery",
+            "Direct",
+            "Hot",
+            "Aujourd'hui",
+          ],
+          [
+            "RM\nRavi Menon\nHand surgery",
+            "Ne pas contacter",
+            "Warm",
+            "9 déc.",
+          ],
+        ]);
+    });
+
+    it(
+      "shows no reach rather than a guess when it fails to load, and recovers with Retry",
+      { timeout: 30000 },
+      async () => {
+        let isFailing = true;
+        const provider = createDataProvider({
+          db: createCrmDb({ companies: [summit], contacts: people }),
+          silent: true,
+        });
+        const screen = await renderContacts(people, {
+          dataProvider: {
+            getList: async (resource, params) => {
+              if (isFailing && params.meta?.prospect) throw new Error("raw");
+              return provider.getList(resource, params);
+            },
+          },
+        });
+        await expect
+          .element(
+            screen
+              .getByRole("alert")
+              .filter({ hasText: "Reach could not be loaded." }),
+            { timeout: QUERY_RETRIES_TIMEOUT_MS },
+          )
+          .toBeVisible();
+        expect(cellsOf(findTable()).map(([, reach]) => reach)).toEqual([
+          "",
+          "",
+          "",
+          "",
+        ]);
+
+        isFailing = false;
+        await screen.getByRole("button", { name: "Retry" }).click();
+
+        await expect
+          .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+          .toEqual(["Direct", "Direct", "Shared office", "Shared office"]);
+        await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      },
+    );
+
+    it("shows the first five contacts and leads to the others", async () => {
+      const contacts = Array.from({ length: 6 }, (_, index) =>
+        buildSummitContact(41 + index, ["Person", `${index + 1}`], {
+          last_seen: `2026-12-${20 - index}T14:00:00+00:00`,
+          prospect: reachable("direct"),
+        }),
+      );
+      tables.contacts_summary = contacts;
+      const screen = await renderPage("/", {
+        data: { companies: [summit], contacts },
+        children: (
+          <CompanyRoster companyId={SUMMIT}>
+            <CompanyContactsTable
+              companyName="Summit Ortho"
+              limit={5}
+              viewAllTo={contactsPath}
+            />
+          </CompanyRoster>
+        ),
+      });
+      await expect.poll(() => cellsOf(findTable())).toHaveLength(5);
+      await expect
+        .element(screen.getByRole("link", { name: /Person 6/ }))
+        .not.toBeInTheDocument();
+
+      await screen.getByRole("link", { name: "View all contacts (6)" }).click();
+
+      await expect.poll(() => cellsOf(findTable())).toHaveLength(6);
+      await expect
+        .element(screen.getByRole("link", { name: /View all contacts/ }))
+        .not.toBeInTheDocument();
+    });
+
+    it("lists the contacts of the demo, which has no outreach data", async () => {
+      config.isDemo = true;
+      const { prospect: _prospect, ...demoContact } = people[3];
+
+      await renderContacts([
+        demoContact,
+        { ...demoContact, id: 35, last_seen: "", email_jsonb: [] },
+      ]);
+
+      await expect
+        .poll(() => cellsOf(findTable()).map(([, reach]) => reach))
+        .toEqual(["Direct", "No channel"]);
+    });
+
+    it.each([768, 1024, 1280, 1440, 1920])(
+      "keeps long values inside their cells at %i px",
+      async (width) => {
+        await page.viewport(width, 900);
+        const long = "Unbroken".repeat(12);
+        await renderContacts([
+          { ...people[2], prospect: reachable("blocked") },
+          { ...people[0], first_name: long, last_name: long, title: long },
+        ]);
+        await expect.poll(() => cellsOf(findTable())).toHaveLength(2);
+        await expect
+          .poll(() => cellsOf(findTable())[0][1])
+          .toBe("Do not contact");
+
+        const overflowing = [
+          ...findTable()!.querySelectorAll("tbody :is(th, td)"),
+        ].filter((cell) => {
+          const { right } = cell.getBoundingClientRect();
+          return [...cell.querySelectorAll("*")].some(
+            (child) => child.getBoundingClientRect().right > right,
+          );
+        });
+
+        expect(overflowing).toEqual([]);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      },
+    );
+  });
+
+  describe.each([
+    { device: "desktop", isMobile: false, width: 1280, height: 800 },
+    { device: "mobile", isMobile: true, width: 390, height: 844 },
+  ])("billing links dialog on $device", ({ isMobile, width, height }) => {
+    const LinksDialog = () => {
+      const [isOpen, setIsOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setIsOpen(true)}>Open links</button>
+          <AccountLinksDialog
+            companyId={GROUP}
+            open={isOpen}
+            onOpenChange={setIsOpen}
+          />
+        </>
+      );
+    };
+
+    const linksDialog = (screen: Screen) =>
+      screen.getByRole("dialog", { name: "Billing relationships" });
+
+    const openDialog = async () => {
+      const screen = await renderPage("/", { children: <LinksDialog /> });
+      await screen.getByRole("button", { name: "Open links" }).click();
+      await expect.element(linksDialog(screen)).toBeVisible();
+      return screen;
+    };
+
+    beforeEach(async () => {
+      mockIsMobile.mockReturnValue(isMobile);
+      await page.viewport(width, height);
+    });
+
+    it("reads the links only once it opens", async () => {
+      const requests = vi.fn(fakePostgrest);
+      vi.stubGlobal("fetch", requests);
+      const screen = await renderPage("/", { children: <LinksDialog /> });
+      const open = screen.getByRole("button", { name: "Open links" });
+      await expect.element(open).toBeVisible();
+      expect(requests).not.toHaveBeenCalled();
+
+      await open.click();
+
+      await expect
+        .element(screen.getByText("No client practice is linked yet."))
+        .toBeVisible();
+    });
+
+    it("links and unlinks a billing firm", async () => {
+      const screen = await openDialog();
+
+      await linkFirm(screen);
+      expect(tables.rcm_practice_links).toEqual([
+        { rcm_company_id: FIRM, practice_company_id: GROUP },
+      ]);
+      await unlinkFirm(screen);
+
+      expect(tables.rcm_practice_links).toEqual([]);
+      await expect
+        .element(
+          linksDialog(screen).getByRole("heading", {
+            name: "Billing relationships",
+          }),
+        )
+        .toHaveFocus();
+    });
+
+    it("closes when a linked company opens", async () => {
+      tables.rcm_practice_links = [
+        { rcm_company_id: FIRM, practice_company_id: GROUP },
+      ];
+      const screen = await openDialog();
+
+      await billingFirms(screen).getByRole("link").click();
+
+      await expect
+        .element(screen.getByRole("heading", { name: "Test Firm" }))
+        .toBeVisible();
+      await expect.element(linksDialog(screen)).not.toBeInTheDocument();
     });
   });
 

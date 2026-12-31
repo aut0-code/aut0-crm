@@ -34,7 +34,7 @@ const SECTIONS = [
   {
     title: "Context",
     note: "Anything the next person should know.",
-    labels: ["Background", "Account manager"],
+    labels: ["Background", "Account manager", "Tags"],
   },
 ];
 const LINE_FIELDS = SECTIONS.flatMap(({ labels }) => labels).filter(
@@ -83,11 +83,21 @@ const expectSections = async (page: Page) => {
   await expect(
     lastField("Context").getByRole("switch", { name: "Has newsletter" }),
   ).toBeVisible();
-  await expect(
-    sectionOf(page, "Reach")
-      .getByRole("listitem")
-      .filter({ hasText: "frontdesk@example.com" }),
-  ).toContainText("Shared office");
+  await expect(page.getByLabel("Tags", { exact: true })).toHaveText(
+    "Owner operator, Colorado",
+  );
+  const reach = sectionOf(page, "Reach");
+  for (const [value, scope] of [
+    ["lena.ortiz@example.com", "Direct"],
+    ["frontdesk@example.com", "Shared office"],
+  ]) {
+    await expect(
+      reach.getByRole("listitem").filter({ hasText: value }),
+    ).toContainText(scope);
+  }
+  for (const name of ["Add email", "Add phone"]) {
+    await expect(reach.getByRole("button", { name })).toBeVisible();
+  }
 };
 
 const openContacts = (browser: Browser, testInfo: TestInfo) =>
@@ -155,6 +165,13 @@ test.describe("on the running app", () => {
       await expect(heading).toHaveCSS("font-size", "17px");
       await expect(heading).toHaveCSS("font-weight", "600");
       await expectFieldHeight(page, 40);
+      const [manager, tags] = await Promise.all(
+        ["Account manager", "Tags"].map((label) =>
+          boxOf(page.getByLabel(label, { exact: true })),
+        ),
+      );
+      expect(tags.y).toBe(manager.y);
+      expect(tags.width).toBe(manager.width);
 
       const form = regionOf(page, "form");
       const card = await boxOf(form);

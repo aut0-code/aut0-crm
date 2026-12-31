@@ -12,7 +12,8 @@ import { Spinner } from "@/components/ui/spinner";
 
 export const GOOGLE_REDIRECT_TIMEOUT_MS = 10_000;
 
-type SSOLoginParams = { ssoDomain: string } | { googleDomain: string };
+type GoogleLoginParams = { googleDomain: string; isInvitation?: boolean };
+type SSOLoginParams = { ssoDomain: string } | GoogleLoginParams;
 
 const useSSOLogin = (loginParams: SSOLoginParams, redirectTo?: string) => {
   const login = useLogin();
@@ -110,7 +111,7 @@ const GoogleMark = () => (
 );
 
 type GoogleSignInButtonProps = {
-  domain: string;
+  loginParams: GoogleLoginParams;
   redirect: string;
   busyLabel: ReactNode;
   onStart: () => void;
@@ -118,16 +119,13 @@ type GoogleSignInButtonProps = {
 };
 
 export const GoogleSignInButton = ({
-  domain,
+  loginParams,
   redirect,
   busyLabel,
   onStart,
   children,
 }: GoogleSignInButtonProps) => {
-  const { isPending, setIsPending, start } = useSSOLogin(
-    { googleDomain: domain },
-    redirect,
-  );
+  const { isPending, setIsPending, start } = useSSOLogin(loginParams, redirect);
 
   useEffect(() => {
     if (!isPending) return;

@@ -1,4 +1,5 @@
 import type { PostgrestError } from "@supabase/supabase-js";
+import isEqual from "lodash/isEqual";
 import {
   HttpError,
   type CreateParams,
@@ -77,15 +78,31 @@ export const isValidChannel = ({
   );
 };
 
+const toSaveError = (error: PostgrestError, status: number) => {
+  const message =
+    SAVE_ERRORS[error.hint] ?? SAVE_ERRORS[error.code] ?? SAVE_FAILED;
+  return new HttpError(
+    message,
+    status,
+    error.hint === "crm_provider_conflict"
+      ? // ra-core sets `errors` on the form, where ProviderConflictAlert reads it.
+        { ...error, errors: { root: { serverError: message } } }
+      : error,
+  );
+};
+
+const assertValidChannels = (channels: ProviderChannelDraft[] = []) => {
+  if (channels.every(isValidChannel)) return;
+  throw new HttpError(SAVE_ERRORS.crm_channel_invalid, 400, {
+    hint: "crm_channel_invalid",
+  });
+};
+
 const saveProviderEdit = async (
   { channels_to_add = [], ...data }: Record<string, any>,
   target?: { id: Identifier; expected_revision: string },
 ) => {
-  if (!channels_to_add.every(isValidChannel)) {
-    throw new HttpError(SAVE_ERRORS.crm_channel_invalid, 400, {
-      hint: "crm_channel_invalid",
-    });
-  }
+  assertValidChannels(channels_to_add);
   const fields = Object.fromEntries(
     Object.entries(data).filter(([field]) => isEditableField(field)),
   );
@@ -96,18 +113,7 @@ const saveProviderEdit = async (
   } = await getSupabaseClient().rpc("save_provider_edit", {
     p_payload: { ...fields, ...target, channels_to_add },
   });
-  if (error) {
-    const message =
-      SAVE_ERRORS[error.hint] ?? SAVE_ERRORS[error.code] ?? SAVE_FAILED;
-    throw new HttpError(
-      message,
-      status,
-      error.hint === "crm_provider_conflict"
-        ? // ra-core sets `errors` on the form, where ProviderConflictAlert reads it.
-          { ...error, errors: { root: { serverError: message } } }
-        : error,
-    );
-  }
+  if (error) throw toSaveError(error, status);
   const [{ id, revision }] = rows;
   return { data: { ...data, id, provider_revision: revision } };
 };
@@ -115,9 +121,38 @@ const saveProviderEdit = async (
 export const createProvider = ({ data }: CreateParams): Promise<any> =>
   saveProviderEdit(data);
 
+const saveTagsIfCurrent = async ({
+  id,
+  data,
+}: Pick<UpdateParams, "id" | "data">) => {
+  const revision = await getSupabaseClient().rpc("get_provider_revision", {
+    p_contact_id: id,
+  });
+  if (revision.error) throw toSaveError(revision.error, revision.status);
+  if (revision.data !== data.provider_revision) return;
+
+  const { error, status } = await getSupabaseClient()
+    .from("contacts")
+    .update({ tags: data.tags })
+    .eq("id", id);
+  if (error) throw toSaveError(error, status);
+};
+
 /** Refused when `data.provider_revision` is no longer the current revision. */
-export const updateProvider = ({ id, data }: UpdateParams): Promise<any> =>
-  saveProviderEdit(data, { id, expected_revision: data.provider_revision });
+export const updateProvider = async ({
+  id,
+  data,
+  previousData,
+}: UpdateParams): Promise<any> => {
+  assertValidChannels(data.channels_to_add);
+  if (data.tags && !isEqual(data.tags, previousData?.tags ?? [])) {
+    await saveTagsIfCurrent({ id, data });
+  }
+  return saveProviderEdit(data, {
+    id,
+    expected_revision: data.provider_revision,
+  });
+};
 
 const assertRead = (error: PostgrestError | null, status: number) => {
   if (error) throw new HttpError("Failed to load the provider", status, error);

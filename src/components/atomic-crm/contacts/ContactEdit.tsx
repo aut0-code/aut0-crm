@@ -17,6 +17,7 @@ import { ContactLoadStatus } from "./ContactLoadStatus";
 import { ContactMergeButton } from "./ContactMergeButton";
 import { ExportVCardButton } from "./ExportVCardButton";
 import { FormSaveBar } from "../layout/FormToolbar";
+import { TopbarBreadcrumb } from "../layout/Topbar";
 import { FormCard } from "../misc/redesign/FormSection";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import {
@@ -24,6 +25,7 @@ import {
   defaultEmailJsonb,
   defaultPhoneJsonb,
 } from "./contactModel";
+import { useContactLabel } from "./useContactLabel";
 import { useProviderEdit } from "./useProviderForm";
 
 export const ContactEdit = ({
@@ -62,9 +64,23 @@ const normalizeContactArrayFields = (record: Contact) => ({
 const ContactEditContent = () => {
   const { isPending, record } = useEditContext<Contact>();
   const translate = useTranslate();
+  const getContactLabel = useContactLabel();
   if (isPending || !record) return null;
   return (
     <div className="flex flex-col gap-6">
+      <TopbarBreadcrumb
+        links={[
+          {
+            to: "/contacts",
+            label: translate("resources.contacts.name", { smart_count: 2 }),
+          },
+          {
+            to: `/contacts/${record.id}/show`,
+            label: getContactLabel(record),
+          },
+        ]}
+        current={translate("ra.action.edit")}
+      />
       <PageTitle
         data-region="title"
         title={translate("crm.forms.edit_contact")}
