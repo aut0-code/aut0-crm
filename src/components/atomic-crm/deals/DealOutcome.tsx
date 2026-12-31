@@ -21,7 +21,7 @@ export const DealOutcome = ({ deal }: { deal: Deal }) => {
   return (
     <section
       data-region="agreement-progress"
-      className="m-4 flex flex-col gap-[18px]"
+      className="flex flex-col gap-[18px]"
     >
       <AgreementProgress
         ref={progressRef}

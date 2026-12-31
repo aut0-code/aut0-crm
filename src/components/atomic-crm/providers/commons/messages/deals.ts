@@ -25,6 +25,25 @@ const en = {
         "Not saved: the date was not accepted. Use a date between 1900 and today.",
       date_error: "The date could not be saved. Try again.",
     },
+    details: {
+      title: "Details",
+      fee: "Fee",
+      fee_value: "%{percent}% of the cases we win",
+      term: "Term",
+      term_years:
+        "%{smart_count} year, from signature |||| %{smart_count} years, from signature",
+      term_months:
+        "%{smart_count} month, from signature |||| %{smart_count} months, from signature",
+      term_not_set: "Term not set",
+      expected_closing: "Expected closing",
+      up_against: "Up against",
+      no_categories: "None",
+      no_account_manager: "Not assigned",
+    },
+    notes: {
+      empty_description: "Add the first note about this deal.",
+      more_actions: "More note actions",
+    },
   },
   card: {
     fee: "%{fee}% of wins",
@@ -75,6 +94,24 @@ const fr = {
       date_invalid:
         "Non enregistré : la date n'a pas été acceptée. Indiquez une date entre 1900 et aujourd'hui.",
       date_error: "La date n'a pas pu être enregistrée. Réessayez.",
+    },
+    details: {
+      title: "Détails",
+      fee: "Honoraires",
+      fee_value: "%{percent} % des dossiers gagnés",
+      term: "Durée",
+      term_years:
+        "%{smart_count} an à partir de la signature |||| %{smart_count} ans à partir de la signature",
+      term_months: "%{smart_count} mois à partir de la signature",
+      term_not_set: "Durée non définie",
+      expected_closing: "Clôture prévue",
+      up_against: "Face à",
+      no_categories: "Aucune",
+      no_account_manager: "Non attribué",
+    },
+    notes: {
+      empty_description: "Ajoutez la première note sur cette affaire.",
+      more_actions: "Plus d'actions sur la note",
     },
   },
   card: {

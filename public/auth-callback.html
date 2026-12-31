@@ -118,23 +118,27 @@
         </div>
     </body>
     <script>
-        const getUrlParams = () => {
-            const urlSearchParams = new URLSearchParams(
-                window.location.hash.substring(1)
-            );
-            const access_token = urlSearchParams.get('access_token');
-            const refresh_token = urlSearchParams.get('refresh_token');
-            const type = urlSearchParams.get('type');
-
-            return { access_token, refresh_token, type };
-        };
+        const LINK_TYPES = ['invite', 'recovery'];
 
         function interceptAuthCallback() {
-                const hash = window.location.hash;
-                const {access_token, refresh_token, type} = getUrlParams();
-                window.location.href = `./#/auth-callback?access_token=${access_token}&refresh_token=${refresh_token}&type=${type}`;
+            const { hash, search } = window.location;
+            const params = new URLSearchParams(hash.substring(1) || search);
+            const access_token = params.get('access_token');
+            const refresh_token = params.get('refresh_token');
+            const type = params.get('type');
+
+            // Supabase Auth would read a second error parameter as its own callback.
+            if (params.has('error') || !access_token || !refresh_token) {
+                const error = params.get('error_code') || params.get('error') || 'missing_tokens';
+                window.location.replace(`./#/set-password?${new URLSearchParams({ error })}`);
+                return;
+            }
+
+            const route = LINK_TYPES.includes(type) ? 'set-password' : 'auth-callback';
+            const tokens = new URLSearchParams({ access_token, refresh_token, type: type || '' });
+            window.location.replace(`./#/${route}?${tokens}`);
         }
-    
+
         // Call the function to intercept the auth callback
         interceptAuthCallback();
     </script>

@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import {
   CanAccess,
+  Form,
   Navigate,
   useDataProvider,
   useNotify,
@@ -8,13 +9,12 @@ import {
   useTranslate,
 } from "ra-core";
 import type { SubmitHandler } from "react-hook-form";
-import { SimpleForm } from "@/components/admin/simple-form";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
+import { PageTitle } from "../misc/redesign/PageTitle";
 import type { CrmDataProvider } from "../providers/types";
 import type { SalesFormData } from "../types";
 import { getSalesErrorNotification } from "./salesErrorNotification";
-import { SalesInputs } from "./SalesInputs";
+import { SalesFormCard } from "./SalesInputs";
 
 export function SalesCreate() {
   const dataProvider = useDataProvider<CrmDataProvider>();
@@ -56,21 +56,11 @@ export function SalesCreate() {
       action="create"
       accessDenied={<Navigate to="/access-denied" />}
     >
-      <div className="max-w-lg w-full mx-auto mt-8">
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {translate("resources.sales.create.title", {
-                _: "Create a new user",
-              })}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <SimpleForm onSubmit={onSubmit as SubmitHandler<any>}>
-              <SalesInputs />
-            </SimpleForm>
-          </CardContent>
-        </Card>
+      <div className="flex flex-col gap-6">
+        <PageTitle title={translate("resources.sales.create.title")} />
+        <Form onSubmit={onSubmit as SubmitHandler<any>}>
+          <SalesFormCard />
+        </Form>
       </div>
     </CanAccess>
   );

@@ -126,10 +126,7 @@ export const englishCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Background info",
-        identity: "Identity",
-        misc: "Misc",
         personal_info: "Personal info",
-        position: "Position",
       },
       fields: {
         first_name: "First name",
@@ -703,7 +700,6 @@ export const englishCrmMessages = {
       load_more: "Load more activity",
     },
     dashboard: {
-      deals_chart: "Upcoming Deal Revenue",
       deals_pipeline: "Deals Pipeline",
       latest_activity: "Latest Activity",
       latest_activity_error: "Error loading latest activity",

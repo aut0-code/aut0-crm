@@ -127,10 +127,7 @@ export const frenchCrmMessages = {
       forcedCaseName: "Contact",
       field_categories: {
         background_info: "Informations complémentaires",
-        identity: "Identité",
-        misc: "Divers",
         personal_info: "Informations personnelles",
-        position: "Poste",
       },
       fields: {
         first_name: "Prénom",
@@ -717,7 +714,6 @@ export const frenchCrmMessages = {
       load_more: "Charger plus d'activité",
     },
     dashboard: {
-      deals_chart: "Revenus des affaires à venir",
       deals_pipeline: "Pipeline des affaires",
       latest_activity: "Dernière activité",
       latest_activity_error:

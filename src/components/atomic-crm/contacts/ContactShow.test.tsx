@@ -297,7 +297,9 @@ describe("ContactShow", () => {
       </StoryWrapper>,
     );
 
-    await expect.element(screen.getByText("ada@example.com")).toBeVisible();
+    await expect
+      .element(screen.getByPlaceholder("Email"))
+      .toHaveValue("ada@example.com");
     expect(getOutreachHrefs(screen.container)).toEqual([]);
   });
 
@@ -522,13 +524,13 @@ describe("contact header", () => {
 
   it("changes the status from the header chip", async () => {
     const { screen, dataProvider } = await renderRecord();
-    await screen.getByRole("button", { name: "Status: Hot" }).click();
+    const headerChip = (status: string) =>
+      screen.getByRole("button", { name: `Status: ${status}` }).first();
+    await headerChip("Hot").click();
 
     await screen.getByRole("menuitemradio", { name: "Warm" }).click();
 
-    await expect
-      .element(screen.getByRole("button", { name: "Status: Warm" }))
-      .toBeVisible();
+    await expect.element(headerChip("Warm")).toBeVisible();
     await expect
       .poll(async () => {
         const { data } = await dataProvider.getOne("contacts", { id: 1 });

@@ -315,6 +315,43 @@ describe("deal sheet", () => {
       .toBeVisible();
   });
 
+  it("does not carry an unsaved note over to another deal", async () => {
+    const { screen, sheet } = await openAt("/deals/1/show");
+    await sheet.getByRole("button", { name: "Add note" }).click();
+    await sheet.getByRole("textbox").first().fill("Only for Summit");
+
+    window.location.hash = "/deals/2/show";
+
+    const other = screen.getByRole("dialog", { name: "Other agreement" });
+    await expect
+      .element(other.getByRole("button", { name: "Add note" }))
+      .toBeVisible();
+    await expect.element(other.getByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("offers Retry when the notes do not load", async () => {
+    const dataProvider = createProvider();
+    let isFailing = true;
+    const getList = ((resource, params) =>
+      resource === "deal_notes" && isFailing
+        ? Promise.reject(new Error("Offline"))
+        : dataProvider.getList(resource, params)) as DataProvider["getList"];
+    const { sheet } = await openAt("/deals/1/show", {
+      ...dataProvider,
+      getList,
+    });
+    const alert = sheet
+      .getByRole("alert")
+      .filter({ hasText: "Error loading notes" });
+    await expect.element(alert).toBeVisible();
+
+    isFailing = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(sheet.getByText("No notes yet")).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
   const LONG_NAME =
     "North Valley Orthopedic Surgery and Sports Medicine Associates – Commercial Insurance Reimbursement Services Agreement Renewal for Greater Metro and Northern Regional Outpatient Clinics";
 
@@ -358,7 +395,7 @@ describe("deal sheet", () => {
     await waitForStillSheet(sheet);
 
     sheet
-      .getByPlaceholder("Add a note")
+      .getByRole("button", { name: "Add note" })
       .element()
       .scrollIntoView({ block: "end" });
 

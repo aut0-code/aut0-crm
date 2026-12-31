@@ -19,6 +19,7 @@ const COMPANIES = [
     name: "Aspen Dental",
     city: "Denver",
     state_abbr: "CO",
+    created_at: "2025-03-01T09:00:00.000Z",
     nb_contacts: 12,
     nb_deals: 1,
     vendor_arrangement: null,
@@ -26,23 +27,47 @@ const COMPANIES = [
   buildCompany({
     id: 2,
     name: "Boulder Spine",
+    created_at: "2025-06-01T09:00:00.000Z",
+    nb_contacts: 0,
     vendor_arrangement: "not_known",
   }),
-  buildCompany({ id: 3, name: "Cedar Clinic", vendor_arrangement: "in_house" }),
+  buildCompany({
+    id: 3,
+    name: "Cedar Clinic",
+    created_at: "2025-01-01T09:00:00.000Z",
+    nb_contacts: 9,
+    vendor_arrangement: "in_house",
+  }),
   buildCompany({
     id: 4,
     name: "Denver Hearing",
+    created_at: "2025-07-01T09:00:00.000Z",
+    nb_contacts: 3,
     vendor_arrangement: "outside_vendor",
     vendor_name: "Halo Billing",
   }),
   buildCompany({
     id: 5,
     name: "Estes Family Care",
+    created_at: "2025-02-01T09:00:00.000Z",
+    nb_contacts: 20,
     vendor_arrangement: "outside_vendor",
     vendor_company_id: 6,
   }),
-  buildCompany({ id: 6, name: "Frontier RCM", company_type: "rcm" }),
-  buildCompany({ id: 7, name: "Granite RCM", company_type: "rcm" }),
+  buildCompany({
+    id: 6,
+    name: "Frontier RCM",
+    created_at: "2025-05-01T09:00:00.000Z",
+    nb_contacts: 1,
+    company_type: "rcm",
+  }),
+  buildCompany({
+    id: 7,
+    name: "Granite RCM",
+    created_at: "2025-04-01T09:00:00.000Z",
+    nb_contacts: 5,
+    company_type: "rcm",
+  }),
 ];
 const PROVIDERS = [
   "Aspen Dental",
@@ -52,6 +77,25 @@ const PROVIDERS = [
   "Estes Family Care",
 ];
 const RCM_COMPANIES = ["Frontier RCM", "Granite RCM"];
+const BY_NAME = [...PROVIDERS, ...RCM_COMPANIES];
+const OLDEST_FIRST = [
+  "Cedar Clinic",
+  "Estes Family Care",
+  "Aspen Dental",
+  "Granite RCM",
+  "Frontier RCM",
+  "Boulder Spine",
+  "Denver Hearing",
+];
+const FEWEST_CONTACTS_FIRST = [
+  "Boulder Spine",
+  "Frontier RCM",
+  "Denver Hearing",
+  "Granite RCM",
+  "Cedar Clinic",
+  "Aspen Dental",
+  "Estes Family Care",
+];
 
 const LIST_PAGE_SIZE = 25;
 
@@ -142,9 +186,37 @@ const expectCell = (company: string, column: string, text: string) =>
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 
+const catchDownload = () => {
+  const createObjectURL = vi
+    .spyOn(URL, "createObjectURL")
+    .mockReturnValue("#download");
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  return async () => {
+    await expect.poll(() => createObjectURL.mock.calls.length).toBe(1);
+    return (createObjectURL.mock.calls[0][0] as Blob).text();
+  };
+};
+
+const parseCsv = (csv: string) => {
+  const [header, ...lines] = csv
+    .trim()
+    .split(/\r?\n/)
+    .map((line) =>
+      [...line.matchAll(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)].map(([, cell]) =>
+        cell.replace(/^"|"$/g, "").replaceAll('""', '"'),
+      ),
+    );
+  return lines.map((cells) =>
+    Object.fromEntries(header.map((name, index) => [name, cells[index]])),
+  );
+};
+
 describe("CompanyList", () => {
   beforeEach(async () => {
     await page.viewport(1440, 960);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("shows every company under All, only providers under Providers and only RCM companies under RCM companies", async () => {
@@ -318,14 +390,102 @@ describe("CompanyList", () => {
     await expectRows(PROVIDERS);
   });
 
-  it("sorts by the chosen field", async () => {
+  it.each([
+    ["Name", "ascending", "name", BY_NAME],
+    ["Name", "descending", "name", [...BY_NAME].reverse()],
+    ["Date added", "ascending", "created_at", OLDEST_FIRST],
+    ["Date added", "descending", "created_at", [...OLDEST_FIRST].reverse()],
+    ["Contacts", "ascending", "nb_contacts", FEWEST_CONTACTS_FIRST],
+    [
+      "Contacts",
+      "descending",
+      "nb_contacts",
+      [...FEWEST_CONTACTS_FIRST].reverse(),
+    ],
+  ])("sorts by %s %s", async (label, direction, field, names) => {
+    const oppositeOrder = direction === "ascending" ? "DESC" : "ASC";
+    await renderCompanies({ search: `?sort=${field}&order=${oppositeOrder}` });
+    await expectRows([...names].reverse());
+
+    await button(`Sort by: ${label}`).click();
+    await page
+      .getByRole("menuitem", { name: `${label} ${direction}`, exact: true })
+      .click();
+
+    await expectRows(names);
+  });
+
+  it("exports the table columns as the table words them, and keeps the raw ones for an import", async () => {
+    const csv = catchDownload();
     await renderCompanies();
-    await expectRows([...PROVIDERS, ...RCM_COMPANIES]);
+    await expectRows(BY_NAME);
 
-    await page.getByRole("button", { name: "Sort by: Name" }).click();
-    await page.getByRole("menuitem", { name: "Name descending" }).click();
+    await button("Export").click();
 
-    await expectRows([...PROVIDERS, ...RCM_COMPANIES].reverse());
+    const rows = parseCsv(await csv());
+    expect(rows.map(({ name }) => name)).toEqual(BY_NAME);
+    expect(
+      rows.map(({ type, current_vendor }) => [type, current_vendor]),
+    ).toEqual([
+      ["Provider", "Not known"],
+      ["Provider", "Not known"],
+      ["Provider", "In house"],
+      ["Provider", "Halo Billing"],
+      ["Provider", "Frontier RCM"],
+      ["RCM company", "Does not apply"],
+      ["RCM company", "Does not apply"],
+    ]);
+    expect(rows[0]).toMatchObject({
+      location: "Denver, CO",
+      nb_contacts: "12",
+      nb_deals: "1",
+      account_manager: "Jane Doe",
+    });
+    expect(rows[2]).toMatchObject({
+      company_type: "provider",
+      vendor_arrangement: "in_house",
+    });
+    expect(rows[5]).toMatchObject({ company_type: "rcm" });
+  });
+
+  it("exports only the companies that match the filters, in the order of the list", async () => {
+    const csv = catchDownload();
+    await renderCompanies({
+      search: `?${new URLSearchParams({
+        filter: '{"company_type":"rcm"}',
+        sort: "name",
+        order: "DESC",
+      })}`,
+    });
+    await expectRows([...RCM_COMPANIES].reverse());
+
+    await button("Export").click();
+
+    const rows = parseCsv(await csv());
+    expect(rows.map(({ name }) => name)).toEqual([...RCM_COMPANIES].reverse());
+  });
+
+  it("leaves the export cells empty for a company without a place or an account manager", async () => {
+    const csv = catchDownload();
+    await renderCompanies({
+      companies: [
+        buildCompany({
+          id: 1,
+          name: "Aspen Dental",
+          city: "",
+          state_abbr: "",
+          sales_id: undefined,
+          vendor_arrangement: "outside_vendor",
+        }),
+      ],
+    });
+    await expectRows(["Aspen Dental"]);
+
+    await button("Export").click();
+
+    expect(parseCsv(await csv())).toMatchObject([
+      { location: "", current_vendor: "Outside vendor", account_manager: "" },
+    ]);
   });
 
   it("offers to import or add the first company when there is none", async () => {
