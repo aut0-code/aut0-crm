@@ -47,6 +47,7 @@ import {
   isCompanyEntry,
   isFromContact,
   isFromSharedInbox,
+  isTextFromUnknownSender,
 } from "./companyEntry";
 import { CompanyEntryAction, ContactLink } from "./CompanyEntryParts";
 
@@ -210,15 +211,19 @@ const EntryItem = ({
       icon={look.icon}
       tone={look.tone}
       title={
-        <>
-          <Actor entry={entry} contact={contact} />
-          {isCompanyEntry(entry) ? (
-            <CompanyEntryAction entry={entry} action={look.action} />
-          ) : (
-            // One text node: a separate space changes the letter spacing.
-            ` ${action}`
-          )}
-        </>
+        isCompanyEntry(entry) && isTextFromUnknownSender(entry) ? (
+          <b>{translate("crm.companies.timeline.incoming_text")}</b>
+        ) : (
+          <>
+            <Actor entry={entry} contact={contact} />
+            {isCompanyEntry(entry) ? (
+              <CompanyEntryAction entry={entry} action={look.action} />
+            ) : (
+              // One text node: a separate space changes the letter spacing.
+              ` ${action}`
+            )}
+          </>
+        )
       }
       time={formatDate(entry.occurred_at)}
       hoverActions={hoverActions}

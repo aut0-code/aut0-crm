@@ -14,7 +14,12 @@ export const isFromContact = ({
   return direction === "inbound" && !isNote && !isMeetingOfTeammate;
 };
 
-export const isFromSharedInbox = (entry: CompanyTimelineEntry): boolean => {
-  const isReply = entry.entry_kind === "email" || entry.entry_kind === "text";
-  return isReply && entry.contact_id === null && isFromContact(entry);
-};
+export const isFromSharedInbox = (entry: CompanyTimelineEntry): boolean =>
+  entry.entry_kind === "email" &&
+  entry.contact_id === null &&
+  isFromContact(entry);
+
+export const isTextFromUnknownSender = (entry: CompanyTimelineEntry): boolean =>
+  entry.entry_kind === "text" &&
+  entry.contact_id === null &&
+  isFromContact(entry);

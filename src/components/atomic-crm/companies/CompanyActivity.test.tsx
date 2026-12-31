@@ -375,6 +375,49 @@ describe("CompanyActivity", () => {
     expect(items().getByRole("link").elements()).toHaveLength(0);
   });
 
+  it.each<[string, Partial<CompanyTimelineEntry>]>([
+    [
+      "the practice has an email address",
+      { inbox_address: "desk@example.invalid" },
+    ],
+    ["the practice has no email address", {}],
+    [
+      "a teammate logged it",
+      { ...by(RILEY), inbox_address: "desk@example.invalid" },
+    ],
+  ])(
+    "a text to the practice from an unknown sender names nobody: %s",
+    async (_case, overrides) => {
+      await openActivityTab([
+        buildEntry({
+          ...REPLY,
+          entry_kind: "text",
+          contact_id: null,
+          event_id: 404,
+          summary: "Asked for a call back",
+          ...overrides,
+        }),
+      ]);
+
+      await expect.poll(readTitles).toEqual(["Incoming text"]);
+      await expect
+        .element(items().getByText("Asked for a call back"))
+        .toBeVisible();
+      await expect
+        .element(page.getByText("desk@example.invalid"))
+        .not.toBeInTheDocument();
+    },
+  );
+
+  it("names and links the contact who sent a text", async () => {
+    await openActivityTab([buildEntry({ ...REPLY, entry_kind: "text" })]);
+
+    await expect.poll(readTitles).toEqual(["Lena Ortiz replied by text"]);
+    await expect
+      .element(items().getByRole("link", { name: "Lena Ortiz" }))
+      .toHaveAttribute("href", "/contacts/1/show");
+  });
+
   it.each([
     ["a reply", REPLY],
     ["a reply that a teammate logged", { ...REPLY, ...by(RILEY) }],
