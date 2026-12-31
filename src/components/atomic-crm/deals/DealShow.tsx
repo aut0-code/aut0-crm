@@ -138,7 +138,8 @@ const DealBody = ({ record }: { record: Deal }) => {
   return (
     <div className="flex flex-col gap-[26px]">
       {record.archived_at ? <ArchivedBanner record={record} /> : null}
-      <div className="flex flex-col">
+      {/* The margin puts the regions below at the design's subpixel offset until later parts of #496 replace this block. */}
+      <div className="-mb-[0.265625px] flex flex-col">
         <span className="text-xs text-muted-foreground tracking-wide">
           {translate("resources.deals.fields.stage")}
         </span>
