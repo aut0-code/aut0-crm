@@ -22,7 +22,8 @@ const FIXTURES = `
     ('${APPROVER}', 'avery@example.invalid', true,
       '{"first_name":"Avery","last_name":"Approver"}', '{"crm_role":"approver"}');
   insert into public.contacts (id, first_name, last_name) values
-    (3821, 'Jordan', 'Prospect'), (3822, 'Morgan', 'Prospect');
+    (3821, 'Jordan', 'Prospect'), (3822, 'Morgan', 'Prospect'),
+    (3823, 'Casey', 'Prospect');
 `;
 
 const RESET = `
