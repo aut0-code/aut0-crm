@@ -52,6 +52,28 @@ const en = {
   vendor: {
     not_known: "We do not know who handles their billing or NSA disputes.",
     add: "Add what you know",
+    dialog: {
+      vendor: "Vendor",
+      type: "Type",
+      date: "Date",
+      no_match: "No RCM company has this name. We save it as you typed it.",
+      use_value: 'Use "%{value}"',
+      clear: "Clear",
+      handles: {
+        billing: "Billing",
+        nsa_disputes: "NSA disputes",
+        both: "Billing and NSA disputes",
+      },
+      source: {
+        call: "Call",
+        email: "Email",
+        meeting: "Meeting",
+        website: "Their website",
+      },
+      saved: "Current vendor saved",
+      text_refused: "Not saved: leave out patient and claim details.",
+      save_error: "The current vendor could not be saved. Try again.",
+    },
   },
   providers_using: {
     title: "Providers we think use them",
@@ -174,6 +196,30 @@ const fr = {
     not_known:
       "Nous ne savons pas qui gère leur facturation ou leurs litiges NSA.",
     add: "Ajouter ce que vous savez",
+    dialog: {
+      vendor: "Prestataire",
+      type: "Type",
+      date: "Date",
+      no_match:
+        "Aucune société RCM ne porte ce nom. Il sera enregistré tel quel.",
+      use_value: "Utiliser « %{value} »",
+      clear: "Effacer",
+      handles: {
+        billing: "Facturation",
+        nsa_disputes: "Litiges NSA",
+        both: "Facturation et litiges NSA",
+      },
+      source: {
+        call: "Appel",
+        email: "E-mail",
+        meeting: "Réunion",
+        website: "Leur site web",
+      },
+      saved: "Prestataire actuel enregistré",
+      text_refused:
+        "Non enregistré : retirez les détails de patient et de dossier.",
+      save_error: "Impossible d'enregistrer le prestataire actuel. Réessayez.",
+    },
   },
   providers_using: {
     title: "Prestataires de soins qui, selon nous, font appel à eux",

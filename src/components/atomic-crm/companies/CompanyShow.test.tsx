@@ -515,8 +515,12 @@ describe("CompanyShow right column", () => {
       .element(screen.getByRole("link", { name: "Meridian Claims Law" }))
       .not.toBeInTheDocument();
     await expect
-      .element(screen.getByRole("link", { name: "Edit" }).first())
-      .toHaveAttribute("href", "/companies/1");
+      .element(
+        screen
+          .getByRole("group", { name: "Current vendor" })
+          .getByRole("button", { name: "Edit" }),
+      )
+      .toBeVisible();
   });
 
   it.each([
@@ -554,8 +558,8 @@ describe("CompanyShow right column", () => {
         "We do not know who handles their billing or NSA disputes.",
       );
       await expect
-        .element(screen.getByRole("link", { name: "Add what you know" }))
-        .toHaveAttribute("href", "/companies/1");
+        .element(screen.getByRole("button", { name: "Add what you know" }))
+        .toBeVisible();
       await expectText("current-vendor").toBeNull();
     },
   );
@@ -855,7 +859,7 @@ describe("CompanyShow Overview layout", () => {
     });
 
     await expect
-      .element(screen.getByRole("link", { name: "Add what you know" }))
+      .element(screen.getByRole("button", { name: "Add what you know" }))
       .toBeVisible();
     expect(region("not-known-yet")).not.toBeNull();
     expect(region("current-vendor")).toBeNull();
