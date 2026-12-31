@@ -69,6 +69,8 @@ export const Lost = () => (
   />
 );
 
+export const LINKED_VENDOR_ID = 2;
+
 const OpenDeal = ({
   company,
   deal,
@@ -80,7 +82,14 @@ const OpenDeal = ({
 }) => (
   <StoryWrapper
     data={{
-      companies: [buildCompany(company)],
+      companies: [
+        buildCompany(company),
+        buildCompany({
+          id: LINKED_VENDOR_ID,
+          name: "Example RCM",
+          company_type: "rcm",
+        }),
+      ],
       deals: [buildDeal({ fee_percent: 15, term_months: 12, ...deal })],
       deal_notes: notes,
     }}

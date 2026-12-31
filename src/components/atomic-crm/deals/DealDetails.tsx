@@ -100,31 +100,33 @@ const UpAgainst = ({ companyId }: { companyId: Deal["company_id"] }) => {
     { id: companyId! },
     { enabled: companyId != null },
   );
-  const isUnread = companyId != null && !company;
+  const linkedVendorId = company?.vendor_name
+    ? null
+    : company?.vendor_company_id;
+  const { data: linkedVendor } = useGetOne<Company>(
+    "companies",
+    { id: linkedVendorId! },
+    { enabled: linkedVendorId != null },
+  );
+  const isUnread =
+    (companyId != null && !company) ||
+    (linkedVendorId != null && !linkedVendor);
   if (isUnread || company?.company_type === "rcm") return null;
 
+  const vendor =
+    company?.vendor_name ||
+    linkedVendor?.name ||
+    translate(
+      `resources.companies.vendor_arrangements.${
+        company?.vendor_arrangement === "in_house" ? "in_house" : "not_known"
+      }`,
+    );
   return (
     <DetailItem label={translate("crm.deals.sheet.details.up_against")}>
-      {(company && getOutsideVendor(company)) ??
-        translate(
-          `resources.companies.vendor_arrangements.${
-            company?.vendor_arrangement === "in_house"
-              ? "in_house"
-              : "not_known"
-          }`,
-        )}
+      {[vendor, company?.vendor_handles].filter(Boolean).join(", ")}
     </DetailItem>
   );
 };
-
-const getOutsideVendor = ({
-  vendor_arrangement,
-  vendor_name,
-  vendor_handles,
-}: Company) =>
-  vendor_arrangement === "outside_vendor" && vendor_name
-    ? [vendor_name, vendor_handles].filter(Boolean).join(", ")
-    : null;
 
 const Categories = ({ values }: { values?: string[] | null }) => {
   const translate = useTranslate();

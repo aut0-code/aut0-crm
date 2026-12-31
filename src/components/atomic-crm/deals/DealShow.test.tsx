@@ -4,6 +4,7 @@ import { userEvent } from "vitest/browser";
 
 import {
   ClosingDate,
+  LINKED_VENDOR_ID,
   Lost,
   RcmCompany,
   Terms,
@@ -172,6 +173,42 @@ describe("DealShow", () => {
     },
     {
       company: {
+        vendor_arrangement: "in_house" as const,
+        vendor_name: null,
+        vendor_handles: "Appeals",
+      },
+      text: "In house, Appeals",
+    },
+    {
+      company: { vendor_name: null, vendor_company_id: LINKED_VENDOR_ID },
+      text: "Example RCM, NSA disputes",
+    },
+    {
+      company: {
+        vendor_name: null,
+        vendor_company_id: LINKED_VENDOR_ID,
+        vendor_handles: null,
+      },
+      text: "Example RCM",
+    },
+    {
+      company: { vendor_company_id: LINKED_VENDOR_ID },
+      text: "Example Claims Law, NSA disputes",
+    },
+    {
+      company: { vendor_name: null },
+      text: "Not known, NSA disputes",
+    },
+    {
+      company: {
+        vendor_arrangement: "not_known" as const,
+        vendor_name: null,
+        vendor_handles: "Billing",
+      },
+      text: "Not known, Billing",
+    },
+    {
+      company: {
         vendor_arrangement: "outside_vendor" as const,
         vendor_name: null,
         vendor_handles: null,
@@ -186,6 +223,26 @@ describe("DealShow", () => {
       await expect.poll(() => valueOf("Up against")).toBe(text);
     },
   );
+
+  it("never says Not known while the linked vendor loads", async () => {
+    const shown = new Set<string | null | undefined>();
+    const observer = new MutationObserver(() =>
+      shown.add(valueOf("Up against")),
+    );
+    observer.observe(document.body, { childList: true, subtree: true });
+    onTestFinished(() => observer.disconnect());
+
+    await render(
+      <VendorKnown
+        company={{ vendor_name: null, vendor_company_id: LINKED_VENDOR_ID }}
+      />,
+    );
+
+    await expect
+      .poll(() => valueOf("Up against"))
+      .toBe("Example RCM, NSA disputes");
+    expect([...shown].filter(Boolean)).toEqual(["Example RCM, NSA disputes"]);
+  });
 
   it("leaves Up against out for an RCM company", async () => {
     const screen = await render(<RcmCompany />);
