@@ -40,7 +40,7 @@ export const SideSection = ({
       role="region"
       aria-label={label}
       tabIndex={0}
-      className="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto border-t border-(--side-divider) pt-[14px] pb-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="flex min-h-0 flex-1 flex-col gap-[11px] scroll-p-1 overflow-y-auto border-t border-(--side-divider) pt-[14px] pb-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <div className="flex min-h-[30px] items-center justify-between pr-1 pl-3">
         <h2 className="m-0 text-[14.5px] leading-[1.45] font-semibold text-(--side-strong)">

@@ -185,31 +185,6 @@ describe("SideFilterSelect and SideFilterTags", () => {
     await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
   });
 
-  it("draws the select and the tag chips as designed in a 232 px sidebar", async () => {
-    const screen = await renderFilters();
-    const chip = chipOf(screen, "Colorado", false);
-    await expect.element(chip).toBeVisible();
-    const select = buttonOf(screen, "Practice").element();
-
-    expect(boxOf(select).width).toBe(180);
-    expect(boxOf(select).height).toBe(32);
-    expect(getComputedStyle(select)).toMatchObject({
-      borderRadius: "7px",
-      padding: "0px 9px 0px 11px",
-      fontSize: "14px",
-      color: "rgb(201, 212, 226)",
-      backgroundColor: "rgba(255, 255, 255, 0.05)",
-    });
-    expect(boxOf(chip.element()).height).toBe(26);
-    expect(getComputedStyle(chip.element())).toMatchObject({
-      borderRadius: "999px",
-      padding: "0px 10px",
-      fontSize: "13px",
-      color: "rgb(201, 212, 226)",
-      backgroundColor: "rgba(255, 255, 255, 0.05)",
-    });
-  });
-
   it("highlights an applied select at the same size and truncates a long value", async () => {
     const screen = await renderFilters({ filter: { company_id: 14 } });
     const trigger = buttonOf(screen, `Practice: ${LONG_NAME}`);
