@@ -32,6 +32,13 @@ const en = {
     loading: "Loading drafts",
     load_error: "Approvals could not be loaded.",
   },
+  interested_replies: {
+    title: "Interested replies",
+    interested: "Interested",
+    meeting_accepted: "Meeting accepted",
+    loading: "Loading interested replies",
+    load_error: "Interested replies could not be loaded.",
+  },
 } as const;
 
 const fr = {
@@ -65,6 +72,13 @@ const fr = {
     see_decided: "Voir les brouillons traités",
     loading: "Chargement des brouillons",
     load_error: "Les approbations n'ont pas pu être chargées.",
+  },
+  interested_replies: {
+    title: "Réponses intéressées",
+    interested: "Intéressé",
+    meeting_accepted: "Rendez-vous accepté",
+    loading: "Chargement des réponses intéressées",
+    load_error: "Les réponses intéressées n'ont pas pu être chargées.",
   },
 } satisfies MessageSchema<typeof en>;
 
