@@ -96,6 +96,13 @@ describe("redesign area messages", () => {
       "Ne pas contacter",
     ],
     ["crm.contacts.table.no_next_step", "Unavailable", "Indisponible"],
+    ["crm.contacts.search", "Search contacts", "Rechercher des contacts"],
+    ["crm.contacts.pager.previous", "Previous", "Précédent"],
+    [
+      "crm.contacts.sort.fields.last_seen",
+      "Last activity",
+      "Dernière activité",
+    ],
     ["crm.contacts.unnamed", "Contact #7", "Contact n° 7"],
   ])("translates %s in both catalogs", async (key, english, french) => {
     await i18nProvider.changeLocale("en");
@@ -103,5 +110,39 @@ describe("redesign area messages", () => {
 
     await i18nProvider.changeLocale("fr");
     expect(i18nProvider.translate(key, { id: 7 })).toBe(french);
+  });
+
+  it("words the contact counts in both catalogs, for one and for many", async () => {
+    const readCounts = () => [
+      i18nProvider.translate("crm.contacts.totals.people", { smart_count: 1 }),
+      i18nProvider.translate("crm.contacts.totals.companies", {
+        smart_count: 61,
+      }),
+      i18nProvider.translate("crm.contacts.totals.filtered", {
+        count: 3,
+        smart_count: 214,
+      }),
+      i18nProvider.translate("crm.contacts.pager.range", {
+        from: 1,
+        to: 9,
+        smart_count: 214,
+      }),
+    ];
+
+    await i18nProvider.changeLocale("en");
+    expect(readCounts()).toEqual([
+      "1 person",
+      "61 companies",
+      "3 of 214 people",
+      "1 to 9 of 214 contacts",
+    ]);
+
+    await i18nProvider.changeLocale("fr");
+    expect(readCounts()).toEqual([
+      "1 personne",
+      "61 entreprises",
+      "3 sur 214 personnes",
+      "1 à 9 sur 214 contacts",
+    ]);
   });
 });

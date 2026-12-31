@@ -35,9 +35,9 @@ export const DataImportButton = ({
       onClick={() => openDialog(resource)}
       disabled={isImporting}
       title={isImporting ? translate("crm.data_import.in_progress") : undefined}
-      className="flex items-center gap-2 cursor-pointer"
+      className="cursor-pointer"
     >
-      <Upload />{" "}
+      <Upload />
       {label ??
         translate(
           resource ? "crm.data_import.button" : "crm.data_import.title",

@@ -1,23 +1,33 @@
 import jsonExport from "jsonexport/dist";
+import { ArrowUpDown, ChevronLeft, Plus, Search } from "lucide-react";
 import { useEffect } from "react";
 import {
   downloadCSV,
   FilterLiveForm,
   InfiniteListBase,
+  ListBase,
+  useCreatePath,
   useGetIdentity,
+  useGetList,
+  useInput,
   useListContext,
   useTranslate,
   type Exporter,
 } from "ra-core";
+import { Link } from "react-router";
 import { BulkActionsToolbar } from "@/components/admin/bulk-actions-toolbar";
 import { BulkDeleteButton } from "@/components/admin/bulk-delete-button";
 import { BulkExportButton } from "@/components/admin/bulk-export-button";
-import { CreateButton } from "@/components/admin/create-button";
 import { ExportButton } from "@/components/admin/export-button";
-import { List } from "@/components/admin/list";
-import { SearchInput } from "@/components/admin/search-input";
 import { SelectAllButton } from "@/components/admin/select-all-button";
-import { SortButton } from "@/components/admin/sort-button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import type { Company, Contact, Sale, Tag } from "../types";
@@ -34,12 +44,19 @@ import {
   ContactListFilter,
   ContactSideFilters,
 } from "./ContactListFilter";
-import { ProspectCohortSwitch } from "./ProspectCohortSwitch";
-import { TopToolbar } from "../layout/TopToolbar";
+import {
+  DesktopCohortSwitch,
+  ProspectCohortSwitch,
+} from "./ProspectCohortSwitch";
 import { InfinitePagination } from "../misc/InfinitePagination";
+import { PageTitle } from "../misc/redesign/PageTitle";
 import { useClearAllFilters } from "../misc/useClearAllFilters";
 import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
+
+const SORT_FIELDS = ["first_name", "last_name", "last_seen"];
+const COUNT_ONLY = { pagination: { page: 1, perPage: 1 } };
+const NO_BREAK_SPACE = "\u00a0";
 
 const queryOptions = {
   meta: { prospect: true },
@@ -54,57 +71,229 @@ export const ContactList = () => {
   if (!identity) return null;
 
   return (
-    <List
-      title={false}
-      actions={<ContactListActions />}
+    <ListBase
       perPage={25}
       sort={{ field: "last_seen", order: "DESC" }}
       exporter={exporter}
       queryOptions={queryOptions}
     >
       <ContactListLayoutDesktop />
-    </List>
+    </ListBase>
   );
 };
 
+const useHasFilters = () =>
+  Object.values(useListContext().filterValues ?? {}).some(
+    (value) => value !== undefined && value !== null && value !== "",
+  );
+
 const ContactListLayoutDesktop = () => {
-  const translate = useTranslate();
-  const { data, error, isPending, isPlaceholderData, filterValues } =
-    useListContext();
+  const { data, error, isPending, isPlaceholderData } = useListContext();
   const { clearCount, clearAllFilters } = useClearAllFilters();
-
-  const hasFilters = filterValues && Object.keys(filterValues).length > 0;
-
-  if (
-    !isPending &&
-    !isPlaceholderData &&
-    !error &&
-    !data?.length &&
-    !hasFilters
-  ) {
-    return <ContactEmpty />;
-  }
+  const hasFilters = useHasFilters();
+  const isEmpty =
+    !isPending && !isPlaceholderData && !error && !data?.length && !hasFilters;
 
   return (
     <div className="flex flex-col gap-6">
-      <ContactSideFilters />
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="w-72">
-          <FilterLiveForm key={clearCount}>
-            <SearchInput
-              source="q"
-              placeholder={translate("resources.contacts.filters.search")}
-            />
-          </FilterLiveForm>
-        </div>
-        <div className="flex-1">
-          <ProspectCohortSwitch />
-        </div>
-      </div>
-      <ContactListContent onClearFilters={clearAllFilters} />
-      <BulkActionsToolbar>
-        <ContactBulkActionButtons />
-      </BulkActionsToolbar>
+      <ContactListTitle />
+      {isEmpty ? (
+        <ContactEmpty />
+      ) : (
+        <>
+          <ContactSideFilters />
+          <ContactListBar clearCount={clearCount} />
+          <ContactListContent onClearFilters={clearAllFilters} />
+          <ContactPager />
+          <BulkActionsToolbar>
+            <ContactBulkActionButtons />
+          </BulkActionsToolbar>
+        </>
+      )}
+    </div>
+  );
+};
+
+const useContactTotals = () => {
+  const translate = useTranslate();
+  const { error, isPending, isPlaceholderData, total } = useListContext();
+  const hasFilters = useHasFilters();
+  const { total: people } = useGetList<Contact>("contacts", COUNT_ONLY, {
+    enabled: hasFilters,
+  });
+  const { total: companies } = useGetList<Company>("companies", COUNT_ONLY, {
+    enabled: !hasFilters,
+  });
+  const comparedTotal = hasFilters ? people : companies;
+
+  if (
+    isPending ||
+    isPlaceholderData ||
+    error ||
+    total === undefined ||
+    comparedTotal === undefined
+  ) {
+    return NO_BREAK_SPACE;
+  }
+  return hasFilters
+    ? translate("crm.contacts.totals.filtered", {
+        count: total,
+        smart_count: comparedTotal,
+      })
+    : translate("crm.contacts.totals.at_companies", {
+        people: translate("crm.contacts.totals.people", total),
+        companies: translate("crm.contacts.totals.companies", comparedTotal),
+      });
+};
+
+const ContactListTitle = () => {
+  const translate = useTranslate();
+  const createPath = useCreatePath();
+
+  return (
+    <PageTitle
+      data-region="title"
+      title={translate("crm.contacts.title")}
+      subtitle={<span aria-live="polite">{useContactTotals()}</span>}
+      actions={
+        <>
+          <DataImportButton
+            resource="contacts"
+            label={translate("crm.contacts.import")}
+          />
+          <ExportButton />
+          <Link
+            className={cn(buttonVariants())}
+            to={createPath({ resource: "contacts", type: "create" })}
+          >
+            <Plus />
+            {translate("crm.contacts.new")}
+          </Link>
+        </>
+      }
+    />
+  );
+};
+
+const ContactSearchField = () => {
+  const translate = useTranslate();
+  const { id, field } = useInput({ source: "q" });
+  const label = translate("crm.contacts.search");
+
+  return (
+    <div className="relative">
+      <Search
+        aria-hidden
+        size={16}
+        strokeWidth={1.75}
+        className="pointer-events-none absolute inset-y-0 left-[11px] my-auto text-muted-foreground"
+      />
+      <Input
+        {...field}
+        id={id}
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        className="block h-9 pr-3 pl-[34px] text-sm"
+      />
+    </div>
+  );
+};
+
+const ContactSortMenu = () => {
+  const translate = useTranslate();
+  const { sort, setSort } = useListContext();
+  const labelOf = (field: string) =>
+    translate(`crm.contacts.sort.fields.${field}`);
+  const nextOrder = (field: string) =>
+    field === sort.field && sort.order === "ASC" ? "DESC" : "ASC";
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            className="ml-auto"
+            aria-label={translate("crm.contacts.sort.label", {
+              field: labelOf(sort.field),
+            })}
+          />
+        }
+      >
+        <ArrowUpDown />
+        {labelOf(sort.field)}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {SORT_FIELDS.map((field) => (
+          <DropdownMenuItem
+            key={field}
+            onClick={() => setSort({ field, order: nextOrder(field) })}
+          >
+            {labelOf(field)} {translate(`ra.sort.${nextOrder(field)}`)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const ContactListBar = ({ clearCount }: { clearCount: number }) => (
+  <div data-region="filters" className="flex flex-wrap items-center gap-2.5">
+    <DesktopCohortSwitch />
+    <div className="max-w-[280px] flex-[1_1_200px]">
+      <FilterLiveForm key={clearCount}>
+        <ContactSearchField />
+      </FilterLiveForm>
+    </div>
+    <ContactSortMenu />
+  </div>
+);
+
+const ContactPager = () => {
+  const translate = useTranslate();
+  const {
+    data,
+    error,
+    page,
+    perPage,
+    total = 0,
+    hasPreviousPage,
+    hasNextPage,
+    setPage,
+  } = useListContext();
+
+  if (error || !data?.length) return null;
+
+  return (
+    <div
+      data-region="pager"
+      className="flex flex-wrap items-center justify-between gap-3 text-sm leading-[1.45] text-foreground-soft"
+    >
+      <span>
+        {translate("crm.contacts.pager.range", {
+          from: (page - 1) * perPage + 1,
+          to: Math.min(page * perPage, total),
+          smart_count: total,
+        })}
+      </span>
+      <span className="flex gap-2">
+        <Button
+          variant="outline"
+          aria-disabled={!hasPreviousPage}
+          onClick={() => hasPreviousPage && setPage(page - 1)}
+        >
+          <ChevronLeft />
+          {translate("crm.contacts.pager.previous")}
+        </Button>
+        <Button
+          variant="outline"
+          aria-disabled={!hasNextPage}
+          onClick={() => hasNextPage && setPage(page + 1)}
+        >
+          {translate("crm.contacts.pager.next")}
+        </Button>
+      </span>
     </div>
   );
 };
@@ -116,17 +305,6 @@ const ContactBulkActionButtons = () => (
     <BulkExportButton />
     <BulkDeleteButton />
   </>
-);
-
-const BOARD_TITLE_ROW_HEIGHT = "min-h-[60.25px]";
-
-const ContactListActions = () => (
-  <TopToolbar className={cn(BOARD_TITLE_ROW_HEIGHT, "items-start")}>
-    <SortButton fields={["first_name", "last_name", "last_seen"]} />
-    <DataImportButton resource="contacts" />
-    <ExportButton exporter={exporter} />
-    <CreateButton />
-  </TopToolbar>
 );
 
 export const ContactListMobile = () => {

@@ -230,7 +230,6 @@ export const englishCrmMessages = {
         practice: "Practice",
         specialty: "Specialty",
         managed_by_me: "Managed by me",
-        search: "Search name, company...",
         this_week: "This week",
         today: "Today",
         tags: "Tags",
