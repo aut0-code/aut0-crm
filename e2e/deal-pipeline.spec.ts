@@ -282,9 +282,12 @@ const setDealDate = async (
   date: string,
 ) => {
   await dealSheet(page, dealName).getByRole("link", { name: "Edit" }).click();
-  await expect(page.getByRole("link", { name: "Back to deal" })).toBeVisible();
-  await page.getByLabel(label).fill(date);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The closing sheet still holds a field with the same label while it slides out.
+  const editForm = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("link", { name: "Back to deal" }) });
+  await editForm.getByLabel(label).fill(date);
+  await editForm.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dealSheet(page, dealName)).toBeVisible();
 };
 

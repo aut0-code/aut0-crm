@@ -22,10 +22,13 @@ test.beforeAll(() => {
 const sheetOf = (page: Page) =>
   page.getByRole("dialog", { name: "Summit Ortho pilot" });
 
-const waitForSlideIn = (sheet: Locator) =>
-  sheet.evaluate((element) =>
+const waitForSlideIn = async (sheet: Locator) => {
+  // Until this attribute goes, the sheet is transparent and has no animation to wait for.
+  await expect(sheet).not.toHaveAttribute("data-starting-style");
+  await sheet.evaluate((element) =>
     Promise.all(element.getAnimations().map(({ finished }) => finished)),
   );
+};
 
 const openSheet = async (options: Parameters<typeof openScreen>[0]) => {
   const page = await openScreen({ ...options, route: "/deals" });
