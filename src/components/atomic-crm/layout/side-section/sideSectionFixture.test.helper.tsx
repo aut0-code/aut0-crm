@@ -137,27 +137,22 @@ export const renderSideSection = async (
   return { screen, region };
 };
 
-type Rgba = [red: number, green: number, blue: number, alpha: number];
-
-const toRgba = (color: string): Rgba => {
-  const [red, green, blue, alpha = 1] = color.match(/[\d.]+/g)!.map(Number);
-  return [red, green, blue, alpha];
+export const composite = (over: string, under: string) => {
+  const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+  for (const color of [under, over]) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+  return `rgb(${red}, ${green}, ${blue})`;
 };
 
-const composite = (over: string, under: string) => {
-  const [red, green, blue, alpha] = toRgba(over);
-  const below = toRgba(under);
-  const channels = [red, green, blue].map((channel, index) =>
-    Math.round(channel * alpha + below[index] * (1 - alpha)),
-  );
-  return `rgb(${channels.join(", ")})`;
-};
-
-export const backdropsPerGradientStop = (element: Element): string[] => {
+export const backdropsPerGradientStop = (element: Element | null): string[] => {
+  if (!element) return ["rgb(255, 255, 255)"];
   const { backgroundColor, backgroundImage } = getComputedStyle(element);
   if (backgroundImage !== "none")
     return backgroundImage.match(/rgb\([^)]*\)/g)!;
-  return backdropsPerGradientStop(element.parentElement!).map((backdrop) =>
+  return backdropsPerGradientStop(element.parentElement).map((backdrop) =>
     composite(backgroundColor, backdrop),
   );
 };

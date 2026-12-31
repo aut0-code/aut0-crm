@@ -2,6 +2,7 @@ import { page, userEvent } from "vitest/browser";
 import { contrastRatio, resolveColor, setDarkTheme } from "@/test/themeColors";
 import {
   backdropsPerGradientStop,
+  composite,
   renderSideSection,
 } from "./sideSectionFixture.test.helper";
 
@@ -69,18 +70,50 @@ const textElementsOf = (root: Element) =>
     ),
   );
 
+const lowestContrast = (element: Element, color: string) =>
+  Math.min(
+    ...backdropsPerGradientStop(element).map((backdrop) =>
+      contrastRatio(composite(color, backdrop), backdrop),
+    ),
+  );
+
 const lowContrastTexts = (root: Element) =>
-  textElementsOf(root).flatMap((element) => {
-    const { color } = getComputedStyle(element);
-    const ratio = Math.min(
-      ...backdropsPerGradientStop(element).map((backdrop) =>
-        contrastRatio(color, backdrop),
-      ),
-    );
-    return ratio < MIN_CONTRAST
-      ? `${element.textContent}: ${ratio.toFixed(2)}`
-      : [];
-  });
+  [
+    ...textElementsOf(root).map((element) => ({
+      text: element.textContent,
+      ratio: lowestContrast(element, getComputedStyle(element).color),
+    })),
+    ...[...root.querySelectorAll("input")].flatMap((input) => [
+      {
+        text: `value of ${input.placeholder}`,
+        ratio: lowestContrast(input, getComputedStyle(input).color),
+      },
+      {
+        text: `placeholder ${input.placeholder}`,
+        ratio: lowestContrast(
+          input,
+          getComputedStyle(input, "::placeholder").color,
+        ),
+      },
+    ]),
+  ]
+    .filter(({ ratio }) => ratio < MIN_CONTRAST)
+    .map(({ text, ratio }) => `${text}: ${ratio.toFixed(2)}`);
+
+const openPracticeMenu = async () => {
+  const rendered = await renderSideSection("contacts");
+  const { screen, region } = rendered;
+  region.focus();
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter}");
+  const search = screen.getByRole("combobox");
+  await expect.element(search).toHaveFocus();
+  const menu = screen.getByRole("dialog", { name: "Practice" }).element();
+  await Promise.all(
+    menu.getAnimations().map((animation) => animation.finished),
+  );
+  return { ...rendered, menu, search: search.element() };
+};
 
 describe.each(["light", "dark"])(
   "side section accessibility in the %s theme",
@@ -140,6 +173,24 @@ describe.each(["light", "dark"])(
       });
       await expect.element(buttonOf(approvals, "Clear 1 filter")).toBeVisible();
       expect(lowContrastTexts(approvals.region)).toEqual([]);
+    });
+
+    it("shows an unclipped focus outline on the search field of an open menu", async () => {
+      const { menu, search } = await openPracticeMenu();
+
+      expectUnclippedOutline(search, menu);
+    });
+
+    it("keeps text contrast at 4.5 to 1 or more in an open menu, with and without results", async () => {
+      const { screen, menu } = await openPracticeMenu();
+      await expect
+        .element(screen.getByRole("option", { name: "Aspen Dental" }))
+        .toBeVisible();
+      expect(lowContrastTexts(menu)).toEqual([]);
+
+      await userEvent.keyboard("zzz");
+      await expect.element(screen.getByText("No results")).toBeVisible();
+      expect(lowContrastTexts(menu)).toEqual([]);
     });
   },
 );
