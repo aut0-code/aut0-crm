@@ -54,7 +54,6 @@ export const englishCrmMessages = {
       action: {
         create: "Create Company",
         edit: "Edit company",
-        new: "New Company",
         show: "Show company",
       },
       added_on: "Added on %{date}",

@@ -54,7 +54,6 @@ export const frenchCrmMessages = {
       action: {
         create: "Créer une entreprise",
         edit: "Modifier l'entreprise",
-        new: "Nouvelle entreprise",
         show: "Afficher l'entreprise",
       },
       added_on: "Ajoutée le %{date}",

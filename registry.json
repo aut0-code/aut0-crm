@@ -584,6 +584,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/useClearAllFilters.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/useAppBarHeight.ts",
           "type": "registry:component"
         },
@@ -1296,15 +1300,15 @@
           "type": "registry:component"
         },
         {
-          "path": "src/components/atomic-crm/companies/GridList.tsx",
-          "type": "registry:component"
-        },
-        {
           "path": "src/components/atomic-crm/companies/CurrentVendorCard.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyVendorInputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyTable.tsx",
           "type": "registry:component"
         },
         {
@@ -1321,6 +1325,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyListFilter.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyListBar.tsx",
           "type": "registry:component"
         },
         {
@@ -1345,10 +1353,6 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyContactsMobile.tsx",
-          "type": "registry:component"
-        },
-        {
-          "path": "src/components/atomic-crm/companies/CompanyCard.tsx",
           "type": "registry:component"
         },
         {
