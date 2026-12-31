@@ -11,6 +11,7 @@ import {
 } from "../layout/side-section";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import {
+  type NavigatorRow,
   useContactListNavigation,
   useContactListState,
   useStoredContactListParams,
@@ -18,12 +19,9 @@ import {
 
 const PLACEHOLDER_ROWS = [1, 2, 3, 4, 5];
 
-type NavigatorRow = ReturnType<typeof useContactListNavigation>["rows"][number];
-
 const toRecordPath = ({ contact }: NavigatorRow) =>
   `/contacts/${contact.id}/show`;
 
-/** The list a contact was opened from, in the side menu of its record page. */
 export const ContactListNavigator = () => {
   const openedIndex = useContactListState();
   if (openedIndex === undefined) return null;

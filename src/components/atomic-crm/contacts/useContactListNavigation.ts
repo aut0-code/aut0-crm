@@ -17,7 +17,6 @@ const DEFAULT_LIST_PARAMS: Pick<ListParams, "filter" | "sort" | "order"> = {
 const WHOLE_LIST = { page: 1, perPage: 1000 };
 const MAX_ROWS = 25;
 
-/** Router state of a contact opened from the contacts list: its place in that list. */
 export type ContactListState = { contactListIndex: number };
 
 export const useContactListState = () => {
@@ -36,6 +35,19 @@ const getWindow = <T>(rows: T[], currentIndex: number) => {
   return rows.slice(start, start + MAX_ROWS);
 };
 
+export type NavigatorRow = { contact: Contact; state: ContactListState };
+
+const toRow = (contact: Contact, contactListIndex: number): NavigatorRow => ({
+  contact,
+  state: { contactListIndex },
+});
+
+const insertUnmatchedContact = (
+  rows: NavigatorRow[],
+  contact: Contact,
+  index: number,
+) => [...rows.slice(0, index), toRow(contact, index), ...rows.slice(index)];
+
 const hasId = (id: string | undefined) => (record?: RaRecord) =>
   record !== undefined && String(record.id) === id;
 
@@ -50,20 +62,12 @@ export const useContactListNavigation = (openedIndex: number) => {
   });
 
   const isOpen = hasId(id);
-  const listed = (data ?? []).map((contact, contactListIndex) => ({
-    contact,
-    state: { contactListIndex } satisfies ContactListState,
-  }));
+  const listed = (data ?? []).map(toRow);
   const isListed = listed.some(({ contact }) => isOpen(contact));
-  // The open contact leaves the list when an edit makes it stop matching the filter.
   const rows =
-    !data || isListed || !record || !isOpen(record)
-      ? listed
-      : [
-          ...listed.slice(0, openedIndex),
-          { contact: record, state: { contactListIndex: openedIndex } },
-          ...listed.slice(openedIndex),
-        ];
+    data && !isListed && record && isOpen(record)
+      ? insertUnmatchedContact(listed, record, openedIndex)
+      : listed;
   const currentIndex = rows.findIndex(({ contact }) => isOpen(contact));
 
   return {

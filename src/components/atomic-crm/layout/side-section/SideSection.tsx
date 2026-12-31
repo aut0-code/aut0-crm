@@ -20,7 +20,6 @@ export const SideSection = ({
   title: string;
   /** Accessible name of the region, when it differs from the title. */
   label?: string;
-  /** Shown beside the title. */
   actions?: ReactNode;
   children: ReactNode;
 }) => {

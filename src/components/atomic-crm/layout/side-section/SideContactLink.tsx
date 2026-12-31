@@ -21,7 +21,6 @@ export const SideContactLink = ({
   isCurrent = false,
 }: {
   contact: Contact;
-  /** Router state of the contact page. */
   state?: unknown;
   isCurrent?: boolean;
 }) => {

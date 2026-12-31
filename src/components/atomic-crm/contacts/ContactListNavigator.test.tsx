@@ -12,8 +12,7 @@ const MAX_ROWS = 25;
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** Contact 1 has the latest activity, so the default sort lists them by id. */
-const buildContacts = (count: number, overrides: Partial<Contact> = {}) =>
+const buildContactsInListOrder = (count: number) =>
   Array.from({ length: count }, (_, index) =>
     buildContact({
       id: index + 1,
@@ -22,12 +21,11 @@ const buildContacts = (count: number, overrides: Partial<Contact> = {}) =>
       company_name: `Practice ${pad(index + 1)}`,
       last_seen: new Date(Date.UTC(2025, 5, 30 - index)).toISOString(),
       status: "hot",
-      ...overrides,
     }),
   );
 
 const threeHotOneCold = [
-  ...buildContacts(3),
+  ...buildContactsInListOrder(3),
   buildContact({
     id: 4,
     first_name: "Cole",
@@ -185,7 +183,7 @@ describe("ContactListNavigator", () => {
 
   it("shows 25 contacts of a longer list and moves them with the open one", async () => {
     await openList({
-      contacts: buildContacts(30),
+      contacts: buildContactsInListOrder(30),
       search: "&sort=last_seen&order=DESC&page=1&perPage=30",
     });
 
@@ -204,7 +202,7 @@ describe("ContactListNavigator", () => {
   it("keeps the open contact, the buttons and the way back in sight in a long list", async () => {
     await page.viewport(1280, 800);
     await openList({
-      contacts: buildContacts(30),
+      contacts: buildContactsInListOrder(30),
       search: "&sort=last_seen&order=DESC&page=1&perPage=30",
     });
 
