@@ -390,8 +390,8 @@ export const frenchCrmMessages = {
         contact_ids: "Contacts",
         categories: "Catégories",
         amount: "Estimation annuelle",
-        fee_percent: "Honoraires (% des dossiers gagnés)",
-        term_months: "Durée (mois)",
+        fee_percent: "Honoraires, % des dossiers gagnés",
+        term_months: "Durée",
         cases_per_month: "Dossiers par mois",
         win_rate_percent: "Taux de réussite (%)",
         average_award: "Indemnité moyenne",
@@ -402,13 +402,10 @@ export const frenchCrmMessages = {
         lost_reason: "Motif de la perte",
         onboarded_on: "Intégration le",
         first_used_on: "Première utilisation le",
+        sales_id: "Responsable de compte",
       },
       action: {
-        back_to_deal: "Retour à l'affaire",
         create: "Créer une affaire",
-      },
-      field_categories: {
-        misc: "Divers",
       },
       archived: {
         action: "Archiver",
@@ -416,9 +413,6 @@ export const frenchCrmMessages = {
         list_title: "Affaires archivées",
         success: "Affaire archivée",
         title: "Affaire archivée",
-      },
-      inputs: {
-        linked_to: "Lié à",
       },
       moved: {
         error: "Erreur : affaire non déplacée",
@@ -459,7 +453,11 @@ export const frenchCrmMessages = {
         start_discussion: "Passer en discussion",
         mark_won: "Marquer comme gagnée",
         mark_lost: "Marquer comme perdue",
-        final: "Une affaire clôturée ne peut pas être rouverte.",
+        signature_date: "Date de signature",
+        evidence_placeholder:
+          "Où l'accord signé est conservé. N'indiquez aucun détail de patient, de dossier ou d'e-mail.",
+        reason_placeholder:
+          "Un motif court. N'indiquez aucun détail de patient, de dossier ou d'e-mail.",
         future_date: "La date de signature ne peut pas être dans le futur",
         updated: "Étape mise à jour",
         edit_help: "Changez l'étape depuis la page de l'affaire.",

@@ -7,6 +7,13 @@ export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
   return dealStage?.label;
 };
 
+export const MONTHS_PER_YEAR = 12;
+
+export const NEW_DEAL_TERMS = {
+  fee_percent: 15,
+  term_months: MONTHS_PER_YEAR,
+};
+
 const FORMER_DEFAULT_AMOUNT = 0;
 
 export type DealEstimate = Pick<
@@ -40,7 +47,6 @@ export const ESTIMATE_INPUTS = [
 
 export type EstimateInputs = Pick<Deal, (typeof ESTIMATE_INPUTS)[number]>;
 
-const MONTHS_PER_YEAR = 12n;
 const HUNDREDTHS_PER_PERCENT = 100;
 const HUNDREDTHS_PER_WHOLE = 10_000n;
 const AMOUNT_SCALE = HUNDREDTHS_PER_WHOLE * HUNDREDTHS_PER_WHOLE;
@@ -77,7 +83,7 @@ export const computeYearlyEstimate = ({
     toHundredths(win_rate_percent) *
     BigInt(Math.round(average_award)) *
     BigInt(Math.round(cases_per_month)) *
-    MONTHS_PER_YEAR;
+    BigInt(MONTHS_PER_YEAR);
   if (scaledAmount < FOUR_DECIMALS_FROM)
     return Number(divideHalfUp(scaledAmount, AMOUNT_SCALE));
 

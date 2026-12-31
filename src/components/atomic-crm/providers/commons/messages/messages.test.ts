@@ -68,6 +68,8 @@ describe("redesign area messages", () => {
     ["crm.contacts.timeline.someone", "Someone", "Quelqu'un"],
     ["crm.companies.title", "Companies", "Entreprises"],
     ["crm.deals.title", "Deals", "Affaires"],
+    ["crm.deals.form.new_title", "New deal", "Nouvelle affaire"],
+    ["crm.deals.form.edit_title", "Edit deal", "Modifier l'affaire"],
     ["crm.deals.side.title", "Filter deals", "Filtrer les affaires"],
     ["crm.deals.side.label", "Deals tools", "Outils des affaires"],
     ["crm.deals.side.expected_close_options.past-due", "Past due", "En retard"],

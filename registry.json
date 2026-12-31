@@ -607,6 +607,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/validateRequired.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/usePapaParse.tsx",
           "type": "registry:component"
         },
@@ -1012,6 +1016,10 @@
         },
         {
           "path": "src/components/atomic-crm/deals/DealEdit.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/deals/DealDialog.tsx",
           "type": "registry:component"
         },
         {
