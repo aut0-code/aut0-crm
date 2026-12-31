@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Save } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import type { RaRecord } from "ra-core";
 import {
   EditBase,
@@ -18,17 +18,17 @@ import { useCallback, useMemo } from "react";
 import { useFormContext } from "react-hook-form";
 import { Navigate } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toSlug } from "@/lib/toSlug";
-import { ArrayInput } from "@/components/admin/array-input";
-import { AutocompleteInput } from "@/components/admin/autocomplete-input";
-import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
+import { SaveButton } from "@/components/admin/form";
+import { SelectInput } from "@/components/admin/select-input";
 import { TextInput } from "@/components/admin/text-input";
 
 import { isSupabaseBackend } from "../companies/useAccountLinks";
+import { FormSaveBar } from "../layout/FormToolbar";
 import ImageEditorField from "../misc/ImageEditorField";
+import { FormCard, FormSection } from "../misc/redesign/FormSection";
+import { ListSkeleton } from "../misc/redesign/ListSkeleton";
+import { PageTitle } from "../misc/redesign/PageTitle";
 import {
   CONFIGURATION_STORE_KEY,
   useConfigurationContext,
@@ -39,6 +39,7 @@ import { defaultConfiguration } from "../root/defaultConfiguration";
 import { resolveConfiguration } from "../root/useConfigurationLoader";
 import { AccessSettings } from "./AccessSettings";
 import { GoogleConnections } from "./GoogleConnections";
+import { SettingsListInput } from "./SettingsListInput";
 import { SettingsTags } from "./SettingsTags";
 
 const ACCESS_SECTION = {
@@ -153,6 +154,7 @@ const transformFormValues = (data: Record<string, any>) => ({
   } as ConfigurationContextValue,
 });
 
+const HIDE_CLEAR_BUTTON = "[&_button[aria-label]]:hidden";
 const SETTINGS_FORM_RECORD = { id: 1 };
 const SETTINGS_FORM_RESET_OPTIONS = { keepDirtyValues: true };
 const SETTINGS_QUERY_OPTIONS = {
@@ -172,14 +174,10 @@ export const SettingsPage = () => {
 
   if (isPendingAuthenticated || isPendingCanAccess) {
     return (
-      <div
-        role="status"
+      <ListSkeleton
         aria-label={translate("crm.common.loading")}
-        className="mt-4 max-w-2xl space-y-6"
-      >
-        <Skeleton className="h-40" />
-        <Skeleton className="h-40" />
-      </div>
+        className="max-w-[1000px]"
+      />
     );
   }
   if (!canEditConfiguration && !isSupabaseBackend()) {
@@ -187,19 +185,22 @@ export const SettingsPage = () => {
   }
 
   return (
-    <div className="flex gap-8 mt-4">
-      <SettingsNavigation
-        sections={[
-          ...(isSupabaseBackend()
-            ? [ACCESS_SECTION, GOOGLE_CONNECTIONS_SECTION]
-            : []),
-          ...(canEditConfiguration ? CONFIGURATION_SECTIONS : []),
-        ]}
-      />
-      <div className="flex-1 min-w-0 max-w-2xl space-y-6">
-        <AccessSettings />
-        <GoogleConnections />
-        {canEditConfiguration && <ConfigurationSettings />}
+    <div className="flex flex-col gap-6">
+      <PageTitle title={translate("crm.settings.title")} />
+      <div className="flex gap-8">
+        <SettingsNavigation
+          sections={[
+            ...(isSupabaseBackend()
+              ? [ACCESS_SECTION, GOOGLE_CONNECTIONS_SECTION]
+              : []),
+            ...(canEditConfiguration ? CONFIGURATION_SECTIONS : []),
+          ]}
+        />
+        <div className="flex max-w-[1000px] min-w-0 flex-1 flex-col gap-6">
+          <AccessSettings />
+          <GoogleConnections />
+          {canEditConfiguration && <ConfigurationSettings />}
+        </div>
       </div>
     </div>
   );
@@ -214,11 +215,8 @@ const SettingsNavigation = ({
 }) => {
   const translate = useTranslate();
   return (
-    <nav className="hidden md:block w-48 shrink-0">
-      <div className="sticky top-4 space-y-1">
-        <h1 className="text-2xl font-semibold px-3 mb-2">
-          {translate("crm.settings.title")}
-        </h1>
+    <nav className="hidden w-48 shrink-0 md:block">
+      <div className="sticky top-4 flex flex-col gap-1">
         {sections.map((section) => (
           <button
             key={section.id}
@@ -228,7 +226,7 @@ const SettingsNavigation = ({
                 .getElementById(section.id)
                 ?.scrollIntoView({ behavior: "smooth" });
             }}
-            className="block w-full text-left px-3 py-1 text-sm rounded-md hover:text-foreground hover:bg-muted transition-colors"
+            className="w-full rounded-lg px-3 py-2 text-left text-[14.5px] leading-[1.45] text-foreground-soft transition-colors duration-150 hover:bg-panel hover:text-foreground"
           >
             {translate(section.label, { smart_count: 2 })}
           </button>
@@ -336,14 +334,10 @@ const SettingsFormFields = ({ isConfigReady }: { isConfigReady: boolean }) => {
   const translate = useTranslate();
   const currencyChoices = useMemo(() => getCurrencyChoices(), []);
   const {
-    watch,
-    setValue,
     reset,
     formState: { isSubmitting },
   } = useFormContext();
 
-  const dealStages = watch("dealStages");
-  const dealPipelineStatuses: string[] = watch("dealPipelineStatuses") ?? [];
   const stageDisplayName = translate("crm.settings.validation.entities.stages");
   const categoryDisplayName = translate(
     "crm.settings.validation.entities.categories",
@@ -390,242 +384,188 @@ const SettingsFormFields = ({ isConfigReady }: { isConfigReady: boolean }) => {
   );
 
   return (
-    <>
-      <div className="space-y-6">
-        {/* Branding */}
-        <Card id="branding">
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("crm.settings.sections.branding")}
-            </h2>
-            <TextInput source="title" label="crm.settings.app_title" />
-            <div className="flex gap-8">
-              <div className="flex flex-col items-center gap-1">
-                <p className="text-sm text-muted-foreground">
-                  {translate("crm.settings.light_mode_logo")}
-                </p>
-                <ImageEditorField
-                  source="lightModeLogo"
-                  width={100}
-                  height={100}
-                  linkPosition="bottom"
-                  backgroundImageColor="#f5f5f5"
-                />
-              </div>
-              <div className="flex flex-col items-center gap-1">
-                <p className="text-sm text-muted-foreground">
-                  {translate("crm.settings.dark_mode_logo")}
-                </p>
-                <ImageEditorField
-                  source="darkModeLogo"
-                  width={100}
-                  height={100}
-                  linkPosition="bottom"
-                  backgroundImageColor="#1a1a1a"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Companies */}
-        <Card id="companies">
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("resources.companies.name", {
-                smart_count: 2,
-              })}
-            </h2>
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.companies.sectors")}
-            </h3>
-            <ArrayInput
-              source="companySectors"
-              label={false}
-              helperText={false}
+    <FormCard
+      className="overflow-clip"
+      footer={
+        <FormSaveBar
+          className="sticky bottom-0"
+          start={
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() =>
+                reset(
+                  {
+                    ...defaultConfiguration,
+                    lightModeLogo: {
+                      src: defaultConfiguration.lightModeLogo,
+                    },
+                    darkModeLogo: { src: defaultConfiguration.darkModeLogo },
+                  },
+                  { keepDirtyValues: false },
+                )
+              }
             >
-              <SimpleFormIterator disableReordering disableClear>
-                <TextInput source="label" label={false} />
-              </SimpleFormIterator>
-            </ArrayInput>
-          </CardContent>
-        </Card>
-
-        {/* Deals */}
-        <Card id="deals">
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("resources.deals.name", {
-                smart_count: 2,
-              })}
-            </h2>
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.deals.currency")}
-            </h3>
-            <AutocompleteInput
-              source="currency"
-              label={false}
-              choices={currencyChoices}
-              inputText={(choice) => choice?.id}
-              modal
-            />
-
-            <Separator />
-
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.deals.stages")}
-            </h3>
-            <ArrayInput
-              source="dealStages"
-              label={false}
-              helperText={false}
-              validate={validateDealStages}
-            >
-              <SimpleFormIterator disableClear>
-                <TextInput source="label" label={false} />
-              </SimpleFormIterator>
-            </ArrayInput>
-
-            <Separator />
-
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.deals.pipeline_statuses")}
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              {translate("crm.settings.deals.pipeline_help")}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {dealStages?.map(
-                (stage: { value: string; label: string }, idx: number) => {
-                  const isSelected = dealPipelineStatuses.includes(stage.value);
-                  return (
-                    <Button
-                      key={idx}
-                      type="button"
-                      variant={isSelected ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => {
-                        if (isSelected) {
-                          setValue(
-                            "dealPipelineStatuses",
-                            dealPipelineStatuses.filter(
-                              (s) => s !== stage.value,
-                            ),
-                          );
-                        } else {
-                          setValue("dealPipelineStatuses", [
-                            ...dealPipelineStatuses,
-                            stage.value,
-                          ]);
-                        }
-                      }}
-                    >
-                      {stage.label || stage.value}
-                    </Button>
-                  );
-                },
-              )}
-            </div>
-
-            <Separator />
-
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.deals.categories")}
-            </h3>
-            <ArrayInput
-              source="dealCategories"
-              label={false}
-              helperText={false}
-              validate={validateDealCategories}
-            >
-              <SimpleFormIterator disableReordering disableClear>
-                <TextInput source="label" label={false} />
-              </SimpleFormIterator>
-            </ArrayInput>
-          </CardContent>
-        </Card>
-
-        {/* Notes */}
-        <Card id="notes">
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("resources.notes.name", {
-                smart_count: 2,
-              })}
-            </h2>
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.notes.statuses")}
-            </h3>
-            <ArrayInput source="noteStatuses" label={false} helperText={false}>
-              <SimpleFormIterator inline disableReordering disableClear>
-                <TextInput source="label" label={false} className="flex-1" />
-                <ColorInput source="color" />
-              </SimpleFormIterator>
-            </ArrayInput>
-          </CardContent>
-        </Card>
-
-        {/* Tasks */}
-        <Card id="tasks">
-          <CardContent className="space-y-4">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("resources.tasks.name", {
-                smart_count: 2,
-              })}
-            </h2>
-            <h3 className="text-lg font-medium text-muted-foreground">
-              {translate("crm.settings.tasks.types")}
-            </h3>
-            <ArrayInput source="taskTypes" label={false} helperText={false}>
-              <SimpleFormIterator disableReordering disableClear>
-                <TextInput source="label" label={false} />
-              </SimpleFormIterator>
-            </ArrayInput>
-          </CardContent>
-        </Card>
-
-        {/* Tags */}
-        <SettingsTags />
-      </div>
-
-      {/* Sticky save button */}
-      <div className="sticky bottom-0 flex flex-wrap justify-between gap-2 border-t bg-background py-4">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() =>
-            reset(
-              {
-                ...defaultConfiguration,
-                lightModeLogo: {
-                  src: defaultConfiguration.lightModeLogo,
-                },
-                darkModeLogo: { src: defaultConfiguration.darkModeLogo },
-              },
-              { keepDirtyValues: false },
-            )
+              <RotateCcw />
+              {translate("crm.settings.reset_defaults")}
+            </Button>
           }
         >
-          <RotateCcw className="h-4 w-4 mr-1" />
-          {translate("crm.settings.reset_defaults")}
-        </Button>
-        <div className="flex gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             onClick={() => window.history.back()}
           >
             {translate("ra.action.cancel")}
           </Button>
-          <Button type="submit" disabled={isSubmitting || !isConfigReady}>
-            <Save className="h-4 w-4 mr-1" />
-            {isSubmitting
-              ? translate("crm.settings.saving")
-              : translate("ra.action.save")}
-          </Button>
+          <SaveButton
+            disabled={!isConfigReady}
+            label={isSubmitting ? "crm.settings.saving" : "ra.action.save"}
+          />
+        </FormSaveBar>
+      }
+    >
+      <FormSection
+        id="branding"
+        title={translate("crm.settings.sections.branding")}
+      >
+        <TextInput source="title" label="crm.settings.app_title" />
+        <div className="flex flex-wrap gap-8">
+          <LogoInput
+            source="lightModeLogo"
+            label="crm.settings.light_mode_logo"
+            background="#f5f5f5"
+          />
+          <LogoInput
+            source="darkModeLogo"
+            label="crm.settings.dark_mode_logo"
+            background="#1a1a1a"
+          />
         </div>
+      </FormSection>
+
+      <FormSection
+        id="companies"
+        title={translate("resources.companies.name", { smart_count: 2 })}
+      >
+        <SettingsListInput
+          source="companySectors"
+          label="crm.settings.companies.sectors"
+        />
+      </FormSection>
+
+      <FormSection
+        id="deals"
+        title={translate("resources.deals.name", { smart_count: 2 })}
+      >
+        <SelectInput
+          source="currency"
+          label="crm.settings.deals.currency"
+          choices={currencyChoices}
+          className={HIDE_CLEAR_BUTTON}
+        />
+        <SettingsListInput
+          source="dealStages"
+          label="crm.settings.deals.stages"
+          validate={validateDealStages}
+          isReorderable
+        />
+        <PipelineStatusesInput />
+        <SettingsListInput
+          source="dealCategories"
+          label="crm.settings.deals.categories"
+          validate={validateDealCategories}
+        />
+      </FormSection>
+
+      <FormSection
+        id="notes"
+        title={translate("resources.notes.name", { smart_count: 2 })}
+      >
+        <SettingsListInput
+          source="noteStatuses"
+          label="crm.settings.notes.statuses"
+          extraInput={<ColorInput key="color" source="color" />}
+        />
+      </FormSection>
+
+      <FormSection
+        id="tasks"
+        title={translate("resources.tasks.name", { smart_count: 2 })}
+      >
+        <SettingsListInput
+          source="taskTypes"
+          label="crm.settings.tasks.types"
+        />
+      </FormSection>
+
+      <SettingsTags />
+    </FormCard>
+  );
+};
+
+const LogoInput = ({
+  source,
+  label,
+  background,
+}: {
+  source: string;
+  label: string;
+  background: string;
+}) => {
+  const translate = useTranslate();
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <p className="text-sm leading-[1.45] font-medium">{translate(label)}</p>
+      <ImageEditorField
+        source={source}
+        width={100}
+        height={100}
+        linkPosition="bottom"
+        backgroundImageColor={background}
+      />
+    </div>
+  );
+};
+
+const PipelineStatusesInput = () => {
+  const translate = useTranslate();
+  const { watch, setValue } = useFormContext();
+  const stages: { value: string; label: string }[] | undefined =
+    watch("dealStages");
+  const selected: string[] = watch("dealPipelineStatuses") ?? [];
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm leading-[1.45] font-medium">
+        {translate("crm.settings.deals.pipeline_statuses")}
+      </p>
+      <p className="text-sm leading-[1.45] text-muted-foreground">
+        {translate("crm.settings.deals.pipeline_help")}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {stages?.map((stage, index) => {
+          const isSelected = selected.includes(stage.value);
+          return (
+            <Button
+              key={index}
+              type="button"
+              variant={isSelected ? "default" : "secondary"}
+              onClick={() =>
+                setValue(
+                  "dealPipelineStatuses",
+                  isSelected
+                    ? selected.filter((value) => value !== stage.value)
+                    : [...selected, stage.value],
+                )
+              }
+            >
+              {stage.label || stage.value}
+            </Button>
+          );
+        })}
       </div>
-    </>
+    </div>
   );
 };
 
@@ -637,7 +577,7 @@ const ColorInput = ({ source }: { source: string }) => {
       type="color"
       {...field}
       value={field.value || "#000000"}
-      className="w-9 h-9 shrink-0 cursor-pointer appearance-none rounded border bg-transparent p-0.5 [&::-webkit-color-swatch-wrapper]:cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:cursor-pointer [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-none [&::-moz-color-swatch]:cursor-pointer [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-none"
+      className="size-10 shrink-0 cursor-pointer appearance-none rounded-lg border border-input bg-card p-1 [&::-webkit-color-swatch-wrapper]:cursor-pointer [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:cursor-pointer [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-none [&::-moz-color-swatch]:cursor-pointer [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-none"
     />
   );
 };
