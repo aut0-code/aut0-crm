@@ -40,6 +40,21 @@ test("companies says what each company is and who bills for it", async ({
 });
 
 for (const theme of THEMES) {
+  test(`the ${theme} screen opens with nothing under the pointer`, async ({
+    browser,
+  }, testInfo) => {
+    const page = await openScreen({
+      browser,
+      testInfo,
+      screen: "companies",
+      theme,
+    });
+
+    await expect(page.getByRole("table", { name: "Companies" })).toBeVisible();
+    await expect(page.locator(":hover")).toHaveCount(0);
+    await page.context().close();
+  });
+
   for (const region of REGIONS) {
     test(`${theme} companies/${region} matches its reference`, async ({
       browser,
