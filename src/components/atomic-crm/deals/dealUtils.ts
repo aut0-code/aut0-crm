@@ -44,6 +44,12 @@ const MONTHS_PER_YEAR = 12n;
 const HUNDREDTHS_PER_PERCENT = 100;
 const HUNDREDTHS_PER_WHOLE = 10_000n;
 const AMOUNT_SCALE = HUNDREDTHS_PER_WHOLE * HUNDREDTHS_PER_WHOLE;
+// From this amount up, Postgres keeps only 4 decimals of the division by 10000 (select_div_scale in numeric.c).
+const FOUR_DECIMALS_FROM = 2_000_000_000_000n * AMOUNT_SCALE;
+const FOUR_DECIMALS_SCALE = 10_000n;
+
+const divideHalfUp = (dividend: bigint, divisor: bigint) =>
+  (dividend + divisor / 2n) / divisor;
 
 const toHundredths = (percent: number) =>
   BigInt(Math.round(percent * HUNDREDTHS_PER_PERCENT));
@@ -72,7 +78,14 @@ export const computeYearlyEstimate = ({
     BigInt(Math.round(average_award)) *
     BigInt(Math.round(cases_per_month)) *
     MONTHS_PER_YEAR;
-  return Number((scaledAmount + AMOUNT_SCALE / 2n) / AMOUNT_SCALE);
+  if (scaledAmount < FOUR_DECIMALS_FROM)
+    return Number(divideHalfUp(scaledAmount, AMOUNT_SCALE));
+
+  const fourDecimals = divideHalfUp(
+    scaledAmount,
+    AMOUNT_SCALE / FOUR_DECIMALS_SCALE,
+  );
+  return Number(divideHalfUp(fourDecimals, FOUR_DECIMALS_SCALE));
 };
 
 export const findCategoryLabel = (

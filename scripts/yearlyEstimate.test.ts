@@ -52,6 +52,16 @@ it.each([
     inputs: [2_147_483_647, 99.99, 87_654, 99.99],
     amount: 2_258_374_636_442_094,
   },
+  {
+    name: "a division the database rounds up to a half",
+    inputs: [54_844, 86.37, 16_399_529, 21.51],
+    amount: 2_005_141_720_500,
+  },
+  {
+    name: "a division the database keeps just below a half",
+    inputs: [25_840, 94.71, 18_605_256, 35.85],
+    amount: 1_958_819_424_786,
+  },
   { name: "a missing number", inputs: [60, null, 1200, 15], amount: null },
 ])("previews the amount the database saves for $name", async (example) => {
   const [cases_per_month, win_rate_percent, average_award, fee_percent] =

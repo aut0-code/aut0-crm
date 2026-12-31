@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { HttpError, type DataProvider } from "ra-core";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
@@ -68,6 +69,7 @@ const openDeal = async (
 describe("estimate dialog", () => {
   beforeEach(() => page.viewport(1280, 800));
   afterEach(() => {
+    onlineManager.setOnline(true);
     window.location.hash = "";
   });
 
@@ -246,5 +248,108 @@ describe("estimate dialog", () => {
     await expect
       .element(dialog.getByLabelText("Cases a month"))
       .toHaveValue("80");
+  });
+
+  it("holds the edit still until its save finishes", async () => {
+    let finishSave = () => {};
+    const update = vi.fn(
+      (_resource, { data, previousData }) =>
+        new Promise((resolve) => {
+          finishSave = () => resolve({ data: { ...previousData, ...data } });
+        }),
+    ) as DataProvider["update"] & ReturnType<typeof vi.fn>;
+    const { sheet, dialog, openEditor, fill } = await openDeal(
+      { ...NUMBERS, amount: 90720 },
+      { update },
+    );
+    const cases = dialog.getByLabelText("Cases a month");
+    await openEditor();
+    await fill(["80"]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => update.mock.calls.length).toBe(1);
+
+    await userEvent.keyboard("5{Escape}");
+    await dialog.getByRole("button", { name: "Cancel" }).click({ force: true });
+    await userEvent.click(document.body, {
+      position: { x: 5, y: 5 },
+      force: true,
+    });
+
+    await expect.element(dialog).toHaveAttribute("data-open");
+    await expect.element(cases).toHaveValue("80");
+    finishSave();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(sheet).toBeVisible();
+    await openEditor();
+    await fill(["90"]);
+    await expect.element(cases).toHaveValue("90");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      name: "Cancel",
+      dismiss: () =>
+        page
+          .getByRole("dialog", { name: "Estimated fees" })
+          .getByRole("button", { name: "Cancel" })
+          .click(),
+    },
+    { name: "Escape", dismiss: () => userEvent.keyboard("{Escape}") },
+  ])("forgets a refusal after $name", async ({ dismiss }) => {
+    const { dialog, openEditor, fill } = await openDeal(
+      { ...NUMBERS, amount: 90720 },
+      { update: () => Promise.reject(new HttpError("refused", 500)) },
+    );
+    await openEditor();
+    await fill(["80"]);
+    await dialog.getByRole("button", { name: "Save estimate" }).click();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+
+    await dismiss();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await openEditor();
+
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByLabelText("Cases a month"))
+      .toHaveValue("60");
+  });
+
+  it("does not hold the edit while waiting for a connection", async () => {
+    const { dialog, openEditor, fill } = await openDeal(
+      { ...NUMBERS, amount: 90720 },
+      { update: () => Promise.reject(new TypeError("Failed to fetch")) },
+    );
+    await openEditor();
+    await fill(["80"]);
+    onlineManager.setOnline(false);
+
+    await dialog.getByRole("button", { name: "Save estimate" }).click();
+
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { field: "Fee, % of wins", unit: "%" },
+    { field: "Average award, $", unit: "$" },
+  ])("saves nothing when $field is only $unit", async ({ field, unit }) => {
+    const { dialog, readDeal, openEditor } = await openDeal({
+      ...NUMBERS,
+      amount: 90720,
+    });
+    await openEditor();
+    await dialog.getByLabelText(field).fill(unit);
+
+    await dialog.getByRole("button", { name: "Save estimate" }).click();
+
+    await expect
+      .element(dialog.getByLabelText(field))
+      .toHaveAccessibleDescription("Must be a number");
+    expect(await readDeal()).toMatchObject({ ...NUMBERS, amount: 90720 });
   });
 });

@@ -76,6 +76,8 @@ export const EstimateDialog = ({
     undefined,
     {
       mutationMode: "pessimistic",
+      // Offline, a save must fail now: a paused one would hold the dialog open.
+      networkMode: "always",
       onSuccess: () => {
         onOpenChange(false);
         notify("resources.deals.updated", { type: "info" });
@@ -89,14 +91,15 @@ export const EstimateDialog = ({
     },
   );
 
+  // A save closes the dialog, so the edit it closes must be the one it saved.
+  const handleOpenChange = (open: boolean) => {
+    if (isPending) return;
+    reset();
+    onOpenChange(open);
+  };
+
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(open) => {
-        if (!isPending) reset();
-        onOpenChange(open);
-      }}
-    >
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
         finalFocus={() => (isSuccess ? savedFocusRef.current : true)}
@@ -107,7 +110,7 @@ export const EstimateDialog = ({
           deal={deal}
           errorKey={error ? getDealSaveErrorKey(error) : undefined}
           isSaving={isPending}
-          onCancel={() => onOpenChange(false)}
+          onCancel={() => handleOpenChange(false)}
           onSave={(data) =>
             update("deals", { id: deal.id, data, previousData: deal })
           }
@@ -192,6 +195,7 @@ export const EstimateDialogPanel = ({
             })}
             text={texts[source]}
             error={touched[source] ? parsed[source].error : undefined}
+            isReadOnly={isSaving}
             onBlur={() => setTouched({ ...touched, [source]: true })}
             onChange={(text) => {
               setTexts({ ...texts, [source]: text });
@@ -219,7 +223,14 @@ export const EstimateDialogPanel = ({
         <AlertBanner tone="error">{translate(errorKey)}</AlertBanner>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="secondary" size="lg" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          disabled={isSaving}
+          focusableWhenDisabled
+          onClick={onCancel}
+        >
           {translate("ra.action.cancel")}
         </Button>
         <Button
@@ -243,6 +254,7 @@ const EstimateField = ({
   label,
   text,
   error,
+  isReadOnly,
   onBlur,
   onChange,
 }: {
@@ -250,6 +262,7 @@ const EstimateField = ({
   label: string;
   text: string;
   error: ParsedEstimateInput["error"];
+  isReadOnly: boolean;
   onBlur: () => void;
   onChange: (text: string) => void;
 }) => {
@@ -266,6 +279,7 @@ const EstimateField = ({
         inputMode={source.endsWith("_percent") ? "decimal" : "numeric"}
         autoComplete="off"
         value={text}
+        readOnly={isReadOnly}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         onBlur={onBlur}

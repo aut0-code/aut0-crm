@@ -62,8 +62,9 @@ export const parseEstimateInput = (
   source: keyof EstimateInputs,
 ): ParsedEstimateInput => {
   const { max, unit, validate } = RULES[source];
-  const text = (unit ? raw.trim().replace(unit, "") : raw).trim();
-  if (!text) return { value: null };
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null };
+  const text = unit ? trimmed.replace(unit, "").trim() : trimmed;
 
   const refuse = (key: string, options?: Record<string, unknown>) => ({
     value: null,
