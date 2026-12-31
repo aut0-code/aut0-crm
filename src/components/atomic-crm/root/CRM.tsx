@@ -346,7 +346,7 @@ const MobileAdmin = ({
         >
           <Route path=":id/notes/:noteId" element={<NoteShowPage />} />
         </Resource>
-        <Resource name="companies" show={CompanyShow} />
+        <Resource name="companies" show={CompanyShow} edit={companies.edit} />
         <Resource name="deals" {...deals} />
         <Resource name="tasks" list={MobileTasksList} />
       </Admin>

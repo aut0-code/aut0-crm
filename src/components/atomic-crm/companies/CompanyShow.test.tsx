@@ -578,7 +578,7 @@ describe("CompanyShow account roster and billing links", () => {
 
     await expect.element(name).toHaveValue("Unsaved name");
     await expect
-      .element(screen.getByRole("button", { name: "Save" }))
+      .element(screen.getByRole("button", { name: "Save company" }))
       .toBeEnabled();
   });
 
