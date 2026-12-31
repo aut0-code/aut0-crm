@@ -1,4 +1,6 @@
 import type { Deal } from "../types";
+import { getDealEstimate, type DealEstimate } from "./dealUtils";
+import { getMoveRefusal, getNextStages } from "./stages";
 
 export const PROGRESS_STEPS = [
   "initial",
@@ -55,4 +57,28 @@ export const formatEstimate = (
     minimumFractionDigits: 0,
     maximumFractionDigits: MAX_COMPACT_DIGITS,
   }).format(Math.round(amount / unit) * unit);
+};
+
+export type EstimateSummary = {
+  total: number;
+  counted: number;
+  size: number;
+};
+
+export const summarizeEstimates = (deals: DealEstimate[]): EstimateSummary => {
+  const estimates = deals
+    .map(getDealEstimate)
+    .filter((estimate) => estimate != null);
+  return {
+    total: estimates.reduce((sum, estimate) => sum + estimate, 0),
+    counted: estimates.length,
+    size: deals.length,
+  };
+};
+
+export type DropRule = "accepts" | "asks" | "refuses";
+
+export const getDropRule = (from: string, to: string): DropRule => {
+  if (getMoveRefusal(from, to) === null) return "accepts";
+  return getNextStages(from).includes(to) ? "asks" : "refuses";
 };
