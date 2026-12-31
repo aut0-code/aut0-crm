@@ -24,6 +24,7 @@ import { SearchField, TypeSwitch } from "./CompanyListBar";
 import { CompanyFilterGroups } from "./CompanyListFilter";
 import { CurrentVendor, TypePill } from "./CompanyTable";
 import { companyLocation, useSectorLabel } from "./companyWording";
+import { useReturnToPlace } from "./useReturnToPlace";
 
 const TILE_SIZE = 42;
 const FILTERS_OUTSIDE_SHEET = ["company_type"];
@@ -104,6 +105,7 @@ const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {
 
   const isAwaitingFirstMatches =
     isPending || (isPlaceholderData && !data?.length);
+  const savePlace = useReturnToPlace(!isAwaitingFirstMatches);
 
   if (isAwaitingFirstMatches) return <ListSkeleton />;
   if (error && !data) {
@@ -138,7 +140,7 @@ const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {
         {data.map((company) => (
           <RecordContextProvider key={company.id} value={company}>
             <li className="border-b">
-              <CompanyRow company={company} />
+              <CompanyRow company={company} onOpen={savePlace} />
             </li>
           </RecordContextProvider>
         ))}
@@ -148,7 +150,13 @@ const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {
   );
 };
 
-const CompanyRow = ({ company }: { company: Company }) => {
+const CompanyRow = ({
+  company,
+  onOpen,
+}: {
+  company: Company;
+  onOpen: () => void;
+}) => {
   const translate = useTranslate();
   const sector = useSectorLabel(company);
   const details = [sector, companyLocation(company)].filter(Boolean);
@@ -156,6 +164,7 @@ const CompanyRow = ({ company }: { company: Company }) => {
   return (
     <Link
       to={`/companies/${company.id}/show`}
+      onClick={onOpen}
       className="flex gap-3 bg-card px-4 py-[13px] text-[15px] leading-[1.45] text-foreground no-underline transition-colors hover:bg-accent"
     >
       <span aria-hidden className="flex shrink-0 self-start">

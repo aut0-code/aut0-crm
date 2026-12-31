@@ -251,11 +251,18 @@ describe("CompanyListMobile", () => {
     await expect.poll(rowNames).toEqual(["Harbor Practice"]);
   });
 
-  it.each(["Back to list", "browser back"])(
-    "returns to the same place and type with %s",
-    async (wayBack) => {
+  it.each([
+    ["Back to list", "as soon as it scrolls"],
+    ["browser back", "as soon as it scrolls"],
+    ["Back to list", "after a pause"],
+    ["browser back", "after a pause"],
+  ])(
+    "returns to the same place and type with %s when the row is tapped %s",
+    async (wayBack, tapTime) => {
       window.location.hash = "#/companies";
       const store = memoryStore();
+      const savedByRaCore = () =>
+        store.getItem("companies.list.scrollPosition");
       const screen = await renderList({
         companies: NUMBERED_COMPANIES.map((company) => ({
           ...company,
@@ -278,17 +285,25 @@ describe("CompanyListMobile", () => {
         .scrollIntoView();
       const row = screen.getByRole("link", { name: /Company 30/ });
       await expect.element(row).toBeInTheDocument();
+      const scrolled = new Promise((resolve) =>
+        window.addEventListener("scroll", resolve, { once: true }),
+      );
       row.element().scrollIntoView({ block: "center" });
+      await scrolled;
       const { scrollY } = window;
       expect(scrollY).toBeGreaterThan(1000);
-      await expect
-        .poll(() => store.getItem("companies.list.scrollPosition"))
-        .toBe(scrollY);
+      if (tapTime === "after a pause") {
+        await expect.poll(savedByRaCore).toBe(scrollY);
+      }
 
-      await row.click();
+      (row.element() as HTMLElement).click();
       await expect
         .element(screen.getByRole("heading", { name: "Company 30" }))
         .toBeVisible();
+      if (tapTime === "as soon as it scrolls") {
+        // ra-core saves 250 ms after the last scroll, so it reads the company page.
+        await expect.poll(savedByRaCore).toBe(0);
+      }
       if (wayBack === "browser back") window.history.back();
       else await screen.getByRole("button", { name: wayBack }).click();
 

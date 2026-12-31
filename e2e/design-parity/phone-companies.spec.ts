@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   DESIGN_PARITY_PASSWORD,
   readParityData,
@@ -69,6 +69,24 @@ const savedScrollOf = (page: Page) =>
     return key ? Number(localStorage.getItem(key)) : null;
   }, SCROLL_KEY);
 
+// Taps in the page, because a Playwright click can take longer than the 250 ms
+// after which ra-core saves the scroll position. Forgets the saved position first,
+// so that the next one read is the one saved after the tap.
+const scrollToAndTap = (link: Locator) =>
+  link.evaluate(async (element: HTMLElement, suffix) => {
+    Object.keys(localStorage)
+      .filter((name) => name.endsWith(suffix))
+      .forEach((name) => localStorage.removeItem(name));
+    const scrolled = new Promise((resolve) =>
+      window.addEventListener("scroll", resolve, { once: true }),
+    );
+    element.scrollIntoView({ block: "center" });
+    await scrolled;
+    const { scrollY } = window;
+    element.click();
+    return scrollY;
+  }, SCROLL_KEY);
+
 test.describe("the companies list", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -110,12 +128,11 @@ test.describe("the companies list", () => {
     await expect(rows).toHaveCount(PAGE_SIZE);
     await expect(rows.filter({ hasText: "RCM company" })).toHaveCount(0);
     const opened = rows.nth(15).getByRole("link");
-    await opened.scrollIntoViewIfNeeded();
-    const scrollY = await scrollOf(page);
+    const scrollY = await scrollToAndTap(opened);
     expect(scrollY).toBeGreaterThan(500);
-    await expect.poll(() => savedScrollOf(page)).toBe(scrollY);
-    await opened.click();
     await expect(page).toHaveURL(/#\/companies\/[^/]+\/show$/);
+    // ra-core saves 250 ms after the last scroll, so it reads the company page.
+    await expect.poll(() => savedScrollOf(page)).toBe(0);
     await page.getByRole("button", { name: "Back to list" }).click();
 
     await expect(opened).toBeInViewport();
