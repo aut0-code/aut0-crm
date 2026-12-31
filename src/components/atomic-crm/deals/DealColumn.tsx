@@ -39,7 +39,7 @@ export const DealColumn = ({
               "border-dashed border-brand bg-chip-blue-bg",
           )}
         >
-          <div className="flex items-baseline justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">
             <h2
               id={headingId}
               className="text-base leading-[1.45] font-semibold"

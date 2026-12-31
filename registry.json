@@ -836,6 +836,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/deals/useSingleRowKeyboardDrag.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/deals/useDealParticipants.ts",
           "type": "registry:component"
         },

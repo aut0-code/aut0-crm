@@ -12,6 +12,7 @@ import {
   type DataProvider,
 } from "ra-core";
 import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Deal } from "../types";
@@ -19,6 +20,7 @@ import { DealColumn } from "./DealColumn";
 import { getDropRule } from "./dealBoard";
 import type { DealsByStage, PositionedDeal } from "./stages";
 import { getColumnPositions, getDealsByStage, getMoveRefusal } from "./stages";
+import { useSingleRowKeyboardDrag } from "./useSingleRowKeyboardDrag";
 
 export const DealListContent = () => {
   const { dealStages } = useConfigurationContext();
@@ -38,6 +40,8 @@ export const DealListContent = () => {
   // Restores the board after a refused move, when a refetch returns the same deals
   const [refusedMoves, setRefusedMoves] = useState(0);
   const [draggedStage, setDraggedStage] = useState<string | null>(null);
+  const { boardRef, isSingleRow, sensors, endSingleRow } =
+    useSingleRowKeyboardDrag();
 
   useEffect(() => {
     if (unorderedDeals) {
@@ -63,6 +67,7 @@ export const DealListContent = () => {
 
   const onDragEnd: OnDragEndResponder = (result) => {
     setDraggedStage(null);
+    endSingleRow();
     const { destination, source } = result;
 
     if (!destination) {
@@ -114,7 +119,12 @@ export const DealListContent = () => {
   };
 
   return (
-    <DragDropContext onBeforeCapture={onBeforeCapture} onDragEnd={onDragEnd}>
+    <DragDropContext
+      enableDefaultSensors={false}
+      sensors={sensors}
+      onBeforeCapture={onBeforeCapture}
+      onDragEnd={onDragEnd}
+    >
       {isTruncated && (
         <p className="mb-4 text-sm text-muted-foreground">
           {translate("resources.deals.truncated", {
@@ -123,7 +133,13 @@ export const DealListContent = () => {
           })}
         </p>
       )}
-      <div className="flex gap-3.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4 md:flex-wrap">
+      <div
+        ref={boardRef}
+        className={cn(
+          "flex gap-3.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4",
+          !isSingleRow && "md:flex-wrap",
+        )}
+      >
         {dealStages.map((stage) => (
           <DealColumn
             stage={stage.value}
