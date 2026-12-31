@@ -652,6 +652,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/UnderlineTabs.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/Toast.tsx",
           "type": "registry:component"
         },
@@ -668,6 +672,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/SegmentedControl.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/SectionCard.tsx",
           "type": "registry:component"
         },
@@ -680,6 +688,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/redesign/FilterPill.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/redesign/EmptyState.tsx",
           "type": "registry:component"
         },
@@ -689,6 +701,10 @@
         },
         {
           "path": "src/components/atomic-crm/misc/redesign/AlertBanner.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/misc/redesign/AgreementProgress.tsx",
           "type": "registry:component"
         },
         {
