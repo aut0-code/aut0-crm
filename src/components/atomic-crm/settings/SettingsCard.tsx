@@ -9,10 +9,10 @@ export const SettingsCard = ({
   headingRef,
   children,
 }: {
-  id: string;
+  id?: string;
   title: string;
-  description: string;
-  headingRef: Ref<HTMLHeadingElement>;
+  description?: string;
+  headingRef?: Ref<HTMLHeadingElement>;
   children: ReactNode;
 }) => {
   const headingId = useId();
@@ -26,28 +26,38 @@ export const SettingsCard = ({
         <h2
           id={headingId}
           ref={headingRef}
-          tabIndex={-1}
+          tabIndex={headingRef ? -1 : undefined}
           className="text-[18px] font-semibold tracking-[-0.01em]"
         >
           {title}
         </h2>
-        <p className="mt-1 text-[15px] text-foreground-soft">{description}</p>
+        {description && (
+          <p className="mt-1 text-[15px] text-foreground-soft">{description}</p>
+        )}
       </div>
       {children}
     </section>
   );
 };
 
+const ROWS_CLASS = "overflow-clip rounded-xl border";
+const ROW_CLASS = "min-h-16 border-b px-3.5 last:border-b-0 hover:bg-panel";
+
 export const SettingsRows = ({ children }: { children: ReactNode }) => (
-  <ul className="overflow-clip rounded-xl border">{children}</ul>
+  <ul className={ROWS_CLASS}>{children}</ul>
 );
 
 export const SettingsRow = ({ className, ...props }: ComponentProps<"li">) => (
-  <li
-    className={cn(
-      "min-h-16 border-b px-3.5 last:border-b-0 hover:bg-panel",
-      className,
-    )}
-    {...props}
-  />
+  <li className={cn(ROW_CLASS, className)} {...props} />
+);
+
+export const SettingsFieldRows = ({ children }: { children: ReactNode }) => (
+  <div className={ROWS_CLASS}>{children}</div>
+);
+
+export const SettingsFieldRow = ({
+  className,
+  ...props
+}: ComponentProps<"div">) => (
+  <div className={cn(ROW_CLASS, className)} {...props} />
 );
