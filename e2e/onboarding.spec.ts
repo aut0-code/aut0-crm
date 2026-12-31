@@ -86,7 +86,7 @@ test("user onboarding", async ({ page, isMobile, menu, dismissToast }) => {
 
   await page.getByPlaceholder("Add a note").fill("This is a note about Jane.");
   await page
-    .getByRole("button", { name: isMobile ? "Save" : "Add this note" })
+    .getByRole("button", { name: isMobile ? "Save" : "Save note" })
     .click();
 
   // Mobile shows no success snackbar

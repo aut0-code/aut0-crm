@@ -17,6 +17,11 @@ const en = {
     add_follow_up: "Add follow-up",
     more_actions: "More contact actions",
   },
+  note_composer: {
+    status: "Status: %{status}",
+    attach_file: "Attach a file",
+    save: "Save note",
+  },
 } as const;
 
 const fr = {
@@ -35,6 +40,11 @@ const fr = {
     call: "Appeler",
     add_follow_up: "Ajouter une relance",
     more_actions: "Autres actions du contact",
+  },
+  note_composer: {
+    status: "Statut : %{status}",
+    attach_file: "Joindre un fichier",
+    save: "Enregistrer la note",
   },
 } satisfies MessageSchema<typeof en>;
 

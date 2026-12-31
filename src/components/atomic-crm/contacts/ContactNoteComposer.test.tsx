@@ -1,0 +1,191 @@
+import { useDataProvider, type DataProvider } from "ra-core";
+import { render } from "vitest-browser-react";
+import { page, userEvent } from "vitest/browser";
+
+import { buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import type { Contact, ContactNote } from "../types";
+
+const EXISTING_NOTE: ContactNote = {
+  id: 7,
+  contact_id: 1,
+  text: "Met at the fair",
+  date: "2025-01-01T10:00:00.000Z",
+  sales_id: 0,
+  status: "warm",
+  attachments: [],
+};
+
+const renderContact = async ({
+  contact = {},
+  notes = [],
+}: {
+  contact?: Partial<Contact>;
+  notes?: ContactNote[];
+} = {}) => {
+  let dataProvider: DataProvider | null = null;
+  const DataProviderListener = () => {
+    dataProvider = useDataProvider();
+    return null;
+  };
+  const { container } = await render(
+    <StoryWrapper
+      data={{
+        contacts: [buildContact({ id: 1, status: "hot", ...contact })],
+        contact_notes: notes,
+      }}
+      initialEntries={["/contacts/1/show"]}
+      layout={({ children }) => (
+        <>
+          <DataProviderListener />
+          {children}
+        </>
+      )}
+    >
+      {null}
+    </StoryWrapper>,
+  );
+  const saveButton = page.getByRole("button", { name: "Save note" });
+  await expect.element(saveButton).toBeVisible();
+  const readNotes = async () => {
+    const { data } = await dataProvider!.getList<ContactNote>("contact_notes", {
+      filter: { contact_id: 1 },
+      pagination: { page: 1, perPage: 10 },
+      sort: { field: "id", order: "DESC" },
+    });
+    return data;
+  };
+  const readContact = async () =>
+    (await dataProvider!.getOne<Contact>("contacts", { id: 1 })).data;
+  return {
+    container,
+    text: page.getByRole("textbox", { name: "Add a note" }),
+    noteStatus: (label: string) =>
+      page.getByRole("button", { name: `Status: ${label}` }).nth(1),
+    saveButton,
+    readNotes,
+    readContact,
+  };
+};
+
+const chooseHeaderStatus = async (from: string, to: string) => {
+  await page
+    .getByRole("button", { name: `Status: ${from}` })
+    .first()
+    .click();
+  await page.getByRole("menuitemradio", { name: to }).click();
+};
+
+describe("contact note composer", () => {
+  beforeEach(async () => {
+    await page.viewport(1440, 1220);
+  });
+
+  it("saves a note with the chosen status, lists it and clears the text", async () => {
+    const { text, noteStatus, saveButton, readNotes, readContact } =
+      await renderContact();
+
+    await text.fill("Call after the holidays");
+    await noteStatus("Hot").click();
+    await page.getByRole("menuitemradio", { name: "Warm" }).click();
+    await saveButton.click();
+
+    await expect.element(page.getByText("Note added")).toBeVisible();
+    await expect
+      .element(page.getByText("Call after the holidays"))
+      .toBeVisible();
+    await expect.element(text).toHaveValue("");
+    await expect.element(noteStatus("Warm")).toBeVisible();
+    expect(await readNotes()).toMatchObject([
+      {
+        contact_id: 1,
+        sales_id: 0,
+        status: "warm",
+        text: "Call after the holidays",
+      },
+    ]);
+    await expect.poll(async () => (await readContact()).status).toBe("warm");
+  });
+
+  it("adds a note with the contact's status above the earlier one", async () => {
+    const { container, text, saveButton, readNotes } = await renderContact({
+      notes: [EXISTING_NOTE],
+    });
+    await expect.element(page.getByText("Met at the fair")).toBeVisible();
+
+    await text.fill("Second note");
+    await saveButton.click();
+
+    await expect.element(page.getByText("Second note")).toBeVisible();
+    expect(container.textContent).toMatch(/Second note.*Met at the fair/);
+    expect((await readNotes())[0].status).toBe("hot");
+  });
+
+  it("refuses a note of only spaces", async () => {
+    const { text, saveButton, readNotes } = await renderContact();
+
+    await text.fill("   ");
+    await saveButton.click();
+
+    await expect
+      .element(page.getByText("A note or an attachment is required"))
+      .toBeVisible();
+    await expect.element(text).toHaveAttribute("aria-invalid", "true");
+    expect(await readNotes()).toEqual([]);
+  });
+
+  it("saves an attached file without a text, then hides the file field", async () => {
+    const { saveButton, readNotes } = await renderContact();
+    const attach = page.getByRole("button", { name: "Attach a file" });
+    const field = page.getByLabelText("Attachments");
+    await expect.element(field).not.toBeInTheDocument();
+
+    await attach.click();
+    await userEvent.upload(
+      field,
+      new File(["Synthetic"], "agenda.txt", { type: "text/plain" }),
+    );
+    await expect.element(page.getByText("agenda.txt")).toBeVisible();
+    await saveButton.click();
+
+    await expect.element(page.getByText("Note added")).toBeVisible();
+    await expect.element(field).not.toBeInTheDocument();
+    expect(await readNotes()).toMatchObject([
+      { attachments: [{ title: "agenda.txt" }] },
+    ]);
+  });
+
+  it("follows the contact's status without losing the typed text", async () => {
+    const { text, noteStatus } = await renderContact();
+    await text.fill("Half a sentence");
+
+    await chooseHeaderStatus("Hot", "Warm");
+    await expect.element(noteStatus("Warm")).toBeVisible();
+    await expect.element(text).toHaveValue("Half a sentence");
+
+    await chooseHeaderStatus("Warm", "None");
+    await expect.element(noteStatus("None")).toBeVisible();
+  });
+
+  it.each([768, 1024, 1180, 1440, 1920])(
+    "shows the record %i px wide without scrolling sideways",
+    async (width) => {
+      await page.viewport(width, 1220);
+
+      await renderContact({
+        contact: {
+          email_jsonb: [
+            {
+              email: `${"long.synthetic.address.".repeat(3)}@example.com`,
+              type: "Work",
+            },
+          ],
+        },
+        notes: [EXISTING_NOTE],
+      });
+      await expect.element(page.getByText("Met at the fair")).toBeVisible();
+
+      const { scrollWidth, clientWidth } = document.documentElement;
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    },
+  );
+});
