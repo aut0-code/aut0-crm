@@ -140,7 +140,9 @@ const signIn = async (page: Page, email: string) => {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("link", { name: "Contacts" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Contacts", exact: true }),
+  ).toBeVisible();
 };
 
 const signInClient = async (email: string): Promise<SupabaseClient> => {

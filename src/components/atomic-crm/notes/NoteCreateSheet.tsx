@@ -11,7 +11,6 @@ import {
 import { CreateSheet } from "../misc/CreateSheet";
 import { foreignKeyMapping } from "./foreignKeyMapping";
 import { NoteInputsMobile } from "./NoteInputsMobile";
-import { getCurrentDate } from "./utils";
 
 export interface NoteCreateSheetProps {
   open: boolean;
@@ -76,7 +75,7 @@ export const NoteCreateSheet = ({
         [foreignKeyMapping["contacts"]]:
           contact_id ?? data[foreignKeyMapping["contacts"]],
         sales_id: identity.id,
-        date: new Date(data.date || getCurrentDate()).toISOString(),
+        date: new Date().toISOString(),
         status: defaultStatus,
       })}
       mutationOptions={{ onSuccess: handleSuccess }}
