@@ -37,11 +37,11 @@ export const Dashboard = () => {
 
   const isPending = isPendingContact || isPendingContactNotes || isPendingDeal;
 
-  if (!isPending && !totalContact) {
+  if (!isPending && totalContact === 0) {
     return <DashboardStepper step={1} />;
   }
 
-  if (!isPending && !totalContactNotes) {
+  if (!isPending && totalContact && totalContactNotes === 0) {
     return <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />;
   }
 

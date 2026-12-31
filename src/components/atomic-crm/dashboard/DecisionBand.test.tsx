@@ -9,6 +9,8 @@ import {
   createTestAuthProvider,
   StoryWrapper,
 } from "@/test/StoryWrapper";
+import pack from "../../../../docs/design/crm-redesign/regions.json";
+import { Layout } from "../layout/Layout";
 import { i18nProvider } from "../providers/commons/i18nProvider";
 import type {
   ApprovalQueueData,
@@ -292,6 +294,23 @@ describe("DecisionBand", () => {
     expect(screen.container.contains(document.activeElement)).toBe(true);
   });
 
+  it("offers Retry when the full count of a long queue cannot be read", async () => {
+    const loaded = Array.from({ length: 50 }, (_, index) =>
+      buildDraft(100 - index),
+    );
+    server.readQueue.mockResolvedValue(queueOf(loaded));
+    server.readCount.mockRejectedValue(new Error("offline"));
+    await renderBand("desktop");
+    const retry = page.getByRole("button", { name: "Retry" });
+    await expect.element(retry).toBeVisible();
+
+    server.readCount.mockResolvedValue(72);
+    await retry.click();
+
+    await expect.element(heading("72 drafts need your decision")).toBeVisible();
+    await expect.element(retry).not.toBeInTheDocument();
+  });
+
   it("speaks French", async () => {
     await i18nProvider.changeLocale("fr");
 
@@ -382,16 +401,123 @@ describe("Today", () => {
     },
   );
 
-  it("keeps the setup steps of an empty workspace", async () => {
-    await render(
-      <StoryWrapper>
-        <Dashboard />
+  it("puts the phone band where the design has it", async () => {
+    const { viewport, regions } = pack["phone-today"];
+    await page.viewport(viewport[0], viewport[1]);
+
+    const screen = await render(
+      <StoryWrapper
+        data={data}
+        authProvider={{ getIdentity: async () => ({ id: 0, ...APPROVER }) }}
+      >
+        <MobileDashboard />
       </StoryWrapper>,
     );
+    await expect.element(heading("3 drafts need your decision")).toBeVisible();
 
-    await expect.element(heading("What's next?")).toBeVisible();
-    await expect
-      .element(heading("3 drafts are waiting for an approver"))
-      .not.toBeInTheDocument();
+    const { x, y } = screen.container
+      .querySelector('[data-region="decision-band"]')!
+      .getBoundingClientRect();
+    const [left, top] = regions["decision-band"];
+    expect(x).toBeCloseTo(left, 1);
+    expect(y).toBeCloseTo(top, 1);
   });
+
+  it.each([
+    ["no draft was", [], []],
+    ["drafts were", DRAFTS, ["3 drafts are waiting for an approver"]],
+  ])(
+    "offers Retry after a failed refresh when %s pending before",
+    async (_, before, keptHeadings) => {
+      server.readQueue.mockResolvedValue(queueOf(before));
+      server.readCount.mockResolvedValue(before.length);
+      await render(
+        <StoryWrapper data={data} layout={Layout}>
+          <Dashboard />
+        </StoryWrapper>,
+      );
+      const empty = page.getByText("No drafts are waiting for approval.");
+      await expect
+        .element(before.length ? heading(keptHeadings[0]) : empty)
+        .toBeVisible();
+
+      server.readQueue.mockRejectedValue(new Error("offline"));
+      server.readCount.mockResolvedValue(4);
+      await page.getByRole("button", { name: "Refresh" }).click();
+
+      const alert = page.getByRole("alert");
+      await expect
+        .element(alert.getByText("Approvals could not be loaded."))
+        .toBeVisible();
+      await expect.element(empty).not.toBeInTheDocument();
+      for (const kept of keptHeadings) {
+        await expect.element(heading(kept)).toBeVisible();
+      }
+
+      server.readQueue.mockResolvedValue(queueOf([buildDraft(15), ...DRAFTS]));
+      await alert.getByRole("button", { name: "Retry" }).click();
+
+      await expect
+        .element(heading("4 drafts are waiting for an approver"))
+        .toBeVisible();
+      await expect.element(alert).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["contacts", 1, "desktop", Dashboard, 1280],
+    ["contacts", 1, "phone", MobileDashboard, 390],
+    ["contacts", 0, "desktop", Dashboard, 1280],
+    ["contacts", 0, "phone", MobileDashboard, 390],
+    ["contact_notes", 1, "desktop", Dashboard, 1280],
+    ["contact_notes", 1, "phone", MobileDashboard, 390],
+  ] as const)(
+    "keeps the drafts when %s cannot be read and the other total is %i on %s",
+    async (failing, otherTotal, _, Page, width) => {
+      await page.viewport(width, 844);
+      const failure = Promise.withResolvers<never>();
+      const getList = vi.fn(async (resource: string) =>
+        resource === failing
+          ? failure.promise
+          : {
+              data: otherTotal && resource === "contacts" ? data.contacts : [],
+              total: otherTotal,
+            },
+      );
+      await render(
+        <StoryWrapper data={data} dataProvider={{ getList: getList as never }}>
+          <Page />
+        </StoryWrapper>,
+      );
+      const band = heading("3 drafts are waiting for an approver");
+      await expect.element(band).toBeVisible();
+
+      failure.reject(new Error("offline"));
+
+      await expect.element(heading("Latest Activity")).toBeVisible();
+      await expect.element(band).toBeVisible();
+      await expect.element(heading("What's next?")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["desktop", Dashboard, 1280],
+    ["phone", MobileDashboard, 390],
+  ] as const)(
+    "keeps the setup steps of an empty workspace on %s",
+    async (_, Page, width) => {
+      await page.viewport(width, 844);
+
+      await render(
+        <StoryWrapper>
+          <Page />
+        </StoryWrapper>,
+      );
+
+      await expect.element(heading("What's next?")).toBeVisible();
+      await expect
+        .element(heading("3 drafts are waiting for an approver"))
+        .not.toBeInTheDocument();
+    },
+  );
 });

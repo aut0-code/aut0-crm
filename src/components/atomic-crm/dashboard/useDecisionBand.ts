@@ -15,15 +15,16 @@ import {
   type ApprovalQueueItem,
 } from "../providers/supabase/approval-queue";
 
+export type LoadedDrafts = {
+  drafts: ApprovalQueueItem[];
+  total: number;
+  canApprove: boolean;
+};
+
 export type DecisionBandState =
   | { status: "loading" }
-  | { status: "error" }
-  | {
-      status: "ready";
-      drafts: ApprovalQueueItem[];
-      total: number;
-      canApprove: boolean;
-    };
+  | { status: "error"; lastLoaded?: LoadedDrafts }
+  | ({ status: "ready" } & LoadedDrafts);
 
 const NOTHING_PENDING: DecisionBandState = {
   status: "ready",
@@ -61,20 +62,24 @@ export const useDecisionBand = (): {
     meta: { persist: false },
   });
   const total = isTruncated ? count.data : drafts?.length;
+  const hasFailed = queue.isError || (isTruncated && count.isError);
+
+  const getLoadedDrafts = (): LoadedDrafts | undefined => {
+    if (!drafts || total === undefined || isIdentityPending) return undefined;
+    const canApprove =
+      identity?.crmRole === "approver" && identity.actorType !== "agent";
+    return { drafts, total, canApprove };
+  };
 
   const getState = (): DecisionBandState => {
     if (!hasBackend) return NOTHING_PENDING;
-    if (drafts && total !== undefined && !isIdentityPending) {
-      const canApprove =
-        identity?.crmRole === "approver" && identity.actorType !== "agent";
-      return { status: "ready", drafts, total, canApprove };
-    }
-    const hasFailed = drafts ? isTruncated && count.isError : queue.isError;
-    return { status: hasFailed ? "error" : "loading" };
+    const loaded = getLoadedDrafts();
+    if (hasFailed) return { status: "error", lastLoaded: loaded };
+    return loaded ? { status: "ready", ...loaded } : { status: "loading" };
   };
 
   return {
     state: getState(),
-    retry: () => void (drafts ? count : queue).refetch(),
+    retry: () => void (queue.isError ? queue : count).refetch(),
   };
 };

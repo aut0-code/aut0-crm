@@ -11,7 +11,11 @@ import { cn } from "@/lib/utils";
 import { AlertBanner, useDateLabel } from "../misc/redesign";
 import type { ApprovalQueueItem } from "../providers/supabase/approval-queue";
 import { ApprovalQueue } from "./ApprovalQueue";
-import { useDecisionBand, type DecisionBandState } from "./useDecisionBand";
+import {
+  useDecisionBand,
+  type DecisionBandState,
+  type LoadedDrafts,
+} from "./useDecisionBand";
 
 type Variant = "desktop" | "phone";
 
@@ -51,9 +55,20 @@ export const DecisionBandView = ({
     onRetry?.();
   };
   return (
-    <div ref={containerRef} tabIndex={-1} className="outline-none">
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      className="flex flex-col gap-4 outline-none"
+    >
       {state.status === "loading" && <LoadingBand variant={variant} />}
-      {state.status === "error" && <LoadFailure onRetry={retryKeepingFocus} />}
+      {state.status === "error" && (
+        <>
+          <LoadFailure onRetry={retryKeepingFocus} />
+          {state.lastLoaded && state.lastLoaded.drafts.length > 0 && (
+            <PendingBand {...state.lastLoaded} variant={variant} />
+          )}
+        </>
+      )}
       {state.status === "ready" &&
         (state.drafts.length === 0 ? (
           <NothingPending />
@@ -64,18 +79,13 @@ export const DecisionBandView = ({
   );
 };
 
-type PendingBandProps = Omit<
-  Extract<DecisionBandState, { status: "ready" }>,
-  "status"
->;
-
 const PendingBand = ({
   variant,
   ...props
-}: PendingBandProps & { variant: Variant }) =>
+}: LoadedDrafts & { variant: Variant }) =>
   variant === "phone" ? <PhoneBand {...props} /> : <DesktopBand {...props} />;
 
-const DesktopBand = ({ drafts, total, canApprove }: PendingBandProps) => {
+const DesktopBand = ({ drafts, total, canApprove }: LoadedDrafts) => {
   const translate = useTranslateBand();
   const headingId = useId();
   return (
@@ -149,7 +159,7 @@ const DraftRow = ({
   );
 };
 
-const PhoneBand = ({ drafts, total, canApprove }: PendingBandProps) => {
+const PhoneBand = ({ drafts, total, canApprove }: LoadedDrafts) => {
   const translate = useTranslateBand();
   const headingId = useId();
   const [newest] = drafts;

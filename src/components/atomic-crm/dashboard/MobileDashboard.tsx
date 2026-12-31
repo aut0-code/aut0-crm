@@ -64,7 +64,7 @@ export const MobileDashboard = () => {
 
   const isPending = isPendingContact || isPendingContactNotes;
 
-  if (!isPending && !totalContact) {
+  if (!isPending && totalContact === 0) {
     return (
       <Wrapper>
         <DashboardStepper step={1} />
@@ -72,7 +72,7 @@ export const MobileDashboard = () => {
     );
   }
 
-  if (!isPending && !totalContactNotes) {
+  if (!isPending && totalContact && totalContactNotes === 0) {
     return (
       <Wrapper>
         <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
@@ -82,7 +82,7 @@ export const MobileDashboard = () => {
 
   return (
     <Wrapper>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 pt-2">
         <div className="leading-[1.45]">
           <h1 className="text-[27px] leading-[1.15] font-semibold tracking-[-0.02em]">
             {translate("crm.today.title")}
