@@ -6,6 +6,7 @@ const en = {
     today: "Today",
     approvals: "Approvals",
   },
+  breadcrumb: "Breadcrumb",
   role: {
     approver: "Approver",
     administrator: "Administrator",
@@ -25,6 +26,7 @@ const fr = {
     today: "Aujourd’hui",
     approvals: "Approbations",
   },
+  breadcrumb: "Fil d’Ariane",
   role: {
     approver: "Approbateur",
     administrator: "Administrateur",
