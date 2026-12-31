@@ -113,6 +113,12 @@ export const openPage = async ({ browser, screen, theme }: OpenOptions) => {
   return page;
 };
 
+/**
+ * A debounce, such as that of a live search, never ends on the fixed clock of
+ * openPage. Call this before typing into one: time then runs on from the same instant.
+ */
+export const startClock = (page: Page) => page.clock.setSystemTime(now);
+
 const watchRequests = (page: Page) => {
   const pending = new Set<Request>();
   const settle = (request: Request) => pending.delete(request);

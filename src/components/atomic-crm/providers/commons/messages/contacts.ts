@@ -7,6 +7,22 @@ const en = {
   import: "Import",
   new: "New contact",
   search: "Search contacts",
+  load_error: "Contacts could not be loaded.",
+  empty: {
+    title: "No contacts yet",
+    description: "Import a list or add the first person by hand.",
+  },
+  no_match: {
+    title: "No contacts match these filters",
+    description: "Remove a filter to see more people.",
+    clear: "Clear filters",
+  },
+  selection: {
+    label:
+      "Actions for %{smart_count} selected contact |||| Actions for %{smart_count} selected contacts",
+    count: "%{smart_count} selected",
+    clear: "Clear selection",
+  },
   no_match_description: "Remove a filter to see more people.",
   totals: {
     at_companies: "%{people} at %{companies}",
@@ -165,6 +181,22 @@ const fr = {
   import: "Importer",
   new: "Nouveau contact",
   search: "Rechercher des contacts",
+  load_error: "Impossible de charger les contacts.",
+  empty: {
+    title: "Aucun contact pour le moment",
+    description: "Importez une liste ou ajoutez la première personne.",
+  },
+  no_match: {
+    title: "Aucun contact ne correspond à ces filtres",
+    description: "Retirez un filtre pour voir plus de personnes.",
+    clear: "Effacer les filtres",
+  },
+  selection: {
+    label:
+      "Actions pour %{smart_count} contact sélectionné |||| Actions pour %{smart_count} contacts sélectionnés",
+    count: "%{smart_count} sélectionné |||| %{smart_count} sélectionnés",
+    clear: "Effacer la sélection",
+  },
   no_match_description: "Retirez un filtre pour voir plus de personnes.",
   totals: {
     at_companies: "%{people} dans %{companies}",

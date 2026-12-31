@@ -214,7 +214,7 @@ const renderTimeline = async (
           ),
       }}
     >
-      <RecordTimeline contact={contact} />
+      <RecordTimeline subject={{ kind: "contact", record: contact }} />
     </StoryWrapper>,
   );
   return { container, base };
