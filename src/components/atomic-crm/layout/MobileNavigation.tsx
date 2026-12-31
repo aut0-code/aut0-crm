@@ -1,4 +1,3 @@
-import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,112 +6,122 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
-  Home,
+  Inbox,
   ListTodo,
+  type LucideIcon,
+  Menu,
   Plus,
-  Settings,
+  Stethoscope,
   StickyNote,
+  Sun,
   UserPlus,
-  Users,
 } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation, useMatch } from "react-router";
 import { ContactCreateSheet } from "../contacts/ContactCreateSheet";
 import { useState } from "react";
+import { ApprovalQueue } from "../dashboard/ApprovalQueue";
+import { ChangelogPage } from "../misc/ChangelogPage";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
+import { ProfilePage } from "../settings/ProfilePage";
+import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
+import { MorePage } from "./MorePage";
+import { useApprovalBadge } from "./useApprovalBadge";
+
+type Tab = {
+  to: string;
+  patterns: string[];
+  label: string;
+  Icon: LucideIcon;
+};
+
+const TODAY: Tab = {
+  to: "/",
+  patterns: ["/"],
+  label: "crm.layout.nav.today",
+  Icon: Sun,
+};
+const APPROVALS: Tab = {
+  to: ApprovalQueue.path,
+  patterns: [`${ApprovalQueue.path}/*`],
+  label: "crm.layout.nav.approvals",
+  Icon: Inbox,
+};
+const CONTACTS: Tab = {
+  to: "/contacts",
+  patterns: ["/contacts/*"],
+  label: "resources.contacts.name",
+  Icon: Stethoscope,
+};
+const MORE: Tab = {
+  to: MorePage.path,
+  patterns: [
+    MorePage.path,
+    "/tasks/*",
+    "/companies/*",
+    "/deals/*",
+    ProfilePage.path,
+    SettingsPageMobile.path,
+    ChangelogPage.path,
+  ],
+  label: "crm.layout.more",
+  Icon: Menu,
+};
 
 export const MobileNavigation = () => {
-  const location = useLocation();
   const translate = useTranslate();
-
-  let currentPath: string | boolean = "/";
-  if (matchPath("/", location.pathname)) {
-    currentPath = "/";
-  } else if (matchPath("/contacts/*", location.pathname)) {
-    currentPath = "/contacts";
-  } else if (matchPath("/companies/*", location.pathname)) {
-    currentPath = "/companies";
-  } else if (matchPath("/tasks/*", location.pathname)) {
-    currentPath = "/tasks";
-  } else if (matchPath("/deals/*", location.pathname)) {
-    currentPath = "/deals";
-  } else {
-    currentPath = false;
-  }
-
-  // Check if the app is running as a PWA (standalone mode)
-  const isPwa = window.matchMedia("(display-mode: standalone)").matches;
-  // Check if it's iOS on the web
-  const isWebiOS = /iPad|iPod|iPhone/.test(window.navigator.userAgent);
+  const approvalBadge = useApprovalBadge();
 
   return (
     <nav
+      data-region="tab-bar"
       aria-label={translate("crm.navigation.label")}
-      className="fixed bottom-0 left-0 right-0 z-50 bg-secondary h-14"
-      style={{
-        // iOS bug: even though viewport is set correctly, the bottom safe area inset is not accounted for
-        // So we manually add some padding to avoid the navigation being too close to the home bar
-        paddingBottom: isPwa && isWebiOS ? 15 : undefined,
-        // We use box-sizing: border-box, so the height contains the padding.
-        // To actually increase the padding, we need to increase the height as well
-        height:
-          "calc(var(--spacing)) * 6" + (isPwa && isWebiOS ? " + 15px" : ""),
-      }}
+      className="fixed inset-x-0 bottom-0 z-50 flex border-t border-border bg-card pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))]"
     >
-      <div className="flex justify-center">
-        <>
-          <NavigationButton
-            href="/"
-            Icon={Home}
-            label={translate("ra.page.dashboard")}
-            isActive={currentPath === "/"}
-          />
-          <NavigationButton
-            href="/contacts"
-            Icon={Users}
-            label={translate("resources.contacts.name", {
-              smart_count: 2,
-            })}
-            isActive={currentPath === "/contacts"}
-          />
-          <CreateButton />
-          <NavigationButton
-            href="/tasks"
-            Icon={ListTodo}
-            label={translate("resources.tasks.name", { smart_count: 2 })}
-            isActive={currentPath === "/tasks"}
-          />
-          <SettingsButton />
-        </>
-      </div>
+      <TabLink {...TODAY} />
+      <TabLink {...APPROVALS} badge={approvalBadge} />
+      <CreateButton />
+      <TabLink {...CONTACTS} />
+      <TabLink {...MORE} />
     </nav>
   );
 };
 
-const NavigationButton = ({
-  href,
-  Icon,
+const TabLink = ({
+  to,
+  patterns,
   label,
-  isActive,
-}: {
-  href: string;
-  Icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  label: string;
-  isActive: boolean;
-}) => (
-  <Link
-    to={href}
-    className={cn(
-      buttonVariants({ variant: "ghost" }),
-      "flex-col gap-1 h-auto py-2 px-1 rounded-md w-16",
-      isActive ? null : "text-muted-foreground",
-    )}
-  >
-    <Icon className="size-6" />
-    <span className="text-[0.6rem] font-medium">{label}</span>
-  </Link>
-);
+  Icon,
+  badge,
+}: Tab & { badge?: string | null }) => {
+  const translate = useTranslate();
+  const { pathname } = useLocation();
+  const isActive = patterns.some((pattern) => matchPath(pattern, pathname));
+
+  return (
+    <Link
+      to={to}
+      aria-current={isActive ? "page" : undefined}
+      className={cn(
+        "flex h-15 flex-1 flex-col items-center justify-center gap-1 text-[12px] leading-[1.45] no-underline",
+        isActive
+          ? "font-semibold text-link"
+          : "font-medium text-muted-foreground",
+      )}
+    >
+      <span className="relative">
+        <Icon aria-hidden className="size-[22px] stroke-[1.75]" />
+        {badge && (
+          <span className="absolute -top-[5px] -right-[11px] h-[17px] min-w-[17px] rounded-full bg-nav-badge px-1 text-center text-[11px] leading-[17px] font-semibold text-white">
+            {badge}
+          </span>
+        )}
+      </span>
+      {translate(label, { smart_count: 2 })}
+    </Link>
+  );
+};
 
 const CreateButton = () => {
   const translate = useTranslate();
@@ -139,16 +148,12 @@ const CreateButton = () => {
       />
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={
-            <Button
-              variant="default"
-              size="icon"
-              className="h-16 w-16 rounded-full -mt-3"
-              aria-label={translate("ra.action.create")}
-            />
-          }
+          aria-label={translate("ra.action.create")}
+          className="flex h-15 flex-1 items-center justify-center px-1.5"
         >
-          <Plus className="size-10" />
+          <span className="flex size-[46px] items-center justify-center rounded-full bg-primary text-primary-foreground">
+            <Plus aria-hidden className="size-[22px] stroke-[1.75]" />
+          </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center">
           <DropdownMenuItem
@@ -181,20 +186,5 @@ const CreateButton = () => {
         </DropdownMenuContent>
       </DropdownMenu>
     </>
-  );
-};
-
-const SettingsButton = () => {
-  const translate = useTranslate();
-  const location = useLocation();
-  const isActive = !!matchPath("/settings", location.pathname);
-
-  return (
-    <NavigationButton
-      href="/settings"
-      Icon={Settings}
-      label={translate("crm.settings.title")}
-      isActive={isActive}
-    />
   );
 };

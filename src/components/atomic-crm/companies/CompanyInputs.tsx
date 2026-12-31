@@ -1,17 +1,19 @@
-import { required, useRecordContext, useTranslate } from "ra-core";
+import type { ReactNode } from "react";
+import { required, useNavigate, useRecordContext, useTranslate } from "ra-core";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { TextInput } from "@/components/admin/text-input";
 import { SelectInput } from "@/components/admin/select-input";
 import { ArrayInput } from "@/components/admin/array-input";
 import { SimpleFormIterator } from "@/components/admin/simple-form-iterator";
-import { Separator } from "@/components/ui/separator";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { SaveButton } from "@/components/admin/form";
+import { Button } from "@/components/ui/button";
 
+import { FormSaveBar } from "../layout/FormToolbar";
 import ImageEditorField from "../misc/ImageEditorField";
 import { isLinkedinUrl } from "../misc/isLinkedInUrl";
+import { FormCard, FormRow, FormSection } from "../misc/redesign/FormSection";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import type { Company, CompanyType, Sale } from "../types";
-import { AccountLinks } from "./AccountLinks";
 import { CompanyVendorInputs } from "./CompanyVendorInputs";
 import { getTranslatedCompanySizeLabel } from "./getTranslatedCompanySizeLabel";
 import { sizes } from "./sizes";
@@ -40,139 +42,171 @@ const refuseRcmWithVendorFacts = (
 
 const validateCompanyType = [required(), refuseRcmWithVendorFacts];
 
-export const CompanyInputs = () => {
-  const isMobile = useIsMobile();
-  const record = useRecordContext<Company>();
+const PAIRED_FIELD = "min-w-0 flex-[1_1_220px]";
 
+export const CompanyFormCard = ({
+  saveLabel,
+  deleteButton,
+}: {
+  saveLabel: string;
+  deleteButton?: ReactNode;
+}) => {
+  const translate = useTranslate();
+  const navigate = useNavigate();
   return (
-    <div className="flex flex-col gap-4 p-1">
-      <CompanyDisplayInputs />
-      <div className={`flex gap-6 ${isMobile ? "flex-col" : "flex-row"}`}>
-        <div className="flex flex-col gap-10 flex-1">
-          <CompanyContactInputs />
-          <CompanyContextInputs />
-          <CompanyVendorInputs />
-        </div>
-        <Separator orientation={isMobile ? "horizontal" : "vertical"} />
-        <div className="flex flex-col gap-8 flex-1">
-          <CompanyAddressInputs />
-          <CompanyAdditionalInformationInputs />
-        </div>
-      </div>
-      {record?.id != null && <AccountLinks companyId={record.id} />}
-    </div>
+    <FormCard
+      data-region="form"
+      footer={
+        <FormSaveBar role="toolbar" start={deleteButton}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            onClick={() => navigate(-1)}
+          >
+            {translate("ra.action.cancel")}
+          </Button>
+          <SaveButton className="h-10" icon={null} label={saveLabel} />
+        </FormSaveBar>
+      }
+    >
+      <CompanySection />
+      <ContactDetailsSection />
+      <ContextSection />
+    </FormCard>
   );
 };
 
-const CompanyDisplayInputs = () => {
+const CompanySection = () => {
   const translate = useTranslate();
   const record = useRecordContext<Company>();
-  return (
-    <div className="flex gap-4 flex-1 flex-row">
-      <ImageEditorField
-        source="logo"
-        type="avatar"
-        width={60}
-        height={60}
-        emptyText={record?.name?.charAt(0)}
-        linkPosition="bottom"
-      />
-      <TextInput
-        source="name"
-        className="w-full h-fit"
-        validate={required()}
-        helperText={false}
-        placeholder={translate("resources.companies.fields.name", {
-          _: "Company name",
-        })}
-      />
-    </div>
-  );
-};
-
-const CompanyContactInputs = () => {
-  const translate = useTranslate();
-  return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.companies.field_categories.contact", {
-          _: "Company info",
-        })}
-      </h6>
-      <TextInput source="website" helperText={false} validate={isUrl} />
-      <TextInput
-        source="linkedin_url"
-        helperText={false}
-        validate={isLinkedinUrl}
-      />
-      <TextInput source="phone_number" helperText={false} />
-    </div>
-  );
-};
-
-const CompanyContextInputs = () => {
-  const translate = useTranslate();
   const { companySectors } = useConfigurationContext();
   const translatedSizes = sizes.map((size) => ({
     ...size,
     name: getTranslatedCompanySizeLabel(size, translate),
   }));
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.companies.field_categories.context", {
-          _: "Context",
-        })}
-      </h6>
-      <SelectInput
-        source="company_type"
-        choices={companyTypeChoices}
-        validate={validateCompanyType}
+    <FormSection
+      title={translate("crm.forms.company_section")}
+      note={translate("crm.forms.company_note")}
+    >
+      <TextInput
+        source="name"
+        label={<RequiredLabel source="name" />}
+        validate={required()}
         helperText={false}
       />
-      <SelectInput
-        source="sector"
-        choices={companySectors}
-        optionText="label"
-        optionValue="value"
-        helperText={false}
-      />
-      <SelectInput source="size" choices={translatedSizes} helperText={false} />
-      <TextInput source="revenue" helperText={false} />
+      <TopAlignedRow>
+        <SelectInput
+          source="company_type"
+          label={<RequiredLabel source="company_type" />}
+          choices={companyTypeChoices}
+          validate={validateCompanyType}
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+        <SelectInput
+          source="sector"
+          choices={companySectors}
+          optionText="label"
+          optionValue="value"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+      </TopAlignedRow>
+      <TopAlignedRow>
+        <SelectInput
+          source="size"
+          choices={translatedSizes}
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+        <TextInput
+          source="revenue"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+      </TopAlignedRow>
       <TextInput source="tax_identifier" helperText={false} />
-    </div>
+      <CompanyVendorInputs />
+      <div className="self-start">
+        <ImageEditorField
+          source="logo"
+          type="avatar"
+          width={60}
+          height={60}
+          emptyText={record?.name?.charAt(0)}
+          linkPosition="bottom"
+        />
+      </div>
+    </FormSection>
   );
 };
 
-const CompanyAddressInputs = () => {
+const ContactDetailsSection = () => {
   const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.companies.field_categories.address", {
-          _: "Address",
-        })}
-      </h6>
+    <FormSection
+      title={translate("crm.forms.contact_details_section")}
+      note={translate("crm.forms.contact_details_note")}
+    >
+      <TopAlignedRow>
+        <TextInput
+          source="website"
+          helperText={false}
+          validate={isUrl}
+          className={PAIRED_FIELD}
+        />
+        <TextInput
+          source="linkedin_url"
+          helperText={false}
+          validate={isLinkedinUrl}
+          className={PAIRED_FIELD}
+        />
+      </TopAlignedRow>
+      <TextInput source="phone_number" helperText={false} />
       <TextInput source="address" helperText={false} />
-      <TextInput source="city" helperText={false} />
-      <TextInput source="zipcode" helperText={false} />
-      <TextInput source="state_abbr" helperText={false} />
-      <TextInput source="country" helperText={false} />
-    </div>
+      <TopAlignedRow>
+        <TextInput source="city" helperText={false} className={PAIRED_FIELD} />
+        <TextInput
+          source="zipcode"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+      </TopAlignedRow>
+      <TopAlignedRow>
+        <TextInput
+          source="state_abbr"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+        <TextInput
+          source="country"
+          helperText={false}
+          className={PAIRED_FIELD}
+        />
+      </TopAlignedRow>
+    </FormSection>
   );
 };
 
-const CompanyAdditionalInformationInputs = () => {
+const ContextSection = () => {
   const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.companies.field_categories.additional_info", {
-          _: "Additional information",
-        })}
-      </h6>
+    <FormSection
+      title={translate("crm.forms.context_section")}
+      note={translate("crm.forms.context_note")}
+    >
       <TextInput source="description" multiline helperText={false} />
-      <ArrayInput source="context_links" helperText={false}>
+      <ArrayInput
+        source="context_links"
+        label={
+          <span className="text-foreground">
+            {translate("resources.companies.fields.context_links")}
+          </span>
+        }
+        helperText={false}
+      >
         <SimpleFormIterator disableReordering fullWidth getItemLabel={false}>
           <TextInput
             source=""
@@ -191,8 +225,19 @@ const CompanyAdditionalInformationInputs = () => {
       >
         <SelectInput helperText={false} optionText={saleOptionRenderer} />
       </ReferenceInput>
-    </div>
+    </FormSection>
   );
+};
+
+const TopAlignedRow = ({ children }: { children: ReactNode }) => (
+  <FormRow className="items-start">{children}</FormRow>
+);
+
+const RequiredLabel = ({ source }: { source: keyof Company }) => {
+  const translate = useTranslate();
+  return translate("crm.forms.required_field", {
+    field: translate(`resources.companies.fields.${source}`),
+  });
 };
 
 const saleOptionRenderer = (choice: Sale) =>

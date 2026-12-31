@@ -219,7 +219,6 @@ export const englishCrmMessages = {
         error: "Failed to merge contacts",
         merging: "Merging...",
         no_additional_data: "No additional data to merge",
-        select_target: "Please select a contact to merge with",
         success: "Contacts merged successfully",
         target_contact: "Target Contact (will be kept)",
         title: "Merge Contact",
@@ -718,7 +717,6 @@ export const englishCrmMessages = {
         progress: "%{step}/3 done",
         whats_next: "What's next?",
       },
-      upcoming_tasks: "Upcoming Tasks",
     },
     data_import: {
       button: "Import CSV",

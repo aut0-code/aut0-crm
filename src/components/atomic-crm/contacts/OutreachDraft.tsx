@@ -1,6 +1,6 @@
 import { Bot, Pencil, PenLine } from "lucide-react";
 import { useRecordContext, useTranslate } from "ra-core";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,13 @@ import {
   OutreachDraftPreview,
   type OutreachStatus,
 } from "./OutreachDraftPreview";
+import {
+  OutreachDraftContext,
+  useOutreachDraftContext,
+  type EditedDraft,
+} from "./outreachDraftContext";
 import { useContactOutreach } from "./useContactOutreach";
 import { useOutreachDrafts, type DraftContent } from "./useOutreachDrafts";
-
-type EditedDraft = { draft: Draft; saved: DraftContent };
 
 const STATE_VARIANTS = {
   pending: "outline",
@@ -34,7 +37,7 @@ const STATE_VARIANTS = {
 export const OutreachDraft = () => {
   const record = useRecordContext<Contact>();
   return record && isSupabaseBackend() ? (
-    <OutreachDraftSection key={record.id} contact={record} />
+    <OutreachDraftSection contact={record} />
   ) : null;
 };
 
@@ -49,11 +52,15 @@ const toContent = (
   { contact_id: _contact, deal_id: _deal, ...recipient }: DraftRecipient,
 ): DraftContent => ({ channel, ...recipient });
 
-const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
-  const translate = useTranslateDraft();
+export const OutreachDraftProvider = ({
+  contact,
+  children,
+}: {
+  contact: Contact;
+  children: ReactNode;
+}) => {
   const status = useContactOutreach(contact);
-  const { data, isError, isPending, refetch } = useOutreachDrafts(contact.id);
-  const sectionRef = useRef<HTMLDivElement>(null);
+  const draftsRef = useRef<HTMLDivElement>(null);
   const hasSaved = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [edited, setEdited] = useState<EditedDraft | null>(null);
@@ -67,9 +74,39 @@ const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
   };
 
   return (
+    <OutreachDraftContext.Provider value={{ status, openEditor, draftsRef }}>
+      {children}
+      <Dialog open={isOpen} onOpenChange={setIsOpen} disablePointerDismissal>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-lg sm:max-w-lg"
+          finalFocus={() => (hasSaved.current ? draftsRef.current : true)}
+        >
+          <OutreachDraftEditor
+            key={editorKey}
+            contact={contact}
+            status={status}
+            draft={edited?.draft ?? null}
+            saved={edited?.saved ?? null}
+            onSaved={() => {
+              hasSaved.current = true;
+              setIsOpen(false);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    </OutreachDraftContext.Provider>
+  );
+};
+
+const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
+  const translate = useTranslateDraft();
+  const { status, openEditor, draftsRef } = useOutreachDraftContext();
+  const { data, isError, isPending, refetch } = useOutreachDrafts(contact.id);
+
+  return (
     <AsideSection title={translate("title")}>
       <div
-        ref={sectionRef}
+        ref={draftsRef}
         tabIndex={-1}
         className="flex flex-col gap-3 outline-none"
       >
@@ -84,7 +121,7 @@ const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
             message={translate("load_error")}
             onRetry={() => {
               // Retry disappears once used, which would lose the keyboard focus.
-              sectionRef.current?.focus();
+              draftsRef.current?.focus();
               refetch();
             }}
           />
@@ -110,24 +147,6 @@ const OutreachDraftSection = ({ contact }: { contact: Contact }) => {
           <ComposeAction status={status} onCompose={() => openEditor(null)} />
         )}
       </div>
-      <Dialog open={isOpen} onOpenChange={setIsOpen} disablePointerDismissal>
-        <DialogContent
-          className="max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-lg sm:max-w-lg"
-          finalFocus={() => (hasSaved.current ? sectionRef.current : true)}
-        >
-          <OutreachDraftEditor
-            key={editorKey}
-            contact={contact}
-            status={status}
-            draft={edited?.draft ?? null}
-            saved={edited?.saved ?? null}
-            onSaved={() => {
-              hasSaved.current = true;
-              setIsOpen(false);
-            }}
-          />
-        </DialogContent>
-      </Dialog>
     </AsideSection>
   );
 };

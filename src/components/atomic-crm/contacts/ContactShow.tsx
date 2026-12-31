@@ -28,10 +28,13 @@ import { ContactStatusSelector } from "./ContactInputs";
 import { ContactPersonalInfo } from "./ContactPersonalInfo";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { ContactTasksList } from "./ContactTasksList";
-import { OutreachDraft } from "./OutreachDraft";
+import { OutreachDraft, OutreachDraftProvider } from "./OutreachDraft";
+import { useOutreachDraftContext } from "./outreachDraftContext";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ContactAside } from "./ContactAside";
+import { ContactHeader } from "./ContactHeader";
+import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
 import { useContactProspect } from "./useContactProspect";
 import { useTrackRecentContact } from "./useRecentContacts";
@@ -96,7 +99,7 @@ const ContactShowContentMobile = () => {
   const taskCount = record.nb_tasks ?? 0;
 
   return (
-    <>
+    <OutreachDraftProvider key={record.id} contact={record}>
       {/* We need to repeat the note creation sheet here to support the note 
       create button that is rendered when there are no notes. */}
       <NoteCreateSheet
@@ -269,77 +272,59 @@ const ContactShowContentMobile = () => {
           </TabsContent>
         </Tabs>
       </MobileContent>
-    </>
+    </OutreachDraftProvider>
   );
 };
 
 const ContactShowContent = () => {
-  const translate = useTranslate();
   const { record, isPending } = useShowContext<Contact>();
-  const { prospect } = useContactProspect(record);
   useTrackRecentContact();
   if (isPending || !record) return null;
 
   return (
-    <div className="mt-2 mb-2 flex flex-wrap gap-8">
-      <div className="min-w-0 flex-[1_1_440px]">
-        <Card>
-          <CardContent>
-            <div className="flex">
-              <Avatar />
-              <div className="ml-2 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h5 className="text-xl font-semibold">
-                    <RecordRepresentation />
-                  </h5>
-                  <ProspectStatusBadge prospect={prospect} />
-                </div>
-                <div className="inline-flex text-sm text-muted-foreground">
-                  {record.title && record.company_id != null
-                    ? `${translate("resources.contacts.position_at", {
-                        title: record.title,
-                      })} `
-                    : record.title}
-                  {record.company_id != null && (
-                    <ReferenceField
-                      source="company_id"
-                      reference="companies"
-                      link="show"
-                    >
-                      &nbsp;
-                      <TextField source="name" />
-                    </ReferenceField>
-                  )}
-                </div>
-              </div>
-              <div>
-                <ReferenceField
-                  source="company_id"
-                  reference="companies"
-                  link="show"
-                  className="no-underline"
-                >
-                  <CompanyAvatar />
-                </ReferenceField>
-              </div>
-            </div>
-            <InfiniteListBase
-              resource="contact_notes"
-              filter={{ contact_id: record.id }}
-              sort={{ field: "date", order: "DESC" }}
-              perPage={25}
-              disableSyncWithLocation
-              storeKey={false}
-              empty={
-                <NoteCreate reference="contacts" showStatus className="mt-4" />
-              }
-            >
-              <NotesIterator reference="contacts" showStatus />
-            </InfiniteListBase>
-          </CardContent>
-        </Card>
+    <OutreachDraftProvider key={record.id} contact={record}>
+      <ContactRecord record={record} />
+    </OutreachDraftProvider>
+  );
+};
+
+const ContactRecord = ({ record }: { record: Contact }) => {
+  const {
+    status: { prospect, outreach },
+  } = useOutreachDraftContext();
+  return (
+    <div className="flex flex-col gap-6">
+      <ContactRestrictionAlert
+        restrictionCodes={outreach?.restrictionCodes ?? []}
+      />
+      <ContactHeader record={record} />
+      <div className="mb-2 flex flex-wrap gap-8">
+        <div className="min-w-0 flex-[1_1_440px]">
+          <Card>
+            <CardContent>
+              <ProspectStatusBadge prospect={prospect} />
+              <InfiniteListBase
+                resource="contact_notes"
+                filter={{ contact_id: record.id }}
+                sort={{ field: "date", order: "DESC" }}
+                perPage={25}
+                disableSyncWithLocation
+                storeKey={false}
+                empty={
+                  <NoteCreate
+                    reference="contacts"
+                    showStatus
+                    className="mt-4"
+                  />
+                }
+              >
+                <NotesIterator reference="contacts" showStatus />
+              </InfiniteListBase>
+            </CardContent>
+          </Card>
+        </div>
+        <ContactAside />
       </div>
-      <ContactAside />
     </div>
   );
 };

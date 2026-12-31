@@ -1,3 +1,4 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { ReferenceManyField } from "@/components/admin/reference-many-field";
 import { SortButton } from "@/components/admin/sort-button";
 import { buttonVariants } from "@/components/ui/button";
@@ -27,11 +28,7 @@ import { cn } from "@/lib/utils";
 import { ActivityLog } from "../activity/ActivityLog";
 import { Avatar } from "../contacts/Avatar";
 import { TagsList } from "../contacts/TagsList";
-import {
-  findDealLabel,
-  formatDealCategories,
-  getDealEstimate,
-} from "../deals/dealUtils";
+import { findDealLabel, formatDealCategories } from "../deals/dealUtils";
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
 import { TopbarBreadcrumb } from "../layout/Topbar";
@@ -46,7 +43,10 @@ import {
   AddressInfo,
   CompanyAside,
   CompanyInfo,
+  CompanyRightColumn,
   ContextInfo,
+  DealEstimate,
+  DealFee,
 } from "./CompanyAside";
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyContactsMobile } from "./CompanyContactsMobile";
@@ -55,7 +55,10 @@ import {
   CompanyRosterStatus,
   MembershipRole,
 } from "./CompanyRoster";
+import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
 import { useCompanyRoster, type RosterContact } from "./useCompanyRoster";
+
+const DEALS_PER_PAGE = 25;
 
 export const CompanyShow = (props: ShowBaseProps = {}) => {
   const isMobile = useIsMobile();
@@ -75,9 +78,9 @@ const CompanyShowContentMobile = () => {
   return (
     <>
       <MobileHeader>
-        <MobileBackButton to="/" />
+        <MobileBackButton />
         <div className="flex flex-1">
-          <Link to="/">
+          <Link to="/companies">
             <h1 className="text-xl font-semibold">
               {translate("resources.companies.forcedCaseName")}
             </h1>
@@ -111,6 +114,7 @@ const CompanyShowContent = () => {
   const translate = useTranslate();
   const { record, isPending } = useShowContext<Company>();
   const { data: roster } = useCompanyRoster(record?.id);
+  const { total: activeDealCount } = useCompanyDeals(record?.id);
   const navigate = useNavigate();
 
   // Get tab from URL or default to "activity"
@@ -129,9 +133,10 @@ const CompanyShowContent = () => {
   if (isPending || !record) return null;
 
   const contactCount = roster?.length ?? record.nb_contacts ?? 0;
+  const dealCount = activeDealCount ?? record.nb_deals ?? 0;
 
   return (
-    <div className="mt-2 flex flex-wrap pb-2 gap-8">
+    <div className="mt-2 flex flex-wrap items-start gap-6 pb-2">
       <TopbarBreadcrumb
         links={[
           {
@@ -141,7 +146,7 @@ const CompanyShowContent = () => {
         ]}
         current={record.name}
       />
-      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-4">
+      <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
         <Card>
           <CardContent>
             <div className="flex mb-3">
@@ -150,7 +155,7 @@ const CompanyShowContent = () => {
                 {record.name}
               </h1>
             </div>
-            <Tabs defaultValue={currentTab} onValueChange={handleTabChange}>
+            <Tabs value={currentTab} onValueChange={handleTabChange}>
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="activity">
                   {translate("crm.common.activity")}
@@ -162,10 +167,10 @@ const CompanyShowContent = () => {
                         smart_count: contactCount,
                       })}
                 </TabsTrigger>
-                {record.nb_deals ? (
+                {dealCount > 0 ? (
                   <TabsTrigger value="deals">
                     {translate("resources.companies.nb_deals", {
-                      smart_count: record.nb_deals ?? 0,
+                      smart_count: dealCount,
                     })}
                   </TabsTrigger>
                 ) : null}
@@ -192,22 +197,34 @@ const CompanyShowContent = () => {
                 </CompanyRoster>
               </TabsContent>
               <TabsContent value="deals">
-                {record.nb_deals ? (
-                  <ReferenceManyField
-                    reference="deals"
-                    target="company_id"
-                    sort={{ field: "name", order: "ASC" }}
-                  >
-                    <DealsIterator />
-                  </ReferenceManyField>
-                ) : null}
+                <ReferenceManyField
+                  reference="deals"
+                  target="company_id"
+                  filter={ACTIVE_DEALS_FILTER}
+                  perPage={DEALS_PER_PAGE}
+                  sort={{ field: "name", order: "ASC" }}
+                  empty={
+                    <p className="text-sm text-muted-foreground">
+                      {translate("crm.companies.deals.empty")}
+                    </p>
+                  }
+                  pagination={
+                    dealCount > DEALS_PER_PAGE ? <ListPagination /> : null
+                  }
+                >
+                  <DealsIterator />
+                </ReferenceManyField>
               </TabsContent>
             </Tabs>
           </CardContent>
         </Card>
         <AccountLinks companyId={record.id} />
       </div>
-      <CompanyAside />
+      {currentTab === "activity" ? (
+        <CompanyRightColumn record={record} />
+      ) : (
+        <CompanyAside />
+      )}
     </div>
   );
 };
@@ -289,7 +306,7 @@ const DealsIterator = () => {
   const translate = useTranslate();
   const [locale = "en"] = useLocaleState();
   const { data: deals, error, isPending } = useListContext<Deal>();
-  const { dealStages, dealCategories, currency } = useConfigurationContext();
+  const { dealStages, dealCategories } = useConfigurationContext();
   if (isPending || error) return null;
   return (
     <div>
@@ -304,14 +321,12 @@ const DealsIterator = () => {
                 <div className="font-medium">{deal.name}</div>
                 <div className="text-sm text-muted-foreground">
                   {findDealLabel(dealStages, deal.stage)}
-                  {getDealEstimate(deal) != null &&
-                    `, ${getDealEstimate(deal)?.toLocaleString("en-US", {
-                      notation: "compact",
-                      style: "currency",
-                      currency,
-                      currencyDisplay: "narrowSymbol",
-                      minimumSignificantDigits: 3,
-                    })}`}
+                  {deal.fee_percent != null && (
+                    <>
+                      , <DealFee deal={deal} />
+                    </>
+                  )}
+                  , <DealEstimate deal={deal} />
                   {deal.categories?.length
                     ? `, ${formatDealCategories(dealCategories, deal.categories)}`
                     : ""}

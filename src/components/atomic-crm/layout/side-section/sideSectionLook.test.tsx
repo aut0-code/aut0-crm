@@ -7,6 +7,7 @@ import darkFilteredBoard from "../../../../../docs/design/crm-redesign/boards/da
 import lightApprovalsBoard from "../../../../../docs/design/crm-redesign/boards/light/approvals.html?raw";
 import lightContactsBoard from "../../../../../docs/design/crm-redesign/boards/light/contacts.html?raw";
 import lightFilteredBoard from "../../../../../docs/design/crm-redesign/boards/light/contacts-filtered.html?raw";
+import { userEvent } from "vitest/browser";
 import { setDarkTheme } from "@/test/themeColors";
 import { renderSideSection } from "./sideSectionFixture.test.helper";
 
@@ -158,6 +159,9 @@ const boardIconLooks = (board: string) =>
   ]);
 
 describe("side section look", () => {
+  // The pointer stays where an earlier test left it, and would draw a hover here.
+  beforeEach(() => userEvent.unhover(document.body));
+
   afterEach(() => {
     setDarkTheme(false);
   });

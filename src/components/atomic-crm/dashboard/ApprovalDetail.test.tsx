@@ -156,7 +156,7 @@ const openAs = (member: Member, path: string, i18nProvider?: I18nProvider) => {
 };
 
 const region = (name: string) =>
-  page.getByRole("region", { name, exact: true });
+  page.getByRole("main").getByRole("region", { name, exact: true });
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 // The person card in the sidebar is a button that names the approver.

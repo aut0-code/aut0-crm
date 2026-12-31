@@ -1,5 +1,6 @@
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildCompany, StoryWrapper } from "@/test/StoryWrapper";
+import { buildCompany, buildSale, StoryWrapper } from "@/test/StoryWrapper";
 import type { Company } from "../types";
 
 const PROVIDER = 1;
@@ -7,11 +8,24 @@ const RCM_FIRM = 2;
 const REFUSAL =
   "Clear the vendor facts before changing this company to an RCM company.";
 
+const createPicture = () =>
+  new Promise<File>((resolve) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    canvas.toBlob((blob) => resolve(new File([blob!], "new-logo.png")));
+  });
+
 const editCompany = async (company: Partial<Company>) => {
   const saved: Partial<Company>[] = [];
+  const deleted: unknown[] = [];
   const screen = await render(
     <StoryWrapper
       data={{
+        sales: [
+          buildSale(),
+          buildSale({ id: 7, first_name: "Test", last_name: "Manager" }),
+        ],
         companies: [
           buildCompany({ id: PROVIDER, name: "Test Practice", ...company }),
           buildCompany({
@@ -31,6 +45,10 @@ const editCompany = async (company: Partial<Company>) => {
           saved.push(data);
           return { data: { ...previousData, ...data, id } as any };
         },
+        delete: async (_resource, { id, previousData }) => {
+          deleted.push(id);
+          return { data: previousData as any };
+        },
       }}
       initialEntries={[`/companies/${PROVIDER}`]}
     >
@@ -41,6 +59,13 @@ const editCompany = async (company: Partial<Company>) => {
     .element(screen.getByRole("textbox", { name: /^Company name/ }))
     .toHaveValue("Test Practice");
   const select = (name: RegExp) => screen.getByRole("combobox", { name });
+  // Changes are undoable, so the request leaves once its notification closes.
+  const closeToast = (text: string) =>
+    screen
+      .getByRole("listitem")
+      .filter({ hasText: text })
+      .getByRole("button", { name: "Close toast" })
+      .click();
 
   return {
     screen,
@@ -49,16 +74,16 @@ const editCompany = async (company: Partial<Company>) => {
       await select(name).click();
       await screen.getByRole("option", { name: option, exact: true }).click();
     },
-    save: () => screen.getByRole("button", { name: "Save" }).click(),
-    // Saving is undoable, so the update leaves once its notification closes.
+    save: () => screen.getByRole("button", { name: "Save company" }).click(),
     savedCompany: async () => {
-      await screen
-        .getByRole("listitem")
-        .filter({ hasText: "Element updated" })
-        .getByRole("button", { name: "Close toast" })
-        .click();
+      await closeToast("Element updated");
       await expect.poll(() => saved).toHaveLength(1);
       return saved[0];
+    },
+    deletedIds: async () => {
+      await closeToast("Element deleted");
+      await expect.poll(() => deleted).toHaveLength(1);
+      return deleted;
     },
   };
 };
@@ -77,6 +102,104 @@ const outsideVendor: Partial<Company> = {
 };
 
 describe("CompanyInputs", () => {
+  it("saves every editable company field", async () => {
+    const { screen, select, choose, save, savedCompany } = await editCompany({
+      company_type: "rcm",
+    });
+    const texts = {
+      "Company name": "New Practice",
+      Revenue: "$2M",
+      "Tax Identifier": "12-3456789",
+      Website: "https://new.example.com",
+      "LinkedIn URL": "https://www.linkedin.com/company/new-practice",
+      "Phone number": "(555) 010-0199",
+      Address: "2 Test Street",
+      City: "Denver",
+      "Zip code": "80202",
+      State: "CO",
+      Country: "Canada",
+      Description: "Four surgeons",
+    };
+
+    for (const [label, value] of Object.entries(texts)) {
+      await screen
+        .getByRole("textbox", { name: new RegExp(`^${label}`) })
+        .fill(value);
+    }
+    await choose(/^Type/, "Provider");
+    await choose(/^Sector/, "Health Care");
+    await choose(/^Size/, "50-249 employees");
+    await choose(/^Account manager/, "Test Manager");
+    await screen
+      .getByRole("group", { name: "Context links" })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await screen
+      .getByRole("group", { name: "Context links" })
+      .getByRole("textbox")
+      .fill("https://news.example.com");
+    await choose(/^Arrangement/, "Outside vendor");
+    await screen.getByLabelText("Vendor name").fill("Test RCM Firm");
+    await choose(/^Vendor type/, "RCM company");
+    await select(/^Vendor in the CRM/).click();
+    await screen.getByRole("option", { name: "Test RCM Firm" }).click();
+    await screen.getByLabelText("Handles").fill("Billing");
+    await screen.getByLabelText("What we know").fill("Contract ends in March");
+    await screen.getByLabelText("How we learned it").fill("Told us on a call");
+    await screen.getByRole("button", { name: "Change" }).click();
+    await userEvent.upload(
+      screen
+        .getByRole("dialog")
+        .element()
+        .querySelector<HTMLInputElement>('input[type="file"]')!,
+      await createPicture(),
+    );
+    await expect
+      .poll(() => document.querySelector(".cropper-crop-box"))
+      .not.toBeNull();
+    await screen.getByRole("button", { name: "Update Image" }).click();
+    await save();
+
+    expect(await savedCompany()).toMatchObject({
+      name: "New Practice",
+      company_type: "provider",
+      sector: "health-care",
+      size: 250,
+      revenue: "$2M",
+      tax_identifier: "12-3456789",
+      logo: {
+        title: "new-logo.png",
+        src: expect.stringMatching(/^data:image/),
+      },
+      website: "https://new.example.com",
+      linkedin_url: "https://www.linkedin.com/company/new-practice",
+      phone_number: "(555) 010-0199",
+      address: "2 Test Street",
+      city: "Denver",
+      zipcode: "80202",
+      state_abbr: "CO",
+      country: "Canada",
+      description: "Four surgeons",
+      context_links: ["https://news.example.com"],
+      sales_id: 7,
+      vendor_arrangement: "outside_vendor",
+      vendor_name: "Test RCM Firm",
+      vendor_type: "rcm_company",
+      vendor_company_id: RCM_FIRM,
+      vendor_handles: "Billing",
+      vendor_known: "Contract ends in March",
+      vendor_source: "Told us on a call",
+    });
+  });
+
+  it("deletes the company from the save bar", async () => {
+    const { screen, deletedIds } = await editCompany({});
+
+    await screen.getByRole("button", { name: "Delete company" }).click();
+
+    expect(await deletedIds()).toEqual([PROVIDER]);
+  });
+
   it("saves a provider's vendor facts", async () => {
     const { screen, select, choose, save, savedCompany } = await editCompany({
       company_type: "provider",
@@ -177,6 +300,12 @@ describe("CompanyInputs", () => {
     await screen
       .getByRole("textbox", { name: /^Company name/ })
       .fill("New Practice");
+    await expect
+      .element(screen.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("New company");
+    await expect
+      .element(screen.getByRole("button", { name: "Delete company" }))
+      .not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Create Company" }).click();
 
     await expect.poll(() => created).toHaveLength(1);

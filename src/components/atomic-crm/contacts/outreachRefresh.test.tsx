@@ -145,8 +145,13 @@ const renderReachable = async (page: ReactNode, isMobile: boolean) => {
       {page}
     </StoryWrapper>,
   );
+  // The desktop header links the phone number a second time.
   const phoneLinks = () =>
-    screen.container.querySelectorAll('a[href^="tel:"]').length;
+    new Set(
+      Array.from(screen.container.querySelectorAll('a[href^="tel:"]'), (link) =>
+        link.getAttribute("href"),
+      ),
+    ).size;
   await expect.poll(phoneLinks).toBe(1);
   return {
     screen,

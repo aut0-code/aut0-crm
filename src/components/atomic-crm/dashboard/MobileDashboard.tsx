@@ -11,24 +11,28 @@ import MobileHeader from "../layout/MobileHeader";
 import { MobileContent } from "../layout/MobileContent";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { config } from "../root/config";
+import { defaultTitle } from "../root/defaultConfiguration";
 
 const Wrapper = ({ children }: { children: React.ReactNode }) => {
-  const { darkModeLogo, lightModeLogo, title } = useConfigurationContext();
+  const { darkModeLogo, title } = useConfigurationContext();
   return (
     <>
       <MobileHeader>
-        <div className="flex items-center gap-2 text-secondary-foreground no-underline py-3">
+        <div className="flex items-center gap-2">
           <img
-            className="[.light_&]:hidden h-6"
+            className="h-[26px] w-[66px] shrink-0 object-contain"
             src={darkModeLogo}
             alt={title}
           />
-          <img
-            className="[.dark_&]:hidden h-6"
-            src={lightModeLogo}
-            alt={title}
-          />
-          <h1 className="text-xl font-semibold">{title}</h1>
+          <h1
+            className={
+              title === defaultTitle
+                ? "sr-only"
+                : "truncate text-xl font-semibold"
+            }
+          >
+            {title}
+          </h1>
         </div>
       </MobileHeader>
       <MobileContent>{children}</MobileContent>
@@ -82,7 +86,7 @@ export const MobileDashboard = () => {
 
   return (
     <Wrapper>
-      <div className="flex flex-col gap-4 pt-2">
+      <div className="flex flex-col gap-4">
         <div className="leading-[1.45]">
           <h1 className="text-[27px] leading-[1.15] font-semibold tracking-[-0.02em]">
             {translate("crm.today.title")}

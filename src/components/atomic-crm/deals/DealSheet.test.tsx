@@ -150,9 +150,11 @@ describe("deal sheet", () => {
       .element(screen.getByRole("link", { name: "Back to deal" }))
       .toBeVisible();
     await expect.element(sheet).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("dialog").element().contains(document.activeElement),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        screen.getByRole("dialog").element().contains(document.activeElement),
+      )
+      .toBe(true);
   });
 
   it("shows the company, the name, the fee and the term, but no forecast, in its header", async () => {

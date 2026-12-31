@@ -1,79 +1,13 @@
 import { Download } from "lucide-react";
-import { useGetOne, useNotify, useRecordContext, useTranslate } from "ra-core";
+import { useRecordContext, useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
-import type { Contact, Company } from "../types";
-import { exportToVCard } from "./contactModel";
-import { withDirectChannels } from "./directChannels";
+import type { Contact } from "../types";
+import { useExportVCard } from "./useExportVCard";
 
 export const ExportVCardButton = () => {
   const contact = useRecordContext<Contact>();
   const translate = useTranslate();
-  const notify = useNotify();
-
-  // Fetch the company data on mount
-  const { data: company } = useGetOne<Company>(
-    "companies",
-    { id: contact?.company_id ?? undefined },
-    { enabled: !!contact?.company_id },
-  );
-
-  const handleExport = async () => {
-    if (!contact) return;
-
-    let exportedContact: Contact;
-    try {
-      [exportedContact] = await withDirectChannels([contact]);
-    } catch (error) {
-      console.error("Failed to load the contact channels:", error);
-      notify("ra.notification.http_error", { type: "error" });
-      return;
-    }
-
-    // Fetch and convert avatar to base64 if it exists
-    let photoData: { base64: string; mimeType: string } | undefined = undefined;
-
-    if (contact.avatar?.src) {
-      try {
-        const response = await fetch(contact.avatar.src);
-        const blob = await response.blob();
-        const mimeType = blob.type || "image/png";
-
-        // Convert blob to base64
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const result = reader.result as string;
-            // Remove the data URL prefix (data:image/png;base64,)
-            const base64Data = result.split(",")[1];
-            resolve(base64Data);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-
-        photoData = { base64, mimeType };
-      } catch (error) {
-        console.error("Failed to fetch avatar image:", error);
-        // Continue without the photo
-      }
-    }
-
-    // Generate vCard content
-    const vCardContent = exportToVCard(exportedContact, company, photoData);
-
-    // Create blob and download
-    const blob = new Blob([vCardContent], {
-      type: "text/vcard;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${contact.first_name}_${contact.last_name}.vcf`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
+  const handleExport = useExportVCard(contact);
 
   if (!contact) return null;
 

@@ -126,15 +126,9 @@ test.describe("user adding a task", () => {
       );
       await menu.goToDashboard();
 
-      await expect(page.getByText("Upcoming Tasks")).toBeVisible();
-      await expect(
-        page.getByText("Upcoming Tasks").locator("../.."),
-      ).toHaveText(/Follow up with Jane/);
-      await expect(
-        page.getByText("Follow up with Jane").locator(".."),
-      ).toHaveText(
-        "Call Follow up with Janedue 4/11/2026, 9:00:00 PM (Re: Jane Smith)",
-      );
+      const followUps = page.locator('[data-region="follow-ups"]');
+      await expect(followUps.getByText("Follow up with Jane")).toBeVisible();
+      await expect(followUps.getByText("Call with Jane Smith")).toBeVisible();
     }
   });
 
