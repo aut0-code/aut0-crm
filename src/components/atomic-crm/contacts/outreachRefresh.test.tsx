@@ -116,6 +116,7 @@ const desktopRecord = {
   ...mobileRecord,
   surface: "desktop record",
   isMobile: false,
+  restrictedLabel: "Not contactable",
 };
 
 const renderReachable = async (page: ReactNode, isMobile: boolean) => {

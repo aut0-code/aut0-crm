@@ -293,7 +293,7 @@ const ContactShowContent = () => {
 
 const ContactRecord = ({ record }: { record: Contact }) => {
   const {
-    status: { prospect, outreach },
+    status: { outreach },
   } = useOutreachDraftContext();
   const translate = useTranslate();
   const getContactLabel = useContactLabel();
@@ -321,11 +321,6 @@ const ContactRecord = ({ record }: { record: Contact }) => {
         </div>
         <div className="min-w-0 flex-[2_1_330px]">
           <ContactAside />
-          {prospect && (
-            <div className="mt-6">
-              <ProspectStatusBadge prospect={prospect} />
-            </div>
-          )}
         </div>
       </div>
     </div>
