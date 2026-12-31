@@ -1,3 +1,4 @@
+import isEqual from "lodash/isEqual";
 import { Plus, RefreshCw } from "lucide-react";
 import {
   ListBase,
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 
 import { MobileContent } from "../layout/MobileContent";
 import MobileHeader from "../layout/MobileHeader";
+import { DataImportButton } from "../dataImport/DataImportButton";
 import { AlertBanner, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
@@ -46,6 +48,7 @@ const DealList = () => {
       <div className="flex flex-col gap-6">
         {isMobile ? (
           <div className="flex flex-wrap gap-2">
+            <DataImportButton resource="deals" />
             <DealActions />
           </div>
         ) : (
@@ -111,7 +114,15 @@ const DealActions = () => {
 const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
   const translate = useTranslate();
   const { filterValues, setFilters } = useListFilterContext();
-  const { sales_id: ownerId, ...otherFilters } = filterValues;
+  const mine = { sales_id: viewerId };
+
+  // A link can carry a filter that has no control here. Neither option is then
+  // selected, and pressing one drops that filter.
+  const getSelected = () => {
+    if (isEqual(filterValues, {})) return "all";
+    if (isEqual(filterValues, mine)) return "mine";
+    return "other";
+  };
 
   return (
     <div
@@ -123,14 +134,8 @@ const DealFilters = ({ viewerId }: { viewerId: Identifier }) => {
           { value: "all", label: translate("crm.deals.list.all") },
           { value: "mine", label: translate("crm.deals.list.mine") },
         ]}
-        value={ownerId === viewerId ? "mine" : "all"}
-        onChange={(owner) =>
-          setFilters(
-            owner === "mine"
-              ? { ...otherFilters, sales_id: viewerId }
-              : otherFilters,
-          )
-        }
+        value={getSelected()}
+        onChange={(owner) => setFilters(owner === "mine" ? mine : {})}
       />
       <DealArchivedList />
     </div>

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { Spinner } from "@/components/ui/spinner";
 import { FileField, FileInput } from "@/components/admin";
+import { DataImportButton } from "../dataImport/DataImportButton";
 import {
   type ImportFromJsonErrorState,
   type ImportFromJsonFailures,
@@ -91,6 +92,10 @@ const ImportFromJsonIdle = ({
       </p>
     </div>
     <ImportFromJsonForm importFile={importFile} translate={translate} />
+    <div className="mt-6 flex flex-col items-start gap-3 border-t pt-6">
+      <p className="text-sm">{translate("crm.import.idle.csv")}</p>
+      <DataImportButton label="crm.data_import.button" />
+    </div>
   </>
 );
 

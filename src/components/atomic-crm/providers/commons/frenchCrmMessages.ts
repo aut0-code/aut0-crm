@@ -793,6 +793,7 @@ export const frenchCrmMessages = {
           "Vous pouvez importer des ventes, des entreprises, des contacts, des entreprises, des notes et des tâches.",
         description_2:
           "Les données doivent se trouver dans un fichier JSON correspondant à l'exemple suivant :",
+        csv: "Vous pouvez aussi importer des contacts, des entreprises ou des affaires depuis un fichier CSV.",
       },
       status: {
         all_success: "Tous les enregistrements ont été importés avec succès.",

@@ -774,6 +774,7 @@ export const englishCrmMessages = {
           "You can import sales, companies, contacts, companies, notes, and tasks.",
         description_2:
           "Data must be in a JSON file matching the following sample:",
+        csv: "You can also import contacts, companies or deals from a CSV file.",
       },
       status: {
         all_success: "All records were imported successfully.",

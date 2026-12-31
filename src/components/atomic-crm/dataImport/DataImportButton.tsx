@@ -12,8 +12,10 @@ import type { ImportableResourceName } from "./useImportableResources";
  */
 export const DataImportButton = ({
   resource,
+  label = resource ? "crm.data_import.button" : "crm.data_import.title",
 }: {
   resource?: ImportableResourceName;
+  label?: string;
 }) => {
   const translate = useTranslate();
   const { resources, isImporting, openDialog } = useDataImportContext();
@@ -32,8 +34,7 @@ export const DataImportButton = ({
       title={isImporting ? translate("crm.data_import.in_progress") : undefined}
       className="flex items-center gap-2 cursor-pointer"
     >
-      <Upload />{" "}
-      {translate(resource ? "crm.data_import.button" : "crm.data_import.title")}
+      <Upload /> {translate(label)}
     </Button>
   );
 };
