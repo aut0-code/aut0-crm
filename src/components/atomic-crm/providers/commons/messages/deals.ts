@@ -45,6 +45,12 @@ const en = {
       date_error: "The date could not be saved. Try again.",
     },
   },
+  form: {
+    new_title: "New deal",
+    edit_title: "Edit deal",
+    term_years: "%{smart_count} year |||| %{smart_count} years",
+    term_months: "%{smart_count} month |||| %{smart_count} months",
+  },
   card: {
     fee: "%{fee}% of wins",
     fee_not_set: "Fee not set",
@@ -113,6 +119,12 @@ const fr = {
         "Non enregistré : la date n'a pas été acceptée. Indiquez une date entre 1900 et aujourd'hui.",
       date_error: "La date n'a pas pu être enregistrée. Réessayez.",
     },
+  },
+  form: {
+    new_title: "Nouvelle affaire",
+    edit_title: "Modifier l'affaire",
+    term_years: "%{smart_count} an |||| %{smart_count} ans",
+    term_months: "%{smart_count} mois",
   },
   card: {
     fee: "%{fee} % des dossiers gagnés",

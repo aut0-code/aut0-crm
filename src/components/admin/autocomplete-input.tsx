@@ -87,6 +87,7 @@ export const AutocompleteInput = (
       filterToQuery?: (searchText: string) => any;
       translateChoice?: boolean;
       placeholder?: string;
+      icon?: React.ReactNode;
       inputText?:
         React.ReactNode | ((option: any | undefined) => React.ReactNode);
     } & Pick<PopoverPrimitive.Root.Props, "modal">,
@@ -103,6 +104,7 @@ export const AutocompleteInput = (
     onCreate,
     optionText,
     modal,
+    icon = defaultIcon,
   } = props;
   const {
     allChoices = [],
@@ -254,7 +256,7 @@ export const AutocompleteInput = (
                         </span>
                       )}
                     </div>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    {icon}
                   </Button>
                 </FormControl>
               }
@@ -342,5 +344,9 @@ export const AutocompleteInput = (
     </>
   );
 };
+
+const defaultIcon = (
+  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+);
 
 const DefaultFilterToQuery = (searchText: string) => ({ q: searchText });

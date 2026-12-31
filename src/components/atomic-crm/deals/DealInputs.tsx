@@ -1,10 +1,5 @@
-import {
-  maxValue,
-  minValue,
-  required,
-  useRecordContext,
-  useTranslate,
-} from "ra-core";
+import { ChevronDown } from "lucide-react";
+import { maxValue, minValue, useRecordContext, useTranslate } from "ra-core";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
@@ -12,115 +7,134 @@ import { TextInput } from "@/components/admin/text-input";
 import { NumberInput } from "@/components/admin/number-input";
 import { DateInput } from "@/components/admin/date-input";
 import { SelectInput } from "@/components/admin/select-input";
-import { Separator } from "@/components/ui/separator";
-import { useIsMobile } from "@/hooks/use-mobile";
 
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { AutocompleteContactInput } from "../contacts/AutocompleteContactInput.tsx";
+import { validateRequired } from "../misc/validateRequired";
+import { getSaleName } from "../sales/useOtherAccountManagers";
 import type { Deal } from "../types";
 import {
   findDealLabel,
-  getDealEstimate,
+  MONTHS_PER_YEAR,
   validateClosingDate,
   validateTwoDecimals,
-  validateWholeNumber,
 } from "./dealUtils";
 import { CLOSED_STAGES } from "./stages";
 
 const validateFee = [minValue(0), maxValue(100), validateTwoDecimals];
-const validateTerm = [minValue(1), validateWholeNumber];
-const validateEstimate = [minValue(0), validateWholeNumber];
+const TERM_MONTHS = [6, 12, 24, 36];
 
-export const DealInputs = () => {
-  const isMobile = useIsMobile();
-  return (
-    <div className="flex flex-col gap-10 p-1">
-      <DealInfoInputs />
+export const DealInputs = () => (
+  <>
+    <DealNameInput />
+    <DealCompanyInput />
+    <DealFeeTermInputs />
+    <DealStageInputs />
+    <DealCategoriesInput />
+    <ReferenceArrayInput source="contact_ids" reference="contacts_summary">
+      <AutocompleteContactInput label="resources.deals.fields.contact_ids" />
+    </ReferenceArrayInput>
+    <DateInput
+      validate={validateClosingDate}
+      source="expected_closing_date"
+      helperText={false}
+    />
+    <ReferenceInput
+      source="sales_id"
+      reference="sales"
+      sort={{ field: "last_name", order: "ASC" }}
+      filter={{ "disabled@neq": true }}
+    >
+      <SelectInput
+        label="resources.deals.fields.sales_id"
+        optionText={getSaleName}
+        helperText={false}
+      />
+    </ReferenceInput>
+    <TextInput source="description" multiline rows={3} helperText={false} />
+  </>
+);
 
-      <div className={`flex gap-6 ${isMobile ? "flex-col" : "flex-row"}`}>
-        <DealLinkedToInputs />
-        <Separator orientation={isMobile ? "horizontal" : "vertical"} />
-        <DealMiscInputs />
-      </div>
-    </div>
-  );
-};
+export const DealNameInput = () => (
+  <TextInput source="name" validate={validateRequired} helperText={false} />
+);
 
-const DealInfoInputs = () => {
-  return (
-    <div className="flex flex-col gap-4 flex-1">
-      <TextInput source="name" validate={required()} helperText={false} />
-      <TextInput source="description" multiline rows={3} helperText={false} />
-    </div>
-  );
-};
-
-const DealLinkedToInputs = () => {
+export const DealCompanyInput = () => {
   const translate = useTranslate();
   return (
-    <div className="flex flex-col gap-4 flex-1">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.deals.inputs.linked_to")}
-      </h6>
-      <ReferenceInput source="company_id" reference="companies">
-        <AutocompleteCompanyInput
-          label="resources.deals.fields.company_id"
-          validate={required()}
-          modal
-        />
-      </ReferenceInput>
-
-      <ReferenceArrayInput source="contact_ids" reference="contacts_summary">
-        <AutocompleteContactInput label="resources.deals.fields.contact_ids" />
-      </ReferenceArrayInput>
-    </div>
+    <ReferenceInput source="company_id" reference="companies">
+      <AutocompleteCompanyInput
+        label="resources.deals.fields.company_id"
+        placeholder={translate(
+          "resources.companies.billing_links.select_company",
+        )}
+        icon={<ChevronDown className="text-muted-foreground" />}
+        validate={validateRequired}
+        modal
+      />
+    </ReferenceInput>
   );
 };
 
-const DealMiscInputs = () => {
+export const DealFeeTermInputs = () => (
+  <div className="flex flex-wrap items-start gap-4">
+    <NumberInput
+      source="fee_percent"
+      className="min-w-0 flex-[1_1_110px]"
+      step={0.01}
+      validate={validateFee}
+      helperText={false}
+    />
+    <DealTermInput />
+  </div>
+);
+
+const DealTermInput = () => {
+  const translate = useTranslate();
+  const storedTerm = useRecordContext<Deal>()?.term_months;
+  const terms =
+    storedTerm == null || TERM_MONTHS.includes(storedTerm)
+      ? TERM_MONTHS
+      : [...TERM_MONTHS, storedTerm].sort((a, b) => a - b);
+  const notSet = translate("crm.deals.sheet.details.term_not_set");
+
+  return (
+    <SelectInput
+      source="term_months"
+      className="min-w-0 flex-[1_1_110px]"
+      choices={[
+        { id: "", name: notSet },
+        ...terms.map((months) => ({
+          id: months,
+          name:
+            months % MONTHS_PER_YEAR === 0
+              ? translate("crm.deals.form.term_years", {
+                  smart_count: months / MONTHS_PER_YEAR,
+                })
+              : translate("crm.deals.form.term_months", {
+                  smart_count: months,
+                }),
+        })),
+      ]}
+      translateChoice={false}
+      emptyText={notSet}
+      clearable={false}
+      helperText={false}
+    />
+  );
+};
+
+const DealCategoriesInput = () => {
   const { dealCategories } = useConfigurationContext();
-  const translate = useTranslate();
-  const record = useRecordContext<Deal>();
   return (
-    <div className="flex flex-col gap-4 flex-1">
-      <h6 className="text-lg font-semibold">
-        {translate("resources.deals.field_categories.misc")}
-      </h6>
-
-      <AutocompleteArrayInput
-        source="categories"
-        choices={dealCategories}
-        optionText="label"
-        optionValue="value"
-        helperText={false}
-      />
-      <NumberInput
-        source="fee_percent"
-        step={0.01}
-        validate={validateFee}
-        helperText={false}
-      />
-      <NumberInput
-        source="term_months"
-        validate={validateTerm}
-        helperText={false}
-      />
-      <NumberInput
-        source="amount"
-        format={(amount: number | null) =>
-          getDealEstimate({ ...record, amount }) ?? ""
-        }
-        validate={validateEstimate}
-        helperText={false}
-      />
-      <DateInput
-        validate={validateClosingDate}
-        source="expected_closing_date"
-        helperText={false}
-      />
-      <DealStageInputs />
-    </div>
+    <AutocompleteArrayInput
+      source="categories"
+      choices={dealCategories}
+      optionText="label"
+      optionValue="value"
+      helperText={false}
+    />
   );
 };
 
@@ -139,8 +153,9 @@ const DealStageInputs = () => {
         optionText="label"
         optionValue="value"
         defaultValue="initial"
+        clearable={false}
         helperText={false}
-        validate={required()}
+        validate={validateRequired}
       />
     );
   }

@@ -7,6 +7,13 @@ export const findDealLabel = (dealStages: DealStage[], dealValue: string) => {
   return dealStage?.label;
 };
 
+export const MONTHS_PER_YEAR = 12;
+
+export const NEW_DEAL_TERMS = {
+  fee_percent: 15,
+  term_months: MONTHS_PER_YEAR,
+};
+
 const FORMER_DEFAULT_AMOUNT = 0;
 
 export type DealEstimate = Pick<

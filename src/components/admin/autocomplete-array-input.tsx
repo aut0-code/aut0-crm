@@ -221,7 +221,7 @@ export const AutocompleteArrayInput = (
           <Command
             onKeyDown={handleKeyDown}
             shouldFilter={!isFromReference}
-            className="overflow-visible bg-transparent"
+            className="overflow-visible bg-transparent p-0"
           >
             <div className="group min-h-10 max-md:min-h-11 rounded-lg bg-card border border-input px-3 py-1.75 text-[14.5px] transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-field-halo">
               <div className="flex flex-wrap gap-1">

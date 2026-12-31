@@ -147,7 +147,7 @@ describe("deal sheet", () => {
     await sheet.getByRole("link", { name: "Edit" }).click();
 
     await expect
-      .element(screen.getByRole("link", { name: "Back to deal" }))
+      .element(screen.getByRole("dialog", { name: "Edit deal" }))
       .toBeVisible();
     await expect.element(sheet).not.toBeInTheDocument();
     await expect

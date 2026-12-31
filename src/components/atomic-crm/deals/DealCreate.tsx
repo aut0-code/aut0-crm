@@ -1,23 +1,24 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CreateBase,
-  Form,
-  useCreateContext,
   useDataProvider,
   useGetIdentity,
   useListContext,
   useNotify,
   useRedirect,
+  useTranslate,
   type GetListResult,
 } from "ra-core";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 
-import { FormToolbar } from "../layout/FormToolbar";
 import { getDealSaveErrorKey } from "../providers/supabase/deal-pipeline";
 import type { Deal } from "../types";
+import { DealForm, DealFormContent } from "./DealDialog";
 import { DealInputs } from "./DealInputs";
+import { NEW_DEAL_TERMS } from "./dealUtils";
 
 export const DealCreate = ({ open }: { open: boolean }) => {
+  const translate = useTranslate();
   const redirect = useRedirect();
   const dataProvider = useDataProvider();
   const notify = useNotify();
@@ -80,28 +81,21 @@ export const DealCreate = ({ open }: { open: boolean }) => {
 
   return (
     <Dialog open={open} onOpenChange={() => handleClose()}>
-      <DialogContent className="lg:max-w-4xl overflow-y-auto max-h-9/10 top-1/20 translate-y-0">
+      <DealFormContent data-region="new-deal">
         <CreateBase resource="deals" mutationOptions={{ onSuccess, onError }}>
-          <CreateHeader />
-          <Form
+          <DealForm
+            title={translate("crm.deals.form.new_title")}
             defaultValues={{
               sales_id: identity?.id,
               contact_ids: [],
               index: 0,
+              ...NEW_DEAL_TERMS,
             }}
           >
             <DealInputs />
-            <FormToolbar />
-          </Form>
+          </DealForm>
         </CreateBase>
-      </DialogContent>
+      </DealFormContent>
     </Dialog>
-  );
-};
-
-const CreateHeader = () => {
-  const { defaultTitle } = useCreateContext();
-  return (
-    <DialogTitle className="text-xl font-semibold">{defaultTitle}</DialogTitle>
   );
 };

@@ -383,8 +383,8 @@ export const englishCrmMessages = {
         contact_ids: "Contacts",
         categories: "Categories",
         amount: "Yearly estimate",
-        fee_percent: "Fee (% of wins)",
-        term_months: "Term (months)",
+        fee_percent: "Fee, % of wins",
+        term_months: "Term",
         cases_per_month: "Cases a month",
         win_rate_percent: "Win rate (%)",
         average_award: "Average award",
@@ -395,14 +395,11 @@ export const englishCrmMessages = {
         lost_reason: "Lost reason",
         onboarded_on: "Onboarded on",
         first_used_on: "First used on",
+        sales_id: "Account manager",
       },
       action: {
-        back_to_deal: "Back to deal",
         create: "Create deal",
         new: "New Deal",
-      },
-      field_categories: {
-        misc: "Misc",
       },
       filters: {
         only_mine: "Only deals I manage",
@@ -414,9 +411,6 @@ export const englishCrmMessages = {
         success: "Deal archived",
         title: "Archived Deal",
         view: "View archived deals",
-      },
-      inputs: {
-        linked_to: "Linked to",
       },
       moved: {
         error: "Error: deal not moved",
@@ -457,7 +451,11 @@ export const englishCrmMessages = {
         start_discussion: "Move to In discussion",
         mark_won: "Mark won",
         mark_lost: "Mark lost",
-        final: "A closed deal cannot be reopened.",
+        signature_date: "Signature date",
+        evidence_placeholder:
+          "Where the signed agreement is kept. Leave out patient, claim and email details.",
+        reason_placeholder:
+          "A short reason. Leave out patient, claim and email details.",
         future_date: "The signature date cannot be in the future",
         updated: "Stage updated",
         edit_help: "Change the stage from the deal page.",

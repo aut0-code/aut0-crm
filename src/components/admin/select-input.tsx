@@ -87,6 +87,7 @@ export const SelectInput = (props: SelectInputProps) => {
     disabled,
 
     className,
+    clearable = true,
     emptyText = "",
     emptyValue = "",
     filter: _filter,
@@ -243,7 +244,7 @@ export const SelectInput = (props: SelectInputProps) => {
   };
 
   const isClearable =
-    !field.disabled && !!field.value && field.value !== emptyValue;
+    clearable && !field.disabled && !!field.value && field.value !== emptyValue;
 
   return (
     <>
@@ -327,6 +328,7 @@ export type SelectInputProps = ChoicesProps &
   // Source is optional as SelectInput can be used inside a ReferenceInput that already defines the source
   Partial<InputProps> &
   Omit<SupportCreateSuggestionOptions, "handleChange"> & {
+    clearable?: boolean;
     emptyText?: string | ReactElement;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     emptyValue?: any;

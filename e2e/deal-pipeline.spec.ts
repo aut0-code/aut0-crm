@@ -42,7 +42,9 @@ const logInterest = async (contactId: number): Promise<number> => {
 const readDeals = async () => {
   const { data, error } = await adminSupabase
     .from("deals")
-    .select("id, name, stage, company_id, contact_ids")
+    .select(
+      "id, name, stage, company_id, contact_ids, fee_percent, term_months, amount",
+    )
     .order("id");
   if (error) throw new Error(`Failed to read deals: ${error.message}`);
   return data;
@@ -130,6 +132,11 @@ const expectParticipants = async (
   }
 };
 
+const chooseTerm = async (page: Page, term: string) => {
+  await page.getByRole("combobox", { name: "Term" }).click();
+  await page.getByRole("option", { name: term, exact: true }).click();
+};
+
 const openDeal = async (page: Page, dealId: number, dealName: string) => {
   await page.goto(`/#/deals/${dealId}/show`);
   await expect(dealSheet(page, dealName)).toBeVisible();
@@ -169,7 +176,14 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await form.getByRole("textbox", { name: "Name" }).fill(caseyDealName);
   await form.getByRole("combobox", { name: "Company" }).click();
   await page.getByRole("option", { name: harbor }).click();
-  const contactInput = form.getByPlaceholder("Search").first();
+  await form.getByLabel("Fee, % of wins").fill("15");
+  await chooseTerm(page, "1 year");
+  await expect(form.getByLabel(/estimate|budget|amount/i)).toHaveCount(0);
+  await expect(form).not.toContainText("$");
+  const contactInput = form
+    .getByRole("group")
+    .filter({ has: page.getByText("Contacts", { exact: true }) })
+    .getByPlaceholder("Search");
   await contactInput.click();
   await contactInput.fill("Casey");
   await page.getByRole("option", { name: `Casey Doctor-${marker}` }).click();
@@ -201,6 +215,14 @@ test("links two doctors into one agreement and keeps an independent one", async 
   await dealCard(page, "Initial", caseyDealName).click();
   await expect(dealSheet(page, `Casey agreement ${marker}`)).toBeVisible();
   await expectParticipants(page, ["Casey"], practice);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  const editForm = page.getByRole("dialog", { name: "Edit deal" });
+  await expect(editForm).toBeVisible();
+  await page.reload();
+  await expect(editForm.getByLabel("Fee, % of wins")).toHaveValue("15");
+  await expect(editForm.getByLabel("Term", { exact: true })).toHaveText(
+    "1 year",
+  );
 
   const deals = await readDeals();
   expect(deals).toEqual([
@@ -210,6 +232,9 @@ test("links two doctors into one agreement and keeps an independent one", async 
       stage: "in-discussion",
       company_id: harborId,
       contact_ids: [doctors.Avery, doctors.Blake],
+      fee_percent: null,
+      term_months: null,
+      amount: null,
     },
     {
       id: expect.any(Number),
@@ -217,9 +242,38 @@ test("links two doctors into one agreement and keeps an independent one", async 
       stage: "initial",
       company_id: harborId,
       contact_ids: [doctors.Casey],
+      fee_percent: 15,
+      term_months: 12,
+      amount: null,
     },
   ]);
   expect(deals.map(({ id }) => id)).not.toContain(blakeDealId);
+});
+
+test("keeps the stored amount of an old deal when its fee and term change", async ({
+  page,
+  practice,
+}) => {
+  const { harbor, doctors } = practice;
+  const dealId = await logInterest(doctors.Avery);
+  const { error } = await adminSupabase
+    .from("deals")
+    .update({ amount: 64000 })
+    .eq("id", dealId);
+  expect(error).toBeNull();
+
+  await openDeal(page, dealId, harbor);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Edit deal" });
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue(harbor);
+  await form.getByLabel("Fee, % of wins").fill("18");
+  await chooseTerm(page, "2 years");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form).toBeHidden();
+
+  expect(await readDeals()).toMatchObject([
+    { id: dealId, fee_percent: 18, term_months: 24, amount: 64000 },
+  ]);
 });
 
 test("refuses to guess between two open deals", async ({ page, practice }) => {
@@ -377,7 +431,7 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   await page.getByRole("button", { name: "Move to In discussion" }).click();
   await page.getByRole("button", { name: "Mark won" }).click();
   await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Save" })
+    .getByRole("button", { name: "Mark won" })
     .click();
   await expect(actionForm(page, "Mark won").getByText("Required")).toHaveCount(
     2,
@@ -387,21 +441,27 @@ test("refuses an unsigned win and keeps signed Won and Lost after reload", async
   });
   expect(await readOutcome(wonDealId)).toEqual(OPEN_OUTCOME);
 
-  await actionForm(page, "Mark won").getByLabel("Signed on").fill("2026-01-15");
+  await actionForm(page, "Mark won")
+    .getByLabel("Signature date")
+    .fill("2026-01-15");
   await actionForm(page, "Mark won")
     .getByLabel("Signature evidence")
     .fill("Countersigned agreement on file");
   await actionForm(page, "Mark won")
-    .getByRole("button", { name: "Save" })
+    .getByRole("button", { name: "Mark won" })
     .click();
   await expect(actionForm(page, "Mark won")).toBeHidden();
   await openDeal(page, lostDealId, harbor);
   await page.getByRole("button", { name: "Mark lost" }).click();
   await actionForm(page, "Mark lost")
+    .getByRole("button", { name: "Mark lost" })
+    .click();
+  await expect(actionForm(page, "Mark lost")).toContainText("Required");
+  await actionForm(page, "Mark lost")
     .getByLabel("Lost reason")
     .fill("Chose another vendor");
   await actionForm(page, "Mark lost")
-    .getByRole("button", { name: "Save" })
+    .getByRole("button", { name: "Mark lost" })
     .click();
   await expect(actionForm(page, "Mark lost")).toBeHidden();
 

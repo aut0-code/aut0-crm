@@ -13,9 +13,8 @@ import {
   findCategoryLabel,
   isISODateString,
   isPastISODateString,
+  MONTHS_PER_YEAR,
 } from "./dealUtils";
-
-const MONTHS_PER_YEAR = 12;
 
 export const DealDetails = ({ deal }: { deal: Deal }) => {
   const translate = useTranslate();

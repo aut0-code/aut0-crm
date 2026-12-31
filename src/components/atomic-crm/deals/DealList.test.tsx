@@ -84,11 +84,36 @@ describe("DealList", () => {
       </StoryWrapper>,
     );
 
-    await screen.getByLabelText("Fee (% of wins)").fill("15");
+    const fee = screen.getByLabelText("Fee, % of wins");
+    await fee.fill("17");
     await screen.getByRole("button", { name: "Save" }).click();
 
     await expect
       .element(screen.getByText(/the fee and win rate must be from 0 to 100/))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("dialog", { name: "Edit deal" }))
+      .toBeVisible();
+    await expect.element(fee).toHaveValue(17);
+  });
+
+  it("returns from the edit form to the deal on Cancel", async () => {
+    const screen = await render(
+      <StoryWrapper
+        data={{ companies: [buildCompany()], deals: [buildDeal()] }}
+        initialEntries={["/deals/1"]}
+      >
+        {null}
+      </StoryWrapper>,
+    );
+
+    await screen
+      .getByRole("dialog", { name: "Edit deal" })
+      .getByRole("button", { name: "Cancel" })
+      .click();
+
+    await expect
+      .element(screen.getByRole("dialog", { name: "Acme deal" }))
       .toBeVisible();
   });
 

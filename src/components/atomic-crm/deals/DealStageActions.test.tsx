@@ -67,13 +67,13 @@ const fillWin = async (screen: Screen, signedOn: string) => {
   await dialog
     .getByLabelText(/signature evidence/i)
     .fill("Countersigned agreement on file");
-  await dialog.getByLabelText(/signed on/i).fill(signedOn);
+  await dialog.getByLabelText("Signature date").fill(signedOn);
   return dialog;
 };
 
 const submitWin = async (screen: Screen, signedOn: string) => {
   const dialog = await fillWin(screen, signedOn);
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByRole("button", { name: "Mark won" }).click();
   return dialog;
 };
 
@@ -175,7 +175,7 @@ describe("deal stage actions", () => {
 
     const dialog = await openCloseForm(screen, "Mark lost");
     await dialog.getByLabelText(/lost reason/i).fill("Chose another vendor");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Mark lost" }).click();
 
     await expect.element(dialog).not.toBeInTheDocument();
     expect(moveRequests).toEqual([
@@ -193,15 +193,35 @@ describe("deal stage actions", () => {
 
     const dialog = await openCloseForm(screen, "Mark won");
     await dialog.getByLabelText(/signature evidence/i).fill("   ");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Mark won" }).click();
 
     await expect.poll(() => dialog.getByText("Required").all().length).toBe(2);
     expect(moveRequests).toEqual([]);
   });
 
+  it("refuses a loss without a reason", async () => {
+    const screen = await renderDeal();
+
+    const dialog = await openCloseForm(screen, "Mark lost");
+    await dialog.getByRole("button", { name: "Mark lost" }).click();
+
+    await expect.element(dialog.getByText("Required")).toBeVisible();
+    expect(moveRequests).toEqual([]);
+  });
+
+  it("closes the form without sending it on Cancel", async () => {
+    const screen = await renderDeal();
+
+    const dialog = await fillWin(screen, "2026-01-15");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(moveRequests).toEqual([]);
+  });
+
   it.each([
     { name: "Enter in the date", isEnter: true },
-    { name: "Save", isEnter: false },
+    { name: "Mark won", isEnter: false },
   ])(
     "refuses a win with $name after its signature date is cleared",
     async ({ isEnter }) => {
@@ -209,9 +229,11 @@ describe("deal stage actions", () => {
       const dialog = await fillWin(screen, "2026-01-15");
 
       await userEvent.keyboard("{Delete}");
-      await expect.element(dialog.getByLabelText(/signed on/i)).toHaveValue("");
+      await expect
+        .element(dialog.getByLabelText("Signature date"))
+        .toHaveValue("");
       if (isEnter) await userEvent.keyboard("{Enter}");
-      else await dialog.getByRole("button", { name: "Save" }).click();
+      else await dialog.getByRole("button", { name: "Mark won" }).click();
 
       await expect.element(dialog.getByText("Required")).toBeVisible();
       expect(moveRequests).toEqual([]);

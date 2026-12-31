@@ -49,6 +49,8 @@ describe("redesign area messages", () => {
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.companies.title", "Companies", "Entreprises"],
     ["crm.deals.title", "Deals", "Affaires"],
+    ["crm.deals.form.new_title", "New deal", "Nouvelle affaire"],
+    ["crm.deals.form.edit_title", "Edit deal", "Modifier l'affaire"],
     ["crm.forms.edit_contact", "Edit contact", "Modifier le contact"],
     ["crm.forms.new_contact", "New contact", "Nouveau contact"],
     [
