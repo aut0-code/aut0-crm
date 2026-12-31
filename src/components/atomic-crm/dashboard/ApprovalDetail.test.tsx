@@ -31,6 +31,7 @@ const session = vi.hoisted(() => {
     isServerDown: false,
     openRequests: 0,
     decisionGate: null as Promise<void> | null,
+    decisionRequests: [] as Record<string, unknown>[],
   };
 });
 vi.mock("../providers/supabase/supabase", async () => {
@@ -42,6 +43,7 @@ vi.mock("../providers/supabase/supabase", async () => {
         if (session.isServerDown) return new Response(null, { status: 403 });
         const { pathname, search } = new URL(String(input));
         if (pathname.endsWith("/rpc/decide_outreach_draft")) {
+          session.decisionRequests.push(JSON.parse(String(init!.body)));
           await session.decisionGate;
         }
         session.openRequests += 1;
@@ -212,6 +214,8 @@ const expectDecision = (sentence: string) =>
     .element(page.getByText(new RegExp(`${sentence} by Avery Approver at `)))
     .toBeVisible();
 
+const reasonField = () => page.getByLabelText("Reason (optional)");
+
 const approvalsLink = () =>
   page
     .getByRole("navigation", { name: "Main" })
@@ -220,6 +224,7 @@ const approvalsLink = () =>
 beforeEach(async () => {
   session.isServerDown = false;
   session.decisionGate = null;
+  session.decisionRequests = [];
   await commands.resetApprovals();
 }, DATABASE_START_MS);
 
@@ -236,6 +241,7 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
         decision: "approved",
         badge: "Approved",
         reason: "Checked the synthetic intro",
+        outcome: "You approved version 1. Any edit needs a new decision.",
       },
       {
         messages: [write(MORGAN, "Follow-up")],
@@ -243,6 +249,7 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
         decision: "rejected",
         badge: "Rejected",
         reason: "The synthetic follow-up is too early",
+        outcome: "You rejected version 1. Any edit needs a new decision.",
       },
       {
         messages: [write(JORDAN, "Update"), write(MORGAN, "Update")],
@@ -250,11 +257,13 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
         decision: "approved",
         badge: "Approved",
         reason: "Checked both synthetic texts",
+        outcome:
+          "You approved version 1 for all 2 recipients. Any edit needs a new decision.",
       },
     ];
     const saved = [];
 
-    for (const { messages, action, reason, decision } of choices) {
+    for (const { messages, action, reason, decision, outcome } of choices) {
       const draft = await prepare(messages);
       const screen = await openAs(AVERY, "/approvals");
       await region("Pending").getByRole("link").click();
@@ -266,6 +275,9 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
       await userEvent.fill(page.getByLabelText("Reason (optional)"), reason);
       await button(action).click();
       await expectDecision(`Version 1 was ${decision}`);
+      await expect
+        .element(region("Decision"))
+        .toMatchTextContent(new RegExp(`^${outcome}$`));
       await expect.element(decisionButtons()).not.toBeInTheDocument();
       await screen.unmount();
       saved.push({
@@ -298,6 +310,7 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
     await expect
       .element(page.getByText(new RegExp(`: "${reason}"$`)))
       .toBeVisible();
+    await expect.element(region("Decision")).not.toBeInTheDocument();
   });
 
   it("refuses a stale approval without saving a decision or delivering", async () => {
@@ -372,12 +385,15 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
         "Do not contact: this person asked not to be contacted.",
       );
       await expectText(restricted, "Morgan Prospect");
-      await expect.element(button(approveName)).toBeDisabled();
+      const banner = page.getByRole("alert");
+      await expectText(
+        banner,
+        "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
+      );
       await expect
-        .element(button(approveName))
-        .toHaveAccessibleDescription(
-          "This draft cannot be approved because it has a do-not-contact recipient. You can still reject it.",
-        );
+        .element(banner.getByRole("button", { name: rejectName, exact: true }))
+        .toBeVisible();
+      await expect.element(button(approveName)).not.toBeInTheDocument();
       await userEvent.fill(
         page.getByLabelText("Reason (optional)"),
         "Asked not to be contacted",
@@ -419,8 +435,8 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
       region("Recipients"),
       "Do not contact: there is a legal restriction.",
     );
-    await expect.element(button("Approve")).toBeDisabled();
     await expect.element(button("Reject")).toBeEnabled();
+    await expect.element(button("Approve")).not.toBeInTheDocument();
     expect(await readDecisions()).toEqual([]);
   });
 
@@ -448,6 +464,11 @@ describe.each(VIEWPORTS)("Approvals on $surface", ({ width, height }) => {
       .element(page.getByText(/was (approved|rejected)/))
       .not.toBeInTheDocument();
     await expect.element(decisionButtons()).not.toBeInTheDocument();
+    await expect.element(reasonField()).not.toBeInTheDocument();
+    await expectText(
+      region("Decision"),
+      "You cannot decide this draft. Only a designated approver who did not prepare it can.",
+    );
     const refusal = await callAs(TAYLOR, "decide_outreach_draft", {
       p_draft_id: draft_id,
       p_revision_id: revision_id,
@@ -746,6 +767,59 @@ describe("Approvals beside the open draft on desktop", () => {
     await expectMessage(intro.body);
   });
 
+  it("sends the open draft's revision and content hash with the decision", async () => {
+    await prepare([write(JORDAN, "Intro")]);
+    const revised = await revise(await prepare([write(MORGAN, "Follow-up")]), [
+      write(MORGAN, "Follow-up"),
+      write(CASEY, "Follow-up"),
+    ]);
+    await openAs(AVERY, "/approvals");
+    await expectOpen(pendingRow("Follow-up"));
+    await pendingRow("Intro").click();
+    await expectMessage(write(JORDAN, "Intro").body);
+    await pendingRow("Follow-up").click();
+    await expectMessage(write(MORGAN, "Follow-up").body);
+
+    await button("Approve all 2 recipients").click();
+
+    await expectOpen(decidedRow("Follow-up"));
+    expect(session.decisionRequests).toEqual([
+      {
+        p_draft_id: revised.draft_id,
+        p_revision_id: revised.revision_id,
+        p_content_hash: revised.content_hash,
+        p_decision: "approved",
+        p_reason: null,
+      },
+    ]);
+    expect(await readDecisions()).toMatchObject([
+      { ...revised, recipient_count: 2, decision: "approved" },
+    ]);
+  });
+
+  it("never carries a typed reason to another draft or version", async () => {
+    const intro = await prepare([write(JORDAN, "Intro")]);
+    await prepare([write(MORGAN, "Follow-up")]);
+    await openAs(AVERY, `/approvals/${intro.draft_id}`);
+    await userEvent.fill(reasonField(), "Typed for the intro");
+
+    await pendingRow("Follow-up").click();
+    await expectMessage(write(MORGAN, "Follow-up").body);
+    await expect.element(reasonField()).toHaveValue("");
+
+    await pendingRow("Intro").click();
+    await expectMessage(write(JORDAN, "Intro").body);
+    await expect.element(reasonField()).toHaveValue("");
+
+    await userEvent.fill(reasonField(), "Typed for version 1");
+    await revise(intro, [write(JORDAN, "Second intro")]);
+    await button("Approve").click();
+    await button("Load the new version").click();
+    await expectMessage(write(JORDAN, "Second intro").body);
+    await expect.element(reasonField()).toHaveValue("");
+    expect(await readDecisions()).toEqual([]);
+  });
+
   it("names two addresses and counts the others", async () => {
     await prepare([
       write(JORDAN, "Update"),
@@ -997,6 +1071,10 @@ describe("Approvals in French", () => {
         page.getByText(/La version 2 a été approuvée par Avery Approver/),
       )
       .toBeVisible();
+    await expectText(
+      region("Décision"),
+      "Vous avez approuvé la version 2 pour les 2 destinataires. Toute modification exige une nouvelle décision.",
+    );
     expectNoRawKey();
   });
 

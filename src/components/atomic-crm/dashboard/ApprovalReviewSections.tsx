@@ -3,7 +3,6 @@ import { useTranslate } from "ra-core";
 import { useId, useState, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { getAvatarColorIndex, getAvatarInitials } from "../misc/redesign";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import type {
@@ -162,7 +161,7 @@ const RecipientRow = ({
 export const MessageStepper = ({ draft }: { draft: ApprovalDraft }) => {
   const translate = useTranslate();
   const [index, setIndex] = useState(0);
-  const { recipients, canDecide } = draft;
+  const { recipients } = draft;
   const count = recipients.length;
   const { contactName, address, subject, body } = recipients[index];
   const step = (offset: number) => setIndex((index + offset + count) % count);
@@ -170,10 +169,7 @@ export const MessageStepper = ({ draft }: { draft: ApprovalDraft }) => {
     <section
       aria-label={translate("crm.approvals.message")}
       data-region="message"
-      className={cn(
-        "flex flex-col gap-3.5 bg-panel px-6 py-[22px]",
-        canDecide && "border-b",
-      )}
+      className="flex flex-col gap-3.5 bg-panel px-6 py-[22px] not-last:border-b"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 aria-live="polite" className="text-[15px] font-semibold">

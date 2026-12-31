@@ -282,23 +282,30 @@ test("approver decides two drafts individually and an exact two-recipient draft 
       decision: "approved",
       badge: "Approved",
       reason: "Checked the synthetic intro",
+      outcome: "You approved version 1. Any edit needs a new decision.",
     },
     {
       button: "Reject",
       decision: "rejected",
       badge: "Rejected",
       reason: "The synthetic follow-up is too early",
+      outcome: "You rejected version 1. Any edit needs a new decision.",
     },
     {
       button: "Approve all 2 recipients",
       decision: "approved",
       badge: "Approved",
       reason: "Checked both synthetic texts",
+      outcome:
+        "You approved version 1 for all 2 recipients. Any edit needs a new decision.",
     },
   ];
   await openQueue(page, scope.avery);
 
-  for (const [index, { button, decision, reason }] of choices.entries()) {
+  for (const [
+    index,
+    { button, decision, reason, outcome },
+  ] of choices.entries()) {
     await openWithKeyboard(
       page,
       section(page, "Pending").locator(draftLink(page, drafts[index])),
@@ -317,6 +324,7 @@ test("approver decides two drafts individually and an exact two-recipient draft 
     await expect(reviewHeader(page)).toContainText(
       `Version 1 was ${decision} by ${APPROVER} at `,
     );
+    await expect(section(page, "Decision")).toHaveText(outcome);
     await expect(decisionButtons(page)).toHaveCount(0);
     await page.goto("/#/approvals");
   }
@@ -365,6 +373,9 @@ test("ordinary teammate sees no approval action", async ({ page, scope }) => {
   await expect(reviewHeader(page)).not.toContainText(/approved|rejected/);
   await expect(decisionButtons(page)).toHaveCount(0);
   await expect(page.getByLabel("Reason")).toHaveCount(0);
+  await expect(section(page, "Decision")).toHaveText(
+    "You cannot decide this draft. Only a designated approver who did not prepare it can.",
+  );
   const { error } = await scope.taylor.client.rpc("decide_outreach_draft", {
     p_draft_id: draft.draft_id,
     p_revision_id: draft.revision_id,
