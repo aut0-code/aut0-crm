@@ -726,7 +726,7 @@ describe("CompanyShow Overview layout", () => {
   });
 
   it("shows contacts and activity left of the deals, vendor, details and about cards at 1440 px", async () => {
-    const leftColumn = ["contacts", "activity"];
+    const leftColumn = ["contacts", "recent-activity"];
     const rightColumn = ["deals", "current-vendor", "details", "about"];
     await renderOverview(DESKTOP);
 
@@ -773,7 +773,7 @@ describe("CompanyShow Overview layout", () => {
       "current-vendor",
       "details",
       "about",
-      "activity",
+      "recent-activity",
     ];
     await renderOverview(PHONE);
 
@@ -801,7 +801,7 @@ describe("CompanyShow Overview layout", () => {
           })),
         },
       );
-      await waitForRegions(["contacts", "deals", "about", "activity"]);
+      await waitForRegions(["contacts", "deals", "about", "recent-activity"]);
 
       const overflowing = [
         ...document.querySelectorAll("[data-region], [data-region] *"),

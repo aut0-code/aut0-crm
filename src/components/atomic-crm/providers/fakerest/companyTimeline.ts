@@ -10,6 +10,7 @@ import type {
   DealNote,
 } from "../../types";
 import { ALL_RECORDS, compareNewestFirst } from "./contactTimeline";
+import { transformInFilter } from "./internal/transformInFilter";
 
 const buildEntry = (
   entry: Pick<
@@ -77,6 +78,7 @@ export const getCompanyTimeline = async (
     company_id,
     entry_group,
     "entry_kind@neq": excludedKind,
+    "entry_kind@not.in": excludedKinds = "()",
   }: CompanyTimelineFilter,
 ): Promise<CompanyTimelineEntry[]> => {
   const [contactNotes, { deals, dealNotes }, { data: companies }] =
@@ -89,6 +91,7 @@ export const getCompanyTimeline = async (
       }),
     ]);
 
+  const leftOut = [excludedKind, ...transformInFilter(excludedKinds)];
   return [
     ...contactNotes.map((note) =>
       buildEntry({
@@ -141,7 +144,7 @@ export const getCompanyTimeline = async (
     .filter(
       (entry) =>
         entry.occurred_at &&
-        entry.entry_kind !== excludedKind &&
+        !leftOut.includes(entry.entry_kind) &&
         (!entry_group || entry.entry_group === entry_group),
     )
     .sort(compareNewestFirst);

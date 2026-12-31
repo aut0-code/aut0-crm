@@ -991,6 +991,18 @@ describe("fakerest dataProvider", () => {
       ]);
     });
 
+    it("leaves out the kinds named in entry_kind@not.in", async () => {
+      const { data, total } = await listTimeline(createProvider(), {
+        company_id: 1,
+        "entry_kind@not.in": "(draft,deal_added,deal_note)",
+      });
+
+      expect(new Set(data.map(({ entry_kind }) => entry_kind))).toEqual(
+        new Set(["note", "company_added"]),
+      );
+      expect(total).toBe(data.length);
+    });
+
     it("lists the history of the company whose id is zero", async () => {
       const dataProvider = createProvider({
         companies: [

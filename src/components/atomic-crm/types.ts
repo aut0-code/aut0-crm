@@ -282,6 +282,7 @@ export interface CompanyTimelineFilter {
   company_id: Identifier;
   entry_group?: ContactTimelineGroup;
   "entry_kind@neq"?: CompanyTimelineEntry["entry_kind"];
+  "entry_kind@not.in"?: string;
 }
 
 export interface CompanyTimelineEntry extends Omit<

@@ -27,7 +27,7 @@ const OWNED_REGIONS = [
   "details",
   "about",
 ];
-const OVERVIEW_REGIONS = [...OWNED_REGIONS, "activity"];
+const OVERVIEW_REGIONS = [...OWNED_REGIONS, "recent-activity"];
 const WIDTHS = [320, 390, 768, 1024, 1440, 1920];
 const PHONE_BREAKPOINT = 768;
 const COMPANY_NAMES = [

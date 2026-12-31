@@ -37,6 +37,7 @@ const SAM = 3;
 const LENAS_REPLY = 1;
 const COPIED_REPLY = 2;
 const ID_OF_BOTH_NOTES = 7;
+const QUERY_RETRIES_TIMEOUT_MS = 20000;
 
 const SUMMIT = buildCompany({ id: 1, name: "Summit Ortho" });
 const LENA = buildContact({
@@ -210,10 +211,15 @@ const answerTimeline = (
   searchParams: URLSearchParams,
 ) => {
   const group = searchParams.get("entry_group")?.replace("eq.", "");
+  const leftOut = searchParams
+    .get("entry_kind")
+    ?.match(/^not\.in\.\((.*)\)$/)?.[1]
+    .split(",");
   const matches = entries.filter(
-    ({ company_id, entry_group }) =>
+    ({ company_id, entry_group, entry_kind }) =>
       searchParams.get("company_id") === `eq.${company_id}` &&
-      (!group || entry_group === group),
+      (!group || entry_group === group) &&
+      !leftOut?.includes(entry_kind),
   );
   const sorted = searchParams.get("order")?.startsWith("occurred_at.desc")
     ? [...matches].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
@@ -227,15 +233,17 @@ const answerTimeline = (
   });
 };
 
-const openActivityTab = async (
-  entries: CompanyTimelineEntry[],
-  { locale }: { locale?: string } = {},
-) => {
+const serveTimeline = (entries: CompanyTimelineEntry[]) =>
   serve.mockImplementation(({ pathname, searchParams }) =>
     pathname === "/rest/v1/company_timeline"
       ? answerTimeline(entries, searchParams)
       : Response.json([]),
   );
+
+const openCompany = async (
+  path: string,
+  { locale }: { locale?: string } = {},
+) => {
   if (locale) await i18nProvider.changeLocale(locale);
   const base = createDataProvider({
     db: createCrmDb(DATA),
@@ -256,7 +264,7 @@ const openActivityTab = async (
             ? { data: EVENTS.filter(({ id }) => params.ids.includes(id)) }
             : base.getMany(resource, params),
       }}
-      initialEntries={["/companies/1/show/activity"]}
+      initialEntries={[path]}
       layout={({ children }) => (
         <>
           {children}
@@ -270,13 +278,25 @@ const openActivityTab = async (
   );
 };
 
+const openActivityTab = (
+  entries: CompanyTimelineEntry[],
+  options?: { locale?: string },
+) => {
+  serveTimeline(entries);
+  return openCompany("/companies/1/show/activity", options);
+};
+const openOverview = () => openCompany("/companies/1/show");
+
 const timeline = () =>
   page.elementLocator(document.querySelector('[data-region="timeline"]')!);
 const items = () => page.getByRole("list").getByRole("listitem");
-const readTitles = () =>
-  items()
-    .elements()
-    .map((item) => item.querySelector("b")?.parentElement?.textContent);
+const readTitle = (item: Element) =>
+  item.querySelector("b")?.parentElement?.textContent;
+const readTitles = () => items().elements().map(readTitle);
+const readCardTitles = () =>
+  [...document.querySelectorAll('[data-region="recent-activity"] li')].map(
+    readTitle,
+  );
 const chooseFilter = (name: string) =>
   page.getByRole("button", { name, exact: true }).click();
 
@@ -494,6 +514,57 @@ describe("CompanyActivity", () => {
         "Riley Chen a ajouté l'affaire Summit Ortho pilot",
         "Sam Patel a ajouté l'entreprise",
       ]);
+  });
+
+  it("the Overview card leaves out drafts, deals and deal notes", async () => {
+    serveTimeline([
+      ADDED,
+      CALL,
+      { ...DEAL, occurred_at: "2026-01-31T14:00:00Z" },
+      { ...DEAL_NOTE, occurred_at: "2026-01-31T13:00:00Z" },
+      DRAFT,
+      NOTE,
+      REPLY,
+    ]);
+
+    await openOverview();
+
+    await expect
+      .poll(readCardTitles)
+      .toEqual([TITLES[0], TITLES[1], TITLES[3]]);
+    await expect
+      .element(page.getByRole("heading", { name: "Recent activity" }))
+      .toBeVisible();
+  });
+
+  it("the Overview card offers Retry when the activity does not load", async () => {
+    serve.mockImplementation(({ pathname }) =>
+      pathname === "/rest/v1/company_timeline"
+        ? Response.json({ message: "refused" }, { status: 400 })
+        : Response.json([]),
+    );
+    await openOverview();
+    await expect
+      .element(page.getByText("The activity could not be loaded."), {
+        timeout: QUERY_RETRIES_TIMEOUT_MS,
+      })
+      .toBeVisible();
+
+    serveTimeline([NOTE]);
+    await page.getByRole("button", { name: "Retry" }).click();
+
+    await expect.poll(readCardTitles).toEqual([TITLES[1]]);
+    await expect
+      .element(page.getByText("The activity could not be loaded."))
+      .not.toBeInTheDocument();
+  });
+
+  it("the Overview card says when there is no activity yet", async () => {
+    serveTimeline([DRAFT, DEAL, DEAL_NOTE]);
+
+    await openOverview();
+
+    await expect.element(page.getByText("No activity yet")).toBeVisible();
   });
 
   it("says that a company has no activity yet", async () => {
