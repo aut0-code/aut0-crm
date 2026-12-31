@@ -7,8 +7,10 @@ import { addDays, getDay, isAfter } from "date-fns";
 
 export const isBeforeFriday = () => getDay(new Date()) < 5; // Friday is represented by 5
 
+type DueDate = string | null | undefined;
+
 type Task = {
-  due_date: string;
+  due_date?: DueDate;
   done_date?: string | null;
 };
 
@@ -23,21 +25,24 @@ export const isRecentlyDone = (task: Task) =>
   task.done_date != null &&
   isAfter(new Date(task.done_date), new Date(Date.now() - 5 * 60 * 1000));
 
-export const isOverdue = (dateString: string) => {
-  return new Date(dateString) < startOfToday();
+export const isOverdue = (dateString: DueDate) => {
+  return dateString != null && new Date(dateString) < startOfToday();
 };
 
-export const isDueToday = (dateString: string) => {
+export const isDueToday = (dateString: DueDate) => {
+  if (dateString == null) return false;
   const dueDate = new Date(dateString);
   return dueDate >= startOfToday() && dueDate < endOfToday();
 };
 
-export const isDueTomorrow = (dateString: string) => {
+export const isDueTomorrow = (dateString: DueDate) => {
+  if (dateString == null) return false;
   const dueDate = new Date(dateString);
   return dueDate >= endOfToday() && dueDate < endOfTomorrow();
 };
 
-export const isDueThisWeek = (dateString: string) => {
+export const isDueThisWeek = (dateString: DueDate) => {
+  if (dateString == null) return false;
   const dueDate = new Date(dateString);
   return (
     dueDate >= endOfTomorrow() &&
@@ -45,7 +50,9 @@ export const isDueThisWeek = (dateString: string) => {
   );
 };
 
-export const isDueLater = (dateString: string) => {
+// A task without a due date belongs here, or no group would list it.
+export const isDueLater = (dateString: DueDate) => {
+  if (dateString == null) return true;
   const dueDate = new Date(dateString);
   return (
     // On Saturday the week ends today, before tomorrow does.

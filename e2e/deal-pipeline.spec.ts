@@ -394,7 +394,9 @@ const winWithoutEvidence = async (dealId: number, { marker }: Practice) => {
 };
 
 const openTaskForm = async (page: Page) => {
-  const addTask = page.getByRole("button", { name: "Add task" });
+  const addTask = page
+    .locator('[data-region="header"]')
+    .getByRole("button", { name: "Add follow-up" });
   const create = page.getByRole("button", { name: "Create" });
   await expect(addTask.or(create)).toBeVisible();
   if (await addTask.isVisible()) return addTask.click();

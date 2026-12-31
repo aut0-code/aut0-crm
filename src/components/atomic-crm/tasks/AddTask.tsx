@@ -28,7 +28,7 @@ export const AddTask = ({
   display = "chip",
 }: {
   selectContact?: boolean;
-  display?: "chip" | "button";
+  display?: "chip" | "button" | "icon";
 }) => {
   const { identity } = useGetIdentity();
   const dataProvider = useDataProvider();
@@ -75,6 +75,16 @@ export const AddTask = ({
         <Button type="button" variant="outline" onClick={handleOpen}>
           <ListTodo />
           {translate("crm.contacts.header.add_follow_up")}
+        </Button>
+      ) : display === "icon" ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={translate("crm.today.follow_ups.add")}
+          onClick={handleOpen}
+        >
+          <Plus aria-hidden />
         </Button>
       ) : (
         <div className="my-2">
