@@ -11,10 +11,11 @@ import {
 } from "../layout/side-section";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import {
+  type ContactListPlace,
   type NavigatorRow,
+  toContactListPath,
   useContactListNavigation,
-  useContactListState,
-  useStoredContactListParams,
+  useContactListPlace,
 } from "./useContactListNavigation";
 
 const PLACEHOLDER_ROWS = [1, 2, 3, 4, 5];
@@ -23,16 +24,16 @@ const toRecordPath = ({ contact }: NavigatorRow) =>
   `/contacts/${contact.id}/show`;
 
 export const ContactListNavigator = () => {
-  const openedIndex = useContactListState();
-  if (openedIndex === undefined) return null;
-  return <ContactListSection openedIndex={openedIndex} />;
+  const place = useContactListPlace();
+  if (!place) return null;
+  return <ContactListSection place={place} />;
 };
 
-const ContactListSection = ({ openedIndex }: { openedIndex: number }) => {
+const ContactListSection = ({ place }: { place: ContactListPlace }) => {
   const translate = useTranslate();
-  const title = useListTitle();
+  const title = useListTitle(place.query.filter);
   const { rows, currentId, previous, next, isPending } =
-    useContactListNavigation(openedIndex);
+    useContactListNavigation(place);
   const rowsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -82,7 +83,7 @@ const ContactListSection = ({ openedIndex }: { openedIndex: number }) => {
         </div>
       )}
       <Link
-        to="/contacts"
+        to={toContactListPath(place.query)}
         className="px-3 text-[13.5px] font-medium text-(--side-accent) no-underline"
       >
         {translate("crm.contacts.navigator.back")}
@@ -124,10 +125,9 @@ const getAppliedFilters = (filter: FilterPayload) =>
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
 
-const useListTitle = () => {
+const useListTitle = (filter: FilterPayload) => {
   const translate = useTranslate();
   const { noteStatuses } = useConfigurationContext();
-  const { filter } = useStoredContactListParams();
   const [firstFilter, ...otherFilters] = getAppliedFilters(filter);
   if (!firstFilter) return translate("crm.contacts.title");
 

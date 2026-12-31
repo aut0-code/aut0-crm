@@ -51,6 +51,7 @@ const openList = async ({
     silent: true,
   });
   const dataProvider = { ...base, getList: wrapGetList(base.getList) };
+  const store = memoryStore();
   window.location.hash = `#/contacts?filter=${encodeURIComponent(
     JSON.stringify(filter),
   )}${search}`;
@@ -59,12 +60,12 @@ const openList = async ({
       routing="hash"
       layout={Layout}
       dataProvider={dataProvider}
-      store={memoryStore()}
+      store={store}
     >
       <h1>Today page</h1>
     </StoryWrapper>,
   );
-  return dataProvider;
+  return { store };
 };
 
 const main = () => page.getByRole("main");
@@ -212,6 +213,88 @@ describe("ContactListNavigator", () => {
     await expect.element(row(/^Person 30/)).toBeInViewport({ ratio: 1 });
     await expect.element(previous()).toBeInViewport({ ratio: 1 });
     await expect.element(backToTheList()).toBeInViewport({ ratio: 1 });
+  });
+
+  it("follows the open contact past the first 1,000 of a list, up to its last contact", async () => {
+    await openList({
+      contacts: buildContactsInListOrder(1021),
+      search: "&sort=last_seen&order=DESC&page=40&perPage=25",
+    });
+
+    await openFromList("Person 1000");
+    await expect.poll(rowIds).toEqual(idsBetween(988, 1012));
+    expect(currentIds()).toEqual([1000]);
+
+    await next().click();
+    await expect.poll(currentIds).toEqual([1001]);
+    await previous().click();
+    await expect.poll(currentIds).toEqual([1000]);
+
+    await row(/^Person 1012/).click();
+    await expect.poll(rowIds).toEqual(idsBetween(997, 1021));
+    await expectDisabled(next(), false);
+    await row(/^Person 1021/).click();
+    await expect.poll(currentIds).toEqual([1021]);
+    await expectDisabled(next(), true);
+  });
+
+  it("keeps a contact past the first 1,000 between its neighbors when it stops matching", async () => {
+    await openList({
+      contacts: buildContactsInListOrder(1021),
+      search: "&sort=last_seen&order=DESC&page=41&perPage=25",
+    });
+    await openFromList("Person 1010");
+    await expect.poll(currentIds).toEqual([1010]);
+
+    await main().getByRole("button", { name: "Status: Hot" }).first().click();
+    await page.getByRole("menuitemradio", { name: "Cold" }).click();
+    await expect
+      .element(main().getByRole("button", { name: "Status: Cold" }).first())
+      .toBeVisible();
+    await next().click();
+    await expect.poll(currentIds).toEqual([1011]);
+
+    await expect.poll(rowIds).not.toContain(1010);
+    await previous().click();
+    await expect.poll(currentIds).toEqual([1009]);
+  });
+
+  it("keeps the search, filter, sort and page it was opened with when another tab changes the list", async () => {
+    const { store } = await openList({
+      filter: { status: "hot", q: "Person" },
+      search: "&sort=last_seen&order=ASC&page=2&perPage=1",
+    });
+    await openFromList("Person 02");
+    await expect.poll(rowIds).toEqual([3, 2, 1]);
+
+    store.setItem("contacts.listParams", {
+      filter: { status: "cold" },
+      sort: "first_name",
+      order: "DESC",
+      page: 1,
+      perPage: 25,
+    });
+    await next().click();
+
+    await expect.poll(currentIds).toEqual([1]);
+    expect(rowIds()).toEqual([3, 2, 1]);
+    await expect.element(heading("Filtered contacts")).toBeVisible();
+
+    await backToTheList().click();
+
+    await expect.element(page.getByText("3 of 4 people")).toBeVisible();
+    await expect.element(main().getByRole("searchbox")).toHaveValue("Person");
+    await expect
+      .element(section().getByRole("button", { name: "Hot" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() =>
+        main()
+          .getByRole("link", { name: /^Person/ })
+          .elements()
+          .map(({ textContent }) => textContent),
+      )
+      .toEqual([expect.stringContaining("Person 02")]);
   });
 
   it("shows no section when the contact is opened from a link", async () => {

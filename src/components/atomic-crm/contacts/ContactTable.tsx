@@ -24,7 +24,11 @@ import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
 import { ProspectOutreachLink } from "./ProspectOutreachLink";
 import { useContactLabel } from "./useContactLabel";
-import type { ContactListState } from "./useContactListNavigation";
+import type {
+  ContactListPlace,
+  ContactListQuery,
+  ContactListState,
+} from "./useContactListNavigation";
 
 const STATUS_MEANINGS: Record<string, ChipMeaning> = {
   cold: "cold",
@@ -44,7 +48,16 @@ const MIDDLE_BUTTON = 1;
 
 export const ContactTable = ({ contacts }: { contacts: Contact[] }) => {
   const translate = useTranslate();
-  const { page, perPage } = useListContext();
+  const { page, perPage, sort, filterValues, displayedFilters } =
+    useListContext();
+  const listQuery: ContactListQuery = {
+    filter: filterValues,
+    displayedFilters,
+    sort: sort.field,
+    order: sort.order,
+    page,
+    perPage,
+  };
   const { selectedIds, onSelect, toggleItem } = useRowSelection(contacts);
   const pageIds = contacts.map(({ id }) => id);
   const selectedCount = pageIds.filter((id) => selectedIds.includes(id)).length;
@@ -123,7 +136,10 @@ export const ContactTable = ({ contacts }: { contacts: Contact[] }) => {
           <RecordContextProvider key={contact.id} value={contact}>
             <ContactRow
               contact={contact}
-              listIndex={(page - 1) * perPage + index}
+              listPlace={{
+                query: listQuery,
+                index: (page - 1) * perPage + index,
+              }}
               isSelected={selectedIds.includes(contact.id)}
               onToggle={toggleItem}
             />
@@ -176,12 +192,12 @@ const preventTextSelectionAndAutoscroll = (event: MouseEvent) => {
 
 const ContactRow = ({
   contact,
-  listIndex,
+  listPlace,
   isSelected,
   onToggle,
 }: {
   contact: Contact;
-  listIndex: number;
+  listPlace: ContactListPlace;
   isSelected: boolean;
   onToggle: (id: Identifier, isRange: boolean) => void;
 }) => {
@@ -190,7 +206,7 @@ const ContactRow = ({
   const dateLabel = useDateLabel();
   const name = useContactLabel()(contact);
   const recordPath = `/contacts/${contact.id}/show`;
-  const recordState: ContactListState = { contactListIndex: listIndex };
+  const recordState: ContactListState = { contactList: listPlace };
   const recordHref = useHref(recordPath);
   const channelStatus = contact.prospect?.channel_status;
 

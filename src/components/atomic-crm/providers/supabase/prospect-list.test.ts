@@ -58,6 +58,28 @@ const serveTables = (tables: Record<string, Row[]>, failingView?: string) => {
   );
 };
 
+// Like Postgres, promises nothing about rows that the order leaves tied: here, their order depends on the limit.
+const answerInOrder = (rows: Row[], url: URL) => {
+  const offset = Number(url.searchParams.get("offset"));
+  const limit = Number(url.searchParams.get("limit"));
+  const columns = url.searchParams.get("order")!.split(",");
+  const compare = (a: Row, b: Row) =>
+    columns
+      .map((column) => column.split("."))
+      .map(([name, direction]) => {
+        const difference = Number(a[name]) - Number(b[name]);
+        return direction === "asc" ? difference : -difference;
+      })
+      .find((difference) => difference !== 0) ?? 0;
+  const stored = limit === MAX_ROWS ? rows : [...rows].reverse();
+  return Response.json(
+    [...stored].sort(compare).slice(offset, offset + limit),
+    {
+      headers: { "content-range": `0-0/${rows.length}` },
+    },
+  );
+};
+
 const listContacts = (filter: Row = {}) =>
   getDataProvider().getList("contacts", {
     filter,
@@ -142,6 +164,37 @@ describe("prospect list", () => {
       "none",
     ]);
   });
+
+  it.each([
+    ["last_seen", "DESC"],
+    ["last_seen", "ASC"],
+    ["first_name", "ASC"],
+  ] as const)(
+    "lists contacts with the same %s (%s) in one order at every page size",
+    async (field, order) => {
+      const rows = contacts(100).map(({ id }) => ({
+        id,
+        [field]: id === 1 ? 2 : 1,
+      }));
+      fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+        answerInOrder(rows, new URL(String(input))),
+      );
+      const listIds = async (page: number, perPage: number) => {
+        const { data } = await getDataProvider().getList("contacts", {
+          filter: {},
+          pagination: { page, perPage },
+          sort: { field, order },
+        });
+        return data.map(({ id }) => id);
+      };
+
+      const wholeList = await listIds(1, 1000);
+      const pages = [...(await listIds(1, 25)), ...(await listIds(2, 25))];
+
+      expect(wholeList).toHaveLength(100);
+      expect(pages).toEqual(wholeList.slice(0, 50));
+    },
+  );
 
   it("keeps cohort members listed after the first 1,000 rows", async () => {
     serveTables({
