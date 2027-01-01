@@ -62,13 +62,16 @@ const OPEN_PHONE = [
   TRUNK_PHONE,
   String.raw`[+(]{0,2}${digits(7)}`,
 ].join("|");
-const PHONE = String.raw`(?:(?:${COMPLETE_PHONE})(?:(?:${GAP})?\p{Nd})*|(?:${OPEN_PHONE})(?:${ANY_GAP}\p{Nd})*)`;
+const PHONE_CUE = String.raw`(?<![\p{L}\p{N}])(?:[Cc]alls?|[Cc]ell|[Cc]ontact|[Dd]ial|[Dd]irect|[Ff]ax|[Ll]ine|[Mm]obile|[Nn]umber|[Oo]ffice|[Pp]hone|[Rr]each|[Rr]ing|[Tt]el|[Tt]elephone|[Tt]ext|[Ww]hats[Aa]pp)(?!\p{L})[^\d.!?]{0,40}`;
+// After such a word, a break inside a phone number is part of it, even when the
+// last four digits read as a count.
+const CUED_PHONE = String.raw`(?<=${PHONE_CUE})(?:[2-9]\d\d(?:\)?(?:${GAP}|${BREAK})\d{3})?|[1-9]\d{3})(?:${GAP}|${BREAK})(?!${DATE})\d{4}(?!\d)`;
+const PHONE = String.raw`(?:(?:${CUED_PHONE}|${COMPLETE_PHONE})(?:(?:${GAP})?\p{Nd})*|(?:${OPEN_PHONE})(?:${ANY_GAP}\p{Nd})*)`;
 // Two years in a row have as many digits as a phone number.
 const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\d)|(?<=\b(?:[Ii]n|[Ss]ince) )${YEAR}(?=${BREAK})`;
 // No phone number is grouped as four to six digits, then up to three, so these
 // are two numbers unless the text before them speaks of a phone. A year that
 // starts a sentence is its own number too.
-const PHONE_CUE = String.raw`(?<![\p{L}\p{N}])(?:[Cc]alls?|[Cc]ell|[Cc]ontact|[Dd]ial|[Dd]irect|[Ff]ax|[Ll]ine|[Mm]obile|[Nn]umber|[Oo]ffice|[Pp]hone|[Rr]each|[Rr]ing|[Tt]el|[Tt]elephone|[Tt]ext|[Ww]hats[Aa]pp)(?!\p{L})[^\d.!?]{0,40}`;
 const LONE_NUMBER = String.raw`(?<!\d${GAP_CHAR}{0,8}|[+(]|${PHONE_CUE})[1-9]\d{3,5}(?=${BREAK}(?:[1-9]\d{0,2}(?!${ANY_GAP}\d)|${YEAR}\s+(?:had|has|is|was|will)(?!\p{L})))`;
 const KEPT = `(?<kept>${DATE}|${AMOUNT}|${CLOSING_YEAR}|${LONE_NUMBER})`;
 const LINK = String.raw`[a-zA-Z][a-zA-Z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;

@@ -98,6 +98,17 @@ describe("assistant", () => {
   });
 
   it.each([
+    "Call 9123. 4567 days.",
+    "Call 555\n0100 details are on file.",
+    "Her cell is (512). 555. 0100 evenings or days.",
+  ])(
+    "core: sends no split phone number that reads as a count in %j",
+    (text) => {
+      expect(removeContactDetails(text)).not.toMatch(/\d/);
+    },
+  );
+
+  it.each([
     "123456",
     "2026-12-01",
     "2024-2025",
@@ -172,6 +183,17 @@ describe("assistant", () => {
 
     expect(sent).toContain(kept);
     expect(sent).not.toContain("0100");
+  });
+
+  it("core: holds a count that follows an unrelated number", () => {
+    const research_summary = "Reached 1500. 120 providers joined.";
+
+    expect(
+      findUnverified(
+        { body: "Your 120 providers can start." },
+        { research_summary },
+      ),
+    ).toEqual([]);
   });
 
   it("core: marks unverified facts for a check", () => {

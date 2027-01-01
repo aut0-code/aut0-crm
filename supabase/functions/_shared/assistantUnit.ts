@@ -11,7 +11,7 @@ const PUNCTUATION = /^[.,;:()&—–-]$/;
 const RATE = /^(?:an?|per|each|every|\/)$/;
 const STRICT_RATE = /^(?:per|each|every|\/)$/;
 const CLAUSE =
-  /^(?:already|also|am|are|as|ask|asked|asks|be|because|been|but|can|could|did|do|does|had|has|have|he|how|i|if|is|may|might|must|need|needs|now|she|should|since|so|than|then|they|today|until|use|used|uses|want|wants|was|we|were|what|when|where|while|who|why|will|would|you)$/;
+  /^(?:already|also|am|are|as|ask|asked|asks|be|because|been|but|can|could|did|do|does|had|has|have|he|how|i|if|is|joined|may|might|must|need|needs|now|she|should|since|so|than|then|they|today|until|use|used|uses|want|wants|was|we|were|what|when|where|while|who|why|will|would|you)$/;
 const CONNECTOR =
   /^(?:about|across|after|all|and|at|before|between|by|during|for|from|her|his|in|into|it|its|my|on|or|our|over|plus|that|the|their|them|these|this|those|through|to|under|via|which|with|within|without|your)$/;
 const CONDITION =
