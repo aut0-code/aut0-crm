@@ -489,17 +489,21 @@ const updateHeld = async (
   current: HeldMeeting | null,
 ): Promise<HeldMeeting | null> => {
   const { keys, isOurs, toState } = view;
+  const known = current?.guest_responses ?? [];
+  const isListed = (guest: { key: string }) =>
+    guests.some(({ key }) => key === guest.key);
+  // A listed guest who is no longer unclear now has their response on a contact's own timeline.
   const held = mergeGuests(
-    current?.guest_responses ?? [],
+    known,
     unclear,
     keys.account,
-    hasLeft,
+    (guest) => isListed(guest) || hasLeft(guest),
   );
   const response = pickResponse(listResponses(held));
   if (!response) return null;
   const isOlder =
     current !== null && meeting.updated < Date.parse(current.occurred_at);
-  if (isOlder && unclear.length === 0) return current;
+  if (isOlder && unclear.length === 0 && !known.some(isListed)) return current;
   const account = toGuestAccount(held, guests, keys.account, current);
   const state = toState(response, teammates);
   return {

@@ -1796,6 +1796,136 @@ describe("a captured replay", () => {
       ]);
     });
 
+    describe("when a held guest's address comes to match one contact", () => {
+      const pair = "twin@clinic.example.test";
+
+      beforeEach(async () => {
+        await query(
+          `insert into public.contacts (id, first_name, last_name, email_jsonb) values
+             (120, 'Pat', 'Kept', '[{"email": "${pair}"}]'),
+             (121, 'Pat', 'Duplicate', '[{"email": "${pair}"}]')`,
+        );
+      });
+
+      afterEach(async () => {
+        await query("delete from public.contacts where id in (120, 121)");
+        await query("delete from crm_private.contact_merges");
+      });
+
+      const mergePair = () => query("select public.merge_contacts(121, 120)");
+
+      it.each([
+        ["partial", true],
+        ["full", false],
+      ])(
+        "drops the held acceptance when a %s list shows that they declined",
+        async (_list, isPartial) => {
+          await capture(version(5, "2026-03-05", { [pair]: "accepted" }));
+          await mergePair();
+
+          const declined = version(
+            6,
+            "2026-03-22",
+            { [pair]: "declined" },
+            isPartial,
+          );
+          await capture(declined);
+          await capture(declined);
+
+          expect(await readStatesOf(120)).toEqual(["declined 2026-03-22"]);
+          expect(await readQueue()).toEqual([]);
+          expect(await readDeals()).toEqual([]);
+        },
+      );
+
+      it("drops the held acceptance when another account's list shows that they declined", async () => {
+        await connectFounder();
+        await captureFrom(
+          SALES,
+          version(5, "2026-03-05", { [pair]: "accepted" }),
+        );
+        await mergePair();
+
+        await captureFrom(
+          FOUNDER,
+          version(6, "2026-03-22", { [pair]: "declined" }),
+        );
+
+        expect(await readStatesOf(120)).toEqual(["declined 2026-03-22"]);
+        expect(await readQueue()).toEqual([]);
+      });
+
+      it("keeps only the response of a shared guest whom the partial list leaves out", async () => {
+        await capture(
+          version(5, "2026-03-05", {
+            [pair]: "accepted",
+            [OFFICE]: "needsAction",
+          }),
+        );
+        await mergePair();
+
+        await capture(version(6, "2026-03-22", { [pair]: "declined" }, true));
+        expect(await readQueue()).toMatchObject([
+          {
+            summary: expect.stringMatching(
+              /^Meeting invitation pending: 2026-03-22/,
+            ),
+          },
+        ]);
+        await resolveHeld(OMAR_ID);
+
+        expect(await readStatesOf(120)).toEqual(["declined 2026-03-22"]);
+        expect(await readStatesOf(OMAR_ID)).toEqual([
+          "invitation pending 2026-03-22",
+        ]);
+        expect(await readDeals()).toEqual([]);
+      });
+
+      it("drops the held acceptance when the list is older than another account's cancelled copy", async () => {
+        await connectFounder();
+        await captureFrom(
+          SALES,
+          version(5, "2026-03-05", {
+            [pair]: "accepted",
+            [OFFICE]: "needsAction",
+          }),
+        );
+        await captureFrom(FOUNDER, version(7, "2026-03-10", {}, true));
+        await captureFrom(
+          FOUNDER,
+          meeting({
+            id: "unclearmeeting",
+            updated: "2026-01-08T10:00:00Z",
+            status: "cancelled",
+          }),
+        );
+        await mergePair();
+
+        await captureFrom(
+          SALES,
+          version(6, "2026-03-22", { [pair]: "declined" }, true),
+        );
+
+        expect(await readStatesOf(120)).toEqual(["declined 2026-03-22"]);
+        expect(await readQueue()).toMatchObject([
+          { summary: expect.stringMatching(/^Meeting invitation pending: /) },
+        ]);
+      });
+
+      it("keeps the held acceptance when a partial list leaves them out", async () => {
+        await capture(version(5, "2026-03-05", { [pair]: "accepted" }));
+        await mergePair();
+
+        await capture(version(6, "2026-03-22", {}, true));
+        await resolveHeld(120);
+
+        expect(await readStatesOf(120)).toEqual(["accepted 2026-03-22"]);
+        expect(await readDeals()).toEqual([
+          { stage: "initial", contact_ids: [120] },
+        ]);
+      });
+    });
+
     describe("when two accounts list different shared guests", () => {
       beforeEach(async () => {
         await connectFounder();
