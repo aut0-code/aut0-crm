@@ -31,6 +31,9 @@ const session = vi.hoisted(() => {
     isServerDown: false,
     openRequests: 0,
     readGate: null as Promise<void> | null,
+    heldRead: "",
+    heldRequests: 0,
+    failedRead: "",
     decisionGate: null as Promise<void> | null,
     decisionRequests: [] as Record<string, unknown>[],
   };
@@ -41,9 +44,16 @@ vi.mock("../providers/supabase/supabase", async () => {
     auth: { persistSession: false },
     global: {
       fetch: async (input, init) => {
-        await session.readGate;
-        if (session.isServerDown) return new Response(null, { status: 403 });
         const { pathname, search } = new URL(String(input));
+        const isRead = (part: string) =>
+          part !== "" && `${pathname}${search}`.includes(part);
+        if (isRead(session.heldRead)) {
+          session.heldRequests += 1;
+          await session.readGate;
+        }
+        if (session.isServerDown || isRead(session.failedRead)) {
+          return new Response(null, { status: 403 });
+        }
         if (pathname.endsWith("/rpc/decide_outreach_draft")) {
           session.decisionRequests.push(JSON.parse(String(init!.body)));
           await session.decisionGate;
@@ -201,6 +211,15 @@ const recipientPart = (surface: string) =>
 const decisionButtons = () =>
   page.getByRole("main").getByRole("button", { name: /approve|reject/i });
 
+const holdReads = (part: string) => {
+  let release = () => {};
+  session.readGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  session.heldRead = part;
+  return release;
+};
+
 const waitForRequests = () => expect.poll(() => session.openRequests).toBe(0);
 
 const expectText = (container: Locator, text: string) =>
@@ -233,6 +252,9 @@ const approvalsLink = () =>
 beforeEach(async () => {
   session.isServerDown = false;
   session.readGate = null;
+  session.heldRead = "";
+  session.heldRequests = 0;
+  session.failedRead = "";
   session.decisionGate = null;
   session.decisionRequests = [];
   await commands.resetApprovals();
@@ -1142,10 +1164,7 @@ describe.each(VIEWPORTS)(
       await openAs(AVERY, "/approvals");
       await expect.element(emptyState()).toBeVisible();
       await leaveApprovals();
-      let answer = () => {};
-      session.readGate = new Promise((resolve) => {
-        answer = resolve;
-      });
+      const answer = holdReads("/rest/v1/");
 
       await returnToApprovals();
 
@@ -1183,6 +1202,55 @@ describe.each(VIEWPORTS)(
     });
   },
 );
+
+describe("Failed refresh of a filtered list", () => {
+  const PENDING_ONLY = `/approvals?filter=${encodeURIComponent('{"decision":"pending"}')}`;
+  const emptyState = () => page.getByText("No drafts are waiting for approval");
+  const refocusPage = () => window.dispatchEvent(new Event("visibilitychange"));
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+    await openAs(AVERY, PENDING_ONLY);
+    await expect.element(emptyState()).toBeVisible();
+    await waitForRequests();
+  });
+
+  it("recovers the list and the review with one Retry", async () => {
+    session.failedRead = "crm_outreach_approval_state";
+    refocusPage();
+    await expectLoadError("Approvals could not be loaded.");
+    await expect.element(emptyState()).not.toBeInTheDocument();
+    await waitForRequests();
+    const message = write(JORDAN, "Intro");
+    await prepare([message]);
+
+    session.failedRead = "";
+    await button("Retry").click();
+
+    await expectText(region("Pending").getByRole("link"), "Intro");
+    await expectMessage(message.body);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers Retry when only the unfiltered queue fails", async () => {
+    session.failedRead = "decision_id=not.is.null";
+
+    refocusPage();
+
+    const review = region("Draft review");
+    await expectText(
+      review.getByRole("alert"),
+      "Approvals could not be loaded.",
+    );
+    await expect.element(emptyState()).not.toBeInTheDocument();
+
+    session.failedRead = "";
+    await review.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(emptyState()).toBeVisible();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+});
 
 describe("Failed refresh of an open draft", () => {
   const message = write(JORDAN, "Intro");
@@ -1266,6 +1334,119 @@ describe("Failed refresh of an open draft", () => {
     await expectMessage(write(JORDAN, "Second intro").body);
     await expect.element(button("Approve")).toBeEnabled();
     expect(await readDecisions()).toEqual([]);
+  });
+
+  const second = write(JORDAN, "Second intro");
+  const third = write(MORGAN, "Third intro");
+
+  const holdLoadOfSecondVersion = async () => {
+    const draft = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft.draft_id}`);
+    await expect.element(button("Approve")).toBeEnabled();
+    await waitForRequests();
+    const revised = await revise(draft, [second]);
+    await button("Approve").click();
+    await expect.element(button("Load the new version")).toBeEnabled();
+    await waitForRequests();
+    const release = holdReads("contact_restrictions");
+    await button("Load the new version").click();
+    await expect.poll(() => session.heldRequests).toBe(1);
+    session.heldRead = "";
+    await waitForRequests();
+    await revise(revised, [third]);
+    const answer = async () => {
+      release();
+      await expect.poll(() => session.openRequests).toBeGreaterThan(0);
+      await waitForRequests();
+    };
+    return answer;
+  };
+
+  it("keeps the version of a later refresh when an older load answers", async () => {
+    const answerOlderLoad = await holdLoadOfSecondVersion();
+    await button("Refresh").click();
+    await expectMessage(third.body);
+    await waitForRequests();
+
+    await answerOlderLoad();
+
+    await expectMessage(third.body);
+    await expectText(region("Recipients"), third.recipient_address);
+  });
+
+  it("keeps the error of a later refresh when an older load answers", async () => {
+    const answerOlderLoad = await holdLoadOfSecondVersion();
+    const review = region("Draft review");
+    session.isServerDown = true;
+    await button("Refresh").click();
+    await expectText(
+      review.getByRole("alert"),
+      "This draft could not be loaded.",
+    );
+    session.isServerDown = false;
+
+    await answerOlderLoad();
+
+    await expectText(
+      review.getByRole("alert"),
+      "This draft could not be loaded.",
+    );
+    await expect.element(region("Message")).not.toBeInTheDocument();
+
+    await review.getByRole("button", { name: "Retry" }).click();
+
+    await expectMessage(third.body);
+    await expect.element(button("Approve")).toBeEnabled();
+  });
+
+  it("keeps the version loaded on reopening when an older load answers", async () => {
+    await prepare([write(CASEY, "Update")]);
+    const answerOlderLoad = await holdLoadOfSecondVersion();
+    const openFromQueue = (subject: string) =>
+      region("Pending").getByRole("link").filter({ hasText: subject }).click();
+    await openFromQueue("Update");
+    await expectMessage(write(CASEY, "Update").body);
+    await waitForRequests();
+    await openFromQueue("intro");
+    await expectMessage(third.body);
+    await waitForRequests();
+
+    await answerOlderLoad();
+
+    await expectMessage(third.body);
+  });
+
+  it("keeps a typed reason while the version stays the same", async () => {
+    const draft = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft.draft_id}`);
+    await userEvent.fill(reasonField(), "Checked the synthetic intro");
+    await waitForRequests();
+    const failRefresh = async () => {
+      session.isServerDown = true;
+      await button("Refresh").click();
+      await expectText(
+        region("Draft review").getByRole("alert"),
+        "This draft could not be loaded.",
+      );
+      await expect.element(decisionButtons()).not.toBeInTheDocument();
+      session.isServerDown = false;
+    };
+    await failRefresh();
+
+    await button("Refresh").click();
+
+    await expect.element(button("Approve")).toBeVisible();
+    await expect
+      .element(reasonField())
+      .toHaveValue("Checked the synthetic intro");
+
+    await waitForRequests();
+    await failRefresh();
+    await revise(draft, [second]);
+    await button("Refresh").click();
+
+    await expectMessage(second.body);
+    await expect.element(reasonField()).toHaveValue("");
   });
 });
 

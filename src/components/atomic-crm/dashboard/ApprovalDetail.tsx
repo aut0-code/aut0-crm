@@ -34,7 +34,7 @@ ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
 export type DraftReviewProps = {
   draft: ApprovalDraft;
-  refetch: () => Promise<ApprovalDraft | null>;
+  refetch: () => Promise<unknown>;
 };
 
 type ReviewLayout = { Review: ComponentType<DraftReviewProps> };
@@ -50,53 +50,70 @@ const LoadedDraft = ({
   Review,
 }: ReviewLayout & { draftId: number }) => {
   const translate = useTranslate();
-  const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
-  const queryKey = ["approval-draft", draftId];
-  const loadDraft = async () => {
-    const loaded =
-      await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
-    void queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
-    return loaded;
-  };
+  const loadCount = useRef(0);
+  const [decisionReloadError, setDecisionReloadError] = useState<unknown>(null);
   const canLoad = isSupabaseBackend() && Number.isSafeInteger(draftId);
   const {
     data: draft,
     error,
     refetch,
   } = useQuery({
-    queryKey,
-    queryFn: loadDraft,
+    queryKey: ["approval-draft", draftId],
+    queryFn: async ({ client, signal }) => {
+      loadCount.current += 1;
+      const loaded =
+        await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
+      // Using the signal also drops the load of a closed draft, so reopening starts a new one.
+      signal.throwIfAborted();
+      void client.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
+      return loaded;
+    },
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
     staleTime: Infinity,
     gcTime: 0,
     // The Supabase client already retries dropped requests.
     retry: false,
+    // A reload after a decision must fail offline, not wait for the connection.
+    networkMode: "always",
     meta: { persist: false },
   });
 
-  // Leaves a failure to the decision form, which must keep its own message.
+  // The decision form shows the failure of its own reload, but not of a later refresh.
   const reloadDraft = async () => {
-    const loaded = await loadDraft();
-    // Writing to a draft that is no longer open would cache it for its next opening.
-    if (queryClient.getQueryData(queryKey) !== undefined) {
-      void queryClient.cancelQueries({ queryKey });
-      queryClient.setQueryData(queryKey, loaded);
+    const reload = refetch({ throwOnError: true });
+    const reloadCount = loadCount.current;
+    try {
+      await reload;
+    } catch (reloadError) {
+      if (loadCount.current === reloadCount) {
+        setDecisionReloadError(reloadError);
+      }
+      throw reloadError;
     }
-    return loaded;
   };
 
-  if (draft && !error) return <Review draft={draft} refetch={reloadDraft} />;
   if (!canLoad || (draft === null && !error)) {
     return <p>{translate("crm.approvals.not_found")}</p>;
   }
+  const isReviewShown = draft && (!error || error === decisionReloadError);
   return (
-    <ApprovalLoadStatus
-      error={error}
-      message={translate("crm.approvals.draft_load_error")}
-      onRetry={refetch}
-    />
+    <>
+      {!isReviewShown && (
+        <ApprovalLoadStatus
+          error={error}
+          message={translate("crm.approvals.draft_load_error")}
+          onRetry={refetch}
+        />
+      )}
+      {draft && (
+        // Hidden, not removed, to keep a typed reason until the draft loads again.
+        <div hidden={!isReviewShown}>
+          <Review draft={draft} refetch={reloadDraft} />
+        </div>
+      )}
+    </>
   );
 };
 
