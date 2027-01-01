@@ -127,7 +127,7 @@ A `specialty` is written only if it is in `KNOWN_SPECIALTIES` in `scripts/import
 
 Any other value is left blank. If the resolver accepts the prospect, it keeps its other fields and counts as `specialty_pending_review`. `convertProviderExports` returns a private reference to it in `specialtyPendingReview`, with the same three parts as a [summary's](#sales-summaries). Its `field` is always `specialty`, and its `prospectId` is in the private `prospects.csv`. The command does not print it. A specialty that the screen finds sensitive holds the prospect as `sensitive_text` instead, and gets no reference.
 
-If the rows of one ID have different specialties and one is not known, blanking it could make the rows equal, so the ID is held as `multiple_facts`. That hold can also hold a prospect with `Yes` in `do_not_contact`, as `held_namesake`. The import would then miss a `Yes`, so every other prospect is held as `held_suppression`, and an import stops with `no_accepted_rows`. Correct the specialties and convert again.
+If the rows of one ID have different specialties and one is not known, blanking it could make the rows equal, so the ID is held as `multiple_facts`. That hold can also hold a prospect with `Yes` in `do_not_contact`, as `held_namesake`. The import would then miss a `Yes`, so every other prospect is held as `held_suppression`, and an import stops with `no_accepted_rows`. It also stops if the resolver rejects the prospect with the `Yes` only as `ambiguous_rcm_firm`, because a company already in the CRM can settle which firm it is. Correct the specialties and convert again.
 
 The list holds the specialties of the fixtures and the app, so a real one such as Neurology is flagged until somebody adds it.
 

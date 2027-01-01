@@ -16,7 +16,7 @@ import {
   toMailboxKey,
   toResearchKey,
 } from "./providerExportText.ts";
-import { resolveImport } from "./resolve.ts";
+import { type Reason, resolveImport } from "./resolve.ts";
 
 type SheetName = "master" | "working";
 type CanonicalHeader = (typeof SOURCE_MAPPING)[SheetName][number]["header"];
@@ -436,10 +436,10 @@ const createNamesakeCheck = (prospects: readonly Prospect[]) => {
 };
 
 /**
- * The resolver's practice for each ID that it accepts, in an empty CRM. It reads the
- * unreviewed values too, because the rows of one ID can differ only in those.
+ * The resolver's result in an empty CRM. It reads the unreviewed values too, because
+ * the rows of one ID can differ only in those.
  */
-const resolvePractices = (prospects: readonly Prospect[]) => {
+const resolveInEmptyCrm = (prospects: readonly Prospect[]) => {
   const staged = parseExportBytes({
     master: Buffer.from(
       toCanonicalCsv(
@@ -449,7 +449,12 @@ const resolvePractices = (prospects: readonly Prospect[]) => {
     ),
     working: Buffer.from(toCanonicalCsv("working", [])),
   });
-  const { accepted } = resolveImport(staged, EMPTY_CRM);
+  return resolveImport(staged, EMPTY_CRM);
+};
+
+/** The practice of each ID that the resolver accepts in an empty CRM. */
+const resolvePractices = (prospects: readonly Prospect[]) => {
+  const { accepted } = resolveInEmptyCrm(prospects);
   return new Map(
     accepted.map(({ sourceId, practice }) => [sourceId, practice]),
   );
@@ -527,18 +532,32 @@ const hidesSpecialtyConflict = (copies: readonly Prospect[]) => {
   );
 };
 
-const listReadSuppressions = (prospects: readonly Prospect[]) => {
-  const practices = resolvePractices(prospects.filter(isKept));
-  return prospects
+/** An ID with only these can still be accepted, a firm by its company in the CRM. */
+const ACCEPTABLE_REASONS: readonly Reason[] = [
+  "duplicate_row",
+  "ambiguous_rcm_firm",
+];
+
+/** The suppressed IDs that the resolver accepts in an empty CRM or could in another. */
+const listReadableSuppressions = (prospects: readonly Prospect[]) => {
+  const kept = prospects.filter(isKept);
+  const unreadable = new Set(
+    resolveInEmptyCrm(kept)
+      .rejected.filter(({ reasons }) =>
+        reasons.some((reason) => !ACCEPTABLE_REASONS.includes(reason)),
+      )
+      .map(({ sourceId }) => sourceId),
+  );
+  return kept
     .filter(mayBeSuppressed)
     .flatMap(({ source: { id } }) =>
-      id !== null && practices.has(id) ? [id] : [],
+      id !== null && !unreadable.has(id) ? [id] : [],
     );
 };
 
 /**
  * The resolver rejects these IDs anyway, but a hold also holds their namesakes. If
- * that costs the import a Yes, everybody is held, so no import can go without it.
+ * that can cost an import a Yes, everybody is held, so none can go without it.
  */
 const holdSpecialtyConflicts = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
@@ -555,8 +574,10 @@ const holdSpecialtyConflicts = (settled: readonly Prospect[]): Prospect[] => {
         : prospect;
     }),
   );
-  const read = new Set(listReadSuppressions(next));
-  if (listReadSuppressions(settled).every((id) => read.has(id))) return next;
+  const readable = new Set(listReadableSuppressions(next));
+  if (listReadableSuppressions(settled).every((id) => readable.has(id))) {
+    return next;
+  }
   return next.map((prospect) =>
     isKept(prospect)
       ? { ...prospect, codes: new Set(["held_suppression" as const]) }

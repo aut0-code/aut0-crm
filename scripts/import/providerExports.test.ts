@@ -4,11 +4,24 @@ import type * as Fs from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { PGliteInterface } from "@electric-sql/pglite";
 import Papa from "papaparse";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
+import { applyImport, digestExports } from "./apply.ts";
 import { SOURCE_MAPPING } from "./columns.ts";
 import syntheticWorkbook from "./fixtures/synthetic.json" with { type: "json" };
 import { parseExports } from "./parse.ts";
+import { previewImport } from "./preview.ts";
 import {
   convertProviderExports,
   PROVIDER_EXPORT_MAPPING,
@@ -2275,6 +2288,9 @@ describe("i1-free-text", () => {
       withProspect(1, { specialty: `  ${NARRATIVE.replace(" ", "  ")} ` }),
     );
 
+    const evidence = JSON.stringify(result);
+    expect(hasSecret(evidence)).toBe(false);
+    expect(evidence.includes("lunch")).toBe(false);
     expect(result.specialtyPendingReview).toEqual([
       {
         prospectId: "SYN-P01",
@@ -2282,9 +2298,6 @@ describe("i1-free-text", () => {
         digest: sha256(NARRATIVE),
       },
     ]);
-    const evidence = JSON.stringify(result);
-    expect(hasSecret(evidence)).toBe(false);
-    expect(evidence.includes("lunch")).toBe(false);
   });
 
   it("prints the specialty count without the value, ID or digest", () => {
@@ -2399,7 +2412,9 @@ describe("i1-free-text", () => {
         "Do Not Contact": "Yes",
         "Practice Name": "Fixture Surgical Group",
       });
-      expect(readRecords("master")).toEqual(
+      const records = readRecords("master");
+      expect(records[3].Specialty === "").toBe(true);
+      expect(records).toEqual(
         baseline.with(3, { ...baseline[3], Specialty: "" }),
       );
       expect(result.held).toEqual(unmodified.held);
@@ -2455,6 +2470,142 @@ describe("i1-free-text", () => {
         });
       }
       expect(readAccepted()).toEqual([]);
+    });
+
+    describe("that only a company in the CRM makes readable", () => {
+      const SCOPE = { source: "workbook", fixtureRunId: null };
+      const SPLIT_FIRM = [
+        ["SYN-A", "Aster", "Fixture Firm", "North", ""],
+        ["SYN-A", "Aster", "Fixture Firm", "North", ""],
+        ["SYN-B", "Briar", "Fixture Firm", "", "NY"],
+      ];
+      const SUPPRESSED = ["SYN-S", "Sage", "Client Clinic", "East", "NY"];
+      const UNRELATED = ["SYN-U", "Umber", "Other Practice", "West", "NY"];
+
+      let template: PGliteInterface;
+      let database: PGliteInterface;
+
+      beforeAll(async () => {
+        template = await createTestDatabase();
+      }, 60_000);
+
+      afterAll(() => template.close());
+
+      beforeEach(async () => {
+        database = await template.clone();
+        await database.exec(`
+          insert into public.companies (id, name, city, state_abbr, logo) values
+            (901, 'Fixture Firm', 'North', 'NY', '{}');
+          insert into public.contacts (id, first_name, last_name, email_jsonb, avatar) values
+            (901, 'Synthetic', 'Sage', '[{"email": "sage@example.com", "type": "Work"}]', '{}');
+          insert into public.contact_sources (source, source_id, contact_id) values
+            ('workbook', 'SYN-S', 901);`);
+      }, 30_000);
+
+      afterEach(() => database.close());
+
+      const convertSplitFirm = (specialties: string[], suppressed = {}) => {
+        const rows = [...SPLIT_FIRM, SUPPRESSED, UNRELATED].map(
+          ([id, name, practice, city, state], index) => {
+            const cells: Record<string, string> = {
+              prospect_id: id,
+              provider_name: `Synthetic ${name}`,
+              facility_name: practice,
+              city,
+              state,
+              specialty: specialties[index] ?? "Surgery",
+              research_source: "Synthetic directory",
+              ...(id === "SYN-S" && {
+                do_not_contact: "Yes",
+                email: "client@example.com",
+                ...suppressed,
+              }),
+            };
+            return prospects[0].map((header) => cells[header] ?? "");
+          },
+        );
+        return convertSheets({
+          prospects: [prospects[0], ...rows],
+          working: [working[0], ["SYN-S", "1", "", ""]],
+          profiles: [profiles[0]],
+          firmLinks: [firmLinks[0], ["SYN-S", "Fixture Firm", "RCM"]],
+          npiQuarantine: [npiQuarantine[0]],
+        });
+      };
+
+      const applyOutputs = async () => {
+        const input = {
+          paths: {
+            master: path.join(outputDir, "master.csv"),
+            working: path.join(outputDir, "working.csv"),
+          },
+          expected: { prospects: 4, working: 1, suppressed: 1, missingNpi: 4 },
+          connection: database,
+          scope: SCOPE,
+        };
+        const { decisionDigest } = await previewImport(input);
+        await database.exec("set role service_role");
+        try {
+          return await applyImport({
+            ...input,
+            approval: {
+              inputDigest: digestExports(input.paths),
+              decisionDigest,
+              approvedBy: "operator-1",
+            },
+          });
+        } finally {
+          await database.exec("reset role");
+        }
+      };
+
+      const readSuppression = async () => {
+        const { rows } = await database.query(`
+          select
+            (select count(*)::int from public.crm_import_batches) as batches,
+            (select count(*)::int from public.contact_restrictions where contact_id = 901) as restrictions,
+            (select is_eligible from public.contact_outreach_eligibility
+             where contact_id = 901 and value = 'sage@example.com') as "isEligible"`);
+        return rows[0];
+      };
+
+      it("by stopping the import when two unlisted specialties hold it", async () => {
+        const result = convertSplitFirm(["Unlisted one", "Unlisted two"]);
+
+        expect(result.held).toContainEqual({
+          file: "prospects",
+          row: 5,
+          codes: ["held_namesake"],
+        });
+        await expect(applyOutputs()).rejects.toMatchObject({
+          code: "no_accepted_rows",
+        });
+        expect(await readSuppression()).toEqual({
+          batches: 0,
+          restrictions: 0,
+          isEligible: true,
+        });
+      });
+
+      it("by importing it when the two specialties are known", async () => {
+        convertSplitFirm(["Surgery", "Urology"]);
+
+        await applyOutputs();
+
+        expect(await readSuppression()).toEqual({
+          batches: 1,
+          restrictions: 1,
+          isEligible: false,
+        });
+      });
+
+      it("without stopping for one that no company makes readable", () => {
+        convertSplitFirm(["Unlisted one", "Unlisted two"], {
+          lead_score: "not a score",
+        });
+
+        expect(readAccepted()).toEqual(["SYN-U"]);
+      });
     });
   });
 });
