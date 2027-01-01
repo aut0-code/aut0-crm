@@ -192,7 +192,8 @@ const buildImportBatch = (
         research: values.researchScore,
         working_priority: priorities.get(sourceId) ?? null,
       }),
-      sales_profile: values.salesProfile,
+      // No approval record exists yet, so no workbook text is an approved summary.
+      sales_profile: null,
       relationship_flags: { known: values.knownRelationship },
       channels: listChannels([values.directEmail], [values.directPhone]),
       touches: listTouches(values),

@@ -19,7 +19,7 @@ The command converts the exports, then runs the result through the import's real
 - `exceptions` counts what the converter flagged in each source file.
 - `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
 
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities and the source row of every held prospect.
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a [private reference](#sales-summaries) to every summary that waits for review.
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
@@ -43,7 +43,7 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
 | | `Did we reach out to them?` | *left out* | It has no date, channel or outcome. |
-| `sales_profiles.csv` | `profile_summary` | Sales Profile | |
+| `sales_profiles.csv` | `profile_summary` | Sales Profile, *always blank* | Read, screened and compared, but [never written](#sales-summaries). |
 | | `research_source` | *left out* | Research Source describes the prospect row. |
 | `prospect_firm_links.csv` | `firm_name` | RCM Firm | |
 | | `relationship_type` | *checked* | Must be `RCM`. |
@@ -100,12 +100,25 @@ The other codes only count. They hold nothing:
 
 | Code | Meaning |
 | --- | --- |
+| `summary_pending_review` | The resolver accepts the prospect with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
 | `missing_value_label:<column>` | A [label](#missing-value-labels) that was read as blank. |
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
+
+### Sales summaries
+
+No `profile_summary` is copied to the output, whatever it says. The [screen](#sensitive-text) cannot recognize every sensitive sentence, so passing it does not approve a summary. A prospect that the resolver accepts keeps its other fields, gets a blank Sales Profile and counts as `summary_pending_review`. One that it rejects is not counted and gets no reference. A summary that the screen finds sensitive still holds the prospect and its working rows as `sensitive_text`, and gets no reference.
+
+`convertProviderExports` returns one entry in `summaryPendingReview` for each flagged prospect. It is private, so the command does not print it. It has only:
+
+- `prospectId`: the `prospect_id` to look up in the private `sales_profiles.csv`.
+- `field`: always `profile_summary`.
+- `digest`: the SHA-256 of the value, with each run of spaces and line breaks as one space and none at the ends. If the summaries of one ID differ only in case, it covers the first in code unit order.
+
+The import does not trust a workbook either. `applyImport` and the database function `apply_import_batch` store a blank Sales Profile even if they are given one. The comparison after the import reports a stored profile as a mismatch, unless a [manual research edit](import-runbook.md#outcomes) of the profile overrides it. Only an approval record may supply a summary, and there is none yet.
 
 ### Names
 
@@ -150,7 +163,7 @@ One word that is not on the lists holds the prospect, whatever it means. So a re
 
 ## Limits
 
-- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the profiles and sources in a preview before an import.
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the sources in a preview before an import. Such a sentence in a `profile_summary` is not written, but it does not hold the prospect.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.
