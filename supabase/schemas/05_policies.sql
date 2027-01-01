@@ -17,6 +17,7 @@ alter table public.crm_activity_events enable row level security;
 alter table public.crm_match_queue enable row level security;
 alter table public.crm_customers enable row level security;
 alter table public.crm_customer_setups enable row level security;
+alter table public.crm_customer_setup_requests enable row level security;
 alter table public.crm_outreach_drafts enable row level security;
 alter table public.crm_outreach_draft_revisions enable row level security;
 alter table public.crm_outreach_draft_recipients enable row level security;
@@ -210,6 +211,9 @@ create policy "CRM members read customers" on public.crm_customers
   for select to authenticated
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 create policy "CRM members read customer setups" on public.crm_customer_setups
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+create policy "CRM members read customer setup requests" on public.crm_customer_setup_requests
   for select to authenticated
   using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
 
