@@ -359,15 +359,37 @@ describe("assistant", () => {
       "Call 555 – 0100 — 123456 records pending.",
       "Call [removed] — 123456 records pending.",
     ],
+    [
+      "Call +49 – 1512 – 3456 — 789 outside working hours.",
+      "Call [removed] outside working hours.",
+    ],
+    [
+      `Call +49 1512 3456 -\n${" ".repeat(8)}789 outside working hours.`,
+      "Call [removed] outside working hours.",
+    ],
+    [
+      "Call +65 6123 0100  -  12 providers are interested.",
+      "Call [removed]  -  12 providers are interested.",
+    ],
+    [
+      "Call +65 6123 0100  -  120 on staff.",
+      "Call [removed]  -  120 on staff.",
+    ],
   ])(
     "core: removes only the phone number from every request in %j",
     (text, sent) => {
-      const facts = { ...FACTS, research_summary: text };
+      const [activity] = FACTS.activity_summaries;
+      const facts = {
+        ...FACTS,
+        research_summary: text,
+        activity_summaries: [{ ...activity, summary: text }],
+      };
 
       for (const [name, input] of REVIEWED_REQUESTS) {
         const [{ content }] = buildRequest({ ...input, facts }, MODEL).messages;
 
         expect(content, name).toContain(`"research_summary":"${sent}"`);
+        expect(content, name).toContain(`"summary":"${sent}"`);
       }
     },
   );
@@ -433,6 +455,9 @@ describe("assistant", () => {
     `+49 1512 34567 -\n${INDENT}89`,
     "01512 3456 - 789",
     "49 1512 3456 - 789",
+    "+49 – 1512 – 3456 — 789",
+    "+49 — 1512 — 3456 — 789",
+    "+49 1512 3456  -  789",
     "852 9123 - 4567",
     `852 9123 -\n${INDENT}4567`,
   ])("core: sends no part of a phone number split as %j", (phone) => {
@@ -452,6 +477,16 @@ describe("assistant", () => {
       " next week.",
       " next two weeks.",
       " around noon.",
+      " outside working hours.",
+      " outside her normal office hours.",
+      " via WhatsApp messages.",
+      " except holidays.",
+      " regardless of holidays.",
+      " unless emergencies arise.",
+      " sometimes.",
+      " prefers texts.",
+      " usually accepts texts.",
+      " details are on file.",
       ".",
       "",
     ]) {
@@ -501,6 +536,8 @@ describe("assistant", () => {
     "Call 852 9123 – 4567 details are on file.",
     "Call 852 9123 4567 details are on file.",
     "Call 234 - 803 - 1234 - 567 details are on file.",
+    "Call +49 1512 3456 — 789 can take calls.",
+    `Call +49 1512 3456 -\n${INDENT}789 will take calls.`,
   ])(
     "core: sends no split phone number that reads as a count in %j",
     (text) => {
@@ -619,6 +656,23 @@ describe("assistant", () => {
     ["Call +65 6123 0100 - 15:00 is free.", "15:00 is free."],
     ["Call 555-0100 — 2026 budget is set.", "2026 budget is set."],
     ["Call 555-0100 — 12 next steps.", "12 next steps."],
+    ["Call +65 6123 0100 - 12 providers asked.", "12 providers asked."],
+    ["Call +65 6123 0100  –  12 providers asked.", "12 providers asked."],
+    ["Call +65 6123 0100 / 12 providers asked.", "12 providers asked."],
+    ["Call +65 6123 0100 - 1 provider asked.", "1 provider asked."],
+    ["Call +65 6123 0100 - 2026 is open.", "2026 is open."],
+    ["Call +65 - 6123 - 0100 - 12 providers asked.", "12 providers asked."],
+    ["Call +65 6123 0100 -\n12 providers asked.", "12 providers asked."],
+    ["Call +49 1512 30100 - 120 on staff.", "120 on staff."],
+    ["Call 020 7946 0100 - 120 on staff.", "120 on staff."],
+    ["Call 6123 0100 - 12 providers asked.", "12 providers asked."],
+    ["Call 138 0100 - 1200 providers asked.", "1200 providers asked."],
+    ["Call 555 - 0100 - 12 providers asked.", "12 providers asked."],
+    ["Call 555-0100 — 12 outside vendors asked.", "12 outside vendors asked."],
+    ["Call 555-0100 — 12 will attend.", "12 will attend."],
+    ["Call 555-0100 - 30 days are left.", "30 days are left."],
+    ["Call +65 6123 0100 - 17 follow-ups are due.", "17 follow-ups are due."],
+    ["Call 0800 0100 - 1200 providers asked.", "1200 providers asked."],
   ])("core: keeps the facts beside a phone number in %j", (text, kept) => {
     const sent = removeContactDetails(text);
 
