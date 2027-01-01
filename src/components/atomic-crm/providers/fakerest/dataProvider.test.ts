@@ -782,7 +782,7 @@ describe("fakerest dataProvider", () => {
       due_date: "2026-03-08T10:00:00.000Z",
     };
 
-    const createProvider = () =>
+    const createProvider = (latency = 0) =>
       createDataProvider({
         db: {
           sales: [{ id: RILEY }, { id: DISABLED, disabled: true }],
@@ -809,7 +809,7 @@ describe("fakerest dataProvider", () => {
           tasks: [],
         } as unknown as Db,
         authProvider: { getIdentity: async () => ({ id: RILEY }) },
-        latency: 0,
+        latency,
         silent: true,
       });
     type Provider = ReturnType<typeof createProvider>;
@@ -833,6 +833,8 @@ describe("fakerest dataProvider", () => {
       });
     const readContact = async (dataProvider: Provider) =>
       (await dataProvider.getOne("contacts", { id: 1 })).data;
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms));
 
     it("shows a logged call in the contact timeline with its outcome", async () => {
       const dataProvider = createProvider();
@@ -1010,6 +1012,173 @@ describe("fakerest dataProvider", () => {
       expect(await readOutreach(dataProvider, 2)).toMatchObject([
         { entry_kind: "call", outcome: "spoke" },
       ]);
+    });
+
+    const REMOVALS: [string, (dataProvider: Provider) => Promise<unknown>][] = [
+      ["deleted", (provider) => provider.delete("contacts", { id: 2 })],
+      [
+        "deleted in bulk",
+        (provider) => provider.deleteMany("contacts", { ids: [2] }),
+      ],
+      ["merged away", (provider) => provider.mergeContacts(2, 1)],
+    ];
+
+    it.each(REMOVALS)(
+      "gives a new contact none of the history of a contact that was %s",
+      async (_, remove) => {
+        const dataProvider = createProvider();
+        await dataProvider.logContactActivity({
+          requestKey: "kept",
+          activity: { ...CALL, summary: "Kept call" },
+        });
+        await dataProvider.logContactActivity({
+          requestKey: "removed",
+          activity: { ...CALL, contact_id: 2 },
+          followUp: FOLLOW_UP,
+        });
+        await dataProvider.create("contact_notes", {
+          data: { contact_id: 2, text: "Old note", date: CALL.occurred_at },
+        });
+
+        await remove(dataProvider);
+        const { data: next } = await dataProvider.create("contacts", {
+          data: { first_name: "Next" },
+        });
+
+        expect(next.id).toBe(2);
+        const timeline = await readAll(dataProvider, "contact_timeline", {
+          contact_id: 2,
+        });
+        expect(timeline.map(({ entry_kind }) => entry_kind)).toEqual([
+          "contact_added",
+        ]);
+        expect(await readAll(dataProvider, "tasks", { contact_id: 2 })).toEqual(
+          [],
+        );
+        expect(await readOutreach(dataProvider)).toContainEqual(
+          expect.objectContaining({ summary: "Kept call" }),
+        );
+      },
+    );
+
+    it.each([
+      [
+        "newest first",
+        ["2026-03-05T10:00:00.000Z", "2026-03-03T10:00:00.000Z"],
+      ],
+      [
+        "oldest first",
+        ["2026-03-03T10:00:00.000Z", "2026-03-05T10:00:00.000Z"],
+      ],
+    ])(
+      "keeps the latest last_seen and every task when two calls are logged at once, %s",
+      async (_, times) => {
+        const dataProvider = createProvider();
+
+        await Promise.all(
+          times.map((occurred_at) =>
+            dataProvider.logContactActivity({
+              requestKey: occurred_at,
+              activity: { ...CALL, occurred_at },
+              followUp: FOLLOW_UP,
+            }),
+          ),
+        );
+
+        expect(await readAll(dataProvider, "tasks")).toHaveLength(2);
+        expect(await readContact(dataProvider)).toMatchObject({
+          last_seen: "2026-03-05T10:00:00.000Z",
+          nb_tasks: 2,
+        });
+      },
+    );
+
+    it("keeps a newer last_seen and the task count of other edits made while a call is logged", async () => {
+      const dataProvider = createProvider(25);
+      const newer = "2026-04-01T00:00:00.000Z";
+      const addTask = (text: string) =>
+        dataProvider.create("tasks", { data: { contact_id: 1, text } });
+      const { data: done } = await addTask("Done meanwhile");
+      const contact = await readContact(dataProvider);
+
+      const logged = dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: CALL,
+        followUp: FOLLOW_UP,
+      });
+      await wait(10);
+      await Promise.all([
+        logged,
+        addTask("Added meanwhile"),
+        dataProvider.update("tasks", {
+          id: done.id,
+          data: { done_date: newer },
+          previousData: done,
+        }),
+        dataProvider.update("contacts", {
+          id: 1,
+          data: { company_id: 3, last_seen: newer },
+          previousData: contact,
+        }),
+      ]);
+
+      expect(await readContact(dataProvider)).toMatchObject({
+        last_seen: newer,
+        nb_tasks: 2,
+      });
+    });
+
+    it.each(REMOVALS.slice(0, 2))(
+      "leaves no event or task when the contact is %s while a call is logged",
+      async (_, remove) => {
+        const dataProvider = createProvider(25);
+        const params: LogContactActivityParams = {
+          requestKey: "form-1",
+          activity: { ...CALL, contact_id: 2 },
+          followUp: FOLLOW_UP,
+        };
+
+        const logged = dataProvider.logContactActivity(params);
+        await wait(10);
+        await Promise.allSettled([logged, remove(dataProvider)]);
+
+        expect(await readAll(dataProvider, "crm_activity_events")).toEqual([]);
+        expect(await readAll(dataProvider, "tasks")).toEqual([]);
+        await expect(
+          dataProvider.logContactActivity({ ...params, requestKey: "form-2" }),
+        ).rejects.toMatchObject({ code: "invalid" });
+        expect(await readAll(dataProvider, "crm_activity_events")).toEqual([]);
+      },
+    );
+
+    it("refuses a call logged while its contact is being deleted", async () => {
+      const dataProvider = createProvider(25);
+
+      const removed = dataProvider.delete("contacts", { id: 2 });
+      await wait(10);
+      const logged = dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: { ...CALL, contact_id: 2 },
+        followUp: FOLLOW_UP,
+      });
+
+      await expect(logged).rejects.toMatchObject({ code: "invalid" });
+      await removed;
+      expect(await readAll(dataProvider, "crm_activity_events")).toEqual([]);
+      expect(await readAll(dataProvider, "tasks")).toEqual([]);
+    });
+
+    it("moves a call to the surviving contact when it is logged during a merge", async () => {
+      const dataProvider = createProvider(25);
+
+      const logged = dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: { ...CALL, contact_id: 2 },
+      });
+      await wait(10);
+      await Promise.all([logged, dataProvider.mergeContacts(2, 1)]);
+
+      expect(await readOutreach(dataProvider)).toHaveLength(1);
     });
   });
 

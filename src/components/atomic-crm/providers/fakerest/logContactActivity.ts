@@ -55,11 +55,14 @@ const assertText = (text: string) => {
 /** Mirrors public.log_contact_activity in supabase/schemas/02_functions.sql. */
 export const createContactActivityLogger = ({
   baseDataProvider,
-  createTask,
+  withContactLock,
   getUserId,
 }: {
   baseDataProvider: DataProvider;
-  createTask: (data: Omit<Task, "id">) => Promise<Task>;
+  withContactLock: <T>(
+    contactIds: Identifier[],
+    write: () => Promise<T>,
+  ) => Promise<T>;
   getUserId: () => Promise<Identifier | null>;
 }) => {
   const requests = new Map<
@@ -113,9 +116,11 @@ export const createContactActivityLogger = ({
       }
     }
 
-    const { data: event } = await baseDataProvider.create<CrmActivityEvent>(
-      "crm_activity_events",
-      {
+    const isNewest =
+      !contact.last_seen || Date.parse(contact.last_seen) < occurredAt;
+    // No await between these writes, so nobody sees or stops only some of them.
+    const [{ data: event }, task] = await Promise.all([
+      baseDataProvider.create<CrmActivityEvent>("crm_activity_events", {
         data: {
           ...activity,
           deal_id: activity.deal_id ?? null,
@@ -123,24 +128,27 @@ export const createContactActivityLogger = ({
           summary: activity.summary.trim(),
           actor_sales_id: userId,
         },
-      },
-    );
-    const task =
+      }),
       followUp &&
-      (await createTask({
-        ...followUp,
-        type: followUp.type ?? "none",
-        contact_id: activity.contact_id,
-        sales_id: ownerId!,
-      }));
-    if (!contact.last_seen || Date.parse(contact.last_seen) < occurredAt) {
-      await baseDataProvider.update<Contact>("contacts", {
+        baseDataProvider.create<Task>("tasks", {
+          data: {
+            ...followUp,
+            type: followUp.type ?? "none",
+            contact_id: activity.contact_id,
+            sales_id: ownerId!,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      baseDataProvider.update<Contact>("contacts", {
         id: contact.id,
-        data: { last_seen: activity.occurred_at },
+        data: {
+          ...(isNewest && { last_seen: activity.occurred_at }),
+          ...(followUp && { nb_tasks: (contact.nb_tasks ?? 0) + 1 }),
+        },
         previousData: contact,
-      });
-    }
-    return { event_id: event.id, task_id: task?.id ?? null };
+      }),
+    ]);
+    return { event_id: event.id, task_id: task?.data.id ?? null };
   };
 
   return async (
@@ -161,7 +169,9 @@ export const createContactActivityLogger = ({
       return { ...(await earlier.saved), replayed: true };
     }
 
-    const saved = save(params, userId);
+    const saved = withContactLock([params.activity.contact_id], () =>
+      save(params, userId),
+    );
     requests.set(key, { fingerprint, saved });
     try {
       return { ...(await saved), replayed: false };
