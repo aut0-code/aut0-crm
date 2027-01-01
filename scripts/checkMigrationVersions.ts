@@ -58,15 +58,16 @@ export const outOfOrderMigrations = (
 
 export const mainMigrationFiles = (
   ref = "origin/main",
+  cwd = process.cwd(),
 ): string[] | undefined => {
   try {
     return execFileSync(
       "git",
-      ["ls-tree", "--name-only", `${ref}:supabase/migrations`],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ["ls-tree", "-z", "--name-only", `${ref}:supabase/migrations`],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     )
-      .trim()
-      .split("\n");
+      .split("\0")
+      .filter(Boolean);
   } catch {
     return undefined;
   }

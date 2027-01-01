@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -130,6 +131,32 @@ describe("outOfOrderMigrations", () => {
 });
 
 describe("mainMigrationFiles", () => {
+  it("keeps an accented name, so an earlier new migration is still rejected", () => {
+    const repo = mkdtempSync(path.join(tmpdir(), "migration-main-"));
+    dirs.push(repo);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    const files = ["20270101010001_after.sql", "20270101010003_résumé.sql"];
+    mkdirSync(path.join(repo, "supabase/migrations"), { recursive: true });
+    for (const file of files)
+      writeFileSync(path.join(repo, "supabase/migrations", file), "--\n");
+    git("init", "--quiet");
+    git("add", ".");
+
+    const mainFiles = mainMigrationFiles(git("write-tree"), repo);
+
+    expect(mainFiles).toEqual(files);
+    expect(
+      outOfOrderMigrations(mainFiles ?? [], [
+        ...files,
+        "20270101010002_new.sql",
+        "20270101010004_next.sql",
+      ]),
+    ).toEqual([
+      "20270101010002_new.sql is new but older than 20270101010003_résumé.sql, the newest migration on main. Rename it to a version after 20270101010003; the hosted database refuses a migration older than the ones it has applied.",
+    ]);
+  });
+
   it("returns undefined when the ref is not in the checkout", () => {
     expect(mainMigrationFiles("refs/heads/no-such-ref-921")).toBeUndefined();
   });
