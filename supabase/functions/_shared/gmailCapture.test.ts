@@ -864,6 +864,27 @@ describe("captureGmailPage", () => {
   });
 });
 
+// The summary rules accept each of these: no label stands right before the value.
+const UNLABELLED_DETAILS = [
+  "Patient full name: Synthetic Person",
+  "Patient Synthetic Person",
+  "Synthetic Person, your patient",
+  "Patients Synthetic and Person",
+  "Pt Synthetic Person",
+  "The claim number is 998877",
+  "Claims 998877 and 998878",
+  "998877 is the disputed claim",
+  "Appeal for 99-88-77",
+  "CLM 998877",
+];
+
+const SALES_SUBJECTS = [
+  "Pricing for claim reviews",
+  "Outpatient billing in 2027",
+  "Demo at 3pm PT",
+  "Demo Tuesday 3:30 p.m. (PT)",
+];
+
 describe("email subject", () => {
   it("stores the Subject header of a captured email and none of its body", async () => {
     const { report } = await capture([message({ subject: "Pricing call" })]);
@@ -879,6 +900,17 @@ describe("email subject", () => {
   it.each<[string, string, string | null]>([
     ["a patient name", "Patient name: Synthetic Person", null],
     ["a claim number", "Claim #998877", null],
+    ...UNLABELLED_DETAILS.map((subject): [string, string, null] => [
+      `"${subject}"`,
+      subject,
+      null,
+    ]),
+    ["a claim number past the cut", `Claim ${"a".repeat(210)} 998877`, null],
+    ...SALES_SUBJECTS.map((subject): [string, string, string] => [
+      `"${subject}"`,
+      subject,
+      subject,
+    ]),
     [
       "a patient name past the cut",
       `${"a".repeat(210)} Patient name: Synthetic Person`,
@@ -951,6 +983,11 @@ describe("email subject", () => {
     ["a paragraph separator", "email", "Pricing\u2029call"],
     ["201 characters", "email", "a".repeat(201)],
     ["a patient name", "email", "Patient name: x"],
+    ...UNLABELLED_DETAILS.map((subject): [string, string, string] => [
+      `"${subject}"`,
+      "email",
+      subject,
+    ]),
     ["no visible text", "email", " "],
     ["a channel other than email", "note", "Pricing call"],
   ])("refuses a stored subject with %s", async (_case, channel, subject) => {

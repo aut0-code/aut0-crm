@@ -292,6 +292,8 @@ as $$
     );
 $$;
 
+-- Anyone can write a subject, so any mention of a patient, and any dispute word with a digit, is
+-- refused. Keep in sync with supabase/functions/_shared/gmailCapture.ts.
 create or replace function crm_private.is_email_subject(p_subject text)
 returns boolean
 language sql
@@ -300,7 +302,12 @@ set search_path = ''
 as $$
   select length(p_subject) <= 200
     and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
-    and crm_private.is_sales_summary(p_subject);
+    and crm_private.is_sales_summary(p_subject)
+    and p_subject !~* '(?<![a-z])(patients?|(?<!\d\s?([ap]\.?m\.?)?[\s(]{0,2})pts?)(?![a-z])'
+    and not (
+      p_subject ~* '(?<![a-z])(claim|clm|dispute|appeal|idr|arbitration|eob|denial)'
+      and p_subject ~ '\d'
+    );
 $$;
 
 create table public.crm_activity_events (

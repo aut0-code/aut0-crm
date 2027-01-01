@@ -41,6 +41,13 @@ const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 
 const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
+// Anyone can write a subject, so these are wider than the summary rules, which need a label next
+// to the value. Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// "PT" after a time is a time zone, not a patient.
+const PATIENT_MENTION =
+  /(?<![a-z])(?:patients?|(?<!\d\s?(?:[ap]\.?m\.?)?[\s(]{0,2})pts?)(?![a-z])/i;
+const DISPUTE_MENTION =
+  /(?<![a-z])(?:claim|clm|dispute|appeal|idr|arbitration|eob|denial)/i;
 
 const SUMMARIES = {
   inbound: {
@@ -152,7 +159,10 @@ const isExcluded = (message: GmailMessage): boolean =>
   );
 
 const isSafeSubject = (text: string): boolean =>
-  hasVisibleText(text) && findTextReasons(text).length === 0;
+  hasVisibleText(text) &&
+  findTextReasons(text).length === 0 &&
+  !PATIENT_MENTION.test(text) &&
+  !(DISPUTE_MENTION.test(text) && /\d/.test(text));
 
 const readSubject = (message: GmailMessage): string | null => {
   const [raw] = headerValues(message, "subject");
