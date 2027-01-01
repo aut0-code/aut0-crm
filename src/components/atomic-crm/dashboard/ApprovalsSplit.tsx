@@ -1,6 +1,14 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, ListFilter } from "lucide-react";
 import { useTranslate } from "ra-core";
-import { Link, Navigate, Outlet, useLocation, useMatch } from "react-router";
+import {
+  Link,
+  Navigate,
+  Outlet,
+  useLocation,
+  useMatch,
+  useOutletContext,
+} from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -8,6 +16,7 @@ import { EmptyState, ListSkeleton } from "../misc/redesign";
 import { PageTitle } from "../misc/redesign/PageTitle";
 import type { ApprovalFilters as Filters } from "../providers/supabase/approval-filters";
 import {
+  APPROVAL_QUEUE_QUERY_KEY,
   getQueueSections,
   type ApprovalQueueData,
   type ApprovalQueueItem,
@@ -22,10 +31,19 @@ import {
 import { useApprovalFilters } from "./useApprovalFilters";
 import { useApprovalQueue } from "./useApprovalQueue";
 
+type SplitContext = { hasListError: boolean };
+
 export const ApprovalsSplit = () => {
   const translate = useTranslate();
+  const queryClient = useQueryClient();
   const { filters, setFilters } = useApprovalFilters();
-  const { queue, error, refetch } = useApprovalQueue(filters);
+  const { queue, error } = useApprovalQueue(filters);
+  // FirstPendingRedirect reads the queue without the filters, which can fail too.
+  const retryQueues = () =>
+    queryClient.refetchQueries({
+      queryKey: APPROVAL_QUEUE_QUERY_KEY,
+      type: "active",
+    });
 
   return (
     <div className="flex flex-col gap-6">
@@ -36,7 +54,7 @@ export const ApprovalsSplit = () => {
       />
       <div className="flex flex-wrap items-start gap-6">
         <div className="min-w-0 flex-[1_1_320px]">
-          {queue ? (
+          {queue && !error ? (
             <QueuePanel
               queue={queue}
               filters={filters}
@@ -46,7 +64,7 @@ export const ApprovalsSplit = () => {
             <ApprovalLoadStatus
               error={error}
               message={translate("crm.approvals.load_error")}
-              onRetry={refetch}
+              onRetry={retryQueues}
             />
           )}
         </div>
@@ -54,7 +72,9 @@ export const ApprovalsSplit = () => {
           aria-label={translate("crm.approvals.draft_title")}
           className="flex min-w-0 flex-[2.2_1_560px] flex-col gap-6 wrap-anywhere"
         >
-          <Outlet />
+          <Outlet
+            context={{ hasListError: error !== null } satisfies SplitContext}
+          />
         </section>
       </div>
     </div>
@@ -67,11 +87,25 @@ export const ApprovalsSplit = () => {
  */
 export const FirstPendingRedirect = () => {
   const translate = useTranslate();
-  const { queue, error, isFetching } = useApprovalQueue();
+  const { hasListError } = useOutletContext<SplitContext>();
+  const { queue, error, isFetching, refetch } = useApprovalQueue();
   const { search } = useLocation();
 
-  if (!queue && error && !isFetching) return null;
-  if (queue && queue.pending.length === 0) {
+  if (error && !isFetching) {
+    // The list beside it already shows the error, and its Retry reloads both.
+    return hasListError ? null : (
+      <ApprovalLoadStatus
+        error={error}
+        message={translate("crm.approvals.load_error")}
+        onRetry={refetch}
+      />
+    );
+  }
+  // The cached queue can miss a new draft, or name one that was already decided.
+  if (!queue || isFetching) {
+    return <ListSkeleton aria-label={translate("crm.common.loading")} />;
+  }
+  if (queue.pending.length === 0) {
     return (
       <EmptyState
         icon={CircleCheck}
@@ -79,10 +113,6 @@ export const FirstPendingRedirect = () => {
         description={translate("crm.approvals.empty_description")}
       />
     );
-  }
-  // The cached queue can name a draft that someone else already decided.
-  if (!queue || isFetching) {
-    return <ListSkeleton aria-label={translate("crm.common.loading")} />;
   }
   return (
     <Navigate

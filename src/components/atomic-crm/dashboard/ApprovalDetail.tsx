@@ -1,9 +1,4 @@
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type UseQueryResult,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslate, type Identifier } from "ra-core";
 import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useParams } from "react-router";
@@ -37,9 +32,11 @@ export const ApprovalDetail = () => <OpenDraft Review={DraftReview} />;
 
 ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
+type LoadedApprovalDraft = ApprovalDraft & { loadStartedAt: number };
+
 export type DraftReviewProps = {
-  draft: ApprovalDraft;
-  refetch: UseQueryResult<ApprovalDraft | null>["refetch"];
+  draft: LoadedApprovalDraft;
+  refetch: () => Promise<unknown>;
 };
 
 type ReviewLayout = { Review: ComponentType<DraftReviewProps> };
@@ -56,6 +53,8 @@ const LoadedDraft = ({
 }: ReviewLayout & { draftId: number }) => {
   const translate = useTranslate();
   const rejectExpiredSession = useRejectExpiredSession();
+  const loadCount = useRef(0);
+  const [decisionReloadError, setDecisionReloadError] = useState<unknown>(null);
   const canLoad = isSupabaseBackend() && Number.isSafeInteger(draftId);
   const {
     data: draft,
@@ -63,11 +62,18 @@ const LoadedDraft = ({
     refetch,
   } = useQuery({
     queryKey: ["approval-draft", draftId],
-    queryFn: async ({ client }) => {
+    queryFn: async ({
+      client,
+      signal,
+    }): Promise<LoadedApprovalDraft | null> => {
+      loadCount.current += 1;
+      const loadStartedAt = performance.now();
       const loaded =
         await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
+      // Using the signal also drops the load of a closed draft, so reopening starts a new one.
+      signal.throwIfAborted();
       void client.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
-      return loaded;
+      return loaded && { ...loaded, loadStartedAt };
     },
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
@@ -75,19 +81,45 @@ const LoadedDraft = ({
     gcTime: 0,
     // The Supabase client already retries dropped requests.
     retry: false,
+    // A reload after a decision must fail offline, not wait for the connection.
+    networkMode: "always",
     meta: { persist: false },
   });
 
-  if (draft) return <Review draft={draft} refetch={refetch} />;
-  if (!canLoad || draft === null) {
+  // The decision form shows the failure of its own reload, but not of a later refresh.
+  const reloadDraft = async () => {
+    const reload = refetch({ throwOnError: true });
+    const reloadCount = loadCount.current;
+    try {
+      await reload;
+    } catch (reloadError) {
+      if (loadCount.current === reloadCount) {
+        setDecisionReloadError(reloadError);
+      }
+      throw reloadError;
+    }
+  };
+
+  if (!canLoad || (draft === null && !error)) {
     return <p>{translate("crm.approvals.not_found")}</p>;
   }
+  const isReviewShown = draft && (!error || error === decisionReloadError);
   return (
-    <ApprovalLoadStatus
-      error={error}
-      message={translate("crm.approvals.draft_load_error")}
-      onRetry={refetch}
-    />
+    <>
+      {!isReviewShown && (
+        <ApprovalLoadStatus
+          error={error}
+          message={translate("crm.approvals.draft_load_error")}
+          onRetry={refetch}
+        />
+      )}
+      {draft && (
+        // Hidden, not removed, to keep a typed reason until the draft loads again.
+        <div hidden={!isReviewShown}>
+          <Review draft={draft} refetch={reloadDraft} />
+        </div>
+      )}
+    </>
   );
 };
 
@@ -219,6 +251,7 @@ const DecisionForm = ({
   const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
   const [reason, setReason] = useState("");
+  const [refusedAt, setRefusedAt] = useState(0);
   const decide = useMutation({
     mutationFn: (decision: ApprovalDecision["decision"]) =>
       decideOutreachDraft({
@@ -228,24 +261,29 @@ const DecisionForm = ({
       }).catch(rejectExpiredSession),
     // A decision made offline must fail now, not be sent once back online.
     networkMode: "always",
+    onMutate: () => reload.reset(),
+    onError: () => setRefusedAt(performance.now()),
     onSuccess: async () => {
       onDecided();
-      const { isSuccess } = await refetch();
-      if (isSuccess) onReloaded();
+      try {
+        await refetch();
+      } catch {
+        return; // The form then shows the "not_refreshed" problem.
+      }
+      onReloaded();
     },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY }),
   });
   const reload = useMutation({
-    mutationFn: () => refetch({ throwOnError: true }),
+    mutationFn: refetch,
     networkMode: "always",
-    onSuccess: () => {
-      decide.reset();
-      onReloaded();
-    },
+    onSuccess: onReloaded,
   });
 
-  const problem: DecisionProblem | null = decide.isError
+  // Any load that starts after a refusal replaces it, not only the form's own reload.
+  const isRefused = decide.isError && refusedAt > draft.loadStartedAt;
+  const problem: DecisionProblem | null = isRefused
     ? getDecisionErrorKey(decide.error)
     : decide.isSuccess
       ? "not_refreshed"
