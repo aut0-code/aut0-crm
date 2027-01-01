@@ -9,6 +9,8 @@ const AFTER_MIGRATION = "20261231000001";
 const ATTRIBUTION_MIGRATION =
   "20261231000100_contact_timeline_draft_attribution.sql";
 const AFTER_ATTRIBUTION_MIGRATION = "20261231000101";
+const SUBJECT_MIGRATION = "20270101140000_crm_timeline_email_subject.sql";
+const AFTER_SUBJECT_MIGRATION = "20270101140001";
 const PARITY_DATA = path.resolve(
   import.meta.dirname,
   "../../../docs/design/crm-redesign/parity-data.json",
@@ -26,6 +28,7 @@ const HIDDEN = 9;
 
 const AT = "2026-12-20T15:00:00.000Z";
 const LINK = "https://mail.google.com/mail/u/0/#all/18c2f0a1b2c3d4e5";
+const SUBJECT = "Pricing call";
 const CONTENT_HASH = "0".repeat(64);
 
 const COLUMNS = [
@@ -45,6 +48,7 @@ const COLUMNS = [
   "deal_id",
   "event_id",
   "outcome",
+  "subject",
 ];
 
 const MEMBERS = `
@@ -434,6 +438,7 @@ describe("contact timeline", () => {
       deal_id: null,
       event_id: null,
       outcome: null,
+      subject: null,
       ...values,
     });
     const byRiley: [string, number] = ["person", riley];
@@ -488,6 +493,56 @@ describe("contact timeline", () => {
       }),
       entry("contact.1", 1, "contact_added", "record", byRiley, {}),
     ]);
+  });
+
+  it("returns a captured email's subject to members and agents, and null for other entries", async () => {
+    await insertLena();
+    await seedEveryBranch(LENA, null);
+    await insertEvent(database, { id: 31, contact_id: LENA, subject: SUBJECT });
+    await insertEvent(database, { id: 32, contact_id: LENA, channel: "call" });
+    const sql =
+      "select id, subject from public.contact_timeline where contact_id = $1 order by id";
+
+    const asMember = await queryAs(RILEY, sql, [LENA]);
+    const asAgent = await queryAs(GROK, sql, [LENA], {
+      app_metadata: { actor_type: "agent" },
+    });
+
+    expect(asMember).toEqual([
+      { id: "contact.1.1", subject: null },
+      { id: "contact_note.1.1", subject: null },
+      { id: "deal.1.1", subject: null },
+      { id: "draft.1.1", subject: null },
+      { id: "event.1.1", subject: null },
+      { id: "event.31.1", subject: SUBJECT },
+      { id: "event.32.1", subject: null },
+    ]);
+    expect(asAgent).toEqual(asMember);
+  });
+
+  it("shows a held email's subject on the contact it is resolved to", async () => {
+    await insertLena();
+    await insertRow(database, "crm_match_queue", {
+      id: 71,
+      source: "gmail",
+      source_event_id: "held-email",
+      channel: "email",
+      direction: "inbound",
+      occurred_at: AT,
+      summary: "Received a sales email",
+      subject: SUBJECT,
+    });
+
+    const [{ event_id }] = await queryAs(
+      RILEY,
+      "select * from public.resolve_crm_match($1, $2, $3, $4)",
+      [71, LENA, null, "Lena wrote it"],
+    );
+
+    const entries = await timelineOf(LENA);
+    expect(
+      entries.filter(({ entry_kind }) => entry_kind === "email"),
+    ).toMatchObject([{ event_id, subject: SUBJECT }]);
   });
 
   it("credits the revision that first addressed a contact added in a later revision", async () => {
@@ -905,6 +960,46 @@ it("changes only the view definition when draft attribution is corrected", async
     catalogBefore.filter((item) => !isTimeline(item)),
   );
   expect(rowsBefore.crm_outreach_draft_revisions).toHaveLength(2);
+  expect(await readRows(database)).toEqual(rowsBefore);
+  expect(await readGrants(database)).toEqual([
+    { grantee: "authenticated", privileges: "SELECT" },
+    { grantee: "service_role", privileges: "SELECT" },
+  ]);
+  await database.close();
+}, 120_000);
+
+it("changes only the timeline views, appending subject, when email subjects reach the timeline", async () => {
+  const database = await createTestDatabase({ until: SUBJECT_MIGRATION });
+  await insertRow(database, "contacts", { id: LENA, first_name: "Lena" });
+  await insertEvent(database, { id: 1, contact_id: LENA });
+  await database.query("update public.crm_activity_events set subject = $1", [
+    SUBJECT,
+  ]);
+  const catalogBefore = await readCatalog(database);
+  const rowsBefore = await readRows(database);
+
+  await applyMigrations(database, {
+    from: SUBJECT_MIGRATION,
+    until: AFTER_SUBJECT_MIGRATION,
+  });
+
+  const catalogAfter = await readCatalog(database);
+  const isTimeline = ({ name }: CatalogItem) => name === "contact_timeline";
+  const [before] = catalogBefore.filter(isTimeline);
+  const [after] = catalogAfter.filter(isTimeline);
+  const [kind, acl, options, rowSecurity, , columns] = before.definition;
+  expect(options).toEqual(["security_invoker=on"]);
+  expect(after.definition).toEqual([
+    kind,
+    acl,
+    options,
+    rowSecurity,
+    expect.any(String),
+    [...(columns as unknown[]), ["subject", "text", false, null]],
+  ]);
+  const isOther = ({ name }: CatalogItem) =>
+    !["contact_timeline", "company_timeline"].includes(name);
+  expect(catalogAfter.filter(isOther)).toEqual(catalogBefore.filter(isOther));
   expect(await readRows(database)).toEqual(rowsBefore);
   expect(await readGrants(database)).toEqual([
     { grantee: "authenticated", privileges: "SELECT" },
