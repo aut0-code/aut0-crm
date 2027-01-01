@@ -294,6 +294,8 @@ const ContactContextInputs = () => {
         >
           <AccountManagerSelect
             className={record ? FIELD_CLASS : "xl:w-[calc(50%-8px)]"}
+            // The database gives a new contact without an owner to its creator.
+            allowsNobody={!!record}
           />
         </ReferenceInput>
         {record && <ContactTagsInput className={FIELD_CLASS} />}
@@ -305,14 +307,20 @@ const ContactContextInputs = () => {
 
 const NOBODY_ID = "";
 
-const AccountManagerSelect = ({ className }: { className: string }) => {
+const AccountManagerSelect = ({
+  className,
+  allowsNobody,
+}: {
+  className: string;
+  allowsNobody: boolean;
+}) => {
   const translate = useTranslate();
   const choices = useChoicesContext<Sale>();
   const nobody = translate("crm.contacts.assign.nobody");
   return (
     <ChoicesContextProvider
       value={
-        choices.isPending || choices.error
+        !allowsNobody || choices.isPending || choices.error
           ? choices
           : {
               ...choices,
@@ -328,7 +336,7 @@ const AccountManagerSelect = ({ className }: { className: string }) => {
           choice.id === NOBODY_ID ? nobody : getSaleName(choice)
         }
         emptyValue={NOBODY_ID}
-        emptyText={nobody}
+        emptyText={allowsNobody ? nobody : undefined}
         clearable={false}
       />
     </ChoicesContextProvider>

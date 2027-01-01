@@ -38,10 +38,13 @@ export const BulkAssignButton = ({
 
 export const BulkAssignFailure = ({
   className,
-  assignSelection,
+  retryFailed,
   failure,
   isAssigning,
-}: { className?: string } & BulkAssign) => {
+}: { className?: string } & Pick<
+  BulkAssign,
+  "retryFailed" | "failure" | "isAssigning"
+>) => {
   const translate = useTranslate();
   if (!failure) return null;
   return (
@@ -56,7 +59,7 @@ export const BulkAssignFailure = ({
         variant="outline"
         className={className}
         aria-disabled={isAssigning}
-        onClick={() => assignSelection(failure.salesId)}
+        onClick={retryFailed}
       >
         {translate("crm.contacts.assign.retry")}
       </Button>

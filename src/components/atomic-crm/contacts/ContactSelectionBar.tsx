@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import type { Contact } from "../types";
 import { BulkAssignButton, BulkAssignFailure } from "./BulkAssignButton";
 import { BulkTagButton } from "./BulkTagButton";
-import { useBulkAssign } from "./useBulkAssign";
+import { type BulkAssign, useBulkAssign } from "./useBulkAssign";
 
 const SELECTION_BUTTON =
   "h-9 gap-[7px] border-white/35 bg-transparent px-3.5 text-white hover:bg-white/10 focus-visible:outline-white aria-expanded:bg-white/10";
@@ -41,14 +41,17 @@ const useCanSelectMore = () => {
 
 export const ContactSelectionBar = () => {
   const { selectedIds } = useListContext<Contact>();
-  return selectedIds.length ? <SelectedContactsBar /> : null;
+  // Kept here because the bar unmounts when the selection is cleared during an assignment.
+  const bulkAssign = useBulkAssign();
+  return selectedIds.length ? (
+    <SelectedContactsBar bulkAssign={bulkAssign} />
+  ) : null;
 };
 
-const SelectedContactsBar = () => {
+const SelectedContactsBar = ({ bulkAssign }: { bulkAssign: BulkAssign }) => {
   const translate = useTranslate();
   const { onUnselectItems, selectedIds } = useListContext<Contact>();
   const canSelectMore = useCanSelectMore();
-  const bulkAssign = useBulkAssign();
 
   return (
     <div
@@ -82,7 +85,12 @@ const SelectedContactsBar = () => {
       >
         <X />
       </Button>
-      <BulkAssignFailure className={SELECTION_BUTTON} {...bulkAssign} />
+      <BulkAssignFailure
+        className={SELECTION_BUTTON}
+        retryFailed={bulkAssign.retryFailed}
+        failure={bulkAssign.failure}
+        isAssigning={bulkAssign.isAssigning}
+      />
     </div>
   );
 };

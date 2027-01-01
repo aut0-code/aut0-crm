@@ -3,7 +3,8 @@ import { render } from "vitest-browser-react";
 import { ContactCreateBasic } from "./ContactCreate.stories";
 import { page } from "vitest/browser";
 
-import { buildCompany } from "@/test/StoryWrapper";
+import { buildCompany, StoryWrapper } from "@/test/StoryWrapper";
+import { ContactCreateSheet } from "./ContactCreateSheet";
 
 describe("ContactCreate", () => {
   beforeAll(() => {
@@ -202,4 +203,37 @@ describe("ContactCreate", () => {
     await expect.poll(() => createMock).toBeCalledTimes(1);
     expect(createMock.mock.calls[0][1].data.gender ?? null).toBeNull();
   });
+
+  // The database gives a new contact without an owner to its creator.
+  it.each([
+    { form: "page", renderForm: () => render(<ContactCreateBasic silent />) },
+    {
+      form: "sheet",
+      renderForm: () =>
+        render(
+          <StoryWrapper silent>
+            <ContactCreateSheet open onOpenChange={() => {}} />
+          </StoryWrapper>,
+        ),
+    },
+  ])(
+    "defaults the account manager to me and does not offer Nobody in the $form",
+    async ({ renderForm }) => {
+      const screen = await renderForm();
+      const manager = screen.getByRole("combobox", { name: "Account manager" });
+      await expect.element(manager).toHaveTextContent("Jane Doe");
+
+      await manager.click();
+
+      await expect
+        .element(screen.getByRole("option", { name: "Jane Doe" }))
+        .toBeVisible();
+      expect(
+        screen
+          .getByRole("option")
+          .elements()
+          .map((option) => option.textContent),
+      ).toEqual(["Jane Doe"]);
+    },
+  );
 });

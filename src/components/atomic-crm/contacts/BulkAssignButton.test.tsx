@@ -10,6 +10,7 @@ import {
   StoryWrapper,
 } from "@/test/StoryWrapper";
 import { SideSectionSlot } from "../layout/side-section";
+import { Topbar } from "../layout/Topbar";
 import type { Contact } from "../types";
 
 const ME = 0;
@@ -75,7 +76,10 @@ const renderList = (
           <aside className="bg-sidebar-gradient text-white">
             <SideSectionSlot />
           </aside>
-          <main className="min-w-0 flex-1">{children}</main>
+          <main className="min-w-0 flex-1">
+            <Topbar />
+            {children}
+          </main>
         </div>
       )}
     >
@@ -125,6 +129,24 @@ const failUpdatesOf = (dataProvider: DataProvider, failingId: number) => {
     },
   };
 };
+
+const holdUpdatesOf = (dataProvider: DataProvider, heldId: number) => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const update: DataProvider["update"] = async (resource, params) => {
+    if (params.id === heldId) await released;
+    return dataProvider.update(resource, params);
+  };
+  return { dataProvider: { ...dataProvider, update } as DataProvider, release };
+};
+
+const readSelectedNames = (screen: Screen) =>
+  screen
+    .getByRole("checkbox", { name: /^Select Lead/, checked: true })
+    .elements()
+    .map(({ ariaLabel }) => ariaLabel?.replace("Select ", ""));
 
 describe("assigning the selected contacts", () => {
   beforeEach(async () => {
@@ -282,6 +304,102 @@ describe("assigning the selected contacts", () => {
 
     await expect.element(screen.getByText("2 selected")).toBeVisible();
     await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("when the selection changes before the assignment ends", () => {
+    it("keeps a contact selected meanwhile, and retries only the failed one", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const failing = failUpdatesOf(createProvider(buildContacts(4)), 2);
+      const { dataProvider, release } = holdUpdatesOf(failing.dataProvider, 2);
+      const screen = await renderList(dataProvider);
+      await select(screen, [1, 2, 3]);
+      await assignTo(screen, "Marie Curie");
+
+      await select(screen, [4]);
+      release();
+
+      await expect
+        .element(screen.getByRole("alert"))
+        .toHaveTextContent("2 assigned, 1 could not be assigned.");
+      expect(readSelectedNames(screen)).toEqual(["Lead 2", "Lead 4"]);
+
+      failing.recover();
+      await screen.getByRole("button", { name: "Try again" }).click();
+
+      await expect
+        .element(screen.getByText("Account manager updated for 1 contact"))
+        .toBeInTheDocument();
+      await expect.poll(() => readSelectedNames(screen)).toEqual(["Lead 4"]);
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      expect(await readOwners(dataProvider, [1, 2, 3, 4])).toEqual([
+        MARIE,
+        MARIE,
+        MARIE,
+        null,
+      ]);
+    });
+
+    it("keeps a contact selected meanwhile when every update succeeds", async () => {
+      const { dataProvider, release } = holdUpdatesOf(
+        createProvider(buildContacts(4)),
+        2,
+      );
+      const screen = await renderList(dataProvider);
+      await select(screen, [1, 2, 3]);
+      await assignTo(screen, "Marie Curie");
+
+      await select(screen, [4]);
+      release();
+
+      await expect
+        .element(screen.getByText("Account manager updated for 3 contacts"))
+        .toBeInTheDocument();
+      await expect.poll(() => readSelectedNames(screen)).toEqual(["Lead 4"]);
+      expect(await readOwners(dataProvider, [4])).toEqual([null]);
+    });
+
+    it("still reports the failure after the selection was cleared", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { dataProvider, release } = holdUpdatesOf(
+        failUpdatesOf(createProvider(buildContacts(3)), 2).dataProvider,
+        2,
+      );
+      const screen = await renderList(dataProvider);
+      await select(screen, [1, 2, 3]);
+      await assignTo(screen, "Marie Curie");
+
+      await screen.getByRole("button", { name: "Clear selection" }).click();
+      await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+      release();
+
+      await expect
+        .element(screen.getByRole("alert"))
+        .toHaveTextContent("2 assigned, 1 could not be assigned.");
+      expect(readSelectedNames(screen)).toEqual(["Lead 2"]);
+    });
+
+    it("keeps a contact selected after leaving the list and coming back", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { dataProvider, release } = holdUpdatesOf(
+        failUpdatesOf(createProvider(buildContacts(4)), 2).dataProvider,
+        2,
+      );
+      const screen = await renderList(dataProvider);
+      await select(screen, [1, 2, 3]);
+      await assignTo(screen, "Marie Curie");
+
+      await screen.getByRole("link", { name: /^Lead 4/ }).click();
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "Lead 4" }))
+        .toBeVisible();
+      await screen.getByRole("link", { name: "Contacts", exact: true }).click();
+      await select(screen, [4]);
+      release();
+
+      await expect
+        .poll(() => readSelectedNames(screen))
+        .toEqual(["Lead 2", "Lead 4"]);
+    });
   });
 
   it("keeps tags and status another session changed before the assignment", async () => {

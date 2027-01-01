@@ -65,7 +65,7 @@ READ
 6. `Account manager updated for 3 contacts` appears, the bar goes away, and only Five is left. Reload: only Five is listed.
 7. Open Two, Three and Four. Each one shows Terry as **Account manager**. Run the independent read: One is yours, those three are Terry's, Five has Nobody, and every contact keeps its `cold` status and empty tags.
 8. On Two, press the account manager's name. Choose **Nobody** in the menu. The row reads `Nobody` after a reload.
-9. Open Three's edit form, choose **Nobody** under **Account manager**, and save. The record reads `Nobody` after a reload.
+9. Open Three's edit form, choose **Nobody** under **Account manager**, and save. The record reads `Nobody` after a reload. The **New contact** form starts with your name and does not offer **Nobody**, because the database gives a new contact without an owner to its creator.
 10. At 390×844, open Five and its **Details** tab. Under **Account manager**, press **Assign to me**: your name shows after a reload. In Contacts, open the filter sheet, press **Unassigned** and **Confirm**. Two and Three are listed, and an **Unassigned** button above the list removes the filter. Selecting many contacts is only available on desktop.
 11. Repeat steps 5 and 8 with the keyboard only, in light and dark theme. The focus is always visible, and nothing scrolls sideways at either width.
 
