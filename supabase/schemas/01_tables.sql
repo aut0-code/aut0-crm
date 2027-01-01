@@ -292,9 +292,10 @@ as $$
     );
 $$;
 
--- Keep in sync with PATIENT_MENTIONS in supabase/functions/_shared/gmailCapture.ts.
--- A pattern cannot tell a name from other words, so only the words below may follow an inpatient or
--- outpatient business term or a "PT" time zone. April and May are also names, so a month needs a number.
+-- Keep in sync with isSafeSubject in supabase/functions/_shared/gmailCapture.ts.
+-- A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
+-- only the words below, on both sides of it. "Patient" must be part of an inpatient or outpatient business
+-- term, and "PT" must follow a time. April and May are also names, so a month needs a number.
 create or replace function crm_private.is_email_subject(p_subject text)
 returns boolean
 language sql
@@ -304,25 +305,30 @@ as $$
   select length(p_subject) <= 200
     and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
     and crm_private.is_sales_summary(p_subject)
-    and not exists (
-      select 1
-      from (values (
-        '[\s().,;!?/|&+-]',
-        'billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?',
-        'and|or|on|at|in|for|of|the|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]?t|utc|gmt|demo|call|meeting|webinar|review|update|(in|out)patients?'
-      )) as safe(separator, term, word)
-      cross join lateral unnest(array[
-        '(?<!(^|[^a-z])(in|out))patient',
-        'patient(?!s?\s+((and|or)\s+(in|out)patients?|' || safe.term || ')(' || safe.separator || '+(' || safe.term || '|' || safe.word || '))*' || safe.separator || '*$)',
-        'patient.{0,200}(name|[:#=](?!\d))|name.{0,200}(patient|(?<![a-z])pts?(?![a-z]))|name\s*[:#=]',
-        '(?<![a-z])((in|out)?pts?names?|(in|out)pts?|pts)(?![a-z])',
-        '(?<![a-z])(?<!(^|\D)(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])',
-        '(?<![a-z])pt(?![a-z])(?!(' || safe.separator || '+(' || safe.term || '|' || safe.word || '))*' || safe.separator || '*$)'
-      ]) as patient_mention(pattern)
-      where p_subject ~* patient_mention.pattern
+    and (
+      -- A capital letter also starts a word, as in "NewPt" or "PtJane".
+      not (
+        p_subject ~* 'patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])'
+        or p_subject ~ 'Pts?(?![a-z])|[a-z]PTs?(?![A-Za-z])|P\.T(?![A-Za-z])|(?<![A-Z])PT[A-Z][a-z]'
+      )
+      or exists (
+        select 1
+        from (values (
+          '[\s().,;!?/|&+-]',
+          'billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?',
+          'and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team'
+        )) as safe(separator, term, word)
+        cross join lateral (values (
+          '((in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(' || safe.term || ')|(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t|' || safe.term || '|' || safe.word || ')'
+        )) as allowed(phrase)
+        where p_subject ~* (
+          '^(\s*(re|fwd?)\s*:)*' || safe.separator || '*' || allowed.phrase
+          || '(' || safe.separator || '+' || allowed.phrase || ')*' || safe.separator || '*$'
+        )
+      )
     )
     and not (
-      p_subject ~* '(?<![a-z])(claim|clm|dispute|appeal|idr|arbitration|eob|denial)'
+      p_subject ~* 'claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])'
       and p_subject ~ '\d'
     );
 $$;

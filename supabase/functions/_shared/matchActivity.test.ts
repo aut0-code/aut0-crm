@@ -16,7 +16,7 @@ const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
 const RECEIVED_AT = "2026-01-05T10:00:00.000Z";
 const SUBJECT = "Pricing call";
 const REASON = "Omar confirmed by phone that he wrote it";
-const PATIENT_SUBJECTS = [
+const SENSITIVE_SUBJECTS = [
   "Room 12 Pt Synthetic Person",
   "01/02/2027 Pt Synthetic Person",
   "Inpatient name: Synthetic Person",
@@ -25,6 +25,11 @@ const PATIENT_SUBJECTS = [
   "3pm Pt on file: Synthetic Person",
   "Inpatient services rendered to Synthetic Person",
   "Outpatient billing for Synthetic Person",
+  "3pmPt on file: Synthetic Person",
+  "3pm P.T. on file: Synthetic Person",
+  "Synthetic Person is our 3pm Pt",
+  "Re: Synthetic Person's outpatient billing",
+  "eClaim number 998877",
 ];
 
 type Fields = {
@@ -205,7 +210,7 @@ describe("an email that names no single person", () => {
     "Patient name: Synthetic Person",
     "Patient full name: Synthetic Person",
     "The claim number is 998877",
-    ...PATIENT_SUBJECTS,
+    ...SENSITIVE_SUBJECTS,
   ])("holds and resolves an email without its subject %j", async (subject) => {
     const first = await capture({ subject });
     const second = await capture({ subject });
@@ -224,7 +229,7 @@ describe("an email that names no single person", () => {
     );
   });
 
-  it.each(PATIENT_SUBJECTS)(
+  it.each(SENSITIVE_SUBJECTS)(
     "logs a direct reply once without its subject %j",
     async (subject) => {
       const first = await capture({ from: JANE, subject });
@@ -236,7 +241,7 @@ describe("an email that names no single person", () => {
         { logged: 0, already_logged: 1, held: 0 },
       ]);
       expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
-      expect(JSON.stringify(logged)).not.toContain("Synthetic Person");
+      expect(JSON.stringify(logged)).not.toMatch(/Synthetic Person|998877/);
     },
   );
 

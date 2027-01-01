@@ -42,25 +42,26 @@ const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
 // Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
-// A pattern cannot tell a name from other words, so only the words below may follow an inpatient or
-// outpatient business term or a "PT" time zone. April and May are also names, so a month needs a number.
-const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
+// A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
+// only the words below, on both sides of it. "Patient" must be part of an inpatient or outpatient business
+// term, and "PT" must follow a time. April and May are also names, so a month needs a number.
 const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
-const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]?t|utc|gmt|demo|call|meeting|webinar|review|update|(in|out)patients?`;
-const SAFE_TAIL = `(${SAFE_SEPARATOR}+(${BUSINESS_TERM}|${SAFE_WORD}))*${SAFE_SEPARATOR}*$`;
+const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
+const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
+const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;
+const SAFE_PHRASE = `(${INPATIENT_TERM}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD})`;
+const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
+const SAFE_SUBJECT = new RegExp(
+  String.raw`^(\s*(re|fwd?)\s*:)*${SAFE_SEPARATOR}*${SAFE_PHRASE}(${SAFE_SEPARATOR}+${SAFE_PHRASE})*${SAFE_SEPARATOR}*$`,
+  "i",
+);
 const PATIENT_MENTIONS = [
-  /(?<!(?:^|[^a-z])(?:in|out))patient/i,
-  new RegExp(
-    String.raw`patient(?!s?\s+((and|or)\s+(in|out)patients?|${BUSINESS_TERM})${SAFE_TAIL})`,
-    "i",
-  ),
-  /patient.{0,200}(?:name|[:#=](?!\d))|name.{0,200}(?:patient|(?<![a-z])pts?(?![a-z]))|name\s*[:#=]/is,
-  /(?<![a-z])(?:(?:in|out)?pts?names?|(?:in|out)pts?|pts)(?![a-z])/i,
-  /(?<![a-z])(?<!(?:^|\D)(?:\d{1,2}(?::[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])/i,
-  new RegExp(`(?<![a-z])pt(?![a-z])(?!${SAFE_TAIL})`, "i"),
+  /patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])/i,
+  // A capital letter also starts a word, as in "NewPt" or "PtJane".
+  /Pts?(?![a-z])|[a-z]PTs?(?![A-Za-z])|P\.T(?![A-Za-z])|(?<![A-Z])PT[A-Z][a-z]/,
 ];
 const DISPUTE_MENTION =
-  /(?<![a-z])(?:claim|clm|dispute|appeal|idr|arbitration|eob|denial)/i;
+  /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
 const SUMMARIES = {
   inbound: {
@@ -174,7 +175,8 @@ const isExcluded = (message: GmailMessage): boolean =>
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&
   findTextReasons(text).length === 0 &&
-  !PATIENT_MENTIONS.some((pattern) => pattern.test(text)) &&
+  (SAFE_SUBJECT.test(text) ||
+    !PATIENT_MENTIONS.some((pattern) => pattern.test(text))) &&
   !(DISPUTE_MENTION.test(text) && /\d/.test(text));
 
 const readSubject = (message: GmailMessage): string | null => {
