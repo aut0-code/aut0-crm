@@ -33,7 +33,7 @@ set search_path = ''
 as $$
   select md5(jsonb_build_array(
     contact.first_name, contact.last_name, contact.gender, contact.title, contact.company_id, contact.avatar,
-    contact.linkedin_url, contact.background, contact.has_newsletter, contact.sales_id,
+    contact.linkedin_url, contact.background, contact.has_newsletter, contact.sales_id, contact.tags,
     (
       select jsonb_agg(jsonb_build_array(link.company_id, link.role) order by link.company_id)
       from public.contact_company_memberships as link
@@ -69,7 +69,7 @@ as $$
 declare
   v_editable constant text[] := array[
     'first_name', 'last_name', 'gender', 'title', 'company_id', 'avatar',
-    'linkedin_url', 'background', 'has_newsletter', 'sales_id'
+    'linkedin_url', 'background', 'has_newsletter', 'sales_id', 'tags'
   ];
   v_is_update constant boolean := p_payload ? 'id';
   v_channels constant jsonb := coalesce(p_payload -> 'channels_to_add', '[]');
@@ -89,6 +89,7 @@ begin
     or v_is_update <> (v_id is not null)
     or v_is_update <> (jsonb_typeof(p_payload -> 'expected_revision') is not distinct from 'string')
     or v_fields - v_editable <> '{}'
+    or (v_fields ? 'tags' and jsonb_typeof(v_fields -> 'tags') <> 'array')
     or ((not v_is_update or v_fields ? 'first_name') and coalesce(v_contact.first_name, '') !~ '\S')
   then
     raise exception using
@@ -120,22 +121,24 @@ begin
     update public.contacts as contact set
       first_name = v_contact.first_name,
       last_name = v_contact.last_name,
-      gender = v_contact.gender,
+      gender = nullif(btrim(v_contact.gender), ''),
       title = v_contact.title,
       company_id = v_contact.company_id,
       avatar = v_contact.avatar,
       linkedin_url = v_contact.linkedin_url,
       background = v_contact.background,
       has_newsletter = v_contact.has_newsletter,
-      sales_id = v_contact.sales_id
+      sales_id = v_contact.sales_id,
+      tags = v_contact.tags
     where contact.id = v_id;
   else
     insert into public.contacts as contact (
       first_name, last_name, gender, title, company_id, avatar,
       linkedin_url, background, has_newsletter, sales_id, first_seen, last_seen, tags
     ) values (
-      v_contact.first_name, v_contact.last_name, v_contact.gender, v_contact.title, v_contact.company_id, v_contact.avatar,
-      v_contact.linkedin_url, v_contact.background, v_contact.has_newsletter, v_contact.sales_id, now(), now(), '{}'
+      v_contact.first_name, v_contact.last_name, nullif(btrim(v_contact.gender), ''), v_contact.title,
+      v_contact.company_id, v_contact.avatar, v_contact.linkedin_url, v_contact.background, v_contact.has_newsletter,
+      v_contact.sales_id, now(), now(), coalesce(v_contact.tags, '{}')
     ) returning contact.id into v_id;
   end if;
 
