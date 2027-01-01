@@ -353,8 +353,21 @@ describe("assistant", () => {
       "Call +49 – 1512 – 3456 — 789 outside working hours.",
       "Call [removed] outside working hours.",
     ],
+    [
+      "Call 512 345 678,501\n555 019 after lunch.",
+      "Call [removed],[removed] after lunch.",
+    ],
+    [
+      "Call 512 345 678,501\n  555 019 after lunch.",
+      "Call [removed],[removed] after lunch.",
+    ],
+    ["Call 03 - 2024-2025 after lunch.", "Call [removed] after lunch."],
+    [
+      "Meeting at 12:30. 123@example.test handles intake.",
+      "Meeting at 12:30. [removed] handles intake.",
+    ],
   ])(
-    "core: removes only the phone number from every request in %j",
+    "core: removes only the contact details from every request in %j",
     (text, sent) => {
       const [activity] = FACTS.activity_summaries;
       const facts = {
@@ -436,6 +449,15 @@ describe("assistant", () => {
     "+49 2024-2025",
     "020 2024-2025",
     "(512) 2024-2025",
+    "03 2024-2025",
+    "03 – 2024-2025",
+    "03\n2024-2025",
+    "0 2024-2025",
+    "138 2024-2025",
+    "138 - 2024-2025",
+    "12. 03 - 2024-2025",
+    "12. +49 2024-2025",
+    "12. (512) 2024-2025",
   ])("core: sends no part of a phone number split as %j", (phone) => {
     for (const rest of [
       " after lunch.",
@@ -491,6 +513,8 @@ describe("assistant", () => {
     "Call 555-0100. +49 1512 3456. 789 days.",
     "Call 555-0100.\n212-555-0199. (512) 555-0198.",
     "Call 01 23 45 67 89,212-5550.",
+    "Call 01 23 45 67 89,020 2024-2025.",
+    "Call 555-0100 (1,200,501\n555 019).",
   ])("core: sends no part of a split or second phone number in %j", (text) => {
     expect(removeContactDetails(text)).not.toMatch(/\d/);
   });
@@ -508,6 +532,15 @@ describe("assistant", () => {
     "Grew to 12. 2026-12-01 is open.",
     "Grew to 12 — 2024-2025 was flat.",
     "Free at 15:00 2026-12-01.",
+    "Free at 15:05 - 2024-2025 plans.",
+    "Down to 0. 2026-12-01 is open.",
+    "Grew to 120. 2024-2025 was flat.",
+    "Grew to 120 (2024-2025).",
+    "Grew to 120 2026-12-01.",
+    "Grew to 1,500 — 2024-2025 was flat.",
+    "Reached 1,000. 2026-12-01 is open.",
+    "Fell to 0.5 2026-12-01.",
+    "Rose to 12.05 2026-12-01.",
   ])("core: keeps dates, amounts and short numbers in CRM text %j", (text) => {
     expect(removeContactDetails(text)).toBe(text);
   });
@@ -551,6 +584,7 @@ describe("assistant", () => {
     ],
     ["Call 555-0100. 120.", "Call [removed]. 120."],
     ["(2026-12-01) 555-0100", "(2026-12-01) [removed]"],
+    ["Call 555-0100 (1,200 2026-12-01).", "Call [removed] 2026-12-01)."],
   ])("core: keeps the facts after a whole phone number in %j", (text, sent) => {
     expect(removeContactDetails(text)).toBe(sent);
   });
@@ -571,6 +605,33 @@ describe("assistant", () => {
     "Flat in 2024. 2025 was better.",
   ])("core: removes a count joined to a phone-length number in %j", (text) => {
     expect(removeContactDetails(text)).not.toMatch(/\d/);
+  });
+
+  it.each([
+    ["Reached 30 123@example.test.", "Reached 30 [removed]."],
+    ["Reached 12. 30. 5-6@example.test.", "Reached 12. 30. [removed]."],
+    ["Reached 30. 12.a@example.test.", "Reached 30. [removed]."],
+    ["Ask Amy (123@example.test).", "Ask Amy ([removed])."],
+    ["Ask Amy (+123@example.test).", "Ask Amy ([removed])."],
+    ["Call 555-0100 123@example.test.", "Call [removed]."],
+    ["Call 512 555 0100@example.test.", "Call [removed]."],
+    ["Call 555-0100. 123@example.test.", "Call [removed]. [removed]."],
+    ["Call 555-0100 (1,200@example.test).", "Call [removed],[removed])."],
+    ["Paid $500,123@example.test.", "Paid $500,[removed]."],
+    ["Paid 1,200,300@example.test.", "Paid 1,200,[removed]."],
+  ])(
+    "core: removes an email address that starts with digits in %j",
+    (text, sent) => {
+      expect(removeContactDetails(text)).toBe(sent);
+    },
+  );
+
+  it("core: asks for a check of an email address after a short number", () => {
+    const text = "Meeting at 12:30. 123@example.test handles intake.";
+
+    expect(findUnverified({ body: text }, { research_summary: text })).toEqual([
+      "123@example.test",
+    ]);
   });
 
   it("core: asks for a check of a count that was not sent", () => {

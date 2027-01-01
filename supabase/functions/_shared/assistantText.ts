@@ -10,9 +10,13 @@ const YEAR = String.raw`(?:19|20)\d\d`;
 const MONTH = String.raw`(?:0?[1-9]|1[0-2])`;
 const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const FULL_DATE = String.raw`(?:${YEAR}[-/.]${MONTH}[-/.]${DAY}|(?:${MONTH}[-/.]${DAY}|${DAY}[-/.]${MONTH})[-/.]${YEAR})(?![-/.]?\d)`;
-const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR}[-–/]${YEAR}(?![-/.]?\d))`;
-const AMOUNT = String.raw`\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d)`;
-const EMAIL = String.raw`[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]*[^\s@<>()[\],;:".!?]`;
+const YEAR_RANGE = String.raw`${YEAR}[-–/]${YEAR}(?![-/.]?\d)`;
+const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR_RANGE})`;
+const MAILBOX_CHAR = String.raw`[^\s@<>()[\],;:"]`;
+const DOMAIN = String.raw`@${MAILBOX_CHAR}*[^\s@<>()[\],;:".!?]`;
+const EMAIL = `${MAILBOX_CHAR}+${DOMAIN}`;
+const EMAIL_END = `${MAILBOX_CHAR}*${DOMAIN}`;
+const AMOUNT = String.raw`(?:\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d))(?!${EMAIL_END})`;
 const SEPARATOR = String.raw`[\s\p{Cf}./()+·•\p{Pd}]+`;
 const DIGIT_RUN = String.raw`(?!\({1,2}(?:${DATE}|${AMOUNT}))[+(]{0,2}\p{Nd}+(?:${SEPARATOR}\p{Nd}+)*`;
 const LINK = String.raw`[a-zA-Z][a-zA-Z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;
@@ -32,10 +36,17 @@ const JOIN = new RegExp(
   "gu",
 );
 const STARTS_WITH_DATE = new RegExp(`^${DATE}`, "u");
-const TRAILING_THOUSANDS = new RegExp(
-  String.raw`(?<!\p{Nd}{4})(?:,\d{3})+(?!,?\p{Nd}|${SEPARATOR}\p{Nd}{4})`,
-  "uy",
-);
+const STARTS_WITH_YEAR_RANGE = new RegExp(`^${YEAR_RANGE}`, "u");
+const NEXT_CONTACT = new RegExp(`${EMAIL}|(?<run>${DIGIT_RUN})`, "uy");
+const REST_OF_EMAIL = new RegExp(EMAIL_END, "uy");
+const THOUSANDS = /(?<!\p{Nd}{4}),\d{3}(?!\d)/uy;
+const FIRST_TOKEN = /^(?:[+(]|\p{Nd}+)/u;
+// A group that starts with zero, unless it ends a time, decimal or longer
+// number. A zero before a period is a count.
+const TRUNK_PREFIX = /(?<!\p{Nd}[:,./]?)0(?!\.)/u;
+// Three digits and a year range read as a phone number grouped 3-4-4.
+const AREA_CODE = /(?<!\p{Nd}[:,./]?)\p{Nd}{3}[\s\p{Pd}]+$/u;
+const PREFIX_CONTEXT_LENGTH = 2;
 
 type Span = { start: number; end: number };
 
@@ -47,16 +58,22 @@ const isNorthAmerican = (phone: string): boolean =>
     phone.replace(/(?<=\p{Nd})\P{Nd}+/gu, " ").replaceAll("(", ""),
   );
 
+const hasPhonePrefix = (textBeforeDate: string, date: string): boolean =>
+  TRUNK_PREFIX.test(textBeforeDate) ||
+  (AREA_CODE.test(textBeforeDate) && STARTS_WITH_YEAR_RANGE.test(date));
+
 // Only North American numbers have a fixed length. Digits that follow any other
 // phone number may still be part of it.
-const splitRun = (run: string): { length: number; next: number } => {
+const splitRun = (
+  run: string,
+  textBefore: string,
+): { length: number; next: number } => {
   for (const { index, 1: separator, 2: group } of run.matchAll(JOIN)) {
     const head = run.slice(0, index);
     const digitCount = countDigits(head);
     if (digitCount > MAX_NORTH_AMERICAN_DIGITS) break;
-    const isBeforeDate = STARTS_WITH_DATE.test(
-      run.slice(index + separator.length),
-    );
+    const rest = run.slice(index + separator.length);
+    const isBeforeDate = STARTS_WITH_DATE.test(rest);
     const isWholePhone =
       SENTENCE_END.test(separator) &&
       !SENTENCE_END.test(head) &&
@@ -66,7 +83,8 @@ const splitRun = (run: string): { length: number; next: number } => {
       isBeforeDate &&
       digitCount < MIN_PHONE_DIGITS &&
       /\s/.test(separator) &&
-      !/^(?:[+(]|0\d\d)/.test(head);
+      !/[+(]/.test(head) &&
+      !hasPhonePrefix(textBefore + head + separator, rest);
     if (isWholePhone || isShortNumber) {
       const opening = separator.match(/[+(]{0,2}$/)?.[0] ?? "";
       return {
@@ -78,17 +96,42 @@ const splitRun = (run: string): { length: number; next: number } => {
   return { length: run.length, next: run.length };
 };
 
-const skipTrailingThousands = (text: string, start: number): number => {
-  TRAILING_THOUSANDS.lastIndex = start;
-  return start + (TRAILING_THOUSANDS.exec(text)?.[0].length ?? 0);
+const matchAt = (
+  pattern: RegExp,
+  text: string,
+  start: number,
+): RegExpExecArray | null => {
+  pattern.lastIndex = start;
+  return pattern.exec(text);
+};
+
+const isPhoneLength = (text: string): boolean =>
+  countDigits(text) >= MIN_PHONE_DIGITS;
+
+const startsContact = (text: string, start: number): boolean => {
+  const match = matchAt(NEXT_CONTACT, text, start);
+  const run = match?.groups?.run;
+  if (!run) return match !== null;
+  return isPhoneLength(run.slice(0, splitRun(run, "").length));
+};
+
+// The run may end inside an email address or a number such as 1,200.
+const findPhoneEnd = (text: string, runEnd: number): number => {
+  const restOfEmail = matchAt(REST_OF_EMAIL, text, runEnd);
+  if (restOfEmail) return runEnd + restOfEmail[0].length;
+  let end = runEnd;
+  for (;;) {
+    const thousands = matchAt(THOUSANDS, text, end);
+    if (!thousands || startsContact(text, end + 1)) return end;
+    end += thousands[0].length;
+  }
 };
 
 const findContacts = (text: string, pattern: RegExp): Span[] => {
   const contacts: Span[] = [];
   let from = 0;
   for (;;) {
-    pattern.lastIndex = from;
-    const match = pattern.exec(text);
+    const match = matchAt(pattern, text, from);
     if (!match) return contacts;
     const { 0: matched, index, groups } = match;
     from = index + matched.length;
@@ -97,12 +140,20 @@ const findContacts = (text: string, pattern: RegExp): Span[] => {
       contacts.push({ start: index, end: from });
       continue;
     }
-    const { length, next } = splitRun(matched);
+    const contextStart = Math.max(
+      contacts.at(-1)?.end ?? 0,
+      index - PREFIX_CONTEXT_LENGTH,
+    );
+    const { length, next } = splitRun(matched, text.slice(contextStart, index));
     const phone = matched.slice(0, length);
-    from = index + next;
-    if (countDigits(phone) < MIN_PHONE_DIGITS) continue;
     const isWholeRun = length === matched.length;
-    if (isWholeRun) from = skipTrailingThousands(text, from);
+    if (!isPhoneLength(phone)) {
+      // An email address can start at any later group of a short run.
+      const firstToken = matched.match(FIRST_TOKEN)?.[0] ?? matched;
+      from = index + (isWholeRun ? firstToken.length : next);
+      continue;
+    }
+    from = isWholeRun ? findPhoneEnd(text, from) : index + next;
     const hasUnclosedParen = phone.startsWith("(") && !phone.includes(")");
     contacts.push({
       start: hasUnclosedParen ? index + 1 : index,
