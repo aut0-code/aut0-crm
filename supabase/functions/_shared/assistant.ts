@@ -1,5 +1,11 @@
 import { z } from "../_vendor/esm/zod.js";
 import {
+  findUnverified,
+  listStrings,
+  removeContactDetails,
+  timestamp,
+} from "./assistantText.ts";
+import {
   BULK_MAIL_WORDING,
   findTextReasons,
   hasVisibleText,
@@ -35,7 +41,6 @@ export type AssistantConfig = { enabled: false } | EnabledConfig;
 
 const field = z.string().max(MAX_FIELD_LENGTH).nullable();
 const summary = z.string().max(MAX_SUMMARY_LENGTH);
-const timestamp = z.iso.datetime({ offset: true });
 
 export const AssistantFacts = z.strictObject({
   role: field,
@@ -190,13 +195,6 @@ export const readAssistantConfig = (getEnv: GetEnv): AssistantConfig => {
   };
 };
 
-const EMAIL_ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/g;
-const PHONE_NUMBER =
-  /(?<!\d)(?:\+?1[\s./\p{Pd}]{0,3})?\(?\d{3}\)?[\s./\p{Pd}]{0,3}\d{3}[\s./\p{Pd}]{0,3}\d{4}(?!\d)|\+\d[\d\s().\p{Pd}]{7,}\d/gu;
-
-const removeContactDetails = (text: string): string =>
-  text.replace(EMAIL_ADDRESS, "[removed]").replace(PHONE_NUMBER, "[removed]");
-
 const escapeMarkup = (json: string): string =>
   json
     .replaceAll("<", "\\u003c")
@@ -316,60 +314,6 @@ export const anthropicProvider = (
       : { ...first, attempts: 1 };
   },
 });
-
-const listStrings = (value: unknown): string[] => {
-  if (typeof value === "string") return [value];
-  return typeof value === "object" && value !== null
-    ? Object.values(value).flatMap(listStrings)
-    : [];
-};
-
-const NUMBER = /[$€£]?\d+(?:[.,:]\d+)*(?:%|[kmb]\b)?/gi;
-const CAPITALIZED_RUN =
-  /(?<![\p{L}\p{N}])\p{Ll}*\p{Lu}[\p{L}\p{N}'’&-]*(?: +(?:& +)?\p{Lu}[\p{L}\p{N}'’&-]*)*/gu;
-const SENTENCE_START = /(?:^|[.!?:\n])[\s"'“”‘’(*•-]*$/u;
-const INNER_CAPITAL = /.\p{Lu}/u;
-const FIRST_PERSON = /^I(?:['’]\p{Ll}+)?$/u;
-
-const listNumbers = (text: string): string[] =>
-  [...text.matchAll(NUMBER)].map(([number]) => number);
-const normalizeNumber = (number: string): string =>
-  number.replaceAll(",", "").toLowerCase();
-const listWords = (text: string): string[] =>
-  text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-export const findUnverified = (output: unknown, data: unknown): string[] => {
-  const dataText = listStrings(data).join("\n");
-  const knownNumbers = new Set(listNumbers(dataText).map(normalizeNumber));
-  const knownWords = new Set(listWords(dataText));
-  const knownNames = new Set(
-    [...dataText.matchAll(CAPITALIZED_RUN)].flatMap(([run]) => listWords(run)),
-  );
-  const isKnown = (name: string, known: Set<string>) =>
-    FIRST_PERSON.test(name) ||
-    listWords(name.replace(/['’]s$/, "")).every((word) => known.has(word));
-
-  return [
-    ...new Set(
-      listStrings(output).flatMap((text) => [
-        ...listNumbers(text).filter(
-          (number) => !knownNumbers.has(normalizeNumber(number)),
-        ),
-        ...[...text.matchAll(CAPITALIZED_RUN)]
-          .filter(({ 0: run, index }) => {
-            const [first, ...others] = run.split(/ +/);
-            const isSentenceStartCapital =
-              SENTENCE_START.test(text.slice(0, index)) &&
-              !INNER_CAPITAL.test(first);
-            return isSentenceStartCapital
-              ? !others.every((name) => isKnown(name, knownNames))
-              : ![first, ...others].every((name) => isKnown(name, knownWords));
-          })
-          .map(([run]) => run),
-      ]),
-    ),
-  ];
-};
 
 const parseJson = (text: string): unknown => {
   try {
