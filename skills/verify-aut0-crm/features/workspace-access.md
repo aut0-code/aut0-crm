@@ -125,10 +125,14 @@ for (const [change, name, method, body] of [
 DENIED
 ```
 
-Connections outlive a seed. Before each screen size, including the first, clear them on this disposable lane so that both accounts start as not connected:
+Connections outlive a seed, and so does the account registry, which keeps the person who last connected each account. A new seed's approver who connects an account that an earlier approver left connected sees `The Google connection was not completed. Try again.` Before each screen size, including the first, clear both on this disposable lane so that both accounts start as not connected. A campaign person can point at a registry row, which then cannot be deleted, so the clear first takes the accounts off campaign people:
 
 ```sh
-docker exec supabase_db_atomic-crm-e2e psql -U postgres -v ON_ERROR_STOP=1 -c "delete from vault.secrets where name like 'crm\_google\_%'"
+docker exec -i supabase_db_atomic-crm-e2e psql -U postgres -v ON_ERROR_STOP=1 --single-transaction <<'CLEAR'
+update public.crm_campaign_people set assigned_account_id = null where assigned_account_id is not null;
+delete from public.crm_google_accounts;
+delete from vault.secrets where name like 'crm\_google\_%';
+CLEAR
 ```
 
 Run the steps at 1280×800, then clear the connections, seed again and repeat them at 390×844, each time in a new browser context. Record browser requests from the start. `<settings>` is `http://127.0.0.1:<app_port>/#/settings`. On mobile, the **Access** section is below **Profile**, and **Google connections** is below **Access**.

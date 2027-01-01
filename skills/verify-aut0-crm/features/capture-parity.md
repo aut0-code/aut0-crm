@@ -167,7 +167,7 @@ Live Google acceptance is **PENDING**. Report it as pending, never as passed. A 
 
 Keep sanitized desktop and mobile screenshots of **Reply review** and Today after the second replay, and of the disconnected account. Also keep the replay output, the independent reads, the search result, the fixture marker and the tested commit. Delete `test-results/capture-parity/dump.sql`, `seed.json` and the saved pages, and discard the lane after the last size.
 
-Message and meeting ids are stored as hashes, so the rows cannot be deleted by marker. This clears every captured row and Google connection of the disposable lane. Run it before each seed:
+Message and meeting ids are stored as hashes, so the rows cannot be deleted by marker. This clears every captured row and Google connection of the disposable lane, including the account registry, which keeps the person who last connected each account. Without that, a new seed's approver cannot connect an account that an earlier approver left connected. Campaign people lose their assigned account first, because a registry row that one points at cannot be deleted. Run it before each seed:
 
 ```sh
 docker exec -i supabase_db_atomic-crm-e2e psql -U postgres -v ON_ERROR_STOP=1 <<'CLEAN'
@@ -178,6 +178,8 @@ delete from crm_private.gmail_message_copies;
 delete from crm_private.gmail_held_participants;
 delete from public.crm_calendar_copies;
 delete from public.crm_google_sync_cursors;
+update public.crm_campaign_people set assigned_account_id = null where assigned_account_id is not null;
+delete from public.crm_google_accounts;
 delete from vault.secrets where name like 'crm\_google\_%';
 CLEAN
 ```
