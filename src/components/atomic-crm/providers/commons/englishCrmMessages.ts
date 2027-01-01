@@ -1,5 +1,6 @@
 import { areaMessagesEn } from "./messages";
 import { accessMessages } from "./messages/access";
+import { activityMessages } from "./messages/activity";
 import { sideSectionMessages } from "./messages/sideSection";
 import type { MessageSchema } from "./messages/types";
 
@@ -664,6 +665,7 @@ export const englishCrmMessages = {
       title: "Changelog",
     },
     activity: {
+      ...activityMessages.en,
       added_company: "%{name} added company",
       you_added_company: "You added company",
       added_contact: "%{name} added",

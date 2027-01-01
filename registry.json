@@ -311,6 +311,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/log-contact-activity.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/index.ts",
           "type": "registry:component"
         },
@@ -360,6 +364,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/fakerest/search.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/fakerest/logContactActivity.ts",
           "type": "registry:component"
         },
         {
@@ -495,6 +503,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/commons/contactActivity.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/commons/companyTimeline.ts",
           "type": "registry:component"
         },
@@ -548,6 +560,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/messages/approvals.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/messages/activity.ts",
           "type": "registry:component"
         },
         {
@@ -1656,6 +1672,10 @@
         },
         {
           "path": "src/components/atomic-crm/activity/companyEntry.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/TimelineOutcome.tsx",
           "type": "registry:component"
         },
         {

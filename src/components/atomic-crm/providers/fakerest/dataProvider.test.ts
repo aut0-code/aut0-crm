@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CompanyTimelineEntry, ContactTimelineEntry } from "../../types";
+import type {
+  CompanyTimelineEntry,
+  ContactTimelineEntry,
+  LogContactActivityInput,
+  LogContactActivityParams,
+} from "../../types";
+import { ContactActivityError } from "../commons/contactActivity";
 import type { Db } from "./dataGenerator/types";
 import { createDataProvider } from "./dataProvider";
 
@@ -556,6 +562,7 @@ describe("fakerest dataProvider", () => {
         actor_sales_id: null,
         direction: null,
         interest: null,
+        outcome: null,
         source_url: null,
         note_id: null,
         draft_id: null,
@@ -758,6 +765,254 @@ describe("fakerest dataProvider", () => {
     });
   });
 
+  describe("logContactActivity", () => {
+    const RILEY = 9;
+    const DISABLED = 10;
+    const LAST_SEEN = "2026-03-01T00:00:00.000Z";
+    const CALL: LogContactActivityInput = {
+      contact_id: 1,
+      channel: "call",
+      direction: "outbound",
+      occurred_at: "2026-03-05T10:00:00.000Z",
+      summary: "Confirmed 2:00 PM",
+      outcome: "spoke",
+    };
+    const FOLLOW_UP = {
+      text: "Send the agreement",
+      due_date: "2026-03-08T10:00:00.000Z",
+    };
+
+    const createProvider = () =>
+      createDataProvider({
+        db: {
+          sales: [{ id: RILEY }, { id: DISABLED, disabled: true }],
+          companies: [{ id: 3, name: "Summit Ortho", nb_contacts: 2 }],
+          contacts: [
+            {
+              id: 1,
+              first_name: "Avery",
+              company_id: 3,
+              first_seen: "2026-01-01T00:00:00.000Z",
+              last_seen: LAST_SEEN,
+              nb_tasks: 0,
+            },
+            {
+              id: 2,
+              first_name: "Blake",
+              company_id: 3,
+              first_seen: "2026-01-01T00:00:00.000Z",
+              last_seen: LAST_SEEN,
+            },
+          ],
+          contact_notes: [],
+          deals: [],
+          tasks: [],
+        } as unknown as Db,
+        authProvider: { getIdentity: async () => ({ id: RILEY }) },
+        latency: 0,
+        silent: true,
+      });
+    type Provider = ReturnType<typeof createProvider>;
+
+    const readAll = async (
+      dataProvider: Provider,
+      resource: string,
+      filter: object = {},
+    ) => {
+      const { data } = await dataProvider.getList(resource, {
+        filter,
+        pagination: { page: 1, perPage: 20 },
+        sort: { field: "id", order: "ASC" },
+      });
+      return data;
+    };
+    const readOutreach = (dataProvider: Provider, contact_id = 1) =>
+      readAll(dataProvider, "contact_timeline", {
+        contact_id,
+        entry_group: "outreach",
+      });
+    const readContact = async (dataProvider: Provider) =>
+      (await dataProvider.getOne("contacts", { id: 1 })).data;
+
+    it("shows a logged call in the contact timeline with its outcome", async () => {
+      const dataProvider = createProvider();
+
+      const { event_id, task_id, replayed } =
+        await dataProvider.logContactActivity({
+          requestKey: "form-1",
+          activity: CALL,
+        });
+
+      expect({ task_id, replayed }).toEqual({ task_id: null, replayed: false });
+      expect(await readOutreach(dataProvider)).toEqual([
+        {
+          id: `event.${event_id}.1`,
+          contact_id: 1,
+          occurred_at: CALL.occurred_at,
+          entry_kind: "call",
+          entry_group: "outreach",
+          actor_kind: "person",
+          actor_sales_id: RILEY,
+          direction: "outbound",
+          summary: "Confirmed 2:00 PM",
+          interest: null,
+          outcome: "spoke",
+          source_url: null,
+          note_id: null,
+          draft_id: null,
+          deal_id: null,
+          event_id,
+        },
+      ]);
+    });
+
+    it("saves the follow-up for the person who logs, and counts it on the contact", async () => {
+      const dataProvider = createProvider();
+
+      const { task_id } = await dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: CALL,
+        followUp: FOLLOW_UP,
+      });
+
+      expect(await readAll(dataProvider, "tasks")).toMatchObject([
+        { ...FOLLOW_UP, id: task_id, contact_id: 1, sales_id: RILEY },
+      ]);
+      expect(await readContact(dataProvider)).toMatchObject({ nb_tasks: 1 });
+    });
+
+    it("replays a repeated request, even at the same time or reworded", async () => {
+      const dataProvider = createProvider();
+      const params = {
+        requestKey: "form-1",
+        activity: CALL,
+        followUp: FOLLOW_UP,
+      };
+
+      const [first, second] = await Promise.all([
+        dataProvider.logContactActivity(params),
+        dataProvider.logContactActivity(params),
+      ]);
+      const reworded = await dataProvider.logContactActivity({
+        ...params,
+        activity: {
+          ...CALL,
+          occurred_at: "2026-03-05T05:00:00-05:00",
+          summary: "Confirmed the meeting",
+        },
+      });
+
+      expect(first.replayed).toBe(false);
+      expect(second).toEqual({ ...first, replayed: true });
+      expect(reworded).toEqual({ ...first, replayed: true });
+      expect(await readOutreach(dataProvider)).toHaveLength(1);
+      expect(await readAll(dataProvider, "tasks")).toHaveLength(1);
+    });
+
+    it("refuses a request key that was used for another activity", async () => {
+      const dataProvider = createProvider();
+      await dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: CALL,
+      });
+
+      await expect(
+        dataProvider.logContactActivity({
+          requestKey: "form-1",
+          activity: { ...CALL, outcome: "no_answer" },
+        }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      expect(await readOutreach(dataProvider)).toHaveLength(1);
+    });
+
+    it("moves last_seen forward, never back, and keeps the company's contact count", async () => {
+      const dataProvider = createProvider();
+
+      await dataProvider.logContactActivity({
+        requestKey: "earlier",
+        activity: { ...CALL, occurred_at: "2026-02-01T00:00:00.000Z" },
+      });
+      const afterEarlier = await readContact(dataProvider);
+      await dataProvider.logContactActivity({
+        requestKey: "later",
+        activity: CALL,
+      });
+      const afterLater = await readContact(dataProvider);
+
+      expect(afterEarlier.last_seen).toBe(LAST_SEEN);
+      expect(afterLater.last_seen).toBe(CALL.occurred_at);
+      expect(await readAll(dataProvider, "companies")).toMatchObject([
+        { nb_contacts: 2 },
+      ]);
+    });
+
+    it("maps a sensitive refusal", async () => {
+      const dataProvider = createProvider();
+      const params: LogContactActivityParams = {
+        requestKey: "form-1",
+        activity: { ...CALL, summary: "Called about claim 12345" },
+        followUp: FOLLOW_UP,
+      };
+
+      const error = await dataProvider
+        .logContactActivity(params)
+        .catch((error) => error);
+
+      expect(error).toBeInstanceOf(ContactActivityError);
+      expect(error).toMatchObject({ code: "sensitive" });
+      expect(await readOutreach(dataProvider)).toEqual([]);
+      expect(await readAll(dataProvider, "tasks")).toEqual([]);
+
+      await expect(
+        dataProvider.logContactActivity({ ...params, activity: CALL }),
+      ).resolves.toMatchObject({ replayed: false });
+    });
+
+    const inTenMinutes = () => new Date(Date.now() + 600_000).toISOString();
+    it.each<[string, string, Partial<LogContactActivityInput>, object?]>([
+      ["a time ten minutes ahead", "future", { occurred_at: inTenMinutes() }],
+      ["a time that is not a date", "invalid", { occurred_at: "soon" }],
+      ["a meeting outcome on a call", "outcome", { outcome: "went_well" }],
+      ["an outcome on a text", "outcome", { channel: "text" }],
+      ["a blank summary", "invalid", { summary: " " }],
+      ["a long summary", "invalid", { summary: "a ".repeat(251) }],
+      ["an unknown contact", "invalid", { contact_id: 404 }],
+      ["a sensitive follow-up", "sensitive", {}, { text: "Claim 12345" }],
+      ["a disabled owner", "followup_owner", {}, { sales_id: DISABLED }],
+    ])(
+      "refuses %s as %s and stores nothing",
+      async (_, code, overrides, followUp) => {
+        const dataProvider = createProvider();
+
+        await expect(
+          dataProvider.logContactActivity({
+            requestKey: "form-1",
+            activity: { ...CALL, ...overrides },
+            followUp: { ...FOLLOW_UP, ...followUp },
+          }),
+        ).rejects.toMatchObject({ code });
+
+        expect(await readOutreach(dataProvider)).toEqual([]);
+        expect(await readAll(dataProvider, "tasks")).toEqual([]);
+        expect((await readContact(dataProvider)).last_seen).toBe(LAST_SEEN);
+      },
+    );
+
+    it("keeps a logged call when its contact is merged into another", async () => {
+      const dataProvider = createProvider();
+      await dataProvider.logContactActivity({
+        requestKey: "form-1",
+        activity: CALL,
+      });
+
+      await dataProvider.mergeContacts(1, 2);
+
+      expect(await readOutreach(dataProvider, 2)).toMatchObject([
+        { entry_kind: "call", outcome: "spoke" },
+      ]);
+    });
+  });
+
   describe("company timeline", () => {
     const createProvider = (db: object = {}) =>
       createDataProvider({
@@ -856,6 +1111,7 @@ describe("fakerest dataProvider", () => {
         actor_sales_id: 9,
         direction: null,
         interest: null,
+        outcome: null,
         source_url: null,
         note_id: null,
         draft_id: null,

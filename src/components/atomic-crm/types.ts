@@ -244,6 +244,49 @@ export type Activity = RaRecord &
     | ActivityDealNoteCreated
   );
 
+export type ManualActivityChannel = "call" | "text" | "meeting";
+export type CallActivityOutcome =
+  "spoke" | "left_message" | "no_answer" | "wrong_number";
+export type MeetingActivityOutcome =
+  "went_well" | "no_decision" | "did_not_show";
+export type ActivityOutcome = CallActivityOutcome | MeetingActivityOutcome;
+
+export interface LogContactActivityInput {
+  contact_id: Identifier;
+  deal_id?: Identifier | null;
+  channel: ManualActivityChannel;
+  direction: "inbound" | "outbound";
+  occurred_at: string;
+  summary: string;
+  outcome?: ActivityOutcome | null;
+}
+
+export interface LogContactActivityFollowUp {
+  text: string;
+  due_date: string;
+  type?: string | null;
+  /** Defaults to the person who logs the activity. */
+  sales_id?: Identifier | null;
+}
+
+export interface LogContactActivityParams {
+  /** One per form opening: a retry with the same key saves nothing twice. */
+  requestKey: string;
+  activity: LogContactActivityInput;
+  followUp?: LogContactActivityFollowUp;
+}
+
+export interface LogContactActivityResult {
+  event_id: Identifier;
+  task_id: Identifier | null;
+  replayed: boolean;
+}
+
+export interface CrmActivityEvent extends Required<LogContactActivityInput> {
+  id: Identifier;
+  actor_sales_id: Identifier | null;
+}
+
 export type ContactTimelineGroup = "note" | "outreach" | "record";
 
 export interface ContactTimelineFilter {
@@ -271,6 +314,7 @@ export interface ContactTimelineEntry {
   direction: "inbound" | "outbound" | null;
   summary: string | null;
   interest: "expressed" | "meeting_accepted" | null;
+  outcome: ActivityOutcome | null;
   source_url: string | null;
   note_id: Identifier | null;
   draft_id: Identifier | null;

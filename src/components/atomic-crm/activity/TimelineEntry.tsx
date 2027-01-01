@@ -50,6 +50,7 @@ import {
   isTextFromUnknownSender,
 } from "./companyEntry";
 import { CompanyEntryAction, ContactLink } from "./CompanyEntryParts";
+import { TimelineOutcome } from "./TimelineOutcome";
 
 type Look = { icon: LucideIcon; tone: ChipTone; action: string };
 
@@ -229,7 +230,7 @@ const EntryItem = ({
       hoverActions={hoverActions}
       body={body}
       chip={
-        (chip || sourceUrl) && (
+        (chip || entry.outcome || sourceUrl) && (
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {chip && (
               <StatusChip
@@ -237,6 +238,7 @@ const EntryItem = ({
                 label={translate(chip.label)}
               />
             )}
+            <TimelineOutcome outcome={entry.outcome} />
             {sourceUrl && (
               <a
                 href={sourceUrl}

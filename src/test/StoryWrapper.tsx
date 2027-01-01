@@ -63,6 +63,7 @@ export const createCrmDb = (overrides: Partial<Db> = {}): Db =>
     configuration: [{ config: {}, id: 1 }],
     contact_notes: [],
     contacts: [],
+    crm_activity_events: [],
     deal_notes: [],
     deals: [],
     sales: [baseSale],

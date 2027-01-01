@@ -33,6 +33,7 @@ import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getCompanyTimeline } from "./companyTimeline";
 import { getContactTimeline } from "./contactTimeline";
 import { applyDealSideFilter } from "./dealSideFilter";
+import { createContactActivityLogger } from "./logContactActivity";
 import { getSearchResults } from "./search";
 import { withYearlyEstimate } from "./yearlyEstimate";
 import type { CrmDataProvider } from "../types";
@@ -156,7 +157,11 @@ export const createDataProvider = ({
   authProvider,
   silent = false,
 }: CreateFakeRestDataProviderOptions = {}): CrmDataProvider => {
-  const baseDataProvider = fakeRestDataProvider(db, !silent, latency);
+  const baseDataProvider = fakeRestDataProvider(
+    { ...db, crm_activity_events: db.crm_activity_events ?? [] },
+    !silent,
+    latency,
+  );
   let taskUpdateType = TASK_DONE_NOT_CHANGED;
   let companiesToUpdate:
     { increment?: Identifier; decrement?: Identifier } | undefined = undefined;
@@ -372,6 +377,12 @@ export const createDataProvider = ({
     mergeContacts: async (sourceId: Identifier, targetId: Identifier) => {
       return mergeContacts(sourceId, targetId, baseDataProvider);
     },
+    logContactActivity: createContactActivityLogger({
+      baseDataProvider,
+      createTask: async (data) =>
+        (await dataProvider.create<Task>("tasks", { data })).data,
+      getUserId: async () => (await getIdentity())?.id ?? null,
+    }),
     getConfiguration: async (): Promise<ConfigurationContextValue> => {
       const { data } = await baseDataProvider.getOne("configuration", {
         id: 1,
