@@ -319,7 +319,7 @@ begin
 end;
 $$;
 
--- Records the merge, and gives the winner the practice links, channels, activity, research edits, solo customer and campaign places of the loser.
+-- Records the merge, and gives the winner the practice links, channels, activity, research edits, solo customer, campaign places and meeting guest rows of the loser.
 -- Both merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
@@ -409,6 +409,7 @@ begin
 
   perform crm_private.move_solo_customer(p_loser_id, p_winner_id);
   perform crm_private.move_campaign_people(p_loser_id, p_winner_id);
+  perform crm_private.move_meeting_guests(p_loser_id, p_winner_id);
 end;
 $$;
 
