@@ -31,3 +31,6 @@ cypress/screenshots
 /docs/design/crm-redesign/**/*.html
 /docs/design/crm-redesign/**/*.json
 /docs/design/crm-redesign/tokens.css
+
+# Reference boards for CRM V2
+/docs/design/crm-v2/**/*.html
