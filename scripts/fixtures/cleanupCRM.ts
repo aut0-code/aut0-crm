@@ -72,6 +72,12 @@ const accountRow = <Name extends string>(
 
 /** Every table that cleanup covers, children before their parents. */
 export const RUN_TABLES = [
+  marked("public.crm_campaign_messages"),
+  marked("public.crm_campaign_people"),
+  marked("public.crm_campaign_steps"),
+  marked("public.crm_campaign_decisions"),
+  marked("public.crm_campaign_preparers"),
+  marked("public.crm_campaigns"),
   marked("public.crm_delivery_attempts"),
   marked("public.crm_outreach_approval_decisions"),
   marked("public.crm_outreach_draft_recipients"),
@@ -96,6 +102,7 @@ export const RUN_TABLES = [
   ),
   marked("public.crm_match_queue"),
   marked("public.crm_activity_events"),
+  marked("public.crm_customer_setup_requests"),
   marked("public.crm_customer_setups"),
   marked("public.crm_customers"),
   marked("public.tasks"),
@@ -238,6 +245,8 @@ const AUDIT_ACTOR_ID = "fixture-cleanup";
 const REFUSED_PREFIX = "cleanup_refused";
 
 const DELETE_BLOCKING_TRIGGERS = {
+  "public.crm_campaign_decisions": "reject_campaign_record_mutation",
+  "public.crm_campaign_preparers": "reject_campaign_record_mutation",
   "public.crm_delivery_attempts": "reject_delivery_attempt_removal",
   "public.crm_outreach_approval_decisions": "reject_outreach_decision_mutation",
   "public.crm_outreach_draft_recipients": "reject_outreach_recipient_mutation",
@@ -285,12 +294,22 @@ const UNCONSTRAINED_EDGES: Edge[] = [
   ],
   ["public.crm_outreach_draft_recipients", "child.deal_id", "public.deals"],
   ["public.contact_restrictions", "child.restricted_by", "auth.users"],
-].map(([child, reference, parent]) => ({
-  child,
-  parent,
-  joinSql: `parent.id = ${reference}`,
-  isCascade: false,
-}));
+  ["public.crm_campaign_decisions", "child.decider_sales_id", "public.sales"],
+  ["public.crm_campaign_decisions", "child.decider_user_id", "auth.users"],
+  ["public.crm_campaign_preparers", "child.sales_id", "public.sales"],
+]
+  .map(([child, reference, parent]) => ({
+    child,
+    parent,
+    joinSql: `parent.id = ${reference}`,
+    isCascade: false,
+  }))
+  .concat({
+    child: "public.crm_campaigns",
+    parent: "public.crm_google_accounts",
+    joinSql: "parent.account_id = any(child.sending_account_ids)",
+    isCascade: false,
+  });
 
 const CATALOG_STATEMENT = `
 select jsonb_build_object(

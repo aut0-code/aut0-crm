@@ -531,6 +531,24 @@ describe.each(CLIENTS)("%s membership boundary", (client) => {
       { ...agent, crm_agent_id: " " },
       Array(3).fill("membership_missing"),
     ],
+    [
+      "agent marked only by actor type",
+      sale,
+      { actor_type: "agent" },
+      Array(3).fill("membership_missing"),
+    ],
+    [
+      "scoped agent marked by actor type beside an approver role",
+      sale,
+      { ...agent, crm_role: "approver", actor_type: "agent" },
+      ["allowed", "scope_denied", "approval_forbidden"],
+    ],
+    [
+      "teammate marked as a human actor",
+      sale,
+      { actor_type: "human" },
+      ["allowed", "allowed", "approval_forbidden"],
+    ],
   ] as const)(
     "checks read, edit and approve for %s",
     async (

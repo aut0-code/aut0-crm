@@ -1,8 +1,9 @@
 import {
   GOOGLE_READ_SCOPES,
   GoogleConsentError,
+  isAllowedDomain,
   parseAccountEmail,
-  type GoogleConsentConfig,
+  type GoogleConnectConfig,
   type GoogleGrant,
   type GoogleOAuthProvider,
 } from "../_shared/googleConsent.ts";
@@ -29,16 +30,18 @@ const isLoopbackUrl = (raw: string): boolean => {
 
 export const isSimulationConfig = ({
   designatedAccounts,
+  allowedDomains,
   allowedRedirectUris,
   authorizationEndpoint,
-}: GoogleConsentConfig): boolean =>
+}: GoogleConnectConfig): boolean =>
   designatedAccounts.every(isSyntheticEmail) &&
+  allowedDomains.every((domain) => isSyntheticEmail(`x@${domain}`)) &&
   allowedRedirectUris.every(isLoopbackUrl) &&
   isLoopbackUrl(authorizationEndpoint);
 
 export const simulateConsent = (
   params: URLSearchParams,
-  config: GoogleConsentConfig,
+  config: GoogleConnectConfig,
   maxStateLength: number,
 ): { accountEmail: string; location: string } => {
   const redirectUri = params.get("redirect_uri") ?? "";
@@ -57,7 +60,10 @@ export const simulateConsent = (
   ) {
     throw new GoogleConsentError("invalid_input");
   }
-  if (!config.designatedAccounts.includes(accountEmail)) {
+  if (
+    !config.designatedAccounts.includes(accountEmail) &&
+    !isAllowedDomain(accountEmail, config)
+  ) {
     throw new GoogleConsentError("account_not_designated");
   }
 

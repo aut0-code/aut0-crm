@@ -3546,6 +3546,66 @@ begin
 end;
 $$;
 
+CREATE OR REPLACE FUNCTION "public"."record_aut0_app_response"("p_response" "jsonb") RETURNS "public"."crm_customer_setup_requests"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_customer_id bigint;
+  v_customer public.crm_customers;
+  v_request public.crm_customer_setup_requests;
+  v_org_id constant text := p_response ->> 'org_id';
+begin
+  if not crm_private.is_aut0_app_response(p_response) then
+    raise exception using
+      errcode = '22023', message = 'invalid aut0-app response', hint = 'crm_aut0_app_contract';
+  end if;
+
+  select request.customer_id into v_customer_id
+  from public.crm_customer_setup_requests as request
+  where request.request_id = (p_response ->> 'request_id')::uuid
+    and request.kind = p_response ->> 'operation';
+  if not found then
+    raise exception using
+      errcode = '22023', message = 'aut0-app response has no matching request', hint = 'crm_aut0_app_request_unknown';
+  end if;
+
+  select * into v_customer from public.crm_customers where id = v_customer_id for update;
+  select * into v_request
+  from public.crm_customer_setup_requests
+  where request_id = (p_response ->> 'request_id')::uuid
+  for update;
+  if coalesce(v_request.app_org_id, v_customer.app_org_id) <> v_org_id then
+    raise exception using
+      errcode = '22023', message = 'customer is linked to another aut0-app org', hint = 'crm_aut0_app_org_conflict';
+  end if;
+  if v_request.state <> 'pending' then
+    return v_request;
+  end if;
+
+  if p_response ->> 'result' = 'succeeded' then
+    begin
+      update public.crm_customers
+      set app_org_id = v_org_id, app_linked_at = now(), updated_at = now()
+      where id = v_customer.id and app_org_id is null;
+    exception when unique_violation then
+      raise exception using
+        errcode = '22023', message = 'aut0-app org is linked to another customer', hint = 'crm_aut0_app_org_conflict';
+    end;
+  end if;
+
+  update public.crm_customer_setup_requests
+  set state = p_response ->> 'result',
+    failure_code = p_response ->> 'failure_code',
+    app_org_id = v_org_id,
+    org_status = p_response ->> 'org_status',
+    settled_at = now()
+  where id = v_request.id
+  returning * into v_request;
+  return v_request;
+end;
+$$;
+
 create or replace function public.move_deal_stage(
   p_deal_id bigint,
   p_expected_stage text,

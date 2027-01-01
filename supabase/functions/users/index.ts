@@ -8,11 +8,10 @@ import {
   UserMiddleware,
 } from "../_shared/authentication.ts";
 import { getUserSale } from "../_shared/getUserSale.ts";
-import type { Principal } from "../_shared/principal.ts";
+import { isAgentAccount, type Principal } from "../_shared/principal.ts";
 import { isSyntheticEmail } from "../_shared/syntheticEmail.ts";
 import {
   HumanRequiredError,
-  isAgentAccount,
   loadWorkspaceRoster,
   type RosterAuthUser,
   type VisibleSale,
