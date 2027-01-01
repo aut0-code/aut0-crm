@@ -937,6 +937,9 @@ create unique index contact_channels_current_contact_idx
 create unique index contact_channels_current_company_idx
   on public.contact_channels (company_id, kind, crm_private.channel_key(kind, value))
   where retired_at is null;
+create index contact_channels_office_email_idx
+  on public.contact_channels (lower(btrim(value)))
+  where company_id is not null and kind = 'email' and retired_at is null;
 create index contacts_company_id_idx on public.contacts using btree (company_id);
 create index deal_notes_deal_id_idx on public.deal_notes using btree (deal_id);
 create index deals_company_id_idx on public.deals using btree (company_id);
