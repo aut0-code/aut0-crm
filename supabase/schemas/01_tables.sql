@@ -764,8 +764,12 @@ create table public.crm_customers (
   fixture_run_id text references public.fixture_runs(run_id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  app_org_id text
+    constraint crm_customers_app_org_id_key unique,
+  app_linked_at timestamptz,
   constraint crm_customers_account_check check (num_nonnulls(company_id, contact_id) = 1),
-  constraint crm_customers_confirmed_name_check check (name_confirmed_at is null or name is not null)
+  constraint crm_customers_confirmed_name_check check (name_confirmed_at is null or name is not null),
+  constraint crm_customers_app_link_check check (num_nonnulls(app_org_id, app_linked_at) in (0, 2))
 );
 
 create table public.crm_customer_setups (
@@ -790,6 +794,36 @@ create table public.crm_customer_setups (
     constraint crm_customer_setups_onboarded_on_check check (onboarded_on between '1900-01-01' and '2900-12-31'),
   first_used_on date
     constraint crm_customer_setups_first_used_on_check check (first_used_on between '1900-01-01' and '2900-12-31')
+);
+
+create table public.crm_customer_setup_requests (
+  id bigint generated always as identity primary key,
+  setup_id bigint not null references public.crm_customer_setups(id) on update cascade on delete restrict,
+  customer_id bigint not null references public.crm_customers(id) on update cascade on delete restrict,
+  kind text not null
+    constraint crm_customer_setup_requests_kind_check check (kind = 'link_customer'),
+  request_id uuid not null default gen_random_uuid()
+    constraint crm_customer_setup_requests_request_id_key unique,
+  attempt integer not null
+    constraint crm_customer_setup_requests_attempt_check check (attempt >= 1),
+  state text not null default 'pending'
+    constraint crm_customer_setup_requests_state_check check (state in ('pending', 'succeeded', 'failed')),
+  failure_code text,
+  app_org_id text,
+  org_status text
+    constraint crm_customer_setup_requests_org_status_check check (org_status in ('existing', 'created')),
+  requested_by_sales_id bigint references public.sales(id),
+  requested_at timestamptz not null default now(),
+  settled_at timestamptz,
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_customer_setup_requests_customer_id_kind_attempt_key unique (customer_id, kind, attempt),
+  constraint crm_customer_setup_requests_outcome_check check (
+    case state
+      when 'pending' then num_nonnulls(settled_at, failure_code, app_org_id, org_status) = 0
+      when 'succeeded' then num_nonnulls(settled_at, app_org_id, org_status) = 3 and failure_code is null
+      when 'failed' then num_nonnulls(settled_at, failure_code) = 2 and num_nonnulls(app_org_id, org_status) = 0
+    end
+  )
 );
 
 create or replace function crm_private.is_aut0_app_response(p_response jsonb)
@@ -992,5 +1026,13 @@ create index crm_customer_setups_company_id_idx on public.crm_customer_setups (c
 create index crm_customer_setups_followup_task_id_idx on public.crm_customer_setups (followup_task_id);
 create index crm_customer_setups_fixture_run_id_idx
   on public.crm_customer_setups (fixture_run_id) where fixture_run_id is not null;
+create unique index crm_customer_setup_requests_live_link_key
+  on public.crm_customer_setup_requests (customer_id)
+  where kind = 'link_customer' and state in ('pending', 'succeeded');
+create index crm_customer_setup_requests_setup_id_idx on public.crm_customer_setup_requests (setup_id);
+create index crm_customer_setup_requests_requested_by_sales_id_idx
+  on public.crm_customer_setup_requests (requested_by_sales_id);
+create index crm_customer_setup_requests_fixture_run_id_idx
+  on public.crm_customer_setup_requests (fixture_run_id) where fixture_run_id is not null;
 create index aut0_app_simulator_run_operation_idx
   on crm_private.aut0_app_simulator (fixture_run_id, operation, id);

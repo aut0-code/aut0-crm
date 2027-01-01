@@ -12,13 +12,20 @@ const GOOGLE_SIGN_IN_KEY = "aut0.crm.google_sign_in";
 
 type SignIn = (session: Session) => Promise<unknown>;
 
-export const startGoogleSignIn = (): SupabaseClient => {
+/** An attempt that ended or was replaced must not claim a later code without a state. */
+export const abandonGoogleSignIn = (): void =>
   forgetGoogleAttempt(GOOGLE_SIGN_IN_KEY);
+
+export const startGoogleSignIn = (): SupabaseClient => {
+  abandonGoogleSignIn();
   return createGoogleClient(GOOGLE_SIGN_IN_KEY);
 };
 
+export const hasGoogleSignInAttempt = (): boolean =>
+  hasGoogleAttempt(GOOGLE_SIGN_IN_KEY);
+
 const takeCode = (): string | null => {
-  if (!hasGoogleAttempt(GOOGLE_SIGN_IN_KEY) || !isSignInReturn()) return null;
+  if (!hasGoogleSignInAttempt() || !isSignInReturn()) return null;
   const code = new URLSearchParams(window.location.search).get("code");
   if (code) removeOAuthReturn();
   return code;
@@ -33,7 +40,7 @@ const signInWithCode = async (code: string, signIn: SignIn): Promise<void> => {
   } catch {
     setSignInNotice("sign_in_failed");
   } finally {
-    forgetGoogleAttempt(GOOGLE_SIGN_IN_KEY);
+    abandonGoogleSignIn();
   }
 };
 
