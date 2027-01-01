@@ -138,6 +138,67 @@ export const toMailboxKey = (email: string) => {
   return normalize(user) + ascii.replace(/\.$/, "");
 };
 
+const KNOWN_SPECIALTIES: ReadonlySet<string> = new Set([
+  "anesthesiology",
+  "cardiology",
+  "dermatology",
+  "ophthalmology",
+  "orthopedics",
+  "otolaryngology",
+  "podiatry",
+  "radiology",
+  "surgery",
+  "urology",
+]);
+
+export const isKnownSpecialty = (text: string) =>
+  KNOWN_SPECIALTIES.has(collapseSpaces(normalize(text)));
+
+// Names also use of, for, at, in, the and and, so those are left out.
+const SENTENCE_WORDS = toWordSet(
+  "i me he him his she her hers they them their it its you your we who whom",
+  "whose this that these those is are was were be been being has have had do",
+  "does did would could should must cannot to from with without about as into",
+  "after before under until during since because while when where if but than",
+  "then so not",
+);
+
+type NameForm = { characters: RegExp; maxLength: number; maxWords: number };
+
+const ORGANIZATION_FORM: NameForm = {
+  characters: /^[\p{L}\p{M}\p{N} &'’.,()/-]+$/u,
+  maxLength: 80,
+  maxWords: 8,
+};
+const PLACE_FORM: NameForm = {
+  characters: /^[\p{L}\p{M} '’.-]+$/u,
+  maxLength: 40,
+  maxWords: 4,
+};
+
+const readNameWords = (text: string, form: NameForm) => {
+  const name = normalize(text);
+  const words = name
+    .replace(/['’.]/g, "")
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+  const isName =
+    form.characters.test(name) &&
+    name.length <= form.maxLength &&
+    words.length > 0 &&
+    words.length <= form.maxWords &&
+    !words.some((word) => SENTENCE_WORDS.has(word));
+  return isName ? words : null;
+};
+
+export const isOrganizationName = (text: string) =>
+  readNameWords(text, ORGANIZATION_FORM)?.some(
+    (word) => word === "firm" || ENTITY_WORDS.has(word),
+  ) ?? false;
+
+export const isPlaceName = (text: string) =>
+  readNameWords(text, PLACE_FORM) !== null;
+
 const URL_IN_TEXT = /https?:\/\/\S+/gi;
 // The colon of a link's scheme does not make the text before it a label.
 const LABEL = /([^.,;:=#|\n]+)(?!(?<=https?):\/\/)[:=#]/gi;
