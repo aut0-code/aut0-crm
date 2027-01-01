@@ -104,7 +104,7 @@ type RecipientRow = {
 };
 
 type RestrictionRow = {
-  contact_id: Identifier;
+  recipient_id: Identifier;
   reason_code: ContactRestrictionCode;
 };
 
@@ -417,16 +417,21 @@ export const fetchApprovalDraft = async (
   const current = revisions.find(({ id }) => id === draft.current_revision_id);
   if (!current) return null;
 
-  const contactIds = recipients.map(({ contact_id }) => contact_id);
   const [memberNames, contactNames, restrictions] = await Promise.all([
     readMemberNames(revisions),
-    readNames("contacts", contactIds),
+    readNames(
+      "contacts",
+      recipients.map(({ contact_id }) => contact_id),
+    ),
     readRows<RestrictionRow>(
       supabase
-        .from("contact_restrictions")
-        .select("contact_id, reason_code")
-        .in("contact_id", contactIds)
-        .order("id"),
+        .from("crm_outreach_recipient_restrictions")
+        .select("recipient_id, reason_code")
+        .in(
+          "recipient_id",
+          recipients.map(({ id }) => id),
+        )
+        .order("reason_code"),
     ),
   ]);
   const decision = toDecision(current, memberNames);
@@ -449,7 +454,7 @@ export const fetchApprovalDraft = async (
       restrictionCodes: [
         ...new Set(
           restrictions
-            .filter(({ contact_id }) => contact_id === recipient.contact_id)
+            .filter(({ recipient_id }) => recipient_id === recipient.id)
             .map(({ reason_code }) => reason_code),
         ),
       ],

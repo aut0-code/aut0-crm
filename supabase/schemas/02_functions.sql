@@ -319,7 +319,7 @@ begin
 end;
 $$;
 
--- Gives the winner of a merge the practice links, channels, activity, research edits and solo customer of the loser.
+-- Records the merge, and gives the winner the practice links, channels, activity, research edits and solo customer of the loser.
 -- Both merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
@@ -327,6 +327,8 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  insert into crm_private.contact_merges (loser_id, winner_id) values (p_loser_id, p_winner_id);
+
   insert into public.contact_company_memberships (contact_id, company_id, role)
   select p_winner_id, company_id, role
   from public.contact_company_memberships
@@ -2207,6 +2209,24 @@ begin
 end;
 $$;
 
+-- SECURITY DEFINER: a member can follow a merge but not read the table of merges.
+create or replace function crm_private.contact_merge_chain(p_contact_id bigint)
+returns setof bigint
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with recursive chain as (
+    select p_contact_id as contact_id
+    union
+    select merge.winner_id
+    from chain
+    join crm_private.contact_merges as merge on merge.loser_id = chain.contact_id
+  )
+  select contact_id from chain;
+$$;
+
 create or replace function crm_private.enforce_outreach_decision_insert()
 returns trigger
 language plpgsql
@@ -2239,7 +2259,8 @@ begin
   if new.decision = 'approved' and exists (
     select 1
     from public.crm_outreach_draft_recipients as recipient
-    join public.contact_restrictions as restriction on restriction.contact_id = recipient.contact_id
+    cross join lateral crm_private.contact_merge_chain(recipient.contact_id) as merged(contact_id)
+    join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id
     where recipient.revision_id = new.revision_id
   ) then
     raise exception using

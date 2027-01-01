@@ -423,6 +423,13 @@ create table public.crm_outreach_draft_revisions (
     references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
 );
 
+-- No foreign keys: the loser is gone, and the winner can lose a later merge.
+create table crm_private.contact_merges (
+  loser_id bigint primary key,
+  winner_id bigint not null,
+  merged_at timestamp with time zone not null default clock_timestamp()
+);
+
 -- Contact, company and deal IDs are history, not foreign keys: the insert trigger checks that they
 -- exist in scope, and a later merge or delete of the live record must not be blocked.
 create table public.crm_outreach_draft_recipients (
