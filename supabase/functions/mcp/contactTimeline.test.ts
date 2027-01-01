@@ -44,6 +44,7 @@ const COLUMNS = [
   "draft_id",
   "deal_id",
   "event_id",
+  "outcome",
 ];
 
 const MEMBERS = `
@@ -349,7 +350,12 @@ describe("contact timeline", () => {
     const human = { actor_type: "human", actor_sales_id: riley };
     const events: Values[] = [
       { channel: "note", summary: "Logged note" },
-      { channel: "call", summary: "Left a voicemail", direction: "outbound" },
+      {
+        channel: "call",
+        summary: "Left a voicemail",
+        direction: "outbound",
+        outcome: "left_message",
+      },
       { channel: "text", summary: "Sent a reminder", direction: "outbound" },
       { channel: "email", summary: "Asked for pricing", interest: "expressed" },
       {
@@ -427,6 +433,7 @@ describe("contact timeline", () => {
       draft_id: null,
       deal_id: null,
       event_id: null,
+      outcome: null,
       ...values,
     });
     const byRiley: [string, number] = ["person", riley];
@@ -460,6 +467,7 @@ describe("contact timeline", () => {
         event_id: 32,
         direction: "outbound",
         summary: "Left a voicemail",
+        outcome: "left_message",
       }),
       entry("event.31", 5, "note", "note", byRiley, {
         event_id: 31,

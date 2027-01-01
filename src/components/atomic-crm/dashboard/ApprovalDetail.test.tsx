@@ -98,6 +98,7 @@ const JORDAN = 3821;
 const MORGAN = 3822;
 const CASEY = 3823;
 const MAXIMILIANA = 3824;
+const RILEY = 3826;
 const HARBORVIEW_OFFICE = 3820;
 
 const DATABASE_START_MS = 120_000;
@@ -476,6 +477,31 @@ describe.each(VIEWPORTS)(
       await expectText(
         recipientPart(surface),
         "Do not contact: there is a legal restriction.",
+      );
+      await expect.element(button("Reject")).toBeEnabled();
+      await expect.element(button("Approve")).not.toBeInTheDocument();
+      expect(await readDecisions()).toEqual([]);
+    });
+
+    it("refuses to approve a draft whose contact was merged into a do-not-contact contact", async () => {
+      const draft = await prepare([write(RILEY, "Intro")]);
+      await commands.restrictContact(MORGAN, "requested");
+      const merge = await callAs(TAYLOR, "merge_contacts", {
+        loser_id: RILEY,
+        winner_id: MORGAN,
+      });
+      expect(merge.status).toBe(200);
+
+      const refusal = await approve(draft);
+
+      expect(refusal).toMatchObject({
+        status: 403,
+        body: { hint: "crm_approval_recipient_restricted" },
+      });
+      await openAs(AVERY, `/approvals/${draft.draft_id}`);
+      await expectText(
+        recipientPart(surface),
+        "Do not contact: this person asked not to be contacted.",
       );
       await expect.element(button("Reject")).toBeEnabled();
       await expect.element(button("Approve")).not.toBeInTheDocument();
@@ -1348,7 +1374,7 @@ describe("Failed refresh of an open draft", () => {
     await button("Approve").click();
     await expect.element(button("Load the new version")).toBeEnabled();
     await waitForRequests();
-    const release = holdReads("contact_restrictions");
+    const release = holdReads("crm_outreach_recipient_restrictions");
     await button("Load the new version").click();
     await expect.poll(() => session.heldRequests).toBe(1);
     session.heldRead = "";
@@ -1489,7 +1515,7 @@ describe("Failed refresh of an open draft", () => {
       async ({ isReloadTried }) => {
         const draft = await openWithReason();
         await approveRestricted();
-        session.failedRead = "contact_restrictions";
+        session.failedRead = "crm_outreach_recipient_restrictions";
         if (isReloadTried) {
           await button("Reload the draft").click();
           await expectText(review.getByRole("alert"), LOAD_ERROR);

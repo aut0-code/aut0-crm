@@ -150,6 +150,7 @@ describe("createProvider", () => {
     expect(savedPayload()).toEqual({
       first_name: "Test",
       last_name: "Provider",
+      tags: [],
       channels_to_add: [],
     });
     expect(data).toMatchObject({
@@ -194,6 +195,7 @@ describe("updateProvider", () => {
       first_name: "Test",
       last_name: "Provider",
       company_id: PRACTICE_ID,
+      tags: [1],
       channels_to_add: [officeChannel],
     });
     expect(data.provider_revision).toBe(NEXT_REVISION);
@@ -304,46 +306,26 @@ describe("updateProvider", () => {
     await expect(update()).rejects.not.toHaveProperty("body.errors");
   });
 
-  it("writes changed tags before the other fields", async () => {
+  it("sends changed tags inside the save and in no other request", async () => {
     await update({ tags: [1, 2] });
 
-    expect(requestedPaths()).toEqual([
-      "rpc/get_provider_revision",
-      "contacts",
-      "rpc/save_provider_edit",
-    ]);
-    const [url, init] = fetchMock.mock.calls[1];
-    expect(new URL(String(url)).searchParams.get("id")).toBe(
-      `eq.${CONTACT_ID}`,
-    );
-    expect(init!.method).toBe("PATCH");
-    expect(JSON.parse(String(init!.body))).toEqual({ tags: [1, 2] });
+    expect(requestedPaths()).toEqual(["rpc/save_provider_edit"]);
+    expect(savedPayload().tags).toEqual([1, 2]);
   });
 
-  it("leaves unchanged tags alone", async () => {
-    await update({ title: "Surgeon" });
+  it("sends no tags request around a refused save", async () => {
+    refuse("rpc/save_provider_edit", 400, "22023", "crm_provider_invalid");
 
+    await expect(update({ tags: [] })).rejects.toMatchObject({
+      message: "The provider could not be saved. Try again.",
+    });
     expect(requestedPaths()).toEqual(["rpc/save_provider_edit"]);
   });
 
-  it("saves nothing when the tags are refused", async () => {
-    refuse("contacts", 403, "42501");
+  it("leaves tags that were never set out of the save", async () => {
+    await update({ tags: null });
 
-    await expect(update({ tags: [] })).rejects.toMatchObject({
-      status: 403,
-      message: "You do not have permission to save this provider.",
-    });
-    expect(requestedPaths()).not.toContain("rpc/save_provider_edit");
-  });
-
-  it("does not write the tags of an edit that a conflict refuses", async () => {
-    replies["rpc/get_provider_revision"].body = NEXT_REVISION;
-    refuse("rpc/save_provider_edit", 500, "40001", "crm_provider_conflict");
-
-    await expect(update({ tags: [] })).rejects.toMatchObject({
-      body: { hint: "crm_provider_conflict" },
-    });
-    expect(requestedPaths()).not.toContain("contacts");
+    expect(savedPayload()).not.toHaveProperty("tags");
   });
 
   it("rejects with the HTTP status so an expired session logs out", async () => {

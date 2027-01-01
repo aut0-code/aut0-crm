@@ -252,6 +252,14 @@ from public.crm_outreach_drafts as draft
 join public.crm_outreach_draft_revisions as revision on revision.id = draft.current_revision_id
 left join public.crm_outreach_approval_decisions as decision on decision.revision_id = draft.current_revision_id;
 
+create or replace view public.crm_outreach_recipient_restrictions with (security_invoker = on) as
+select
+  recipient.id as recipient_id,
+  restriction.reason_code
+from public.crm_outreach_draft_recipients as recipient
+cross join lateral crm_private.contact_merge_chain(recipient.contact_id) as merged(contact_id)
+join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id;
+
 -- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
@@ -355,7 +363,8 @@ select
   entry.note_id,
   entry.draft_id,
   entry.deal_id,
-  entry.event_id
+  entry.event_id,
+  entry.outcome
 from (
   select
     'contact_note.' || note.id || '.' || note.contact_id as id,
@@ -376,7 +385,8 @@ from (
     note.id as note_id,
     null::bigint as draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.contact_notes as note
   left join lateral (
     select audit.occurred_at, audit.actor_type
@@ -401,7 +411,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     event.deal_id,
-    event.id as event_id
+    event.id as event_id,
+    event.outcome
   from (
     select id as event_id, contact_id from public.crm_activity_events where contact_id is not null
     union
@@ -424,7 +435,8 @@ from (
     null::bigint as note_id,
     addressed.draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from (
     select distinct on (recipient.contact_id, revision.draft_id)
       recipient.contact_id, revision.draft_id, recipient.subject,
@@ -449,7 +461,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     deal.id as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.deals as deal
   cross join lateral (
     select distinct listed.contact_id
@@ -479,7 +492,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.contacts as contact
   left join lateral (
     select audit.occurred_at, audit.actor_type, audit.actor_sales_id

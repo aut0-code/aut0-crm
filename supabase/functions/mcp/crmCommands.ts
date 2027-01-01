@@ -16,6 +16,8 @@ const REFUSALS_BY_HINT: Record<string, string> = {
   crm_activity_conflict: KEY_CONFLICT,
   crm_activity_invalid:
     "The CRM does not accept this summary or source_url. Reword the summary as short sales facts, or leave out source_url.",
+  crm_activity_outcome_invalid:
+    "The outcome does not fit the channel. A call takes spoke, left_message, no_answer or wrong_number. A meeting takes went_well, no_decision or did_not_show. Leave it out for other channels.",
   crm_followup_not_open: TASK_NOT_OPEN,
   crm_contact_not_found: "The provider was not found, or you cannot access it.",
   crm_deal_not_found: "The deal was not found, or you cannot access it.",

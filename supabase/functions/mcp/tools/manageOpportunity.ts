@@ -14,12 +14,18 @@ import {
   refusalOf,
 } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
+import {
+  claimRequest,
+  timedPayloads,
+  type KeyedRequest,
+} from "../requestClaims.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
 import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 import {
   activitySchema,
   assertResolvedChannel,
+  assertStorableTime,
   assertVisibleTargets,
   checkContent,
   forbidden,
@@ -142,20 +148,11 @@ interface WrittenDeal {
 
 export async function writeOnce(
   query: SqlQuery,
-  request: { operation: string; key: string; payload: object },
+  request: KeyedRequest,
   entityType: "crm_activity_events" | "deals" | "crm_outreach_draft_revisions",
   write: () => Promise<Written>,
 ): Promise<Written> {
-  const params = [
-    request.operation,
-    request.key,
-    JSON.stringify(request.payload),
-  ];
-  const [claim] = (await query(
-    `select replayed, result_entity_id
-     from crm_private.claim_request_key($1, $2, crm_private.request_payload_hash($3::jsonb))`,
-    params,
-  )) as { replayed: boolean; result_entity_id: number }[];
+  const claim = await claimRequest(query, request);
   if (claim.replayed) return { id: claim.result_entity_id, replayed: true };
 
   const written = await write();
@@ -164,7 +161,13 @@ export async function writeOnce(
        $1, $2, crm_private.request_payload_hash($3::jsonb), $4, $5,
        coalesce(nullif(current_setting('crm.audit_correlation_id', true), '')::uuid, gen_random_uuid())
      )`,
-    [...params, entityType, written.id],
+    [
+      request.operation,
+      request.key,
+      JSON.stringify(request.payload),
+      entityType,
+      written.id,
+    ],
   );
   return written;
 }
@@ -210,6 +213,7 @@ async function recordInterest(
   input: InterestInput,
   event: object,
 ): Promise<Written> {
+  assertStorableTime(input);
   await assertVisibleTargets(query, input);
   await assertResolvedChannel(query, input);
   await assertOpenParticipant(query, input);
@@ -260,7 +264,11 @@ async function logInterest(
   };
   const { id, replayed } = await writeOnce(
     query,
-    { operation: "log_interest", key, payload: facts },
+    {
+      operation: "log_interest",
+      key,
+      ...timedPayloads(facts, input.occurred_at),
+    },
     "crm_activity_events",
     () => recordInterest(query, input, event),
   );
