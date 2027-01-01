@@ -599,6 +599,107 @@ describe("building the people list", () => {
       ]);
     });
 
+    const LIVE = ["approved", "running", "paused"];
+    const signOff = (status: string) => `
+      update public.crm_campaigns
+      set status = '${status}', approval_round = 2,
+        content_hash = crm_private.campaign_content_hash(id),
+        approved_content_hash = crm_private.campaign_content_hash(id)
+      where id = ${CAMPAIGN};
+      insert into public.crm_campaign_decisions
+        (campaign_id, approval_round, content_hash, decision, decided_at, decider_user_id, decider_sales_id)
+      select id, 2, approved_content_hash, 'approved', now(), '${MEMBER}', owner_sales_id
+      from public.crm_campaigns where id = ${CAMPAIGN};`;
+    const approvalOf = async () => {
+      await database.exec("reset role");
+      return (
+        await rowsOf(`
+          select campaign.status,
+            campaign.content_hash = crm_private.campaign_content_hash(campaign.id) as is_hash_current,
+            campaign.content_hash = decision.content_hash as is_approved_content,
+            campaign.approved_content_hash = decision.content_hash as is_decision_kept
+          from public.crm_campaigns as campaign
+          join public.crm_campaign_decisions as decision
+            on decision.campaign_id = campaign.id and decision.approval_round = 2
+          where campaign.id = ${CAMPAIGN}`)
+      )[0];
+    };
+    const addKeptPerson = `
+      insert into public.crm_campaign_people (campaign_id, contact_id, chosen_address)
+      values (${CAMPAIGN}, 201, 'kept@example.test');`;
+
+    it.each(
+      ["needs_approval", ...LIVE, "rejected"].flatMap((status) => [
+        [status, "the recipient's contact changes", ""],
+        [status, "two of its people become one", addKeptPerson],
+      ]),
+    )(
+      "returns a campaign that was %s to draft when %s",
+      async (status, _change, setup) => {
+        await database.exec(
+          `${addContact(201, "kept@example.test")} ${setup} ${signOff(status)}`,
+        );
+        await become("authenticated", MEMBER);
+
+        await merge(CAMPAIGN, 201);
+
+        expect(await approvalOf()).toEqual({
+          status: "draft",
+          is_hash_current: true,
+          is_approved_content: false,
+          is_decision_kept: true,
+        });
+      },
+    );
+
+    it.each(
+      LIVE.flatMap(
+        (status) =>
+          [
+            [
+              status,
+              "another contact is merged into a recipient",
+              "",
+              included,
+            ],
+            [
+              status,
+              "a merge only stops a restricted recipient",
+              restrict(CAMPAIGN),
+              stopped,
+            ],
+          ] as const,
+      ),
+    )("keeps a campaign %s when %s", async (status, _change, setup, state) => {
+      await database.exec(
+        `${addContact(201, "other@example.test")} ${setup} ${signOff(status)}`,
+      );
+      await become("authenticated", MEMBER);
+
+      await merge(201, CAMPAIGN);
+
+      expect(await peopleOf()).toEqual([
+        { ...person(CAMPAIGN, "provider@example.test"), ...state },
+      ]);
+      expect(await approvalOf()).toEqual({
+        status,
+        is_hash_current: true,
+        is_approved_content: true,
+        is_decision_kept: true,
+      });
+    });
+
+    it("leaves a finished campaign finished", async () => {
+      await database.exec(
+        `${addContact(201, "kept@example.test")} ${signOff("finished")}`,
+      );
+      await become("authenticated", MEMBER);
+
+      await merge(CAMPAIGN, 201);
+
+      expect((await campaignRow()).status).toBe("finished");
+    });
+
     it("refuses to move people for a caller outside the contacts' scope", async () => {
       await database.exec(addContact(201, "run@example.test", RUN));
       const move = (loser: number, winner: number) =>

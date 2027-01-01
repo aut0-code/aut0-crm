@@ -546,6 +546,7 @@ set search_path = ''
 as $$
 declare
   v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
+  v_changed_campaign_ids bigint[];
 begin
   perform crm_private.assert_fixture_scope(
     'public.contacts'::regclass,
@@ -565,6 +566,10 @@ begin
   )
   order by campaign.id
   for update;
+
+  v_changed_campaign_ids := array(
+    select person.campaign_id from public.crm_campaign_people as person where person.contact_id = p_loser_id
+  );
 
   update public.crm_campaign_people as kept
   set state = moved.state, stop_reason = moved.stop_reason
@@ -597,12 +602,10 @@ begin
     where contact_id = p_winner_id and state = 'included';
   end if;
 
-  update public.crm_campaigns as campaign
-  set content_hash = crm_private.campaign_content_hash(campaign.id), updated_at = now()
-  from public.crm_campaign_people as person
-  where person.contact_id = p_winner_id
-    and person.campaign_id = campaign.id
-    and campaign.status in ('draft', 'needs_approval');
+  -- Losing or swapping the merged contact changes what was approved. Only stopping the kept person does not.
+  update public.crm_campaigns
+  set status = 'draft', content_hash = crm_private.campaign_content_hash(id), updated_at = now()
+  where id = any(v_changed_campaign_ids) and status <> 'finished';
 end;
 $$;
 
