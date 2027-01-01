@@ -382,9 +382,12 @@ const findOwnCodes = (
   ];
 };
 
-const hasUnreviewedName = ({ cells }: SourceRow) =>
-  Object.entries(HOLD_UNLESS).some(
-    ([header, isValid]) => cells[header] && !isValid(cells[header]),
+const isUnreviewed = ({ cells }: SourceRow, header: string) =>
+  cells[header] !== "" && !HOLD_UNLESS[header](cells[header]);
+
+const hasUnreviewedName = (row: SourceRow) =>
+  Object.keys(HOLD_UNLESS).some(
+    (header) => header in row.cells && isUnreviewed(row, header),
   );
 
 const findTextCodes = ({ source, related }: Carrier): HoldCode[] => {
@@ -493,13 +496,32 @@ const mayBeSuppressed = ({ source }: Prospect) =>
 const differs = (a: string, b: string) =>
   a !== "" && b !== "" && normalize(a) !== normalize(b);
 
-const isElsewhere = ({ cells: a }: SourceRow, { cells: b }: SourceRow) =>
-  differs(a.city, b.city) || differs(a.state, b.state);
+/** An unreviewed value does not say where a row is, so it counts as blank. */
+const readLocation = (row: SourceRow, header: "city" | "state") =>
+  isUnreviewed(row, header) ? "" : row.cells[header];
+
+const isElsewhere = (a: SourceRow, b: SourceRow) =>
+  (["city", "state"] as const).some((header) =>
+    differs(readLocation(a, header), readLocation(b, header)),
+  );
+
+const ANY_PRACTICE = "";
+
+/** An unreviewed name can stand for any practice. */
+const listSuppressedNames = ({ source, facts }: Prospect) => [
+  ...listNames(facts, "Practice Name"),
+  ...(["facility_name", "group_name"].some((header) =>
+    isUnreviewed(source, header),
+  )
+    ? [ANY_PRACTICE]
+    : []),
+];
 
 /**
  * Do Not Contact closes every channel of the practice, but the import reads it only
  * from the prospects that the resolver accepts. A lost one may be meant for any
- * practice of its name that is not clearly elsewhere.
+ * practice of its name, or of any name if its own is unreviewed, that is not
+ * clearly elsewhere.
  */
 const createSuppressionCheck = (prospects: readonly Prospect[]) => {
   const practices = resolvePractices(prospects.filter(isKept));
@@ -510,8 +532,11 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
   const lost = Map.groupBy(
     suppressed
       .filter(({ source: { id } }) => id === null || !practices.has(id))
-      .flatMap(({ source, facts }) =>
-        listNames(facts, "Practice Name").map((name) => ({ name, source })),
+      .flatMap((prospect) =>
+        listSuppressedNames(prospect).map((name) => ({
+          name,
+          source: prospect.source,
+        })),
       ),
     ({ name }) => name,
   );
@@ -519,7 +544,7 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
     !mayBeSuppressed(prospect) &&
     listChannels(prospect.source).length > 0 &&
     !closed.has(findPractice(prospect)) &&
-    listNames(prospect.facts, "Practice Name").some((name) =>
+    [ANY_PRACTICE, ...listNames(prospect.facts, "Practice Name")].some((name) =>
       lost
         .get(name)
         ?.some(

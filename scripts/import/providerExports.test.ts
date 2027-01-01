@@ -7,6 +7,7 @@ import path from "node:path";
 import Papa from "papaparse";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOURCE_MAPPING } from "./columns.ts";
+import syntheticWorkbook from "./fixtures/synthetic.json" with { type: "json" };
 import { parseExports } from "./parse.ts";
 import {
   convertProviderExports,
@@ -1149,6 +1150,77 @@ describe("i1-identity", () => {
       expect(result.held).toContainEqual(HELD_COLLEAGUE);
     });
 
+    it.each<[string, object]>([
+      ["state", { state: "Massachusetts" }],
+      ["city", { city: "Testville 2" }],
+      ["city and state", { city: "Testville 2", state: "Massachusetts" }],
+      ["practice name", { group_name: "Fixture Surgical Group: new wing" }],
+      [
+        "practice name, city and state",
+        {
+          group_name: "Synthetic Alder Birch",
+          city: "Testville 2",
+          state: "Massachusetts",
+        },
+      ],
+    ])(
+      "is held when the suppressed prospect has an unreviewed %s",
+      (_, cells) => {
+        const result = convertSheets({
+          prospects: withCells(prospects, 4, {
+            ...cells,
+            phone: "",
+            email: "",
+          }),
+        });
+
+        expect(result.held).toContainEqual({
+          file: "prospects",
+          row: 5,
+          codes: ["unreviewed_text"],
+        });
+        expect(result.held).toContainEqual(HELD_COLLEAGUE);
+        expect(result.resolved.accepted).not.toContain("SYN-P03");
+      },
+    );
+
+    it.each<[string, object]>([
+      ["a different state", { city: "Testville 2", state: "NH" }],
+      ["a different city", { city: "Elsewhere", state: "Massachusetts" }],
+      [
+        "a different state and an unreviewed name",
+        { group_name: "Synthetic Alder Birch", state: "NH" },
+      ],
+    ])("is accepted when the held suppressed prospect has %s", (_, cells) => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, {
+          ...cells,
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 5,
+        codes: ["unreviewed_text"],
+      });
+      expect(result.resolved.accepted).toContain("SYN-P03");
+    });
+
+    it("is accepted when a prospect with an unreviewed practice name says No", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, {
+          group_name: "Synthetic Alder Birch",
+          phone: "",
+          email: "",
+          do_not_contact: "No",
+        }),
+      });
+
+      expect(result.resolved.accepted).toContain("SYN-P03");
+    });
+
     it("is accepted when that practice is in another city", () => {
       const result = convertSheets({
         prospects: withCells(prospects, 4, {
@@ -2052,6 +2124,11 @@ describe("i1-free-text", () => {
   const NARRATIVE = `Unreviewed notes - call ${SECRET} after lunch`;
   const SCREENED_SPECIALTY = `After registering her under ${SECRET}, I watch as the inpatient groups with peers and practices breathing exercises`;
 
+  const [workbookHeaders, ...workbookRows] = syntheticWorkbook.master;
+  const WORKBOOK_SPECIALTIES = workbookRows
+    .map((cells) => cells[workbookHeaders.indexOf("Specialty")])
+    .filter(Boolean);
+
   const { prospects, working, profiles, firmLinks, npiQuarantine } =
     readFixtures();
   const withProspect = (row: number, cells: object) => ({
@@ -2133,7 +2210,32 @@ describe("i1-free-text", () => {
   });
 
   it.each([
+    ...new Set([
+      ...WORKBOOK_SPECIALTIES,
+      "Anesthesiology",
+      "Cardiology",
+      "Dermatology",
+      "Emergency medicine",
+      "General surgery",
+      "Hand surgery",
+      "Neurosurgery",
+      "Orthopedic surgery",
+      "Orthopedics",
+      "Pain medicine",
+      "Radiology",
+      "Urology",
+    ]),
+  ])("writes %s, a specialty of another fixture, unchanged", (specialty) => {
+    const result = convertSheets(withProspect(1, { specialty }));
+
+    expect(readRecords("master")[0].Specialty).toBe(specialty);
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(result.specialtyPendingReview).toEqual([]);
+  });
+
+  it.each([
     ["padding", "  Surgery ", "Surgery"],
+    ["inner spaces and mixed case", " HAND   Surgery ", "HAND Surgery"],
     ["capitals", "SURGERY", "SURGERY"],
     ["lower case", "otolaryngology", "otolaryngology"],
     ["a no-break space", "Orthopedics\u00a0", "Orthopedics"],

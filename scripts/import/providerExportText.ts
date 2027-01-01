@@ -139,14 +139,22 @@ export const toMailboxKey = (email: string) => {
 };
 
 const KNOWN_SPECIALTIES: ReadonlySet<string> = new Set([
+  "anesthesia",
   "anesthesiology",
   "cardiology",
   "dermatology",
+  "emergency medicine",
+  "general surgery",
+  "hand surgery",
+  "neurosurgery",
   "ophthalmology",
+  "orthopedic surgery",
   "orthopedics",
   "otolaryngology",
+  "pain medicine",
   "podiatry",
   "radiology",
+  "spine",
   "surgery",
   "urology",
 ]);
