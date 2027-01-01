@@ -292,6 +292,7 @@ describe("a Do Not Contact that is held for its text", () => {
       "Last Name": "Dogwood",
       NPI: "0000000204",
       "Do Not Contact": "Yes",
+      "Unreviewed Text Removed": "Yes",
     });
     expect(readFileSync(paths.master, "utf8")).not.toContain("Testville 2");
   });
@@ -373,6 +374,87 @@ describe("a Do Not Contact that is held for its text", () => {
     await expectNothingApplied(paths);
 
     expect(accepted).toEqual([]);
+  });
+
+  const MOCKSBURY = { city: "Mocksbury", state: "CT" };
+  const ONLY_NAMED = { ...WITHOUT_CHANNELS, group_name: "" };
+  const LOST_YES = { ...ONLY_NAMED, state: "Massachusetts" };
+  const FIRM_PRACTICE = { facility_name: "Fixture RCM Partners", ...MOCKSBURY };
+  const SPINE_PRACTICE = {
+    facility_name: "Fixture Spine Center",
+    ...MOCKSBURY,
+  };
+  const seedOpenPractice = (name: string) => `
+    insert into public.companies (name, city, state_abbr)
+    values ('${name}', 'Mocksbury', 'CT');
+    insert into public.contact_channels (company_id, kind, value)
+    select id, kind, value from public.companies,
+      (values ('phone', '5550105'), ('email', 'spine@example.com')) as channel(kind, value)
+    where name = '${name}'`;
+  const bindId = (sourceId: string, npi: string) => `
+    with bound as (
+      insert into public.contacts (first_name, last_name)
+      values ('Synthetic', 'Bound') returning id
+    ), identifier as (
+      insert into public.contact_identifiers (contact_id, type, value)
+      select id, 'npi', '${npi}' from bound
+    )
+    insert into public.contact_sources (source, source_id, contact_id)
+    select 'workbook', '${sourceId}', id from bound`;
+
+  it.each([
+    {
+      name: "the only other Yes has a firm that equals its practice",
+      practice: FIRM_PRACTICE,
+      crm: "",
+    },
+    {
+      name: "the only other Yes has a malformed ID",
+      practice: SPINE_PRACTICE,
+      id: "SYN P05",
+      crm: "",
+    },
+    {
+      name: "the CRM binds the ID of the only other Yes to another NPI",
+      practice: SPINE_PRACTICE,
+      crm: bindId("SYN-P05", "0000000299"),
+    },
+    {
+      name: "the CRM binds its own ID to another NPI",
+      practice: SPINE_PRACTICE,
+      crm: bindId("SYN-P04", "0000000299"),
+    },
+  ])("stops the import if $name", async ({ practice, id, crm }) => {
+    await database.exec(seedOpenPractice(practice.facility_name));
+    await database.exec(crm);
+    const { paths } = convertWithSuppressed(LOST_YES, {
+      others: {
+        "SYN-P03": { ...ONLY_NAMED, ...practice },
+        "SYN-P05": {
+          ...practice,
+          do_not_contact: "Yes",
+          ...(id ? { prospect_id: id } : {}),
+        },
+      },
+    });
+
+    await expectNothingApplied(paths);
+  });
+
+  it("closes the channels of the practice of another Yes that the CRM accepts", async () => {
+    await database.exec(seedOpenPractice(SPINE_PRACTICE.facility_name));
+    await database.exec(bindId("SYN-P05", "0000000205"));
+    const { paths } = convertWithSuppressed(LOST_YES, {
+      others: {
+        "SYN-P03": { ...ONLY_NAMED, ...SPINE_PRACTICE },
+        "SYN-P05": { ...SPINE_PRACTICE, do_not_contact: "Yes" },
+      },
+    });
+
+    await apply(paths);
+
+    expect(await countMemberRestrictions()).toBe(1);
+    expect(await readColleagueChannels()).toEqual({ stored: 2, eligible: 0 });
   });
 
   it("stops the import if the text checks also cost it a prospect without a Yes", async () => {

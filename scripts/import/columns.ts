@@ -175,6 +175,12 @@ export const SOURCE_MAPPING = {
   working: readonly Column[];
 };
 
+/**
+ * An optional column of the master sheet. Any value in it marks a Do Not Contact that
+ * was written without its unreviewed text.
+ */
+export const TEXT_REMOVED_HEADER = "Unreviewed Text Removed" as const;
+
 type SheetName = "master" | "working";
 type Field<S extends SheetName> = (typeof SOURCE_MAPPING)[S][number]["field"];
 
@@ -198,6 +204,12 @@ export type Issue =
       row: number;
       field: string;
     }
+  | {
+      code: "unreviewed_text_removed";
+      sheet: "master";
+      row: number;
+      field: "unreviewedTextRemoved";
+    }
   | { code: "unmatched_working_id"; sheet: "working"; row: number };
 
 const readCell = (cells: readonly string[], index: number) =>
@@ -212,7 +224,10 @@ const findColumnIssues = (
   const headers = Array.from({ length: width }, (_, index) =>
     readCell(sheet[0], index),
   );
-  const known = new Set(columns.map(({ header }) => header));
+  const known = new Set([
+    ...columns.map(({ header }) => header),
+    ...(name === "master" ? [TEXT_REMOVED_HEADER] : []),
+  ]);
 
   const extra = headers.flatMap((header, index): Issue[] => {
     const column = index + 1;
@@ -286,6 +301,23 @@ const mapSheet = <S extends SheetName>(
   };
 };
 
+const findTextRemovedIssues = (
+  sheet: Sheet,
+  rows: readonly MappedRow<"master">[],
+): Issue[] => {
+  const column = (sheet[0] ?? []).findIndex(
+    (header) => header.trim() === TEXT_REMOVED_HEADER,
+  );
+  return rows
+    .filter(({ row }) => readCell(sheet[row - 1], column) !== null)
+    .map(({ row }) => ({
+      code: "unreviewed_text_removed",
+      sheet: "master",
+      row,
+      field: "unreviewedTextRemoved",
+    }));
+};
+
 const listSourceIds = (
   rows: readonly { values: { sourceId: string | null } }[],
 ) => rows.flatMap(({ values }) => values.sourceId ?? []);
@@ -316,6 +348,11 @@ export const mapWorkbook = (workbook: Record<SheetName, Sheet>) => {
     master: master.rows,
     working: working.rows,
     workingIds: [...workingIds],
-    issues: [...master.issues, ...working.issues, ...unmatched],
+    issues: [
+      ...master.issues,
+      ...findTextRemovedIssues(workbook.master, master.rows),
+      ...working.issues,
+      ...unmatched,
+    ],
   };
 };

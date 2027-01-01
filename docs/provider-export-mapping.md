@@ -177,7 +177,9 @@ The last row stops because the CRM can have the practice under that same text. W
 A `Yes` that is written this way is still held as `unreviewed_text`, its working rows are still held as `held_prospect`, and it is not counted as pending review. Everybody else is imported as if the text were reviewed, so a contact that only the CRM restricts is still linked to its practice. The import still stops if:
 
 - validation also costs it another prospect that it could read, or
-- it accepts no other `Yes`, one that needs no change.
+- the resolver does not accept both this `Yes` and another `Yes` that needs no change.
+
+The second rule is checked twice. The conversion checks it against an empty CRM. So another `Yes` with a malformed ID does not count, and neither does one whose RCM firm only a company in the CRM can settle. The preview and the import check it again against the real CRM, which can reject a `Yes` that the conversion accepted, for example because its ID belongs to another NPI. For this, `master.csv` gets one more column, `Unreviewed Text Removed`, with `Yes` in each row that is written this way. Other conversions do not have the column. The preview lists such a row in `issues` as `unreviewed_text_removed`. If the rule fails there, every prospect is rejected, as `quarantined_prospect` if it has no other reason, and the import stops with `no_accepted_rows`.
 
 Correct the row and convert again before you import, because a corrected export cannot be applied over an earlier batch.
 

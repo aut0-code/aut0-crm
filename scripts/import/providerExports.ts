@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
-import { type Sheet, SOURCE_MAPPING } from "./columns.ts";
+import { type Sheet, SOURCE_MAPPING, TEXT_REMOVED_HEADER } from "./columns.ts";
 import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
 import {
   collapseSpaces,
@@ -22,7 +22,9 @@ import {
 import { type Reason, resolveImport } from "./resolve.ts";
 
 type SheetName = "master" | "working";
-type CanonicalHeader = (typeof SOURCE_MAPPING)[SheetName][number]["header"];
+type CanonicalHeader =
+  | (typeof SOURCE_MAPPING)[SheetName][number]["header"]
+  | typeof TEXT_REMOVED_HEADER;
 
 type SourceColumn =
   | { header: string; use: "key" | "map"; to: readonly CanonicalHeader[] }
@@ -656,7 +658,12 @@ const toSuppressionOnly = (prospect: Prospect): Prospect => {
       ? findSuppressionFacts(prospect)
       : null;
   return facts
-    ? { ...prospect, facts, codes: new Set(), isSuppressionOnly: true }
+    ? {
+        ...prospect,
+        facts: [...facts, { to: TEXT_REMOVED_HEADER, value: "Yes" }],
+        codes: new Set(),
+        isSuppressionOnly: true,
+      }
     : prospect;
 };
 
@@ -664,7 +671,7 @@ const toSuppressionOnly = (prospect: Prospect): Prospect => {
  * A validation hold removes a prospect and also holds its namesakes. Its channels can
  * be the ones that a Yes closes, and the CRM can restrict a contact that the export
  * does not. So if the import could read one of them, everybody is held, unless each of
- * them is a Yes that can be written without its unreviewed text and another Yes is read.
+ * them is a Yes that the resolver accepts without its unreviewed text.
  */
 const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
@@ -685,16 +692,7 @@ const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const isComplete = settled.every(
     (prospect) => !isExpected(prospect) || isReadable(prospect),
   );
-  const hasSuppressionOnly = next.some(
-    ({ isSuppressionOnly }) => isSuppressionOnly,
-  );
-  const hasOtherYes = next.some(
-    (prospect) =>
-      mayBeSuppressed(prospect) &&
-      !prospect.isSuppressionOnly &&
-      isReadable(prospect),
-  );
-  if (isComplete && (hasOtherYes || !hasSuppressionOnly)) return next;
+  if (isComplete) return next;
   return holdDependents(validated).map((prospect) =>
     isKept(prospect)
       ? { ...prospect, codes: new Set(["held_suppression" as const]) }
@@ -791,7 +789,13 @@ const toCanonicalCsv = (
   sheet: SheetName,
   records: readonly (readonly Fact[])[],
 ) => {
-  const headers = SOURCE_MAPPING[sheet].map(({ header }) => header);
+  const isTextRemoved = records.some((facts) =>
+    facts.some(({ to }) => to === TEXT_REMOVED_HEADER),
+  );
+  const headers = [
+    ...SOURCE_MAPPING[sheet].map(({ header }) => header),
+    ...(isTextRemoved ? [TEXT_REMOVED_HEADER] : []),
+  ];
   const rows = records
     .map((facts) => headers.map((header) => readValues(facts, header)[0] ?? ""))
     .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
