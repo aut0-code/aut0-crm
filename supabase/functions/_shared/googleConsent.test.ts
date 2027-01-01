@@ -12,6 +12,9 @@ const { vault, runVaultSql } = vi.hoisted(() => {
     queue: Promise.resolve() as Promise<unknown>,
   };
   const runVaultSql = async (query: string, values: string[]) => {
+    if (query.includes("crm_private.record_google_account")) {
+      return { rows: [] };
+    }
     vault.statements.push(query);
     if (vault.failOn && query.includes(vault.failOn)) {
       throw new Error(`permission denied near ${values.join(" ")}`);
@@ -36,6 +39,7 @@ const { vault, runVaultSql } = vi.hoisted(() => {
         .map(([name, value]) => ({ name, value }));
       return { rows };
     }
+    if (query.includes("from public.sales")) return { rows: [] };
     throw new Error(`Unexpected SQL: ${query}`);
   };
   return { vault, runVaultSql };
@@ -74,7 +78,7 @@ vi.mock("./authentication.ts", async () => {
     UserMiddleware: (req: Request, next: Next) =>
       next(req, { id: req.headers.get("x-test-user") }),
     PrincipalMiddleware:
-      (action: "read" | "approve") =>
+      (action: "read" | "edit") =>
       (req: Request, user: { id: string }, next: Next) =>
         respondWithPrincipal(
           { userId: user.id, client: "web" },
@@ -87,19 +91,20 @@ vi.mock("./authentication.ts", async () => {
 
 const human = (
   userId: string,
+  saleId: number,
   flags: { isApprover: boolean; administrator: boolean },
 ): TrustedMembershipRecord => ({
   kind: "human",
   userId,
-  saleId: 1,
+  saleId,
   status: "active",
   ...flags,
 });
 
 const MEMBERS: Record<string, TrustedMembershipRecord> = {
-  approver: human("approver", { isApprover: true, administrator: false }),
-  approver2: human("approver2", { isApprover: true, administrator: false }),
-  admin: human("admin", { isApprover: false, administrator: true }),
+  approver: human("approver", 1, { isApprover: true, administrator: false }),
+  approver2: human("approver2", 2, { isApprover: true, administrator: false }),
+  admin: human("admin", 3, { isApprover: false, administrator: true }),
   agent: {
     kind: "agent",
     userId: "agent",
@@ -202,7 +207,7 @@ const readVault = (kind: "state" | "connection" | "credential") =>
     .map(([, value]) => JSON.parse(value));
 
 const readStatus = async (accountEmail = SALES) => {
-  const { body } = await send("admin");
+  const { body } = await send("approver");
   return body.data.connections.find(
     (connection: { accountEmail: string }) =>
       connection.accountEmail === accountEmail,
@@ -393,21 +398,21 @@ describe("no designated account", () => {
 });
 
 describe("caller authorization", () => {
-  it.each(["admin", "agent"])("refuses every change by %s", async (user) => {
+  it("refuses every change by agent", async () => {
     const { state } = await start();
     await connect();
     const before = new Map(vault.secrets);
     provider.exchangeCode.mockClear();
 
     const responses = [
-      await send(user, {
+      await send("agent", {
         action: "start",
         accountEmail: SALES,
         redirectUri: REDIRECT,
       }),
-      await callback(state, user),
-      await send(user, { action: "verify_read", accountEmail: SALES }),
-      await send(user, { action: "disconnect", accountEmail: SALES }),
+      await callback(state, "agent"),
+      await send("agent", { action: "verify_read", accountEmail: SALES }),
+      await send("agent", { action: "disconnect", accountEmail: SALES }),
     ];
 
     expect(responses.map(({ body }) => body.code)).toEqual(
@@ -416,6 +421,40 @@ describe("caller authorization", () => {
     expect(vault.secrets).toEqual(before);
     expect(provider.exchangeCode).not.toHaveBeenCalled();
     expect(provider.readWithGrant).not.toHaveBeenCalled();
+  });
+
+  it("lets an administrator who is not an approver only disconnect", async () => {
+    await connect();
+    const { state } = await start();
+    const before = readVault("credential");
+    provider.exchangeCode.mockClear();
+
+    const refused = [
+      await send("admin", {
+        action: "start",
+        accountEmail: SALES,
+        redirectUri: REDIRECT,
+      }),
+      await callback(state, "admin"),
+      await send("admin", { action: "verify_read", accountEmail: SALES }),
+    ];
+
+    expect(refused.map(({ body }) => body.code)).toEqual([
+      "approval_forbidden",
+      "state_actor_mismatch",
+      "approval_forbidden",
+    ]);
+    expect(provider.exchangeCode).not.toHaveBeenCalled();
+    expect(provider.readWithGrant).not.toHaveBeenCalled();
+    expect(readVault("credential")).toEqual(before);
+
+    const disconnected = await send("admin", {
+      action: "disconnect",
+      accountEmail: SALES,
+    });
+
+    expect(disconnected.status).toBe(200);
+    expect(readVault("credential")).toEqual([]);
   });
 
   it("keeps agents from listing connections", async () => {
