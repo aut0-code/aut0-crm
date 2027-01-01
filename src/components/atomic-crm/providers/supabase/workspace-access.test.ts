@@ -362,7 +362,7 @@ describe("fetchGoogleConnections", () => {
 });
 
 describe("startGoogleConnection", () => {
-  const REDIRECT_URI = "http://127.0.0.1:5175/#/settings";
+  const REDIRECT_URI = "http://127.0.0.1:5175/";
 
   it("returns the consent page for the account and redirect it was given", async () => {
     stubGoogle({
@@ -370,21 +370,25 @@ describe("startGoogleConnection", () => {
         const { action, accountEmail, redirectUri } = readBody(init);
         return reply(200, {
           data: {
-            authorizationUrl: `http://127.0.0.1/${action}?${new URLSearchParams({ accountEmail, redirectUri })}`,
+            authorizationUrl: `http://127.0.0.1/${action}?${new URLSearchParams({ accountEmail, redirectUri, state: "s1" })}`,
             expiresAt: "2026-12-01T09:10:00.000Z",
           },
         });
       },
     });
 
-    const url = new URL(
-      await startGoogleConnection(salesAccount.accountEmail, REDIRECT_URI),
+    const { authorizationUrl, state } = await startGoogleConnection(
+      salesAccount.accountEmail,
+      REDIRECT_URI,
     );
 
+    const url = new URL(authorizationUrl);
+    expect(state).toBe("s1");
     expect(url.pathname).toBe("/start");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       accountEmail: salesAccount.accountEmail,
       redirectUri: REDIRECT_URI,
+      state: "s1",
     });
   });
 
@@ -405,16 +409,18 @@ describe("startGoogleConnection", () => {
     expect(error.body.code).toBe(code);
   });
 
-  it.each([undefined, "not a url", "javascript:alert(1)"])(
-    "rejects the consent address %s",
-    async (authorizationUrl) => {
-      stubGoogle({ connect: () => reply(200, { data: { authorizationUrl } }) });
+  it.each([
+    undefined,
+    "not a url",
+    "javascript:alert(1)",
+    "http://127.0.0.1/consent-without-state",
+  ])("rejects the consent address %s", async (authorizationUrl) => {
+    stubGoogle({ connect: () => reply(200, { data: { authorizationUrl } }) });
 
-      await expect(
-        startGoogleConnection(salesAccount.accountEmail, REDIRECT_URI),
-      ).rejects.toThrow("The Google consent page could not be opened");
-    },
-  );
+    await expect(
+      startGoogleConnection(salesAccount.accountEmail, REDIRECT_URI),
+    ).rejects.toThrow("The Google consent page could not be opened");
+  });
 });
 
 describe("completeGoogleConnection", () => {
@@ -520,7 +526,7 @@ describe("parseGoogleConsentReturn", () => {
 describe("stripGoogleConsentParams", () => {
   it.each([
     {
-      url: "http://127.0.0.1:5175/?code=c1&state=s1#/settings",
+      url: "http://127.0.0.1:5175/?state=s1&iss=i1&code=c1&scope=openid&authuser=0&hd=example.invalid&prompt=consent#/settings",
       expected: "/#/settings",
     },
     {

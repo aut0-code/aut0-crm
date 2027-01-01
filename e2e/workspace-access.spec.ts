@@ -19,7 +19,7 @@ const MAIL_URL = `http://127.0.0.1:${Number(apiPort) + 3}/api/v1/messages`;
 const PASSWORD = "synthetic-password";
 const SALES_ACCOUNT = "sales@example.invalid";
 const EVENTS_ACCOUNT = "events@example.invalid";
-const CONSENT_RETURN_URL = "http://127.0.0.1:5175/#/settings";
+const CONSENT_RETURN_URL = "http://127.0.0.1:5175/";
 const READ_SCOPES = [
   "https://www.googleapis.com/auth/calendar.readonly",
   "https://www.googleapis.com/auth/gmail.readonly",

@@ -256,7 +256,7 @@ describe("Google sign-in", () => {
     await expect.element(screen.getByText("Dashboard page")).toBeVisible();
   });
 
-  it("leaves the code of a Settings consent alone after an abandoned sign-in", async () => {
+  it("does not sign in with the code of a Settings consent after an abandoned sign-in", async () => {
     const { screen: left } = await goToGoogle();
     await left.unmount();
     await getSupabaseClient().auth.signInWithPassword({
@@ -270,6 +270,6 @@ describe("Google sign-in", () => {
     }).screen;
 
     await expect.element(screen.getByText("Dashboard page")).toBeVisible();
-    expect(window.location.search).toContain("code=consent-code");
+    expect(window.location.search).not.toMatch(/(code|state)=/);
   });
 });

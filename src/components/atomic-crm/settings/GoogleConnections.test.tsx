@@ -4,7 +4,10 @@ import type { AuthProvider } from "ra-core";
 import { page } from "vitest/browser";
 import { render, type RenderResult } from "vitest-browser-react";
 
+import { FAKE_SUPABASE_URL } from "@/test/fakeSupabaseServer";
 import { StoryWrapper } from "@/test/StoryWrapper";
+import { leaveForGoogle } from "@/test/leaveForGoogle";
+import { rememberGoogleConsent } from "../login/googleConsentReturn";
 import { canAccess } from "../providers/commons/canAccess";
 import { getSupabaseClient } from "../providers/supabase/supabase";
 
@@ -97,9 +100,12 @@ const fakeGoogleConnect = async (init?: RequestInit) => {
     case "start":
       return reply(200, {
         data: {
-          // Only the hash differs, so opening it does not unload the test page.
-          authorizationUrl: `${window.location.href.split("#")[0]}#consent=${encodeURIComponent(
-            JSON.stringify([body.accountEmail, body.redirectUri]),
+          authorizationUrl: `${FAKE_SUPABASE_URL}/consent?${new URLSearchParams(
+            {
+              login_hint: body.accountEmail,
+              redirect_uri: body.redirectUri,
+              state: "synthetic-state",
+            },
           )}`,
         },
       });
@@ -196,13 +202,18 @@ const button = (screen: RenderResult, name: string) =>
 
 const initialUrl = window.location.href;
 
-const returnFromConsent = (params: Partial<ConsentParams>, hash = "") => {
+const openAddress = (params: Partial<ConsentParams>, hash = "") => {
   const url = new URL(initialUrl);
   url.hash = hash;
   Object.entries(params).forEach(([name, value]) =>
     url.searchParams.set(name, value),
   );
   window.history.replaceState(window.history.state, "", url);
+};
+
+const returnFromConsent = (params: ConsentParams) => {
+  rememberGoogleConsent(params.state, "#/settings");
+  openAddress(params);
 };
 
 const openContacts = async (screen: RenderResult) => {
@@ -230,6 +241,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   return () => {
     window.history.replaceState(window.history.state, "", initialUrl);
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   };
@@ -244,13 +256,12 @@ describe("as an approver", () => {
         .element(accountRow(screen, EVENTS))
         .toMatchTextContent("Not connected");
 
-      await button(screen, `Connect ${SALES}`).click();
+      const url = await leaveForGoogle(screen, `Connect ${SALES}`);
 
-      const readConsent = () =>
-        decodeURIComponent(window.location.hash.replace("#consent=", ""));
-      await expect
-        .poll(readConsent)
-        .toBe(JSON.stringify([SALES, `${window.location.origin}/#/settings`]));
+      expect(url.searchParams.get("login_hint")).toBe(SALES);
+      expect(url.searchParams.get("redirect_uri")).toBe(
+        `${window.location.origin}/`,
+      );
     },
   );
 
@@ -613,7 +624,7 @@ describe("when a read fails after the connections were shown", () => {
 
   it("does not bring back an earlier state on a later visit", async () => {
     setStatus(SALES, "connected");
-    returnFromConsent({}, "#/settings");
+    openAddress({}, "#/settings");
     const screen = await renderSettings(DESKTOP, "hash");
     await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
     await openContacts(screen);
@@ -639,17 +650,17 @@ describe("when a read fails after the connections were shown", () => {
 describe("when the user leaves settings while a request is pending", () => {
   const readParams = () => new URL(window.location.href).searchParams;
 
-  it("completes the consent return once and clears it on the way back", async () => {
+  it("completes the consent return once and shows it on the way back", async () => {
     const releaseCallback = holdRequest("callback");
-    returnFromConsent(
-      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
-      "#/settings",
-    );
+    returnFromConsent({
+      code: `simulated:${SALES}`,
+      state: crypto.randomUUID(),
+    });
     const screen = await renderSettings(DESKTOP, "hash");
     await expect.poll(() => requests).toContain("callback");
     await openContacts(screen);
     releaseCallback();
-    await expect.poll(() => readParams().has("state")).toBe(false);
+    await settleRequests();
 
     window.history.back();
 
@@ -664,27 +675,20 @@ describe("when the user leaves settings while a request is pending", () => {
     expect(requests.filter((action) => action === "callback")).toHaveLength(1);
   });
 
-  it("ignores a completed return that a later page still carries", async () => {
+  it("waits for the same request when the user comes back before it ends", async () => {
     const releaseCallback = holdRequest("callback");
-    returnFromConsent(
-      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
-      "#/settings",
-    );
+    returnFromConsent({
+      code: `simulated:${SALES}`,
+      state: crypto.randomUUID(),
+    });
     const screen = await renderSettings(DESKTOP, "hash");
     await expect.poll(() => requests).toContain("callback");
     await openContacts(screen);
     window.history.back();
     await expect.element(googleSection(screen)).toBeVisible();
     releaseCallback();
-    await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
-    window.history.forward();
-    await expect.element(googleSection(screen)).not.toBeInTheDocument();
-    expect(readParams().has("state")).toBe(true);
-
-    window.location.hash = "#/settings";
 
     await expect.element(button(screen, `Disconnect ${SALES}`)).toBeVisible();
-    expect(readParams().has("state")).toBe(false);
     expect(googleSection(screen).getByRole("alert").all()).toHaveLength(0);
     expect(requests.filter((action) => action === "callback")).toHaveLength(1);
   });
@@ -692,15 +696,15 @@ describe("when the user leaves settings while a request is pending", () => {
   it("explains a consent return that was refused meanwhile", async () => {
     const releaseCallback = holdRequest("callback");
     refusals = { callback: { status: 403, code: "account_mismatch" } };
-    returnFromConsent(
-      { code: `simulated:${SALES}`, state: crypto.randomUUID() },
-      "#/settings",
-    );
+    returnFromConsent({
+      code: `simulated:${SALES}`,
+      state: crypto.randomUUID(),
+    });
     const screen = await renderSettings(DESKTOP, "hash");
     await expect.poll(() => requests).toContain("callback");
     await openContacts(screen);
     releaseCallback();
-    await expect.poll(() => readParams().has("state")).toBe(false);
+    await settleRequests();
 
     window.history.back();
 
@@ -715,7 +719,7 @@ describe("when the user leaves settings while a request is pending", () => {
 
   it("stays on the page the user opened when the consent page is ready", async () => {
     const releaseStart = holdRequest("start");
-    returnFromConsent({}, "#/settings");
+    openAddress({}, "#/settings");
     const screen = await renderSettings(DESKTOP, "hash");
     await button(screen, `Connect ${SALES}`).click();
     await expect.poll(() => requests).toContain("start");
@@ -729,7 +733,7 @@ describe("when the user leaves settings while a request is pending", () => {
 
   it("does not leave while the next page is still opening", async () => {
     const releaseStart = holdRequest("start");
-    returnFromConsent({}, "#/settings");
+    openAddress({}, "#/settings");
     const screen = await renderSettings(DESKTOP, "hash");
     await button(screen, `Connect ${SALES}`).click();
     await expect.poll(() => requests).toContain("start");
