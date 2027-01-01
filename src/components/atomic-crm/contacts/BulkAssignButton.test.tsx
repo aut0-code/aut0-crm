@@ -1,0 +1,309 @@
+import type { DataProvider, Identifier } from "ra-core";
+import { render } from "vitest-browser-react";
+import { page, userEvent } from "vitest/browser";
+
+import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
+import {
+  buildContact,
+  buildSale,
+  createCrmDb,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
+import { SideSectionSlot } from "../layout/side-section";
+import type { Contact } from "../types";
+
+const ME = 0;
+const MARIE = 1;
+const UNASSIGNED_FILTER = { "sales_id@is": "null" };
+
+const buildContacts = (count: number, overrides: Partial<Contact> = {}) =>
+  Array.from({ length: count }, (_, index) =>
+    buildContact({
+      id: index + 1,
+      first_name: "Lead",
+      last_name: String(index + 1),
+      last_seen: new Date(2026, 0, 100 - index).toISOString(),
+      sales_id: null,
+      tags: [],
+      ...overrides,
+    }),
+  );
+
+const createProvider = (contacts: Contact[]) =>
+  createDataProvider({
+    db: createCrmDb({
+      contacts,
+      sales: [
+        buildSale({ id: ME }),
+        buildSale({
+          id: MARIE,
+          first_name: "Marie",
+          last_name: "Curie",
+          user_id: "1",
+        }),
+        buildSale({
+          id: 2,
+          first_name: "Left",
+          last_name: "Long Ago",
+          user_id: "2",
+          disabled: true,
+        }),
+      ],
+    }),
+    silent: true,
+  });
+
+const renderList = (
+  dataProvider: DataProvider,
+  {
+    filter = {},
+    canListMembers = true,
+  }: { filter?: Record<string, unknown>; canListMembers?: boolean } = {},
+) =>
+  render(
+    <StoryWrapper
+      dataProvider={dataProvider as never}
+      authProvider={{
+        canAccess: async ({ resource }) =>
+          canListMembers || resource !== "sales",
+      }}
+      initialEntries={[
+        `/contacts?${new URLSearchParams({ filter: JSON.stringify(filter) })}`,
+      ]}
+      layout={({ children }) => (
+        <div className="flex">
+          <aside className="bg-sidebar-gradient text-white">
+            <SideSectionSlot />
+          </aside>
+          <main className="min-w-0 flex-1">{children}</main>
+        </div>
+      )}
+    >
+      {null}
+    </StoryWrapper>,
+  );
+
+type Screen = Awaited<ReturnType<typeof renderList>>;
+
+const select = async (screen: Screen, ids: number[]) => {
+  for (const id of ids) {
+    await screen
+      .getByRole("checkbox", { name: `Select Lead ${id}`, exact: true })
+      .click();
+  }
+};
+
+const readListedNames = (screen: Screen) =>
+  screen
+    .getByRole("checkbox", { name: /^Select Lead/ })
+    .elements()
+    .map(({ ariaLabel }) => ariaLabel?.replace("Select ", ""));
+
+const assignTo = async (screen: Screen, name: string) => {
+  await screen.getByRole("button", { name: "Assign", exact: true }).click();
+  await screen.getByRole("menuitem", { name, exact: true }).click();
+};
+
+const readContact = async (dataProvider: DataProvider, id: Identifier) =>
+  (await dataProvider.getOne<Contact>("contacts", { id })).data;
+
+const readOwners = async (dataProvider: DataProvider, ids: number[]) =>
+  Promise.all(
+    ids.map(async (id) => (await readContact(dataProvider, id)).sales_id),
+  );
+
+const failUpdatesOf = (dataProvider: DataProvider, failingId: number) => {
+  let isFailing = true;
+  const update: DataProvider["update"] = (resource, params) =>
+    isFailing && params.id === failingId
+      ? Promise.reject(new Error("Synthetic failure"))
+      : dataProvider.update(resource, params);
+  return {
+    dataProvider: { ...dataProvider, update } as DataProvider,
+    recover: () => {
+      isFailing = false;
+    },
+  };
+};
+
+describe("assigning the selected contacts", () => {
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+    return () => vi.restoreAllMocks();
+  });
+
+  it("offers Me, then active teammates, then Nobody, between Add tag and Export", async () => {
+    const screen = await renderList(createProvider(buildContacts(2)));
+    await select(screen, [1]);
+
+    const labels = screen
+      .getByRole("toolbar")
+      .getByRole("button")
+      .elements()
+      .map((button) => button.textContent);
+    await screen.getByRole("button", { name: "Assign", exact: true }).click();
+
+    expect(labels).toEqual(["Add tag", "Assign", "Export", "Delete", ""]);
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("menuitem")
+          .elements()
+          .map((item) => item.textContent),
+      )
+      .toEqual(["Me", "Marie Curie", "Nobody"]);
+  });
+
+  it("offers only Me and Nobody to a member who cannot list the others", async () => {
+    const dataProvider = createProvider(buildContacts(1));
+    const screen = await renderList(dataProvider, { canListMembers: false });
+    await select(screen, [1]);
+
+    await screen.getByRole("button", { name: "Assign", exact: true }).click();
+    await expect.element(screen.getByRole("menuitem").first()).toBeVisible();
+
+    expect(
+      screen
+        .getByRole("menuitem")
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual(["Me", "Nobody"]);
+  });
+
+  it("assigns three selected contacts to a teammate and they leave the Unassigned list", async () => {
+    const dataProvider = createProvider(buildContacts(4));
+    const screen = await renderList(dataProvider);
+    await screen
+      .getByRole("region", { name: "Contacts tools" })
+      .getByRole("button", { name: "Unassigned" })
+      .click();
+    await expect.poll(() => readListedNames(screen)).toHaveLength(4);
+    await select(screen, [1, 2, 3]);
+
+    await assignTo(screen, "Marie Curie");
+
+    await expect
+      .element(screen.getByText("Account manager updated for 3 contacts"))
+      .toBeInTheDocument();
+    await expect.poll(() => readListedNames(screen)).toEqual(["Lead 4"]);
+    await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+    expect(await readOwners(dataProvider, [1, 2, 3, 4])).toEqual([
+      MARIE,
+      MARIE,
+      MARIE,
+      null,
+    ]);
+  });
+
+  it("removes the owner with the keyboard alone", async () => {
+    const dataProvider = createProvider(buildContacts(1, { sales_id: MARIE }));
+    const screen = await renderList(dataProvider);
+    await select(screen, [1]);
+
+    const trigger = screen.getByRole("button", { name: "Assign", exact: true });
+    (trigger.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Marie Curie" }))
+      .toBeVisible();
+    await userEvent.keyboard("{End}{Enter}");
+
+    await expect.poll(() => readOwners(dataProvider, [1])).toEqual([null]);
+  });
+
+  it("assigns every page after Select all", async () => {
+    const dataProvider = createProvider(buildContacts(30));
+    const screen = await renderList(dataProvider);
+    await screen.getByRole("checkbox", { name: "Select all contacts" }).click();
+    await screen.getByRole("button", { name: "Select all" }).click();
+    await expect.element(screen.getByText("30 selected")).toBeVisible();
+
+    await assignTo(screen, "Me");
+
+    await expect
+      .element(screen.getByText("Account manager updated for 30 contacts"))
+      .toBeInTheDocument();
+    const { total } = await dataProvider.getList("contacts", {
+      filter: { sales_id: ME },
+      pagination: { page: 1, perPage: 1 },
+      sort: { field: "id", order: "ASC" },
+    });
+    expect(total).toBe(30);
+  });
+
+  it("reports both counts and keeps only the failed contact selected when one of three updates fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { dataProvider, recover } = failUpdatesOf(
+      createProvider(buildContacts(3)),
+      2,
+    );
+    const screen = await renderList(dataProvider, {
+      filter: UNASSIGNED_FILTER,
+    });
+    await select(screen, [1, 2, 3]);
+
+    await assignTo(screen, "Marie Curie");
+
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("2 assigned, 1 could not be assigned.");
+    await expect.element(screen.getByText("1 selected")).toBeVisible();
+    await expect
+      .element(screen.getByRole("checkbox", { name: "Select Lead 2" }))
+      .toBeChecked();
+    await expect
+      .element(screen.getByRole("button", { name: "Assign", exact: true }))
+      .toHaveFocus();
+    expect(await readOwners(dataProvider, [1, 2, 3])).toEqual([
+      MARIE,
+      null,
+      MARIE,
+    ]);
+
+    recover();
+    await screen.getByRole("button", { name: "Try again" }).click();
+
+    await expect
+      .element(screen.getByText("Account manager updated for 1 contact"))
+      .toBeInTheDocument();
+    await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+    expect(await readOwners(dataProvider, [2])).toEqual([MARIE]);
+  });
+
+  it("drops the failure message once the selection changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { dataProvider } = failUpdatesOf(createProvider(buildContacts(3)), 2);
+    const screen = await renderList(dataProvider);
+    await select(screen, [1, 2]);
+    await assignTo(screen, "Marie Curie");
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+
+    await select(screen, [3]);
+
+    await expect.element(screen.getByText("2 selected")).toBeVisible();
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps tags and status another session changed before the assignment", async () => {
+    const dataProvider = createProvider(buildContacts(1, { status: "cold" }));
+    const screen = await renderList(dataProvider);
+    await select(screen, [1]);
+    const loaded = await readContact(dataProvider, 1);
+    await dataProvider.update("contacts", {
+      id: 1,
+      data: { tags: [7], status: "hot", title: "Surgeon" },
+      previousData: loaded,
+    });
+
+    await assignTo(screen, "Marie Curie");
+
+    await expect.poll(() => readOwners(dataProvider, [1])).toEqual([MARIE]);
+    expect(await readContact(dataProvider, 1)).toEqual({
+      ...loaded,
+      tags: [7],
+      status: "hot",
+      title: "Surgeon",
+      sales_id: MARIE,
+    });
+  });
+});

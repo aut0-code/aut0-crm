@@ -237,6 +237,37 @@ describe("ContactEdit", () => {
       expect(update.mock.calls[0][1].data.tags).toEqual([2, 3]);
     });
 
+    it("saves no owner after choosing Nobody as Account manager", async () => {
+      const dataProvider = createDataProvider({
+        db: createCrmDb(LENA_DATA),
+        silent: true,
+      });
+      const screen = await render(
+        <StoryWrapper
+          silent
+          initialEntries={["/contacts/1"]}
+          dataProvider={dataProvider}
+        >
+          {null}
+        </StoryWrapper>,
+      );
+      const manager = screen.getByRole("combobox", { name: "Account manager" });
+      await expect.element(manager).toHaveTextContent("Jane Doe");
+
+      await manager.click();
+      await screen.getByRole("option", { name: "Nobody" }).click();
+      await expect.element(manager).toHaveTextContent("Nobody");
+      await screen.getByRole("button", { name: "Save contact" }).click();
+      await screen.getByLabelText("Close toast").click();
+
+      await expect
+        .poll(
+          async () =>
+            (await dataProvider.getOne("contacts", { id: 1 })).data.sales_id,
+        )
+        .toBeNull();
+    });
+
     it("says so when the tags cannot be loaded", async () => {
       const screen = await render(
         <ContactEditBasic

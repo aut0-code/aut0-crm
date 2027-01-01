@@ -1,4 +1,10 @@
-import { email, useRecordContext, useTranslate } from "ra-core";
+import {
+  ChoicesContextProvider,
+  email,
+  useChoicesContext,
+  useRecordContext,
+  useTranslate,
+} from "ra-core";
 import type { FocusEvent, ClipboardEventHandler } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
 import { BooleanInput } from "@/components/admin/boolean-input";
@@ -15,6 +21,7 @@ import { FormRow, FormSection } from "../misc/redesign/FormSection";
 import { isUploadedImageSrc } from "../misc/redesign/avatarUtils";
 import { isSupabaseBackend } from "../companies/useAccountLinks";
 import { StatusSelector } from "../notes";
+import { getSaleName } from "../sales/useOtherAccountManagers";
 import type { Sale, Contact } from "../types";
 import { AutocompleteCompanyInput } from "../companies/AutocompleteCompanyInput.tsx";
 import { Avatar } from "./Avatar";
@@ -285,13 +292,8 @@ const ContactContextInputs = () => {
             "disabled@neq": true,
           }}
         >
-          <SelectInput
-            label="crm.forms.contact.account_manager"
+          <AccountManagerSelect
             className={record ? FIELD_CLASS : "xl:w-[calc(50%-8px)]"}
-            helperText={false}
-            optionText={saleOptionRenderer}
-            validate={validateRequired}
-            clearable={false}
           />
         </ReferenceInput>
         {record && <ContactTagsInput className={FIELD_CLASS} />}
@@ -301,8 +303,37 @@ const ContactContextInputs = () => {
   );
 };
 
-const saleOptionRenderer = (choice: Sale) =>
-  `${choice.first_name} ${choice.last_name}`;
+const NOBODY_ID = "";
+
+const AccountManagerSelect = ({ className }: { className: string }) => {
+  const translate = useTranslate();
+  const choices = useChoicesContext<Sale>();
+  const nobody = translate("crm.contacts.assign.nobody");
+  return (
+    <ChoicesContextProvider
+      value={
+        choices.isPending || choices.error
+          ? choices
+          : {
+              ...choices,
+              allChoices: [{ id: NOBODY_ID }, ...(choices.allChoices ?? [])],
+            }
+      }
+    >
+      <SelectInput
+        label="crm.forms.contact.account_manager"
+        className={className}
+        helperText={false}
+        optionText={(choice: Sale) =>
+          choice.id === NOBODY_ID ? nobody : getSaleName(choice)
+        }
+        emptyValue={NOBODY_ID}
+        emptyText={nobody}
+        clearable={false}
+      />
+    </ChoicesContextProvider>
+  );
+};
 
 export const ContactStatusSelector = () => {
   const record = useRecordContext<Contact>();
