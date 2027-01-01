@@ -6,7 +6,7 @@ import {
   findUnverified,
   generate,
   readAssistantConfig,
-} from "../_shared/assistant.ts";
+} from "./assistant.ts";
 
 type Reply = () => Response | Promise<Response>;
 type RecordedRequest = {

@@ -1,4 +1,4 @@
-import { z } from "npm:zod@^4.3.6";
+import { z } from "../_vendor/esm/zod.js";
 import {
   BULK_MAIL_WORDING,
   findTextReasons,
