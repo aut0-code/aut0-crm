@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(116);
+select plan(133);
 
 create function pg_temp.run_as(p_name text, p_sql text)
 returns text
@@ -131,6 +131,8 @@ insert into public.contacts (id, first_name, last_name, title, company_id, fixtu
   (-1, 'Test', 'Researched', 'Surgeon', -1, null),
   (-2, 'Test', 'Independent', null, null, null),
   (-9, 'Test', 'Fixture', null, -9, 'provider-edit-test');
+insert into public.tags (id, name, color)
+select id, 'Test tag ' || id, '#eddcd2' from generate_series(901, 904) as id;
 insert into public.contact_company_memberships (contact_id, company_id, role) values (-1, -2, 'doctor');
 insert into public.contact_restrictions (contact_id, source, reason_code) values (-1, 'manual', 'requested');
 insert into public.contact_sources (contact_id, source, source_id) values (-1, 'test-sheet', 'provider-1');
@@ -347,6 +349,48 @@ from (values
   ('a request that is not an object is refused', '[]')
 ) as invalid(label, payload);
 
+-- Tags and gender
+
+select pg_temp.save(pg_temp.edit(-1, '{"tags": [901, 902], "gender": "female"}'));
+select results_eq(
+  $$ select tags, gender from public.contacts where id = -1 $$,
+  $$ values ('{901,902}'::bigint[], 'female') $$, 'a save can set the tags and the gender'
+);
+select pg_temp.save(pg_temp.edit(-1, '{"title": "Owner"}'));
+select results_eq(
+  $$ select tags, gender, title from public.contacts where id = -1 $$,
+  $$ values ('{901,902}'::bigint[], 'female', 'Owner') $$, 'a save without tags or gender keeps both'
+);
+
+select pg_temp.refuses(
+  pg_temp.edit(-1, '{"tags": [903]}' || pg_temp.adding('{"scope": "shared", "company_id": -3, "kind": "email", "value": "none@example.invalid"}')),
+  '22023 shared channel needs a linked practice crm_channel_company_required', 'tags sent with an unlinked shared channel are refused'
+);
+select pg_temp.refuses(
+  jsonb_build_object('id', -1, 'expected_revision', 'stale', 'tags', '[903]'::jsonb),
+  '40001 provider changed since it was read crm_provider_conflict', 'tags sent with a stale revision are refused'
+);
+select pg_temp.refuses(
+  pg_temp.edit(-1, jsonb_build_object('tags', tags)), '22023 invalid provider edit crm_provider_invalid', label
+)
+from (values
+  ('null tags are refused', 'null'::jsonb),
+  ('tags that are not a list are refused', '"901"'),
+  ('a tag id that is not a number is refused', '["x"]')
+) as invalid(label, tags);
+
+select pg_temp.save(pg_temp.edit(-1, '{"gender": ""}'));
+select is((select gender from public.contacts where id = -1), null, 'an empty gender is stored as null');
+select pg_temp.save(pg_temp.edit(-1, '{"gender": "  "}'));
+select is((select gender from public.contacts where id = -1), null, 'a blank gender is stored as null');
+
+create temporary table tagged as
+select pg_temp.save('{"first_name": "Test", "last_name": "Tagged", "tags": [901], "gender": ""}');
+select results_eq(
+  $$ select tags, gender from public.contacts where last_name = 'Tagged' $$,
+  $$ values ('{901}'::bigint[], null::text) $$, 'a new provider keeps its tags, and its empty gender is stored as null'
+);
+
 -- Conflicts
 
 create temporary table read_revisions as select pg_temp.revision(-1) as researched, pg_temp.revision(-2) as independent;
@@ -372,6 +416,8 @@ $$;
 select pg_temp.goes_stale(change, label)
 from (values
   ('a field edit makes the revision stale', $$ update public.contacts set last_name = 'Renamed' where id = -1 returning id $$),
+  ('a tag makes the revision stale',
+    $$ update public.contacts set tags = array_append(tags, 904) where id = -1 returning id $$),
   ('a direct channel makes the revision stale',
     $$ insert into public.contact_channels (contact_id, kind, value) values (-1, 'email', 'agent@example.invalid') returning id $$),
   ('a channel of a linked practice makes the revision stale',
