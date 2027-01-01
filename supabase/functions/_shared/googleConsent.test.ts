@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GoogleConnect from "../google-connect/index.ts";
 import type * as GoogleConsent from "./googleConsent.ts";
@@ -120,6 +121,8 @@ const UNSELECTED = "personal@example.test";
 const REDIRECT = "https://crm.example.test/google/callback";
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+const SEND = "https://www.googleapis.com/auth/gmail.send";
+const IDENTITY = ["openid", "https://www.googleapis.com/auth/userinfo.email"];
 const MAILBOX_MARKER = "SYNTH-MAILBOX-BODY";
 const START_TIME = new Date("2026-12-28T10:00:00.000Z");
 
@@ -179,11 +182,16 @@ const send = async (user: string, body?: unknown, handler = serve) => {
   return { status: response.status, text, body: JSON.parse(text) };
 };
 
-const start = async (accountEmail = SALES, user = "approver") => {
+const start = async (
+  accountEmail = SALES,
+  user = "approver",
+  capabilities?: string[],
+) => {
   const { body } = await send(user, {
     action: "start",
     accountEmail,
     redirectUri: REDIRECT,
+    capabilities,
   });
   const url = new URL(body.data.authorizationUrl);
   return { url, state: url.searchParams.get("state")! };
@@ -195,11 +203,28 @@ const callback = (state: string, user = "approver") =>
 const connect = async (accountEmail = SALES) =>
   callback((await start(accountEmail)).state);
 
+const addSendMail = async () =>
+  callback((await start(SALES, "approver", ["send_mail"])).state);
+
 const verifyRead = (accountEmail = SALES) =>
   send("approver", { action: "verify_read", accountEmail });
 
 const disconnect = (accountEmail = SALES) =>
   send("approver", { action: "disconnect", accountEmail });
+
+const readGoogle = (capability?: GoogleConsent.GoogleCapability) =>
+  consent.executeGoogleRead(
+    SALES,
+    {
+      ...buildDeps(),
+      config: google.loadGoogleConsentConfig((name) => env[name]),
+      provider,
+    },
+    capability,
+  );
+
+const toChallenge = (verifier: string) =>
+  createHash("sha256").update(verifier).digest("base64url");
 
 const readVault = (kind: "state" | "connection" | "credential") =>
   [...vault.secrets]
@@ -531,12 +556,16 @@ describe("state validation", () => {
 });
 
 describe("minimal scopes and account binding", () => {
-  it("requests exactly the two read scopes for the chosen account", async () => {
+  it("requests identity and the two read scopes by default for the chosen account", async () => {
     const { url } = await start();
 
     expect(url.origin + url.pathname).toBe(ENV.GOOGLE_OAUTH_AUTH_URL);
-    expect(url.searchParams.get("scope")).toBe(`${GMAIL} ${CALENDAR}`);
-    expect(url.searchParams.get("include_granted_scopes")).toBe("false");
+    expect(url.searchParams.get("scope")).toBe(
+      `openid email ${GMAIL} ${CALENDAR}`,
+    );
+    expect(url.searchParams.get("access_type")).toBe("offline");
+    expect(url.searchParams.get("prompt")).toBe("consent");
+    expect(url.searchParams.get("include_granted_scopes")).toBe("true");
     expect(url.searchParams.get("login_hint")).toBe(SALES);
     expect(url.searchParams.get("redirect_uri")).toBe(REDIRECT);
   });
@@ -548,7 +577,12 @@ describe("minimal scopes and account binding", () => {
       { scopes: [GMAIL, CALENDAR, "https://mail.google.com/"] },
       "scope_excessive",
     ],
-    ["a missing scope", { scopes: [GMAIL] }, "scope_insufficient"],
+    ["identity scopes alone", { scopes: IDENTITY }, "scope_insufficient"],
+    [
+      "a callback without a refresh token",
+      { grant: { ...buildExchange().grant, refreshToken: null } },
+      "offline_access_missing",
+    ],
     [
       "an unverified email",
       { identity: { ...identity, emailVerified: false } },
@@ -589,6 +623,7 @@ describe("minimal scopes and account binding", () => {
 
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("subject_already_bound");
+    expect(provider.revokeGrant).not.toHaveBeenCalled();
     expect(await readStatus(EVENTS)).toMatchObject({ status: "not_connected" });
     expect(readVault("credential")).toHaveLength(1);
   });
@@ -622,15 +657,135 @@ describe("minimal scopes and account binding", () => {
   });
 });
 
+describe("incremental consent", () => {
+  const withoutRefreshToken = {
+    ...buildExchange().grant,
+    accessToken: "SYNTH-ACCESS-2",
+    refreshToken: null,
+  };
+
+  it("adding send_mail keeps read access", async () => {
+    await connect();
+    provider.exchangeCode.mockResolvedValue(
+      buildExchange({
+        scopes: [SEND, ...IDENTITY, CALENDAR, GMAIL],
+        grant: withoutRefreshToken,
+      }),
+    );
+
+    const { url, state } = await start(SALES, "approver", ["send_mail"]);
+    const added = await callback(state);
+
+    expect(url.searchParams.get("scope")).toBe(`openid email ${SEND}`);
+    expect(url.searchParams.get("include_granted_scopes")).toBe("true");
+    expect(url.searchParams.has("prompt")).toBe(false);
+    expect(added.status).toBe(200);
+    expect(readVault("credential")).toEqual([
+      { ...withoutRefreshToken, refreshToken: "SYNTH-REFRESH-1" },
+    ]);
+    expect((await verifyRead()).status).toBe(200);
+    await expect(readGoogle("send_mail")).resolves.toMatchObject({
+      connection: { status: "connected" },
+    });
+    expect(await readStatus()).toMatchObject({
+      status: "connected",
+      scopes: [GMAIL, CALENDAR, SEND],
+    });
+    expect(provider.revokeGrant).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Google returns the earlier scopes", [...IDENTITY, GMAIL, CALENDAR], null],
+    ["Google returns no capability", IDENTITY, "scope_insufficient"],
+    [
+      "Google leaves out an earlier scope",
+      [...IDENTITY, SEND],
+      "scope_insufficient",
+    ],
+    ["the person never comes back", null, null],
+  ])(
+    "denying send_mail leaves the earlier access intact when %s",
+    async (_case, scopes, code) => {
+      await connect();
+      const { state } = await start(SALES, "approver", ["send_mail"]);
+      if (scopes) {
+        provider.exchangeCode.mockResolvedValue(
+          buildExchange({ scopes, grant: withoutRefreshToken }),
+        );
+        const denied = await callback(state);
+        expect(denied.body.code ?? null).toBe(code);
+      }
+
+      const read = await verifyRead();
+
+      expect(read.status).toBe(200);
+      expect(read.body.data.connection.scopes).toEqual([GMAIL, CALENDAR]);
+      await expect(readGoogle("send_mail")).rejects.toMatchObject({
+        code: "capability_missing",
+        status: 403,
+      });
+      expect(await readStatus()).toMatchObject({ status: "connected" });
+      expect(readVault("credential")).toMatchObject([
+        { refreshToken: "SYNTH-REFRESH-1" },
+      ]);
+      // Google revokes per person and app, so this would end the earlier access.
+      expect(provider.revokeGrant).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the earlier grant when the store fails during the callback", async () => {
+    await connect();
+    provider.exchangeCode.mockImplementationOnce(async () => {
+      vault.failOn = "vault.decrypted_secrets";
+      return buildExchange();
+    });
+
+    const failed = await addSendMail();
+    vault.failOn = null;
+
+    expect(failed.body.code).toBe("storage_error");
+    expect(provider.revokeGrant).not.toHaveBeenCalled();
+    expect((await verifyRead()).status).toBe(200);
+  });
+
+  it("proves the code exchange with the verifier behind the S256 challenge", async () => {
+    const { url, state } = await start();
+    await callback(state);
+
+    const [{ codeVerifier }] = provider.exchangeCode.mock.calls[0];
+    expect(codeVerifier).toMatch(/^[\w-]{43}$/);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(
+      toChallenge(codeVerifier),
+    );
+    expect([url.toString(), ...logs].join("\n")).not.toContain(codeVerifier);
+  });
+
+  it.each([
+    ["an empty list", []],
+    ["an unknown name", ["read_mail", "toString"]],
+    ["a scope instead of a name", [SEND]],
+    ["text", "send_mail"],
+    ["null", null],
+  ])("rejects %s as capabilities", async (_case, capabilities) => {
+    const response = await send("approver", {
+      action: "start",
+      accountEmail: SALES,
+      redirectUri: REDIRECT,
+      capabilities,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("invalid_input");
+    expect(vault.secrets.size).toBe(0);
+  });
+});
+
 describe("guarded reads, revocation and disconnect", () => {
   it("reads through the stored grant and returns data only to server callers", async () => {
     await connect();
 
-    const result = await consent.executeGoogleRead(SALES, {
-      ...buildDeps(),
-      config: google.loadGoogleConsentConfig((name) => env[name]),
-      provider,
-    });
+    const result = await readGoogle();
 
     expect(result.data).toEqual([MAILBOX_MARKER]);
     expect(provider.readWithGrant).toHaveBeenCalledWith({
@@ -664,18 +819,68 @@ describe("guarded reads, revocation and disconnect", () => {
     expect((await verifyRead()).status).toBe(200);
   });
 
-  it("keeps a newer connection when a read on the replaced grant reports revocation", async () => {
+  it.each([
+    ["revoked", { ok: false, reason: "revoked" }, 2],
+    ["ok", { ok: true, data: [MAILBOX_MARKER] }, 1],
+  ])(
+    "a read whose grant is replaced mid-call reports the current connection (%s)",
+    async (_case, result, reads) => {
+      await connect();
+      provider.readWithGrant.mockImplementationOnce(async () => {
+        provider.exchangeCode.mockResolvedValue(
+          buildExchange({ scopes: [GMAIL, CALENDAR, SEND] }),
+        );
+        await addSendMail();
+        return result;
+      });
+
+      const response = await verifyRead();
+
+      const { status, scopes } = await readStatus();
+      expect(response.status).toBe(200);
+      expect(response.body.data.connection).toMatchObject({ status, scopes });
+      expect(status).toBe("connected");
+      expect(scopes).toEqual([GMAIL, CALENDAR, SEND]);
+      expect(provider.readWithGrant).toHaveBeenCalledTimes(reads);
+      expect(readVault("credential")).toHaveLength(1);
+    },
+  );
+
+  it("stops after one retry when the grant is replaced during both reads", async () => {
     await connect();
-    provider.readWithGrant.mockImplementationOnce(async () => {
+    provider.readWithGrant.mockImplementation(async () => {
       await connect();
       return { ok: false, reason: "revoked" };
     });
 
-    await verifyRead();
+    const response = await verifyRead();
 
+    expect(response.body.code).toBe("provider_error");
+    expect(provider.readWithGrant).toHaveBeenCalledTimes(2);
     expect(await readStatus()).toMatchObject({ status: "connected" });
-    expect(readVault("credential")).toHaveLength(1);
   });
+
+  it.each([
+    ["ok", { ok: true, data: [MAILBOX_MARKER] }],
+    ["revoked", { ok: false, reason: "revoked" }],
+    ["provider_error", { ok: false, reason: "provider_error" }],
+  ])(
+    "a read whose account is disconnected mid-call reports disconnected (%s)",
+    async (_case, result) => {
+      await connect();
+      provider.readWithGrant.mockImplementationOnce(async () => {
+        await disconnect();
+        return result;
+      });
+
+      const response = await verifyRead();
+
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({ code: "connection_disconnected" });
+      expect(response.body.data).toBeUndefined();
+      expect(await readStatus()).toMatchObject({ status: "disconnected" });
+    },
+  );
 
   it("keeps the connection on a temporary provider error", async () => {
     await connect();
@@ -700,11 +905,14 @@ describe("guarded reads, revocation and disconnect", () => {
       },
     ],
     [
-      "the stored scopes no longer match",
+      "a stored scope is not a known capability",
       "scopes_changed",
       () => {
         for (const [name, value] of vault.secrets) {
-          vault.secrets.set(name, value.replace(`,"${CALENDAR}"`, ""));
+          vault.secrets.set(
+            name,
+            value.replace(CALENDAR, "https://mail.google.com/"),
+          );
         }
       },
     ],
@@ -968,7 +1176,9 @@ describe("simulated Google identity in test mode", () => {
       client_id: TEST_ENV.GOOGLE_OAUTH_CLIENT_ID,
       redirect_uri: TEST_REDIRECT,
       response_type: "code",
-      scope: `${GMAIL} ${CALENDAR}`,
+      scope: `openid email ${GMAIL} ${CALENDAR}`,
+      code_challenge: toChallenge("synthetic-verifier"),
+      code_challenge_method: "S256",
       state: "synthetic-state",
       login_hint: TEST_SALES,
       ...overrides,
@@ -1091,7 +1301,9 @@ describe("simulated Google identity in test mode", () => {
     ["login_hint", "other@example.invalid", 403],
     ["state", "", 400],
     ["state", "a".repeat(5000), 400],
-    ["scope", GMAIL, 400],
+    ["scope", "openid email", 400],
+    ["code_challenge", "", 400],
+    ["code_challenge_method", "plain", 400],
     ["scope", `${GMAIL} ${CALENDAR} https://mail.google.com/`, 400],
   ])(
     "refuses a simulated consent request with %s %j",
@@ -1103,6 +1315,89 @@ describe("simulated Google identity in test mode", () => {
       expect(vault.secrets.size).toBe(0);
     },
   );
+
+  const grantThroughConsent = async (
+    capabilities?: string[],
+    editConsentUrl: (url: URL) => void = () => {},
+  ) => {
+    const { body } = await sendDeployed({
+      action: "start",
+      accountEmail: TEST_SALES,
+      redirectUri: TEST_REDIRECT,
+      capabilities,
+    });
+    const url = new URL(body.data.authorizationUrl);
+    editConsentUrl(url);
+    const { headers } = await openConsent(url);
+    const { searchParams } = new URL(headers.get("location")!);
+    return sendDeployed({
+      action: "callback",
+      state: searchParams.get("state"),
+      code: searchParams.get("code"),
+    });
+  };
+
+  it.each([
+    [
+      "adds a capability through the simulated consent",
+      undefined,
+      ["send_mail"],
+    ],
+    [
+      "adds a capability alongside the earlier ones through the simulated consent",
+      undefined,
+      ["read_mail", "read_calendar", "send_mail"],
+    ],
+    [
+      "keeps an added capability on a default reconnect through the simulated consent",
+      ["read_mail", "read_calendar", "send_mail"],
+      undefined,
+    ],
+  ])("%s", async (_case, earlier, requested) => {
+    await grantThroughConsent(earlier);
+
+    const { status, body } = await grantThroughConsent(requested);
+
+    expect({ status, code: body.code }).toEqual({ status: 200 });
+    expect(body.data.connection).toMatchObject({
+      status: "connected",
+      scopes: [GMAIL, CALENDAR, SEND],
+    });
+    const read = await sendDeployed({
+      action: "verify_read",
+      accountEmail: TEST_SALES,
+    });
+    expect(read.status).toBe(200);
+  });
+
+  it("does not restore earlier access through a simulated consent after a disconnect", async () => {
+    await grantThroughConsent(["read_mail", "read_calendar", "send_mail"]);
+    await sendDeployed({ action: "disconnect", accountEmail: TEST_SALES });
+
+    const { body } = await grantThroughConsent();
+
+    expect(body.data.connection).toMatchObject({
+      status: "connected",
+      scopes: [GMAIL, CALENDAR],
+    });
+  });
+
+  it("refuses a simulated consent that leaves out the earlier access", async () => {
+    await grantThroughConsent();
+
+    const { status, body } = await grantThroughConsent(["send_mail"], (url) =>
+      url.searchParams.delete("include_granted_scopes"),
+    );
+
+    expect(status).toBe(403);
+    expect(body.code).toBe("scope_insufficient");
+    expect(readVault("connection")).toEqual([
+      expect.objectContaining({
+        status: "connected",
+        scopes: [GMAIL, CALENDAR],
+      }),
+    ]);
+  });
 
   it("only answers a simulated consent page load", async () => {
     const response = await openConsent(consentUrl(), "POST");

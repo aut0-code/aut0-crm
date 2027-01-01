@@ -3,6 +3,7 @@
 ## Source paths
 
 - `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
+- `src/components/atomic-crm/login/googleConsentReturn.ts`
 - `src/components/atomic-crm/providers/supabase/workspace-access.ts`
 - `supabase/functions/users/index.ts`, `roster.ts`
 - `supabase/functions/google-connect/index.ts`, `testProvider.ts`, `supabase/functions/_shared/googleConsent.ts`
@@ -18,7 +19,7 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
 The Google steps use simulated consent and need slot 0, because the committed redirect and consent addresses name ports 5175 and 54341. This must print `4`. If it does not, or the lane has another slot, report the Google steps BLOCKED.
 
 ```sh
-grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/#/settings,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
+grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
 ```
 
 Run the seed from the checkout before each screen size. It adds an admin, an approver and an ordinary member, and replaces the lane's saved configuration with one whose task types include a custom `Site visit`.
@@ -109,7 +110,7 @@ const db = createClient(url, key, { auth: { persistSession: false } });
 const signIn = await db.auth.signInWithPassword({ email: ordinary.email, password });
 if (signIn.error) throw signIn.error;
 const invitation = { email: `denied-${marker}@example.invalid`, first_name: "Denied", last_name: "Invitee", disabled: false, administrator: false };
-const start = { action: "start", accountEmail: "events@example.invalid", redirectUri: "http://127.0.0.1:5175/#/settings" };
+const start = { action: "start", accountEmail: "events@example.invalid", redirectUri: "http://127.0.0.1:5175/" };
 for (const [change, name, method, body] of [
   ["invite", "users", "POST", invitation],
   ["revoke Avery", "users", "PATCH", { sales_id: approver.id, disabled: true }],
@@ -152,7 +153,7 @@ Run the steps at 1280×800, then clear the connections, seed again and repeat th
    ```
 
 10. Log out and sign in as the approver, then open `<settings>`. **Google connections** lists `sales@example.invalid` and `events@example.invalid`. Both read `Not connected`, and `Not synced yet` for Gmail and for Calendar. Each has a **Connect** button.
-11. Using only the keyboard, press **Connect** on `sales@example.invalid`. Focus stays visible. The simulated consent returns to `/#/settings`. That account reads `Connected`, `Gmail read-only` and `Calendar read-only`, with its Gmail and Calendar sync state, **Reconnect** and **Disconnect**. `events@example.invalid` is unchanged. The address no longer holds `code` or `state`, and the page shows no token, credential or scope address. Reload: the account is still `Connected` and no error appears. The `google-connect` read shows `connected` with the two read-only scopes.
+11. Using only the keyboard, press **Connect** on `sales@example.invalid`. Focus stays visible. The simulated consent returns to the app root, which opens `/#/settings`. That account reads `Connected`, `Gmail read-only` and `Calendar read-only`, with its Gmail and Calendar sync state, **Reconnect** and **Disconnect**. `events@example.invalid` is unchanged. The address no longer holds `code` or `state`, and the page shows no token, credential or scope address. Reload: the account is still `Connected` and no error appears. The `google-connect` read shows `connected` with the two read-only scopes.
 12. Log out, sign in as the ordinary member and open `<settings>`. **Google connections** shows the same accounts and states, with no **Connect**, **Reconnect** or **Disconnect** button.
 13. Run the independent reads, then the direct requests above, then the reads again. The direct requests print `401 Not Authorized` for the invitation and for revoking Avery, and `403 approval_forbidden` for connecting and for disconnecting. Both reads are the same as before: there is no `denied-` account, Avery is not disabled, `sales@example.invalid` is still `connected` and `events@example.invalid` is still `not_connected`.
 14. Sign in as the approver again and press **Disconnect** on `sales@example.invalid`. It reads `Disconnected`, has **Reconnect** and no **Disconnect**. Reload: it is still `Disconnected` with **Reconnect**. The `google-connect` read shows `disconnected` with no scopes.

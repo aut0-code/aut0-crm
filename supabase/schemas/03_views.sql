@@ -529,7 +529,8 @@ select
   entry.draft_id,
   entry.deal_id,
   entry.event_id,
-  entry.inbox_address
+  entry.inbox_address,
+  entry.outcome
 from (
   select
     'contact_note.' || note.id || '.' || member.company_id as id,
@@ -552,7 +553,8 @@ from (
     null::bigint as draft_id,
     null::bigint as deal_id,
     null::bigint as event_id,
-    null::text as inbox_address
+    null::text as inbox_address,
+    null::text as outcome
   from public.contact_notes as note
   join current_company_contacts as member on member.contact_id = note.contact_id
   left join lateral (
@@ -584,7 +586,8 @@ from (
       select case when count(*) = 1 then min(channel.value) end
       from public.contact_channels as channel
       where channel.company_id = event.company_id and channel.kind = 'email' and channel.retired_at is null
-    ) end as inbox_address
+    ) end as inbox_address,
+    event.outcome
   from (
     select id as event_id, company_id, contact_id
     from public.crm_activity_events
@@ -626,7 +629,8 @@ from (
     addressed.draft_id,
     null::bigint as deal_id,
     null::bigint as event_id,
-    null::text as inbox_address
+    null::text as inbox_address,
+    null::text as outcome
   from (
     select distinct on (draft.id, member.company_id)
       draft.id as draft_id, member.company_id, recipient.contact_id, recipient.subject,
@@ -655,7 +659,8 @@ from (
     null::bigint as draft_id,
     deal.id as deal_id,
     null::bigint as event_id,
-    null::text as inbox_address
+    null::text as inbox_address,
+    null::text as outcome
   from public.deals as deal
   left join lateral (
     select audit.actor_type, audit.actor_sales_id
@@ -686,7 +691,8 @@ from (
     null::bigint as draft_id,
     deal.id as deal_id,
     null::bigint as event_id,
-    null::text as inbox_address
+    null::text as inbox_address,
+    null::text as outcome
   from public.deal_notes as note
   join public.deals as deal on deal.id = note.deal_id
   left join lateral (
@@ -717,7 +723,8 @@ from (
     null::bigint as draft_id,
     null::bigint as deal_id,
     null::bigint as event_id,
-    null::text as inbox_address
+    null::text as inbox_address,
+    null::text as outcome
   from public.companies as added
   left join lateral (
     select audit.actor_type, audit.actor_sales_id
