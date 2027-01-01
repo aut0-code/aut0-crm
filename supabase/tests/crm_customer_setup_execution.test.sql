@@ -6,7 +6,7 @@ set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(93);
+select plan(102);
 
 create function pg_temp.attempt(p_role text, p_sql text, p_user_id uuid default null, p_app_metadata jsonb default '{}')
 returns text
@@ -425,7 +425,8 @@ select id, customer_id, status, app_org_id, case when id <> -19 then 'synthetic-
 from (values
   (-11, -11, 'open', null), (-12, -12, 'open', null), (-13, -13, 'open', null), (-14, -14, 'open', null),
   (-15, -15, 'open', 'org-synthetic-earlier-link'), (-16, -16, 'open', null), (-17, -17, 'needs_confirmation', null),
-  (-18, null, 'pending_review', null), (-19, -19, 'open', null), (-20, -11, 'needs_confirmation', null)
+  (-18, null, 'pending_review', null), (-19, -19, 'open', null), (-20, -11, 'needs_confirmation', null),
+  (-21, -21, 'open', null)
 ) as listed(id, customer_id, status, app_org_id);
 insert into public.companies (id, name, logo, fixture_run_id)
 select id, 'Synthetic Practice ' || id, '{}', run_id from setup_case;
@@ -470,6 +471,17 @@ begin
       and request.customer_id = (v_linked ->> 'customer_id')::bigint
   ), case when (v_linked ->> 'replayed')::boolean then 'replayed' end);
 end;
+$$;
+
+create function pg_temp.link_after_move(p_key text, p_setup_id bigint, p_customer_id bigint)
+returns text
+language sql
+as $$
+  update public.crm_customer_setups
+  set customer_id = p_customer_id, version = version + 1,
+    status = case when p_customer_id is null then 'pending_review' else 'open' end
+  where id = p_setup_id;
+  select pg_temp.link(p_key, p_setup_id);
 $$;
 
 create function pg_temp.recorded(p_customer_id bigint)
@@ -592,11 +604,22 @@ select set_eq('select * from public.crm_customer_setups', 'select * from setups_
 select set_eq('select id from public.crm_customers', 'select id from customer_ids_before', 'linking inserts no customer');
 select is(pg_temp.outbound(), counts, 'linking sends no invitation, message or request') from outbound_before;
 
-update public.crm_customer_setups set customer_id = -16 where id = -11;
-select is(
-  pg_temp.link('new-1', -11), '22023 crm_customer_setup_conflict',
-  'a key does not replay another customer''s link after the setup moves'
-);
+delete from crm_private.aut0_app_simulator where request_id is null and fixture_run_id = 'synthetic-customer-setup';
+select pg_temp.script('delayed', 'created', 'org-synthetic-undelivered');
+select is(pg_temp.link('moved-1', -21), 'pending #1', 'a customer waits for its link while its setup moves');
+select is(pg_temp.link_after_move(key, setup_id, customer_id), expected, label)
+from (values
+  (1, 'moved-1', -21, -13, '22023 crm_customer_setup_conflict', 'a pending key does not replay another customer''s link'),
+  (2, 'moved-1', -21, -16, '22023 crm_customer_setup_conflict', 'a pending key does not replay an unlinked customer'),
+  (3, 'moved-1', -21, null, '22023 crm_customer_setup_conflict', 'a pending key does not replay a setup without a customer'),
+  (4, 'moved-1', -21, -21, 'pending #1 replayed', 'a pending key replays at a later version of its customer''s setup'),
+  (5, 'new-1', -11, -16, '22023 crm_customer_setup_conflict', 'a linked key does not replay an unlinked customer'),
+  (6, 'new-1', -11, -13, '22023 crm_customer_setup_conflict', 'a linked key does not replay another customer''s link'),
+  (7, 'linked-1', -15, -13, '22023 crm_customer_setup_conflict', 'a key without a request does not replay another customer''s link'),
+  (8, 'linked-1', -15, -15, 'linked org-synthetic-earlier-link replayed', 'a key without a request replays its own customer''s link')
+) as move(position, key, setup_id, customer_id, expected, label)
+order by position;
+select is(pg_temp.recorded(-21), '#1 pending 1 sent', 'replays around a move send nothing');
 
 select * from finish();
 rollback;

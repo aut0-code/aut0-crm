@@ -1,5 +1,15 @@
+alter table public.crm_request_keys
+  drop constraint if exists crm_request_keys_result_entity_type_check;
+alter table public.crm_request_keys
+  add constraint crm_request_keys_result_entity_type_check
+  check (result_entity_type in (
+    'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+    'tasks', 'tags', 'sales', 'configuration', 'crm_activity_events', 'crm_outreach_draft_revisions',
+    'crm_customer_setups', 'crm_customers'
+  ));
+
 -- SECURITY DEFINER: members cannot write customers or requests. Each call returns the customer's current link,
--- and a pending request is resent under its own id.
+-- and a pending request is resent under its own id. A key names the customer it linked, and replays only for it.
 CREATE OR REPLACE FUNCTION "public"."execute_customer_setup"("p_request_key" "text", "p_setup_id" bigint, "p_expected_version" integer) RETURNS TABLE("setup_id" bigint, "customer_id" bigint, "link_state" "text", "app_org_id" "text", "request_id" "uuid", "replayed" boolean)
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -52,6 +62,10 @@ begin
     raise exception using
       errcode = '22023', message = 'customer setup not found', hint = 'crm_customer_setup_not_found';
   end if;
+  if v_claim.replayed and v_claim.result_entity_id is distinct from v_setup.customer_id then
+    raise exception using
+      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+  end if;
   select customer.* into v_customer
   from public.crm_customers as customer
   where customer.id = v_setup.customer_id
@@ -64,11 +78,6 @@ begin
   limit 1
   for update;
   v_org_id := coalesce(v_customer.app_org_id, v_request.app_org_id);
-
-  if v_org_id is null and v_claim.replayed and v_request.id is null then
-    raise exception using
-      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
-  end if;
 
   if v_org_id is null and not v_claim.replayed then
     if v_request.state is distinct from 'pending' then
@@ -99,7 +108,7 @@ begin
 
   if not v_claim.replayed then
     perform crm_private.complete_request_key(
-      'execute_customer_setup', p_request_key, v_request_hash, 'crm_customer_setups', v_setup.id,
+      'execute_customer_setup', p_request_key, v_request_hash, 'crm_customers', v_setup.customer_id,
       coalesce(v_request.request_id, gen_random_uuid())
     );
   end if;
