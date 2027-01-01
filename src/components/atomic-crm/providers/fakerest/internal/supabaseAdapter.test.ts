@@ -320,6 +320,24 @@ describe("getList", () => {
   });
 });
 
+describe("the null filter of a list address", () => {
+  it.each([
+    ["sales_id@is", "sales_id_eq"],
+    ["sales_id@not.is", "sales_id_neq"],
+  ])("reads the text null after %s as null", async (key, fakeRestKey) => {
+    const getList = vi.fn().mockResolvedValueOnce({ data: [], total: 0 });
+    const adapter = withSupabaseFilterAdapter({
+      getList,
+    } as unknown as DataProvider);
+
+    await adapter.getList("contacts", { filter: { [key]: "null" } });
+
+    expect(getList).toHaveBeenCalledWith("contacts", {
+      filter: { [fakeRestKey]: null },
+    });
+  });
+});
+
 describe("getManyReference", () => {
   it("should transform @eq", async () => {
     const getManyReference = vi.fn();

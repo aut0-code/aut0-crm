@@ -2,6 +2,9 @@ import { transformContainsFilter } from "./transformContainsFilter";
 import { transformInFilter } from "./transformInFilter";
 import { transformOrFilter } from "./transformOrFilter";
 
+// PostgREST reads the text "null" after the is operator as null.
+const parseIsValue = (value: unknown) => (value === "null" ? null : value);
+
 export function transformFilter(filter: Record<string, any>) {
   if (!filter) {
     return undefined;
@@ -24,12 +27,12 @@ export function transformFilter(filter: Record<string, any>) {
     }
 
     if (key.endsWith("@is")) {
-      transformedFilters[`${key.slice(0, -3)}_eq`] = value;
+      transformedFilters[`${key.slice(0, -3)}_eq`] = parseIsValue(value);
       continue;
     }
 
     if (key.endsWith("@not.is")) {
-      transformedFilters[`${key.slice(0, -7)}_neq`] = value;
+      transformedFilters[`${key.slice(0, -7)}_neq`] = parseIsValue(value);
       continue;
     }
 

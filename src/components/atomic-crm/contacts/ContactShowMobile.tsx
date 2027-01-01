@@ -17,6 +17,7 @@ import { isDone } from "../tasks/tasksPredicate";
 import { useTasksByDueDate } from "../tasks/useFollowUps";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
+import { ContactAccountManager } from "./ContactAccountManager";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
 import { ContactEditSheet } from "./ContactEditSheet";
 import {
@@ -236,6 +237,9 @@ const ContactDetails = ({ record }: { record: Contact }) => {
     <>
       <AsideSection title={translate("resources.notes.fields.status")}>
         <ContactStatusSelector />
+      </AsideSection>
+      <AsideSection title={translate("resources.contacts.fields.sales_id")}>
+        <ContactAccountManager contact={record} />
       </AsideSection>
       <AsideSection
         title={translate("resources.contacts.field_categories.personal_info")}
