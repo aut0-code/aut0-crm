@@ -63,10 +63,38 @@ describe("assistant", () => {
     "138 1234. 5678",
     "+49 1512 3456. 789",
     "01512 3456. 789",
+    "555\n01\n23",
+    "555-01. 23",
+    "+49 1512 3456. 2024",
   ])("core: sends no part of a phone number split as %j", (phone) => {
-    expect(removeContactDetails(`Call ${phone} after lunch.`)).toBe(
-      "Call [removed] after lunch.",
-    );
+    for (const rest of [
+      " after lunch.",
+      " please.",
+      ", ask for Amy.",
+      " to schedule.",
+      " Ask for Amy.",
+      " thanks.",
+      " weekdays.",
+      " and ask the providers.",
+      " - ask for Amy.",
+      " works best.",
+      " is best.",
+      " Amy Jones.",
+      ".",
+      "",
+    ]) {
+      expect(removeContactDetails(`Call ${phone}${rest}`)).toBe(
+        `Call [removed]${rest}`,
+      );
+    }
+  });
+
+  it("core: takes no evidence from the end of a split phone number", () => {
+    const research_summary = "Call +49 1512 3456. 2024 to schedule.";
+
+    expect(
+      findUnverified({ body: "You opened in 2024." }, { research_summary }),
+    ).toEqual(["2024"]);
   });
 
   it.each([
@@ -76,6 +104,18 @@ describe("assistant", () => {
     "$1,200,000",
     "Moved 123456 rows in 2024-2025 and paid $1,200,000. 2026 is open. Free on 2026-12-01 15:00 or 12/02/2026.",
     "2026-12-02T16:00:00.123456+00:00",
+    "Moved 123456. 120 providers left.",
+    "Moved 123456\n1,200 new and busy providers joined.",
+    "Moved 123456. 2026 was better.",
+    "Moved 12000. 15000 claims are open.",
+    "Reached 1500. 120 providers joined.",
+    "Reached 1500. 1200 providers joined.",
+    "Reached 1500. 120-150 providers joined.",
+    "Reached 1500. 120 on staff.",
+    "Reached 1500. 100 at the main site and 20 at the branch.",
+    "Reached 1500. 120.",
+    "From 2024. 120 providers left.",
+    "From 2024. 12-month plans start.",
   ])("core: keeps dates, amounts and short numbers in CRM text %j", (text) => {
     expect(removeContactDetails(text)).toBe(text);
   });
@@ -118,6 +158,15 @@ describe("assistant", () => {
     ["Call +33 1 23 45 01 00. 120 on staff.", "120 on staff."],
     ["Call 555. 0100. 120 on staff.", "120 on staff."],
     ["Call 555-0100. 120.", "120."],
+    ["Call 555-0100 (12-provider group).", "(12-provider group)."],
+    ["Call 555-0100 (12+ providers).", "(12+ providers)."],
+    ["Call 555-0100 (120 on staff).", "(120 on staff)."],
+    ["Call 555-0100 (40% growth).", "(40% growth)."],
+    ["Call 555-0100 (1,200 claims).", "(1,200 claims)."],
+    ["Call 555-0100 (10-20 providers).", "(10-20 providers)."],
+    ["Call 138 0100. 120 providers asked.", "120 providers asked."],
+    ["Call +65 6123 0100. 120 providers asked.", "120 providers asked."],
+    ["Call +65 6123 0100. 1 provider asked.", "1 provider asked."],
   ])("core: keeps the facts beside a phone number in %j", (text, kept) => {
     const sent = removeContactDetails(text);
 
@@ -158,6 +207,11 @@ describe("assistant", () => {
     ["You wrote on 2026-11-21.", ["2026-11-21"]],
     ["Write to help@example.invalid.", ["help@example.invalid"]],
     ["Call 555-0199 today.", ["555-0199"]],
+    ["Dr. Jones may help.", ["Jones"]],
+    ["Please ask Mrs. Jones.", ["Mrs", "Jones"]],
+    ["J. Jones may help.", ["Jones"]],
+    ["It works, e.g. Jones uses it.", ["Jones"]],
+    ["It ended. Thanks for asking.", []],
     ["Book at https://example.invalid/demo.", ["https://example.invalid/demo"]],
     ["Book at example.invalid/demo.", ["example.invalid/demo"]],
   ])("core: finds what the facts do not hold in %j", (text, unverified) => {
@@ -333,6 +387,126 @@ describe("assistant", () => {
       ["30"],
     ],
     ["Has 30 providers.", "Your 30 providers, not all of them busy.", ["30"]],
+    ...[
+      "You pay $500 per provider without onboarding.",
+      "You pay $500 per provider if you renew.",
+      "You pay $500 per provider.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 per provider with onboarding.",
+      body,
+      ["$500"],
+    ]),
+    [
+      "They pay $500 per provider with onboarding.",
+      "You pay $500 for each provider with onboarding.",
+      ["$500"],
+    ],
+    [
+      "They pay $500 per provider with onboarding.",
+      "You pay $500 per provider with onboarding.",
+      [],
+    ],
+    [
+      "They pay $500 per provider if they renew.",
+      "You pay $500 per provider until you renew.",
+      ["$500"],
+    ],
+    [
+      "They pay $500 per provider.",
+      "You pay $500 per provider without it.",
+      ["$500"],
+    ],
+    ["Has 1 site with onboarding.", "Your 1 site without onboarding.", ["1"]],
+    [
+      "They do not pay $500 a month.",
+      "With no setup fee, you pay $500 a month.",
+      ["$500"],
+    ],
+    [
+      "Without onboarding, they pay $500 a month.",
+      "You do not pay $500 a month.",
+      ["$500"],
+    ],
+    ["They do not pay $500 a month.", "You don't pay $500 a month.", []],
+    [
+      "They don't have 30 providers.",
+      "With no delay, your 30 providers can start.",
+      ["30"],
+    ],
+    ["They don't have 30 providers.", "You do not have 30 providers.", []],
+    [
+      "They pay $500 a month across clinics.",
+      "You pay $500 a month across hospitals.",
+      ["$500"],
+    ],
+    [
+      "They pay $500 a month across clinics.",
+      "You pay $500 a month across clinics.",
+      [],
+    ],
+    ...[
+      "You pay $500 a month, waived for each provider.",
+      "You pay $500 a month for each provider, because they work part time.",
+      "You pay $500 a month for each provider, since they work part time.",
+      "You pay $500 a month for each provider, but it is waived.",
+      "You pay $500 a month for each provider under the trial.",
+      "You pay $500 a month for each provider and only in spring.",
+      "You pay $500 a month for each provider, and we waive it.",
+      "You pay $500 a month for each provider and you can skip it.",
+      "After the trial, you pay $500 a month for each provider.",
+      "From spring, you pay $500 a month for each provider.",
+      "Because you work part time, you pay $500 a month for each provider.",
+      "Under the trial you pay $500 a month for each provider.",
+      "You do not pay\n$500 a month for each provider.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 a month for each provider.",
+      body,
+      ["$500"],
+    ]),
+    ...[
+      "As agreed, you pay $500 a month for each provider.",
+      "You pay $500 a month for each provider today.",
+      "Because you pay $500 a month for each provider, I can help.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 a month for each provider and use Northgate RCM.",
+      body,
+      [],
+    ]),
+    [
+      "Dr. Smith gets $500 a month.",
+      "You don't pay Dr. Smith $500 a month.",
+      ["$500"],
+    ],
+    [
+      "Dr. Smith gets $500 a month.",
+      "If Dr. Smith approves, you pay $500 a month.",
+      ["$500"],
+    ],
+    [
+      "They pay $500 a month for Dr. Smith.",
+      "You pay $500 a month for Dr. Smith, not per provider.",
+      ["$500"],
+    ],
+    [
+      "They pay $500 a month for Dr. Smith.",
+      "You pay $500 a month for Dr. Jones.",
+      ["$500", "Jones"],
+    ],
+    [
+      "They pay $500 a month for Dr. Smith.",
+      "You pay $500 a month for Dr. Smith.",
+      [],
+    ],
+    [
+      "They pay $500 a month.",
+      "You skip some fees, e.g. $500 a month, if you renew.",
+      ["$500"],
+    ],
+    [
+      "They pay Acme Inc. $500 a month.",
+      "You don't pay Acme Inc. $500 a month.",
+      ["$500"],
+    ],
   ])(
     "core: marks a changed rate condition or negation when %j becomes %j",
     (research_summary, body, unverified) => {
