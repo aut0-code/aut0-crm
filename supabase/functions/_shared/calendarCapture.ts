@@ -1,6 +1,20 @@
 import { z } from "../_vendor/esm/zod.js";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
 import {
+  followDecision,
+  listContactResponses,
+  listResponses,
+  mergeGuests,
+  pickResponse,
+  RESPONSE_STATUSES,
+  toGuestAccount,
+  type ContactResponse,
+  type HeldMeeting,
+  type ResponseStatus,
+  type StoredMeeting,
+  type UpdateReview,
+} from "./calendarReview.ts";
+import {
   sha256Hex,
   type GoogleSyncSink,
   type SyncEvent,
@@ -12,6 +26,8 @@ import {
   type SalesSummaryRecord,
 } from "./salesPrivacy.ts";
 
+export type { HeldMeeting, UpdateReview };
+
 const ACTIVITY_SOURCE = "google_calendar";
 const ACTIVITY_CHANNEL = "meeting";
 const EVENT_URL_PREFIX = "https://calendar.google.com/calendar/event?eid=";
@@ -20,20 +36,18 @@ const PRIVATE_VISIBILITIES = ["private", "confidential"];
 const KEY_LENGTH = 32;
 const MAX_LISTED_TEAMMATES = 20;
 
-const STATUS_LABELS = {
+const STATUS_LABELS: Record<ResponseStatus, string> = {
   needsAction: "Meeting invitation pending",
   tentative: "Meeting tentatively accepted",
   accepted: "Meeting accepted",
   declined: "Meeting declined",
-} as const;
+};
 const CANCELLED_LABEL = "Meeting cancelled";
 const WITHDRAWN_SUMMARY =
   "Meeting no longer tracked for this contact, because it became private or they left its guest list";
 const OPEN_SUMMARY = new RegExp(
   `^(?:${Object.values(STATUS_LABELS).join("|")}): (.+)$`,
 );
-
-type ResponseStatus = keyof typeof STATUS_LABELS;
 
 const isTimeZone = (value: string): boolean => {
   try {
@@ -58,9 +72,7 @@ const personSchema = z.object({
     .catch(""),
   self: z.boolean().catch(false),
   resource: z.boolean().catch(false),
-  responseStatus: z
-    .enum(["needsAction", "tentative", "accepted", "declined"])
-    .catch("needsAction"),
+  responseStatus: z.enum(RESPONSE_STATUSES).catch("needsAction"),
 });
 
 // Google can date a cancelled event in the year 0, which means that it has no date.
@@ -135,28 +147,6 @@ export type CalendarPage = {
   designatedAccounts: readonly string[];
 };
 
-/** A meeting with a guest address that does not identify one person. */
-export type HeldMeeting = SalesSummaryRecord & {
-  meeting_key: string;
-  account_key: string;
-  source_event_id: string;
-  /** Set when that guest accepted our invitation. */
-  interest: "meeting_accepted" | null;
-  /** Hashes of the shared addresses that accepted, so a later update can tell whose answer it changes. */
-  accepted_guest_keys: readonly string[];
-};
-
-/**
- * Must read and write through `query` and keep one item per meeting key. Calls
- * `update` with the stored item, or null, and stores the item it returns. A null
- * result drops the item.
- */
-export type UpdateReview = (
-  meetingKey: string,
-  update: (current: HeldMeeting | null) => Promise<HeldMeeting | null>,
-  query: Query,
-) => Promise<void>;
-
 type Outcome =
   | "logged"
   | "unchanged"
@@ -170,6 +160,16 @@ type Outcome =
 export type CalendarCaptureReport = Record<Outcome | "interest", number>;
 
 type EventResult = { outcome: Outcome; interest: number };
+
+type Guest = { key: string; email: string; response: ResponseStatus };
+
+type MeetingChange = {
+  meeting: Meeting;
+  guests: readonly Guest[];
+  view: MeetingView;
+  closableAccounts: readonly string[];
+  isNewVersion: boolean;
+};
 
 type Closure = {
   version: number | null;
@@ -399,9 +399,22 @@ const releaseReviewHeldBy = (
     query,
   );
 
-const pickResponse = (people: Person[]): ResponseStatus =>
-  people.find(({ responseStatus }) => responseStatus === "accepted")
-    ?.responseStatus ?? people[0].responseStatus;
+const readResponse = (summary: string): ResponseStatus | undefined =>
+  RESPONSE_STATUSES.find((status) =>
+    summary.startsWith(`${STATUS_LABELS[status]}: `),
+  );
+
+const keyGuests = (
+  meetingKey: string,
+  people: readonly Person[],
+): Promise<Guest[]> =>
+  Promise.all(
+    people.map(async ({ email, responseStatus }) => ({
+      key: await toKey(JSON.stringify([meetingKey, email])),
+      email,
+      response: responseStatus,
+    })),
+  );
 
 const listGuests = (
   { organizer, attendees }: Meeting,
@@ -417,19 +430,19 @@ const listGuests = (
 };
 
 const groupByContact = (
-  guests: Person[],
+  guests: readonly Guest[],
   { contactIds }: Directory,
-): Map<number, Person[]> => {
-  const known = guests.flatMap((guest) => {
-    const contactId = contactIds.get(guest.email);
-    return contactId == null ? [] : [{ contactId, guest }];
+): Map<number, ResponseStatus[]> => {
+  const known = guests.flatMap(({ email, response }) => {
+    const contactId = contactIds.get(email);
+    return contactId == null ? [] : [{ contactId, response }];
   });
   return new Map(
     known.map(({ contactId }) => [
       contactId,
       known
         .filter((entry) => entry.contactId === contactId)
-        .map(({ guest }) => guest),
+        .map(({ response }) => response),
     ]),
   );
 };
@@ -454,15 +467,14 @@ const toRefs = (
 ): ParticipantRef[] => Array.from(ids, (id) => ({ kind, id }));
 
 const logContactStates = async (
-  contacts: ReadonlyMap<number, Person[]>,
+  contacts: readonly ContactResponse[],
   stored: StoredState[],
   { keys, isOurs, toState }: MeetingView,
   query: Query,
 ): Promise<{ logged: number; interest: number }> => {
   let logged = 0;
   let interest = 0;
-  for (const [contactId, people] of contacts) {
-    const response = pickResponse(people);
+  for (const { contactId, response, account } of contacts) {
     const latest = stored.find((entry) => entry.contactId === contactId);
     const state = toState(response, latest);
     if (latest?.summary === state.summary) continue;
@@ -470,49 +482,29 @@ const logContactStates = async (
       isOurs &&
       response === "accepted" &&
       !(await hasInterest(keys.series, contactId, query));
-    await logState(keys, contactId, state, isInterest, query);
+    await logState({ ...keys, account }, contactId, state, isInterest, query);
     logged += 1;
     interest += Number(isInterest);
   }
   return { logged, interest };
 };
 
-const toGuestKeys = (
-  meetingKey: string,
-  people: readonly Person[],
-): Promise<string[]> =>
-  Promise.all(
-    people.map(({ email }) => toKey(JSON.stringify([meetingKey, email]))),
-  );
-
-const listOmittedAcceptances = async (
-  { organizer, attendees, attendeesOmitted }: Meeting,
-  current: HeldMeeting | null,
-): Promise<string[]> => {
-  if (!current || !attendeesOmitted) return [];
-  const listed = await toGuestKeys(current.meeting_key, [
-    organizer,
-    ...attendees,
-  ]);
-  return current.accepted_guest_keys.filter((key) => !listed.includes(key));
-};
-
 const toHeldMeeting = async (
-  meeting: Meeting,
-  unmatched: Person[],
+  { meeting, guests, view }: MeetingChange,
+  unclear: readonly Guest[],
   participants: ParticipantRef[],
-  { keys, isOurs, toState }: MeetingView,
   current: HeldMeeting | null,
-): Promise<HeldMeeting> => {
-  const omitted = await listOmittedAcceptances(meeting, current);
-  const accepted = await toGuestKeys(
-    keys.meeting,
-    unmatched.filter(({ responseStatus }) => responseStatus === "accepted"),
+): Promise<HeldMeeting | null> => {
+  const { keys, isOurs, toState } = view;
+  const held = mergeGuests(
+    current?.guest_responses ?? [],
+    unclear.map(({ key, response }) => ({ key, response })),
+    (key) =>
+      !meeting.attendeesOmitted || guests.some((guest) => guest.key === key),
   );
-  const response = omitted.length > 0 ? "accepted" : pickResponse(unmatched);
-  // Only the account that saw an omitted acceptance can later show that it is gone.
-  const account =
-    current && omitted.length > 0 ? current.account_key : keys.account;
+  const response = pickResponse(listResponses(held));
+  if (!response) return null;
+  const account = toGuestAccount(held, guests, keys.account, current);
   const state = toState(response);
   return {
     ...state,
@@ -520,9 +512,98 @@ const toHeldMeeting = async (
     account_key: account,
     source_event_id: await toSourceEventId({ ...keys, account }, null, state),
     interest: isOurs && response === "accepted" ? "meeting_accepted" : null,
-    accepted_guest_keys: [...omitted, ...accepted],
+    guest_responses: held,
     participant_ids: participants,
   };
+};
+
+const updateHeld = async (
+  change: MeetingChange,
+  unclear: readonly Guest[],
+  participants: ParticipantRef[],
+  current: HeldMeeting | null,
+): Promise<HeldMeeting | null> => {
+  const { meeting, closableAccounts } = change;
+  if (unclear.length === 0) {
+    if (!current) return null;
+    if (!meeting.attendeesOmitted) {
+      return closableAccounts.includes(current.account_key) ? null : current;
+    }
+    if (meeting.updated <= Date.parse(current.occurred_at)) return current;
+  }
+  return toHeldMeeting(change, unclear, participants, current);
+};
+
+const captureGuests = async (
+  change: MeetingChange,
+  current: StoredMeeting | null,
+  { directory, query }: Capture,
+): Promise<{ item: HeldMeeting | null; result: EventResult }> => {
+  const { meeting, guests, view, closableAccounts, isNewVersion } = change;
+  const { keys } = view;
+  const decidedId = current?.decision?.contact_id ?? null;
+  const isDecided = ({ key }: Guest) =>
+    decidedId !== null &&
+    (current?.guest_responses.some((guest) => guest.key === key) ?? false);
+  const undecided = guests.filter((guest) => !isDecided(guest));
+  const contacts = groupByContact(undecided, directory);
+  const unclear = undecided.filter(
+    ({ email }) => directory.contactIds.get(email) === null,
+  );
+
+  const stored = await loadStates(keys.meeting, query);
+  const latest = stored.find(({ contactId }) => contactId === decidedId);
+  const followed =
+    current && decidedId !== null
+      ? followDecision(current, {
+          listed: guests,
+          own: contacts.get(decidedId) ?? [],
+          latest: latest && readResponse(latest.summary),
+          account: keys.account,
+          isPartialList: meeting.attendeesOmitted,
+          isNewer: !latest || meeting.updated > latest.changedAt,
+          canShowDepartures:
+            isNewVersion && closableAccounts.includes(current.account_key),
+        })
+      : null;
+  const responses = listContactResponses(
+    contacts,
+    keys.account,
+    decidedId,
+    followed,
+  );
+  const { logged, interest } = await logContactStates(
+    responses,
+    stored,
+    view,
+    query,
+  );
+  const departed = stored.filter(
+    ({ contactId, account }) =>
+      isNewVersion &&
+      !meeting.attendeesOmitted &&
+      (unclear.length === 0 || contactId === decidedId) &&
+      !responses.some((entry) => entry.contactId === contactId) &&
+      closableAccounts.includes(account),
+  );
+  const closed = await closeStates(
+    keys,
+    departed,
+    { version: meeting.updated, toSummary: () => WITHDRAWN_SUMMARY },
+    query,
+  );
+
+  const participants = [
+    ...toRefs("contact", contacts.keys()),
+    ...toRefs("sale", listTeammates(meeting, directory)),
+  ];
+  const item = current?.decision
+    ? (followed?.item ?? current)
+    : await updateHeld(change, unclear, participants, current);
+  const isHeld = !current?.decision && item !== null && item !== current;
+  const unchanged = responses.length > 0 ? "unchanged" : "unrelated";
+  const outcome = logged + closed > 0 ? "logged" : unchanged;
+  return { item, result: { outcome: isHeld ? "held" : outcome, interest } };
 };
 
 const captureMeeting = async (
@@ -535,64 +616,37 @@ const captureMeeting = async (
   const { directory, query, updateReview } = capture;
   const { organizer, updated } = meeting;
   const isOurs = organizer.self || directory.internal.has(organizer.email);
-  const guests = listGuests(meeting, directory);
-  const contacts = groupByContact(guests, directory);
-  const unmatched = guests.filter(
-    ({ email }) => directory.contactIds.get(email) === null,
-  );
   const teammates = listTeammates(meeting, directory);
   const teamDetails =
     teammates.length > 0 ? `; team member IDs ${teammates.join(", ")}` : "";
-  const view: MeetingView = {
-    keys,
-    isOurs,
-    toState: (response, latest) => ({
-      direction: isOurs ? "outbound" : "inbound",
-      occurred_at: toNonRegressingOccurredAt(updated, latest),
-      source_url: meeting.htmlLink,
-      summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${teamDetails}`,
-    }),
+  const change: MeetingChange = {
+    meeting,
+    guests: await keyGuests(keys.meeting, listGuests(meeting, directory)),
+    view: {
+      keys,
+      isOurs,
+      toState: (response, latest) => ({
+        direction: isOurs ? "outbound" : "inbound",
+        occurred_at: toNonRegressingOccurredAt(updated, latest),
+        source_url: meeting.htmlLink,
+        summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${teamDetails}`,
+      }),
+    },
+    closableAccounts,
+    isNewVersion,
   };
 
-  const stored = await loadStates(keys.meeting, query);
-  const { logged, interest } = await logContactStates(
-    contacts,
-    stored,
-    view,
-    query,
-  );
-  const canWithdraw =
-    isNewVersion && !meeting.attendeesOmitted && unmatched.length === 0;
-  const departed = stored.filter(
-    ({ contactId, account }) =>
-      canWithdraw &&
-      !contacts.has(contactId) &&
-      closableAccounts.includes(account),
-  );
-  const closed = await closeStates(
-    keys,
-    departed,
-    { version: updated, toSummary: () => WITHDRAWN_SUMMARY },
-    query,
-  );
-
-  if (unmatched.length === 0) {
-    if (!meeting.attendeesOmitted) {
-      await releaseReviewHeldBy(keys.meeting, closableAccounts, capture);
-    }
-    if (logged + closed > 0) return { outcome: "logged", interest };
-    return { outcome: contacts.size > 0 ? "unchanged" : "unrelated", interest };
-  }
-  const participants = [
-    ...toRefs("contact", contacts.keys()),
-    ...toRefs("sale", teammates),
-  ];
+  let result: EventResult = { outcome: "unrelated", interest: 0 };
   await updateReview(
     keys.meeting,
-    (current) => toHeldMeeting(meeting, unmatched, participants, view, current),
+    async (current) => {
+      const captured = await captureGuests(change, current, capture);
+      result = captured.result;
+      return captured.item;
+    },
     query,
   );
-  return { outcome: "held", interest };
+  return result;
 };
 
 const toCopyStatus = (

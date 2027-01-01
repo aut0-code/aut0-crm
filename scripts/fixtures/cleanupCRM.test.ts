@@ -353,8 +353,8 @@ describe("previewCleanup", () => {
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
-      insert into crm_private.calendar_held_meetings (item_id, fixture_run_id, meeting_key, account_key, accepted_guest_keys, participant_ids)
-      select id, '${RUN}', 'meeting', 'account', '{}', '[]' from public.crm_match_queue where fixture_run_id = '${RUN}';
+      insert into crm_private.calendar_held_meetings (item_id, fixture_run_id, meeting_key, account_key, guest_responses, participant_ids)
+      select id, '${RUN}', 'meeting', 'account', '[]', '[]' from public.crm_match_queue where fixture_run_id = '${RUN}';
       `,
       () => previewUnchanged(RUN),
     );

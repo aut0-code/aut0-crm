@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(22);
+select plan(25);
 
 create function pg_temp.as_member(p_sql text)
 returns jsonb
@@ -89,23 +89,23 @@ from (values
 insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary, source_url)
 select 'google_calendar', source_event_id, 'meeting', 'outbound', '2026-01-05T10:00:00Z',
   'Meeting accepted: 2026-03-05 (all day, last date excluded)', 'https://calendar.google.com/calendar/event?eid=c3lu'
-from unnest(array['first.series.account.a', 'second.series.account.a']) as source_event_id;
+from unnest(array['first.series.account.a', 'second.series.account.a', 'own.other.account.a']) as source_event_id;
 insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary)
 values ('gmail', 'calendar-match-email', 'email', 'inbound', '2026-01-05T10:00:00Z', 'Received a sales email');
 insert into crm_private.calendar_held_meetings
-  (item_id, meeting_key, account_key, interest, accepted_guest_keys, participant_ids)
-select item.id, split_part(item.source_event_id, '.', 1), 'account', 'meeting_accepted', '{}',
+  (item_id, meeting_key, account_key, interest, guest_responses, participant_ids)
+select item.id, split_part(item.source_event_id, '.', 1), 'account', 'meeting_accepted', '[]',
   jsonb_build_array(
     jsonb_build_object('kind', 'contact', 'id', -9051),
     jsonb_build_object('kind', 'contact', 'id', -9059),
     jsonb_build_object('kind', 'sale', 'id', (select id from public.sales where user_id = '00000000-0000-4000-8000-000000009051'))
   )
 from public.crm_match_queue as item
-where item.source_event_id in ('first.series.account.a', 'second.series.account.a');
+where item.source = 'google_calendar' and item.source_event_id like '%.account.a';
 
 select throws_ok(
-  $$insert into crm_private.calendar_held_meetings (item_id, meeting_key, account_key, accepted_guest_keys, participant_ids)
-    select id, 'first', 'account', '{}', '[]' from public.crm_match_queue where source_event_id = 'calendar-match-email'$$,
+  $$insert into crm_private.calendar_held_meetings (item_id, meeting_key, account_key, guest_responses, participant_ids)
+    select id, 'first', 'account', '[]', '[]' from public.crm_match_queue where source_event_id = 'calendar-match-email'$$,
   '23505', null, 'a meeting has one item'
 );
 
@@ -133,7 +133,7 @@ select results_eq(
   $$select item.source_event_id, event.source, event.channel, event.contact_id, event.interest
     from public.crm_match_queue as item
     join public.crm_activity_events as event on event.id = item.event_id
-    where item.source = 'google_calendar'
+    where item.source_event_id in ('first.series.account.a', 'second.series.account.a')
     order by item.source_event_id$$,
   $$values
     ('first.series.account.a', 'google_calendar', 'meeting', -9052::bigint, 'meeting_accepted'),
@@ -147,8 +147,26 @@ select results_eq(
     left join public.sales as sale on sale.id = participant.sales_id
     where item.source_event_id = 'first.series.account.a'
     order by participant.contact_id$$,
-  $$values (-9052::bigint, null::uuid), (-9051, null), (null, '00000000-0000-4000-8000-000000009051')$$,
-  'the activity names the chosen person and the held participants that still exist'
+  $$values (-9052::bigint, null::uuid), (null, '00000000-0000-4000-8000-000000009051')$$,
+  'the activity names the chosen person and the teammates, but no other guest'
+);
+
+insert into public.crm_activity_events
+  (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id)
+values ('google_calendar', 'own.other.account.b', 'meeting', 'outbound', '2026-01-05T10:00:00Z',
+  'Meeting accepted: 2026-03-05 (all day, last date excluded)', -9051, 'system', 'test');
+select is(
+  pg_temp.resolve('own.other.account.a', -9051, null) -> 'event_id',
+  (select to_jsonb(id) from public.crm_activity_events where source_event_id = 'own.other.account.b'),
+  'a meeting that the person already has resolves to their own activity'
+);
+select is(
+  (select count(*) from public.crm_activity_events where source_event_id like 'own.%'), 1::bigint,
+  'and logs no second one'
+);
+select is(
+  (select interest from public.crm_activity_events where source_event_id = 'own.other.account.b'), 'meeting_accepted',
+  'and records the interest on it'
 );
 
 select is(

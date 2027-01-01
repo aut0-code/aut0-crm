@@ -23,7 +23,7 @@ create table crm_private.calendar_held_meetings (
   account_key text not null,
   interest text
     constraint calendar_held_meetings_interest_check check (interest = 'meeting_accepted'),
-  accepted_guest_keys text[] not null,
+  guest_responses jsonb not null,
   participant_ids jsonb not null,
   constraint calendar_held_meetings_meeting_key
     unique nulls not distinct (fixture_run_id, meeting_key)
@@ -32,8 +32,10 @@ create table crm_private.calendar_held_meetings (
 alter table crm_private.calendar_held_meetings enable row level security;
 revoke all on table crm_private.calendar_held_meetings from public, anon, authenticated, service_role;
 
--- Logs a held meeting on the person a reviewer chose, with its participants that still exist. As in
--- calendar capture, an acceptance counts as interest once for each series.
+-- Logs a held meeting on the person a reviewer chose, with its teammates that still exist. Capture logs
+-- every other known guest with their own response, so the activity does not name them. It reuses the
+-- person's own activity for that version, unless only the held guest accepted. As in calendar capture,
+-- an acceptance counts as interest once for each series.
 create or replace function crm_private.log_held_meeting(
   p_event jsonb,
   p_contact_id bigint,
@@ -46,11 +48,32 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_event constant jsonb := p_event || jsonb_build_object(
+  v_logged public.crm_activity_events;
+  v_event jsonb := p_event || jsonb_build_object(
     'source', 'google_calendar', 'channel', 'meeting', 'contact_id', p_contact_id
   );
   v_event_id bigint;
 begin
+  select * into v_logged
+  from public.crm_activity_events as stored
+  where stored.source = 'google_calendar'
+    and split_part(stored.source_event_id, '.', 1) = split_part(p_event ->> 'source_event_id', '.', 1)
+    and stored.contact_id = p_contact_id
+  order by stored.occurred_at desc, stored.id desc
+  limit 1;
+  if v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
+    and v_logged.summary ~ (case
+      when p_event ->> 'summary' like 'Meeting accepted: %' then '^Meeting accepted: '
+      else '^Meeting (accepted|tentatively accepted|declined|invitation pending): '
+    end)
+  then
+    v_event := v_event || jsonb_build_object(
+      'source_event_id', v_logged.source_event_id,
+      'direction', v_logged.direction,
+      'occurred_at', v_logged.occurred_at
+    );
+  end if;
+
   if p_interest is not null and not exists (
     select 1
     from public.crm_activity_events as stored
@@ -66,13 +89,11 @@ begin
   end if;
 
   insert into public.crm_activity_participants (event_id, contact_id, sales_id)
-  select v_event_id, contact.id, sale.id
-  from jsonb_to_recordset(
-    p_participant_ids || jsonb_build_object('kind', 'contact', 'id', p_contact_id)
-  ) as held(kind text, id bigint)
-  left join public.contacts as contact on held.kind = 'contact' and contact.id = held.id
-  left join public.sales as sale on held.kind = 'sale' and sale.id = held.id
-  where num_nonnulls(contact.id, sale.id) = 1
+  select v_event_id, p_contact_id, null
+  union all
+  select v_event_id, null, sale.id
+  from jsonb_to_recordset(p_participant_ids) as held(kind text, id bigint)
+  join public.sales as sale on held.kind = 'sale' and sale.id = held.id
   on conflict do nothing;
 
   return v_event_id;

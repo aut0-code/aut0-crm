@@ -7,6 +7,7 @@ import type {
 export const SALES = "sales@example.test";
 export const JANE = "jane@clinic.example.test";
 export const OFFICE = "office@clinic.example.test";
+export const OTHER_OFFICE = "office@other.example.test";
 export const MARKER = "SYNTHETIC-PAYLOAD-MARKER";
 
 const DIRECT_EMAIL_ID = "<direct@mail.example.test>";
@@ -46,6 +47,8 @@ export const meeting = ({
   day = "2026-03-05",
   updated = "2026-01-05T10:00:00Z",
   status = "confirmed",
+  attendees = [{ email: guest, responseStatus: "accepted" }],
+  attendeesOmitted = false,
 } = {}) => ({
   providerItemId: id,
   payload: {
@@ -57,7 +60,8 @@ export const meeting = ({
     organizer: { email: SALES, self: true },
     start: { dateTime: `${day}T14:00:00Z`, timeZone: "UTC" },
     end: { dateTime: `${day}T14:30:00Z`, timeZone: "UTC" },
-    attendees: [{ email: guest, responseStatus: "accepted" }],
+    attendees,
+    attendeesOmitted,
   },
 });
 

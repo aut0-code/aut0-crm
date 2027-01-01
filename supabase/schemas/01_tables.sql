@@ -766,7 +766,7 @@ create table crm_private.calendar_held_meetings (
   account_key text not null,
   interest text
     constraint calendar_held_meetings_interest_check check (interest = 'meeting_accepted'),
-  accepted_guest_keys text[] not null,
+  guest_responses jsonb not null,
   participant_ids jsonb not null,
   constraint calendar_held_meetings_meeting_key
     unique nulls not distinct (fixture_run_id, meeting_key)

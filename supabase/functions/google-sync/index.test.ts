@@ -13,6 +13,7 @@ import {
   MARKER,
   meeting,
   OFFICE,
+  OTHER_OFFICE,
   readCalendar,
   readGmail,
   SALES,
@@ -243,6 +244,8 @@ beforeAll(async () => {
     insert into public.contacts (id, first_name, last_name, company_id, email_jsonb) values
       (${JANE_ID}, 'Jane', 'Synthetic', ${COMPANY_ID}, '[{"email": "${JANE}"}, {"email": "${OFFICE}"}]'),
       (${OMAR_ID}, 'Omar', 'Synthetic', ${COMPANY_ID}, '[{"email": "${OFFICE}"}]');
+    insert into public.companies (id, name, logo) values (302, 'Other Clinic', '{}');
+    insert into public.contact_channels (company_id, kind, value) values (302, 'email', '${OTHER_OFFICE}');
   `);
   vi.stubGlobal("fetch", fetchSpy);
   vi.stubGlobal("Deno", {
@@ -762,6 +765,13 @@ describe("a captured replay", () => {
   const readHeldMeetings = () =>
     query("select * from crm_private.calendar_held_meetings");
 
+  const readMeetings = () =>
+    query(
+      `select contact_id, interest, split_part(summary, ' ', 2) as state,
+         split_part(summary, ' ', 3) as day
+       from public.crm_activity_events order by occurred_at, id`,
+    );
+
   const unclear = { id: "unclearmeeting", guest: OFFICE };
   const moved = {
     ...unclear,
@@ -848,12 +858,6 @@ describe("a captured replay", () => {
 
     await resolveAsApprover(item.id, OMAR_ID);
 
-    const readMeetings = () =>
-      query(
-        `select contact_id, interest, split_part(summary, ' ', 2) as state,
-           split_part(summary, ' ', 3) as day
-         from public.crm_activity_events order by occurred_at, id`,
-      );
     const resolved = {
       contact_id: OMAR_ID,
       interest: "meeting_accepted",
@@ -945,5 +949,274 @@ describe("a captured replay", () => {
     expect(await readQueue()).toMatchObject([
       { id: item.id, resolved_contact_id: 103 },
     ]);
+  });
+
+  describe("after a shared guest is resolved", () => {
+    type Guests = Record<string, string>;
+
+    const version = (
+      updatedDay: number,
+      day: string,
+      guests: Guests,
+      attendeesOmitted = false,
+    ) =>
+      meeting({
+        id: "unclearmeeting",
+        day,
+        updated: `2026-01-${String(updatedDay).padStart(2, "0")}T10:00:00Z`,
+        attendees: Object.entries(guests).map(([email, responseStatus]) => ({
+          email,
+          responseStatus,
+        })),
+        attendeesOmitted,
+      });
+
+    const capture = async (...versions: ReturnType<typeof meeting>[]) => {
+      readCalendarPage(...versions);
+      expect(reportsOf(await call())).toMatchObject([
+        { source: "gmail" },
+        { source: "calendar", outcome: "completed" },
+      ]);
+    };
+
+    const resolveHeld = async (contactId: number) => {
+      const [item] = await readQueue();
+      await resolveAsApprover(item.id, contactId);
+    };
+
+    const readStatesOf = async (contactId: number) =>
+      (
+        await query<{ summary: string }>(
+          `select summary from public.contact_timeline
+           where contact_id = $1 and event_id is not null order by occurred_at, event_id`,
+          [contactId],
+        )
+      ).map(
+        ({ summary }) =>
+          /^Meeting (.+): (\d{4}-\d{2}-\d{2})/
+            .exec(summary)
+            ?.slice(1)
+            .join(" ") ?? "withdrawn",
+      );
+
+    const omarsDeal = { stage: "initial", contact_ids: [OMAR_ID] };
+
+    it.each([
+      ["accepted", "accepted", [omarsDeal]],
+      ["needsAction", "invitation pending", []],
+      ["declined", "declined", []],
+    ])(
+      "follows a move whose partial guest list names nobody, with the last response %s",
+      async (response, label, deals) => {
+        await capture(version(5, "2026-03-05", { [OFFICE]: response }));
+        await resolveHeld(OMAR_ID);
+
+        await capture(version(6, "2026-03-22", {}, true));
+        await call();
+
+        expect(await readStatesOf(OMAR_ID)).toEqual([
+          `${label} 2026-03-05`,
+          `${label} 2026-03-22`,
+        ]);
+        expect(await readDeals()).toEqual(deals);
+      },
+    );
+
+    it("resolves to the new time when a partial list moved the held meeting", async () => {
+      await capture(version(5, "2026-03-05", { [OFFICE]: "accepted" }));
+      await capture(version(6, "2026-03-22", {}, true));
+      expect(await readQueue()).toMatchObject([
+        { summary: expect.stringMatching(/^Meeting accepted: 2026-03-22/) },
+      ]);
+
+      await resolveHeld(OMAR_ID);
+
+      expect(await readStatesOf(OMAR_ID)).toEqual(["accepted 2026-03-22"]);
+      expect(await readDeals()).toEqual([omarsDeal]);
+    });
+
+    it("keeps an acceptance when a partial list names only another shared guest", async () => {
+      await capture(
+        version(5, "2026-03-05", {
+          [OFFICE]: "accepted",
+          [OTHER_OFFICE]: "needsAction",
+        }),
+      );
+      await resolveHeld(OMAR_ID);
+
+      await capture(
+        version(6, "2026-03-22", { [OTHER_OFFICE]: "needsAction" }, true),
+      );
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([
+        "accepted 2026-03-05",
+        "accepted 2026-03-22",
+      ]);
+    });
+
+    it("carries the response given after the resolution through a partial list", async () => {
+      await capture(version(5, "2026-03-05", { [OFFICE]: "accepted" }));
+      await resolveHeld(OMAR_ID);
+
+      await capture(version(6, "2026-03-05", { [OFFICE]: "declined" }));
+      await capture(version(7, "2026-03-22", {}, true));
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([
+        "accepted 2026-03-05",
+        "declined 2026-03-05",
+        "declined 2026-03-22",
+      ]);
+    });
+
+    it("gives a replacement guest's acceptance to nobody and withdraws the removed guest", async () => {
+      await capture(version(5, "2026-03-05", { [OFFICE]: "needsAction" }));
+      await resolveHeld(OMAR_ID);
+      expect(await readDeals()).toEqual([]);
+
+      await capture(version(6, "2026-03-22", { [OTHER_OFFICE]: "accepted" }));
+      await capture(version(7, "2026-03-23", {}, true));
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([
+        "invitation pending 2026-03-05",
+        "withdrawn",
+      ]);
+      expect(await readDeals()).toEqual([]);
+      expect(await readQueue()).toHaveLength(1);
+    });
+
+    it("keeps the resolved guest's own response beside a new guest who accepted", async () => {
+      await capture(version(5, "2026-03-05", { [OFFICE]: "needsAction" }));
+      await resolveHeld(OMAR_ID);
+
+      await capture(
+        version(6, "2026-03-22", {
+          [OTHER_OFFICE]: "accepted",
+          [OFFICE]: "needsAction",
+        }),
+      );
+      expect(await readDeals()).toEqual([]);
+      await capture(
+        version(7, "2026-03-22", {
+          [OTHER_OFFICE]: "accepted",
+          [OFFICE]: "accepted",
+        }),
+      );
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([
+        "invitation pending 2026-03-05",
+        "invitation pending 2026-03-22",
+        "accepted 2026-03-22",
+      ]);
+      expect(await readDeals()).toEqual([omarsDeal]);
+    });
+
+    it("withdraws the contact only when the account that saw the guest shows them gone", async () => {
+      await putConnection(FOUNDER, { status: "connected" });
+      env = {
+        ...REPLAY_ENV,
+        GOOGLE_DESIGNATED_ACCOUNTS: `${SALES}, ${FOUNDER}`,
+      };
+      const captureFrom = async (
+        account: string,
+        item: ReturnType<typeof meeting>,
+      ) => {
+        onRead = ({ stream }) =>
+          stream.source === "calendar" && stream.accountEmail === account
+            ? lastPage("cal-cp-1", [item])
+            : lastPage("empty-cp-1", []);
+        await call();
+      };
+      await captureFrom(
+        SALES,
+        version(5, "2026-03-05", { [OFFICE]: "accepted" }),
+      );
+      await resolveHeld(OMAR_ID);
+      await captureFrom(FOUNDER, version(6, "2026-03-22", {}, true));
+      await captureFrom(FOUNDER, version(7, "2026-03-22", {}));
+      const followed = ["accepted 2026-03-05", "accepted 2026-03-22"];
+      expect(await readStatesOf(OMAR_ID)).toEqual(followed);
+
+      await captureFrom(SALES, version(8, "2026-03-22", {}));
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([...followed, "withdrawn"]);
+    });
+
+    it("stays with its contact when the shared address later names someone else", async () => {
+      await query(
+        `insert into public.contacts (id, first_name, last_name, email_jsonb) values
+           (105, 'Pat', 'Duplicate', '[{"email": "pair@clinic.example.test"}]'),
+           (106, 'Pat', 'Kept', '[{"email": "pair@clinic.example.test"}]')`,
+      );
+      const pair = { "pair@clinic.example.test": "accepted" };
+      await capture(version(5, "2026-03-05", pair));
+      await resolveHeld(OMAR_ID);
+
+      await query("select public.merge_contacts(105, 106)");
+      await capture(version(6, "2026-03-22", pair));
+
+      expect(await readStatesOf(OMAR_ID)).toEqual([
+        "accepted 2026-03-05",
+        "accepted 2026-03-22",
+      ]);
+      expect(await readStatesOf(106)).toEqual([]);
+    });
+
+    it.each([
+      ["accepted", "accepted", ["accepted"]],
+      ["accepted", "needsAction", ["accepted"]],
+      ["needsAction", "accepted", ["invitation pending", "accepted"]],
+    ])(
+      "logs one state per version for a contact whose own address is %s and shared one is %s",
+      async (own, shared, labels) => {
+        await capture(
+          version(5, "2026-03-05", { [JANE]: own, [OFFICE]: shared }),
+        );
+
+        await resolveHeld(JANE_ID);
+
+        const resolved = labels.map((label) => `${label} 2026-03-05`);
+        expect(await readStatesOf(JANE_ID)).toEqual(resolved);
+        expect(await readQueue()).toMatchObject([
+          { event_id: expect.any(Number), has_logged_event: true },
+        ]);
+
+        await capture(
+          version(6, "2026-03-10", { [JANE]: own, [OFFICE]: shared }),
+        );
+        await capture(version(7, "2026-03-22", {}, true));
+        await capture(version(8, "2026-03-23", { [OFFICE]: shared }, true));
+
+        expect(await readStatesOf(JANE_ID)).toEqual([
+          ...resolved,
+          "accepted 2026-03-10",
+          "accepted 2026-03-22",
+          "accepted 2026-03-23",
+        ]);
+        expect(await readDeals()).toEqual([
+          { stage: "initial", contact_ids: [JANE_ID] },
+        ]);
+      },
+    );
+
+    it("shows each guest only their own response", async () => {
+      await capture(
+        version(5, "2026-03-05", { [JANE]: "declined", [OFFICE]: "accepted" }),
+      );
+
+      await resolveHeld(OMAR_ID);
+
+      const readEntriesOf = (contactId: number) =>
+        query(
+          `select split_part(summary, ' ', 2) as state, interest
+           from public.contact_timeline where contact_id = $1 and event_id is not null`,
+          [contactId],
+        );
+      expect(await readEntriesOf(JANE_ID)).toEqual([
+        { state: "declined:", interest: null },
+      ]);
+      expect(await readEntriesOf(OMAR_ID)).toEqual([
+        { state: "accepted:", interest: "meeting_accepted" },
+      ]);
+    });
   });
 });
