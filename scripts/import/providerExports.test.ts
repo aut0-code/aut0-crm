@@ -2151,11 +2151,80 @@ describe("i1-source-reference", () => {
     `https://research..example.invalid:x/report/7\nmore`,
     `${LINK}report/7\n${LINK}report/8?token=${CHECK}`,
     `${LINK}report/7\nThe patient goes by ${CHECK}`,
+    `${LINK}report/7?q=patient%3A%20${CHECK}\nmore`,
+    `${LINK}report/7?q=claim%2523%25201234\nmore`,
+    `${LINK}report/7?x=a%26subject%3D${CHECK}\nmore`,
+    `${LINK}report/7?x%3Bbody=%26${CHECK}\nmore`,
+    `${LINK}report/7?year=2024&messageId=${CHECK}\nmore`,
+    `${LINK}report/7?year=2024&X-Amz-Date=${CHECK}\nmore`,
+    `${LINK}report/7?year=2024&usp=sharing\nmore`,
+    `${LINK}report/7?sig\u0000`,
+    `${LINK}report/appeal#\u00e9${CHECK}\nmore`,
+    `${LINK}report/7?q=${"Ab1%2B".repeat(16)}\nmore`,
+    `${LINK}report/7?q=100%25E9\nmore`,
+    `${LINK}report/7?q=a%26%2332;b\nmore`,
+    `https://research.example.invalid:65536/report/7\nmore`,
+    `${LINK}report/7?q=100%&x=a%2Cb\nmore`,
+    `${LINK}claim\uFF05201234\nmore`,
+    `${LINK}report/7?subject-\uFF21=${CHECK}\nmore`,
   ].flatMap((value, index) =>
     (["profiles", "prospects"] as const).map(
       (file) => [index, file, value] as const,
     ),
   );
+
+  const BENIGN_SPLIT_LINKS = [
+    `${LINK}report/7?year=2024\n`,
+    `${LINK}report/7?year=2024\nmore`,
+    `${LINK}report/7?year=2024\t`,
+    `${LINK}report/7?year=2024\u00a0`,
+    `${LINK}report/7?year=2024\u200b`,
+    `${LINK}report/7?state=ny&year=2024&page=2#top\n`,
+    `${LINK}report/7?tags=a%2Cb%252Cc\n`,
+    `${LINK}report/7?next=https%3A%2F%2Fresearch.example.invalid%2Freport%2F8\n`,
+    `${LINK}report/7?q=M%C3%A9decine%20100%25\n`,
+    `${LINK}report_(7),b;v=1/@c:d/~e!/.well-known/\n`,
+    `${LINK}report/M\u00e9decine\n`,
+    `${LINK}report/7/.\n`,
+    `https://research.example.invalid:8443/report/7\n`,
+    `http://localhost/report/7\n`,
+  ];
+
+  it.each(BENIGN_SPLIT_LINKS)(
+    "blanks and flags the benign split source %# and keeps its rows",
+    (source) => {
+      const { result, wasPassed } = convertWatched(withSource(source));
+
+      expect(wasPassed("/report")).toEqual({ parsed: false, decoded: false });
+      expect(result.held).not.toContainEqual(
+        expect.objectContaining({ file: "prospects", row: 2 }),
+      );
+      expect(result.held).not.toContainEqual(
+        expect.objectContaining({ file: "working", row: 3 }),
+      );
+      expect(readAccepted()).toContain("SYN-P01");
+      expect(readOutput("working").includes("SYN-P01")).toBe(true);
+      expect(readSource() === "").toBe(true);
+      expect(result.sourcePendingReview).toEqual([
+        {
+          prospectId: "SYN-P01",
+          field: "research_source",
+          digest: sha256(source),
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ...["year", "state", "tags", "report_id", "utm_source", "tokens", "x"],
+    ...["token", "sig", "signature", "key", "access_token", "X-Amz-Date"],
+    ...["su", "details", "subject", "messageId", "reply-to", "body", "snippet"],
+    ...["patientName", "claim", "dob", "files", "newsletter", "language"],
+  ])("screens the query key %s alike in a whole and a split link", (key) => {
+    const link = `${LINK}report/7?page=2&${key}=abc`;
+
+    expect(isSensitiveText(`${link}\n`)).toBe(isSensitiveText(link));
+  });
 
   it.each(SENSITIVE_SPLIT_VALUES)(
     "holds the prospect and its dependents for sensitive split value %i in %s",

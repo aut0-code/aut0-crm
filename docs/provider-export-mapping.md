@@ -153,13 +153,17 @@ Names of a business, such as `brand name`, do not count as a patient's name, unl
 
 A link is split if it runs straight into a line break, a tab or any other space than the plain one, or if it has a control or invisible character in it. The rest of it may be after the break, so neither the link nor a part of it is parsed or decoded. `https://research.example.invalid/report/7` at the end of a line counts as split too. A whole link in the same cell is still parsed and decoded.
 
-The screen reads a split link as text, with each encoded space and plus as a space. It does not hold the cell if that text passes the rules above and the link has only these parts:
+The screen reads a split link as text. It replaces only the codes that a normal encoder writes for a space, a line break, punctuation or an accented Latin letter, such as `%20`, `%2C` and `%C3%A9`, also if they are encoded more than once. Then it applies the rules above, with the same query keys as for a whole link. So `?year=2024` passes, and `?token=` and `?subject=` hold the cell.
 
-- a host name of plain letters, digits, dots and single hyphens that ends in letters, without a port or user name.
-- a path, a `q` or `page` query and a fragment of plain letters, digits, spaces and `.`, `_`, `~` or `-`. Invisible characters are allowed there.
-- no path part that starts with a dot, `ical` or `embed`.
+A few split links hold the cell as `sensitive_text` even if the same whole link passes, because only the parser or decoder could clear them:
 
-Anything else holds the cell as `sensitive_text`, because only the parser or decoder could clear it. That includes any other code, such as `%2C`, and any other query key, such as `token`. So a split link can be held where the same whole link is not. Put the link on one line with a space after it and convert again.
+- a host name that is not plain letters, digits, dots and single hyphens, or whose last part starts with a digit.
+- any other code, such as `%61` for the letter a, which can hide a word.
+- a backslash, or a path part `.` or `..` before the end of the link.
+- an invisible character inside `ical`, `embed` or a query key that gives access, such as `token`.
+- a Gmail search for a mail field, or the title of a Google Calendar template.
+
+Put such a link on one line with a space after it and convert again. Any other split link in a `research_source` is left blank and [flagged](#sources-that-wait-for-review).
 
 ### Research sources
 

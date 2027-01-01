@@ -144,6 +144,7 @@ const LABEL = /([^.,;:=#|\n]+)(?!(?<=https?):\/\/)[:=#]/gi;
 const APOSTROPHE = /[\u2018\u2019\u201b\u2032\u02b9\u02bc\u00b4\u0060\uff07]/g;
 
 const PERCENT_CODE = /%[a-z\d]/i;
+const BROKEN_CODE = /%(?![a-f\d]{2})/i;
 const HTML_CODE = /&(?:#\w+|nbsp);/i;
 const MAX_DECODE_PASSES = 10;
 
@@ -194,30 +195,107 @@ const SPLIT_LINK = new RegExp(
   String.raw`(https?:\/\/(?:\S+(?=[^\S ])|\S*(?!\s)${HIDDEN}\S*))`,
   "giu",
 );
-const ENCODED_SPACE = /%(?:25){0,9}20|\+/g;
-const PLAIN_TEXT = String.raw`(?:[\w.~ -]|${HIDDEN})*`;
-const PLAIN_QUERY = `(?:q|page)=${PLAIN_TEXT}`;
-const PLAIN_SPLIT_LINK = new RegExp(
-  String.raw`^https?:\/\/(?:[a-z\d]+(?:-[a-z\d]+)*\.)+[a-z]+(?:\/(?!(?:ical|embed)\b|\.)${PLAIN_TEXT})*(?:\?${PLAIN_QUERY}(?:&${PLAIN_QUERY})*)?(?:#${PLAIN_TEXT})?$`,
-  "iu",
+// A normal encoder writes these codes. It never writes one for a plain letter or digit.
+const MARKS = "\t\n\r !\"#$%&'()*+,/:;<=>?@[\\]^`{|}–—‘’“”";
+const ACCENTED_LETTERS = Array.from({ length: 64 }, (_, index) =>
+  String.fromCodePoint(0xc0 + index),
 );
+const KNOWN_CODES = new Map(
+  [...MARKS, ...ACCENTED_LETTERS].map((character) => [
+    Buffer.from(character).toString("hex").replace(/../g, "%$&"),
+    character,
+  ]),
+);
+const KNOWN_CODE = new RegExp([...KNOWN_CODES.keys()].join("|"), "gi");
+
+const readKnownCodes = (text: string) =>
+  readPlusAsSpace(text).replace(
+    KNOWN_CODE,
+    (code) => KNOWN_CODES.get(code.toLowerCase()) ?? code,
+  );
 
 /**
  * A split link may miss its end, so it is read as text and never parsed or decoded.
- * Only its encoded spaces are blanked, to show the words between them.
+ * Only known codes are replaced, once for each reading, to show what they separate.
  */
-const readSplitLink = (link: string) => link.replace(ENCODED_SPACE, " ");
+const listSplitLinkReadings = (
+  link: string,
+  prepare = (text: string) => text,
+  passes = MAX_DECODE_PASSES,
+): string[] => {
+  const next = readKnownCodes(prepare(link));
+  return passes === 0 || next === link
+    ? [link]
+    : [link, ...listSplitLinkReadings(next, prepare, passes - 1)];
+};
 
-/** Anything that only a parser or decoder could clear counts as sensitive. */
+const readSplitLink = (link: string) =>
+  listSplitLinkReadings(link.normalize("NFKC")).at(-1)!;
+
+const HOST_LABEL = String.raw`[a-z\d]+(?:-[a-z\d]+)*`;
+const PLAIN_ADDRESS = new RegExp(
+  String.raw`^https?:\/\/(?:${HOST_LABEL}\.)*(?=[a-z])${HOST_LABEL}\.?(?::(\d{0,5}))?(?:[/?#][^\\]*)?$`,
+  "i",
+);
+const MAX_PORT = 65_535;
+// A parser drops a path part that is only dots, which can join the parts around it.
+const UNSAFE_PATH =
+  /^https?:\/\/[^?#]*\/(?:(?:ical|embed)(?=[/?#]|$)|\.\.?(?=[/?#]))/i;
+// The same keys give access in the link check of a sales summary.
+const ACCESS_QUERY =
+  /^[^?#]*\?(?:[^#]*&)?(?:(?:token|sig|signature|key|access_token|x-amz-[^=&#]*)(?=[=&#]|$)|usp=sharing(?=[&#]|$))/i;
+const FILLED_VALUE = /=(?=\s*[^\s&#])/g;
+const FILLED_KEY = new RegExp(`[?&#;]([^/?&#;=]+)${FILLED_VALUE.source}`, "g");
+const MAIL_LINK_KEY = /^-?(?:su|details)-?$/i;
+const CASE_BREAK = /(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g;
+// A parser writes these as codes. Their digits can look like a claim number, and their
+// capitals like a part of an encoded file.
+const ENCODED_BY_PARSER = /[^!-~]|["'<>^`{|}]/g;
+
+const isSensitiveLinkKey = (key: string) =>
+  findKeyReasons(key).length > 0 ||
+  [key, key.replace(CASE_BREAK, "-")]
+    .map((name) => name.replace(/[^a-z\d]+/gi, "-"))
+    .some(
+      (name) =>
+        MAIL_LINK_KEY.test(name) ||
+        findTextReasons(`${name.replace(/^-|-$/g, "")}:`).length > 0,
+    );
+
+const hasPlainAddress = (link: string) => {
+  const match = PLAIN_ADDRESS.exec(link);
+  return match !== null && Number(match[1] ?? 0) <= MAX_PORT;
+};
+
+const hasUnknownCode = (link: string) =>
+  listSplitLinkReadings(link.normalize("NFKC")).some(
+    (text, index, { length }) =>
+      HTML_CODE.test(text) ||
+      (PERCENT_CODE.test(text) &&
+        (index === length - 1 || BROKEN_CODE.test(text))),
+  );
+
+/** The link check of a sales summary, for text that must not be parsed. */
 const isSensitiveSplitLink = (link: string) => {
-  const text = readSplitLink(link);
+  const visible = link.replace(HIDDEN_CHARACTERS, "");
+  const forms = [link, link.normalize("NFKC")];
+  const markFilled = (text: string) => text.replace(FILLED_VALUE, "=_");
   return (
-    !PLAIN_SPLIT_LINK.test(text) ||
-    [link, text]
-      // A parsed link has a code with digits here, which can look like a claim number.
-      .map((reading) => reading.replace(HIDDEN_CHARACTERS, "0"))
-      .flatMap((reading) => [reading, reading.replace(/[/?&#=]/g, "\n")])
-      .some((reading) => findTextReasons(reading).length > 0)
+    !hasPlainAddress(visible) ||
+    hasUnknownCode(link) ||
+    UNSAFE_PATH.test(visible) ||
+    ACCESS_QUERY.test(visible) ||
+    // The underscore keeps a value filled when its code becomes a separator.
+    forms
+      .flatMap((form) => listSplitLinkReadings(form, markFilled))
+      .flatMap((text) => [...text.matchAll(FILLED_KEY)])
+      .some(([, key]) => isSensitiveLinkKey(key)) ||
+    [
+      link.replace(ENCODED_BY_PARSER, "%0A"),
+      ...forms.flatMap((form) => listSplitLinkReadings(form)),
+    ]
+      .flatMap((text) => [text, text.replace(/[/?&#;=]/g, "\n")])
+      .some((text) => findTextReasons(text).length > 0)
   );
 };
 
