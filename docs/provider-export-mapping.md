@@ -136,7 +136,7 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 
 ### Sensitive text
 
-The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded. A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
+The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded, except [split links](#split-links). A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
 
 - `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
 - A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too. The colon in `https://` does not make a label of the text before it. Inside a link, the label includes the path, so `/idr/report?page=2` is held.
@@ -148,6 +148,18 @@ The screen reads every cell that would be written, in all five files, before and
 - The cell has `patient's` and an address or phone.
 
 Names of a business, such as `brand name`, do not count as a patient's name, unless a patient follows in the same clause. Other wording can be held without need: `Named top doctor; high patient satisfaction`, `Known for patient care as well as speed` and `Address patient needs as they arise` are examples. Reword it in the export and convert again.
+
+#### Split links
+
+A link is split if it runs straight into a line break, a tab or any other space than the plain one, or if it has a control or invisible character in it. The rest of it may be after the break, so neither the link nor a part of it is parsed or decoded. `https://research.example.invalid/report/7` at the end of a line counts as split too. A whole link in the same cell is still parsed and decoded.
+
+The screen reads a split link as text, with each encoded space and plus as a space. It does not hold the cell if that text passes the rules above and the link has only these parts:
+
+- a host name of plain letters, digits, dots and single hyphens that ends in letters, without a port or user name.
+- a path, a `q` or `page` query and a fragment of plain letters, digits, spaces and `.`, `_`, `~` or `-`. Invisible characters are allowed there.
+- no path part that starts with a dot, `ical` or `embed`.
+
+Anything else holds the cell as `sensitive_text`, because only the parser or decoder could clear it. That includes any other code, such as `%2C`, and any other query key, such as `token`. So a split link can be held where the same whole link is not. Put the link on one line with a space after it and convert again.
 
 ### Research sources
 

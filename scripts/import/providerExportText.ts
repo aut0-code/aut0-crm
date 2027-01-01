@@ -187,17 +187,66 @@ const isSensitiveUrl = (text: string) => {
   return status !== "accepted";
 };
 
+const HIDDEN = String.raw`[\p{C}\p{Default_Ignorable_Code_Point}\u2800]`;
+const HIDDEN_CHARACTERS = new RegExp(HIDDEN, "gu");
+/** A link that ends at a break other than a plain space, or has a hidden character. */
+const SPLIT_LINK = new RegExp(
+  String.raw`(https?:\/\/(?:\S+(?=[^\S ])|\S*(?!\s)${HIDDEN}\S*))`,
+  "giu",
+);
+const ENCODED_SPACE = /%(?:25){0,9}20|\+/g;
+const PLAIN_TEXT = String.raw`(?:[\w.~ -]|${HIDDEN})*`;
+const PLAIN_QUERY = `(?:q|page)=${PLAIN_TEXT}`;
+const PLAIN_SPLIT_LINK = new RegExp(
+  String.raw`^https?:\/\/(?:[a-z\d]+(?:-[a-z\d]+)*\.)+[a-z]+(?:\/(?!(?:ical|embed)\b|\.)${PLAIN_TEXT})*(?:\?${PLAIN_QUERY}(?:&${PLAIN_QUERY})*)?(?:#${PLAIN_TEXT})?$`,
+  "iu",
+);
+
+/**
+ * A split link may miss its end, so it is read as text and never parsed or decoded.
+ * Only its encoded spaces are blanked, to show the words between them.
+ */
+const readSplitLink = (link: string) => link.replace(ENCODED_SPACE, " ");
+
+/** Anything that only a parser or decoder could clear counts as sensitive. */
+const isSensitiveSplitLink = (link: string) => {
+  const text = readSplitLink(link);
+  return (
+    !PLAIN_SPLIT_LINK.test(text) ||
+    [link, text]
+      // A parsed link has a code with digits here, which can look like a claim number.
+      .map((reading) => reading.replace(HIDDEN_CHARACTERS, "0"))
+      .flatMap((reading) => [reading, reading.replace(/[/?&#=]/g, "\n")])
+      .some((reading) => findTextReasons(reading).length > 0)
+  );
+};
+
+const readLinks = (raw: string) =>
+  raw
+    .split(SPLIT_LINK)
+    .map((part, index) =>
+      index % 2 === 1
+        ? readSplitLink(part)
+        : part.replace(URL_IN_TEXT, (url) =>
+            readPlusAsSpace(decodeUrl(url) ?? url),
+          ),
+    )
+    .join("");
+
 /** Collapsing joins lines, so it can hide a mail header or reveal other text. */
 const listReadings = (raw: string) =>
   [
     raw,
     collapseSpaces(raw),
     // A note in a path can also be joined by pluses.
-    raw.replace(URL_IN_TEXT, (url) => readPlusAsSpace(decodeUrl(url) ?? url)),
+    readLinks(raw),
   ].flatMap((text) => [text, toPlainText(text)]);
 
 export const hasPrivacyReason = (raw: string) =>
-  (raw.match(URL_IN_TEXT) ?? []).some(isSensitiveUrl) ||
+  (raw.match(SPLIT_LINK) ?? []).some(isSensitiveSplitLink) ||
+  (raw.replace(SPLIT_LINK, " ").match(URL_IN_TEXT) ?? []).some(
+    isSensitiveUrl,
+  ) ||
   listReadings(raw).some(
     (text) =>
       findTextReasons(text).length > 0 ||

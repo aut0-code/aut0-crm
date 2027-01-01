@@ -2076,6 +2076,108 @@ describe("i1-source-reference", () => {
     expect(readSourceReference(NEWLINE_ALIAS) === null).toBe(true);
   });
 
+  const withCell = (file: "prospects" | "profiles", value: string) =>
+    file === "profiles"
+      ? { profiles: withCells(profiles, 1, { profile_summary: value }) }
+      : withSource(value);
+  const convertWatched = (sheets: Parameters<typeof convertSheets>[0]) => {
+    const canParse = vi.spyOn(URL, "canParse");
+    const decode = vi.spyOn(globalThis, "decodeURIComponent");
+    try {
+      const result = convertSheets(sheets);
+      // Restoring a spy clears its calls.
+      const parsed = canParse.mock.calls.map(([url]) => String(url));
+      const decoded = decode.mock.calls.map(([url]) => url);
+      const wasPassed = (text: string) => ({
+        parsed: parsed.some((url) => url.includes(text)),
+        decoded: decoded.some((url) => url.includes(text)),
+      });
+      return { result, wasPassed };
+    } finally {
+      canParse.mockRestore();
+      decode.mockRestore();
+    }
+  };
+
+  it.each(
+    (["profiles", "prospects"] as const).flatMap((file) => [
+      [file, "a line feed", "\n", true] as const,
+      [file, "a carriage return", "\r\n", true] as const,
+      [file, "a tab", "\t", true] as const,
+      [file, "a no-break space", "\u00a0", true] as const,
+      // The alias reads as one sentence across a character that is not a space.
+      [file, "a null", "\u0000", false] as const,
+      [file, "a zero-width space", "\u200b", false] as const,
+    ]),
+  )(
+    "never parses or decodes a link in %s that is split by %s",
+    (file, _name, gap, isAccepted) => {
+      const value = NEWLINE_ALIAS.replace("\n", gap);
+
+      const { wasPassed } = convertWatched(withCell(file, value));
+
+      expect(wasPassed("patient")).toEqual({ parsed: false, decoded: false });
+      expect(hasSecret(readOutputs())).toBe(false);
+      expect(readAccepted().includes("SYN-P01")).toBe(isAccepted);
+    },
+  );
+
+  it("still parses and decodes a whole link beside a split one", () => {
+    const summary = `See ${LINK}report/%41lder or ${LINK}report/split%20\nStrong referral base`;
+
+    const { wasPassed } = convertWatched(withCell("profiles", summary));
+
+    expect(wasPassed("%41lder")).toEqual({ parsed: true, decoded: true });
+    expect(wasPassed("split")).toEqual({ parsed: false, decoded: false });
+    expect(readAccepted()).toContain("SYN-P01");
+  });
+
+  const SENSITIVE_SPLIT_VALUES = [
+    `${LINK}?q=the%20patient%20goes%20by%20${CHECK}\nmore`,
+    `${LINK}?q=the%2520patient%2520goes%2520by%2520${CHECK}\nmore`,
+    `${LINK}the+patient+goes+by+${CHECK}\nmore`,
+    `${LINK}?q=the%20p%61tient%20goes%20by%20${CHECK}\nmore`,
+    `${LINK}report/7?token=${CHECK}\nmore`,
+    `${LINK}report/${CHECK}?sig\nmore`,
+    `${LINK}report/7?patient_id=${CHECK}\nmore`,
+    `${LINK}report/7?subject=${CHECK}\nmore`,
+    `${LINK}claim/1234\nmore`,
+    `${LINK}embed/7\nmore`,
+    `${LINK}report/%E9\nmore`,
+    `${LINK}idr/./1234\nmore`,
+    `${LINK}report/appeal#\u0000${CHECK}`,
+    `${LINK}report/appeal#on+${CHECK}\u0000`,
+    `https://${CHECK}@research.example.invalid/report/7\nmore`,
+    `https://research..example.invalid:x/report/7\nmore`,
+    `${LINK}report/7\n${LINK}report/8?token=${CHECK}`,
+    `${LINK}report/7\nThe patient goes by ${CHECK}`,
+  ].flatMap((value, index) =>
+    (["profiles", "prospects"] as const).map(
+      (file) => [index, file, value] as const,
+    ),
+  );
+
+  it.each(SENSITIVE_SPLIT_VALUES)(
+    "holds the prospect and its dependents for sensitive split value %i in %s",
+    (_index, file, value) => {
+      const result = convertSheets(withCell(file, value));
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["sensitive_text"],
+      });
+      expect(result.held).toContainEqual({
+        file: "working",
+        row: 3,
+        codes: ["held_prospect"],
+      });
+      expect(readOutputs().includes("SYN-P01")).toBe(false);
+      expect(result.sourcePendingReview).toEqual([]);
+      expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+    },
+  );
+
   it.each([
     "PECOS\nNPPES",
     "PECOS\rNPPES",
