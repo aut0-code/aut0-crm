@@ -4,10 +4,7 @@ import {
   PrincipalMiddleware,
   UserMiddleware,
 } from "../_shared/authentication.ts";
-import {
-  captureCalendarPage,
-  type UpdateReview,
-} from "../_shared/calendarCapture.ts";
+import { captureCalendarPage } from "../_shared/calendarCapture.ts";
 import { corsHeaders, OptionsMiddleware } from "../_shared/cors.ts";
 import { CompiledQuery, db } from "../_shared/db.ts";
 import { captureGmailPage } from "../_shared/gmailCapture.ts";
@@ -21,7 +18,10 @@ import {
   type SyncReport,
   type SyncSelection,
 } from "../_shared/googleSync.ts";
-import { holdForReview } from "../_shared/matchActivity.ts";
+import {
+  holdForReview,
+  holdMeetingForReview,
+} from "../_shared/matchActivity.ts";
 import type { HumanPrincipal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
 
@@ -144,12 +144,6 @@ const access: GoogleSyncAccess = {
   },
 };
 
-const refuseCalendarReview: UpdateReview = async (_meetingKey, update) => {
-  if (await update(null)) {
-    throw new Error("Calendar match review is not available");
-  }
-};
-
 const createCaptureSink = (
   designatedAccounts: readonly string[],
 ): GoogleSyncSink => ({
@@ -158,7 +152,7 @@ const createCaptureSink = (
     if (stream.source === "gmail") {
       await captureGmailPage(page, transactionQuery, holdForReview);
     } else {
-      await captureCalendarPage(page, transactionQuery, refuseCalendarReview);
+      await captureCalendarPage(page, transactionQuery, holdMeetingForReview);
     }
   },
 });

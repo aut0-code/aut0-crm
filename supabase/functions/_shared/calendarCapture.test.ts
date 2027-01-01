@@ -53,7 +53,8 @@ afterAll(() => database?.close());
 beforeEach(() =>
   database.exec(
     `delete from public.crm_activity_events; delete from public.deals;
-     delete from public.crm_calendar_copies;`,
+     delete from public.crm_calendar_copies;
+     delete from crm_private.calendar_guest_lists;`,
   ),
 );
 
