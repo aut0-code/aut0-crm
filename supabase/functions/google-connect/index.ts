@@ -10,11 +10,13 @@ import {
   completeConnection,
   disconnectConnection,
   GoogleConsentError,
+  isGoogleCapability,
   listConnections,
   parseAccountEmail,
   startConnection,
   toAccountId,
   verifyRead,
+  type GoogleCapability,
   type GoogleConnectConfig,
   type GoogleConnectionRecord,
   type GoogleConsentDeps,
@@ -195,7 +197,12 @@ const unavailableProvider: GoogleOAuthProvider = {
 
 type ConsentCommand =
   | { action: "list" }
-  | { action: "start"; accountEmail: string; redirectUri: string }
+  | {
+      action: "start";
+      accountEmail: string;
+      redirectUri: string;
+      capabilities?: GoogleCapability[];
+    }
   | { action: "callback"; state: string; code: string }
   | { action: "verify_read" | "disconnect"; accountEmail: string };
 
@@ -221,6 +228,18 @@ const parseCommand = async (req: Request): Promise<ConsentCommand> => {
     if (!email) throw new GoogleConsentError("invalid_input");
     return email;
   };
+  const readCapabilities = () => {
+    const value = body?.capabilities;
+    if (value === undefined) return undefined;
+    if (
+      !Array.isArray(value) ||
+      value.length === 0 ||
+      !value.every(isGoogleCapability)
+    ) {
+      throw new GoogleConsentError("invalid_input");
+    }
+    return value;
+  };
 
   const action = body?.action;
   switch (action) {
@@ -229,6 +248,7 @@ const parseCommand = async (req: Request): Promise<ConsentCommand> => {
         action,
         accountEmail: readEmail(),
         redirectUri: readText("redirectUri"),
+        capabilities: readCapabilities(),
       };
     case "callback":
       return { action, state: readText("state"), code: readText("code") };

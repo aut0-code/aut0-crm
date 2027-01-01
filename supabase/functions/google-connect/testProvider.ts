@@ -3,6 +3,7 @@ import {
   GoogleConsentError,
   isAllowedDomain,
   parseAccountEmail,
+  parseCapabilityScopes,
   type GoogleConnectConfig,
   type GoogleGrant,
   type GoogleOAuthProvider,
@@ -14,6 +15,13 @@ const ACCESS_TOKEN_PREFIX = "SYNTH-TEST-ACCESS-";
 const REFRESH_TOKEN_PREFIX = "SYNTH-TEST-REFRESH-";
 const GRANT_TTL_MS = 60 * 60 * 1000;
 const LOOPBACK_HOST = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+
+const S256_CHALLENGE = /^[\w-]{43}$/;
+const CODE_VERIFIER = /^[\w.~-]{43,128}$/;
+const IDENTITY_SCOPES = [
+  "openid",
+  "https://www.googleapis.com/auth/userinfo.email",
+];
 
 const PROVIDER_ERROR = { ok: false, reason: "provider_error" } as const;
 
@@ -39,6 +47,19 @@ export const isSimulationConfig = ({
   allowedRedirectUris.every(isLoopbackUrl) &&
   isLoopbackUrl(authorizationEndpoint);
 
+const toCode = (accountEmail: string, scopes: readonly string[]) => {
+  const code = `${CODE_PREFIX}${accountEmail}`;
+  const granted = scopes.join(" ");
+  return granted === GOOGLE_READ_SCOPES.join(" ") ? code : `${code} ${granted}`;
+};
+
+const parseCode = (code: string) => {
+  if (!code.startsWith(CODE_PREFIX)) return null;
+  const [email, ...granted] = code.slice(CODE_PREFIX.length).split(" ");
+  const scopes = granted.length > 0 ? granted : GOOGLE_READ_SCOPES;
+  return isSyntheticEmail(email) ? { email, scopes } : null;
+};
+
 export const simulateConsent = (
   params: URLSearchParams,
   config: GoogleConnectConfig,
@@ -50,13 +71,16 @@ export const simulateConsent = (
   }
   const accountEmail = parseAccountEmail(params.get("login_hint") ?? "");
   const state = params.get("state");
+  const scopes = parseCapabilityScopes((params.get("scope") ?? "").split(" "));
   if (
     !accountEmail ||
     !state ||
     state.length > maxStateLength ||
     params.get("client_id") !== config.clientId ||
     params.get("response_type") !== "code" ||
-    params.get("scope") !== GOOGLE_READ_SCOPES.join(" ")
+    params.get("code_challenge_method") !== "S256" ||
+    !S256_CHALLENGE.test(params.get("code_challenge") ?? "") ||
+    !scopes?.length
   ) {
     throw new GoogleConsentError("invalid_input");
   }
@@ -68,7 +92,7 @@ export const simulateConsent = (
   }
 
   const target = new URL(redirectUri);
-  target.searchParams.set("code", `${CODE_PREFIX}${accountEmail}`);
+  target.searchParams.set("code", toCode(accountEmail, scopes));
   target.searchParams.set("state", state);
   return { accountEmail, location: target.toString() };
 };
@@ -79,12 +103,16 @@ const isSimulatedGrant = ({ accessToken }: GoogleGrant) =>
 export const createTestGoogleProvider = (
   now: () => Date,
 ): GoogleOAuthProvider => ({
-  async exchangeCode({ code, redirectUri }) {
-    if (!code.startsWith(CODE_PREFIX) || !isLoopbackUrl(redirectUri)) {
+  async exchangeCode({ code, redirectUri, codeVerifier }) {
+    const consented = parseCode(code);
+    if (
+      !consented ||
+      !isLoopbackUrl(redirectUri) ||
+      !CODE_VERIFIER.test(codeVerifier)
+    ) {
       return PROVIDER_ERROR;
     }
-    const email = code.slice(CODE_PREFIX.length);
-    if (!isSyntheticEmail(email)) return PROVIDER_ERROR;
+    const { email, scopes } = consented;
     return {
       ok: true,
       identity: {
@@ -92,7 +120,7 @@ export const createTestGoogleProvider = (
         emailVerified: true,
         subject: `simulated-subject:${email}`,
       },
-      scopes: GOOGLE_READ_SCOPES,
+      scopes: [...IDENTITY_SCOPES, ...scopes],
       grant: {
         accessToken: `${ACCESS_TOKEN_PREFIX}${crypto.randomUUID()}`,
         refreshToken: `${REFRESH_TOKEN_PREFIX}${crypto.randomUUID()}`,
