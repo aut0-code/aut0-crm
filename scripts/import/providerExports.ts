@@ -9,9 +9,9 @@ import {
   isKnownSpecialty,
   isMissingValueLabel,
   isSensitiveText,
-  isSourceReference,
   isStateCode,
   normalize,
+  readSourceReference,
   splitName,
   toMailboxKey,
   toResearchKey,
@@ -175,7 +175,6 @@ type HoldCode =
   | "quarantined"
   | "shared_npi"
   | "sensitive_text"
-  | "unreviewed_source"
   | "unverifiable_channel"
   | "held_namesake"
   | "held_suppression"
@@ -188,6 +187,7 @@ type SourceRow = {
   cells: Record<string, string>;
   missingLabels: string[];
   isSensitive: boolean;
+  failedSourceDigest: string | null;
 };
 
 type Fact = { to: CanonicalHeader; value: string };
@@ -199,6 +199,8 @@ type PendingReview<Field extends string> = {
   field: Field;
   digest: string;
 };
+
+type SourcePendingReview = PendingReview<"research_source">;
 
 const EMPTY_CRM = { contacts: [], companies: [] };
 
@@ -270,6 +272,15 @@ const findStrayQuoteRow = (text: string) => {
   return index === -1 ? null : unquoted.slice(0, index).split("\n").length;
 };
 
+/** Takes the raw cell, because joined lines can look like a valid source. */
+const checkSource = (raw: string) => {
+  const source = readSourceReference(raw);
+  return {
+    research_source: source ?? "",
+    failedSourceDigest: source === null ? digest(raw) : null,
+  };
+};
+
 const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
   // Papa Parse guesses one newline per file and would join rows if they mix.
@@ -307,11 +318,25 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
         missingLabels.includes(header) ? "" : read(header),
       ]),
     );
+    const { failedSourceDigest, ...checkedCells } =
+      file === "prospects"
+        ? checkSource(data[index][headers.indexOf("research_source")])
+        : { failedSourceDigest: null };
     const id = cells.prospect_id || null;
     const isSensitive = outputIndexes.some((column) =>
       isSensitiveText(data[index][column]),
     );
-    return [{ file, row: index + 1, id, cells, missingLabels, isSensitive }];
+    return [
+      {
+        file,
+        row: index + 1,
+        id,
+        cells: { ...cells, ...checkedCells },
+        missingLabels,
+        isSensitive,
+        failedSourceDigest,
+      },
+    ];
   });
 };
 
@@ -370,14 +395,10 @@ const findOwnCodes = (
   ];
 };
 
-const findTextCodes = ({ source, related }: Carrier): HoldCode[] => {
-  if ([source, ...related].some(({ isSensitive }) => isSensitive)) {
-    return ["sensitive_text"];
-  }
-  return isSourceReference(source.cells.research_source)
-    ? []
-    : ["unreviewed_source"];
-};
+const findTextCodes = ({ source, related }: Carrier): HoldCode[] =>
+  [source, ...related].some(({ isSensitive }) => isSensitive)
+    ? ["sensitive_text"]
+    : [];
 
 const ownerOf = ({ id, row }: SourceRow) => id ?? row;
 
@@ -746,6 +767,23 @@ const listPendingReview = <Field extends string>(
     }));
 };
 
+const listSources = (kept: readonly Prospect[]): SourcePendingReview[] => {
+  const references = new Map(
+    kept.flatMap(({ source: { id, failedSourceDigest } }) => {
+      if (id === null || failedSourceDigest === null) return [];
+      const reference: SourcePendingReview = {
+        prospectId: id,
+        field: "research_source",
+        digest: failedSourceDigest,
+      };
+      return [[JSON.stringify(reference), reference] as const];
+    }),
+  );
+  return [...references]
+    .toSorted(([a], [b]) => compareText(a, b))
+    .map(([, reference]) => reference);
+};
+
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const prospects = readProspects(rows);
   const keptProspects = prospects.filter(isKept);
@@ -774,6 +812,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
       "profile_summary",
     ),
     specialties: listPendingReview(keptProspects, "Specialty", "specialty"),
+    sources: listSources(keptProspects),
     events: [
       ...findRowEvents(rows),
       ...held.flatMap(({ file, codes }) =>
@@ -833,9 +872,8 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, events, held, summaries, specialties } = convertRows(
-    mapFiles((file) => readRows(file, inputs[file])),
-  );
+  const { outputs, events, held, summaries, specialties, sources } =
+    convertRows(mapFiles((file) => readRows(file, inputs[file])));
   for (const file of FILE_KEYS) {
     if (digest(readInput(inputDir, file)) !== inputDigests[file]) {
       const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
@@ -853,6 +891,7 @@ export const convertProviderExports = ({
     resolved.accepted.includes(prospectId);
   const summaryPendingReview = summaries.filter(isAccepted);
   const specialtyPendingReview = specialties.filter(isAccepted);
+  const sourcePendingReview = sources.filter(isAccepted);
 
   return {
     mappingVersion: PROVIDER_EXPORT_MAPPING.version,
@@ -874,10 +913,15 @@ export const convertProviderExports = ({
         file: "prospects",
         code: "specialty_pending_review",
       })),
+      ...sourcePendingReview.map((): RowEvent => ({
+        file: "prospects",
+        code: "source_pending_review",
+      })),
     ]),
     held,
     summaryPendingReview,
     specialtyPendingReview,
+    sourcePendingReview,
     resolved,
   };
 };
@@ -892,6 +936,7 @@ const runCommand = ([inputDir, outputDir]: readonly string[]) => {
     held: _held,
     summaryPendingReview: _summaryPendingReview,
     specialtyPendingReview: _specialtyPendingReview,
+    sourcePendingReview: _sourcePendingReview,
     resolved,
     ...evidence
   } = convertProviderExports({
