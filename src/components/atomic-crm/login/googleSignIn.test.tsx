@@ -191,10 +191,13 @@ describe("Google sign-in", () => {
 
     const { getConfiguration, url } = await goToGoogle();
 
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+    expect(Object.fromEntries(url.searchParams)).toEqual({
       provider: "google",
       hd: "aut0.io",
+      prompt: "select_account",
+      redirect_to: `${window.location.origin}${window.location.pathname}`,
       code_challenge: expect.any(String),
+      code_challenge_method: "s256",
     });
     expect(getConfiguration).not.toHaveBeenCalled();
     expect(readOfflineCache()).toBe(PREVIOUS_CACHE);

@@ -169,6 +169,8 @@ for (const theme of THEMES) {
       hd: GOOGLE_DOMAIN,
       prompt: "select_account",
       redirect_to: `${originOf(testInfo)}/`,
+      code_challenge: expect.any(String),
+      code_challenge_method: "s256",
     });
     const busyButton = page.getByRole("button", { name: "Opening Google" });
     await expect(busyButton).toBeDisabled();
