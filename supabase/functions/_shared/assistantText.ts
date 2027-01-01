@@ -13,23 +13,36 @@ const FULL_DATE = String.raw`(?:${YEAR}[-/.]${MONTH}[-/.]${DAY}|(?:${MONTH}[-/.]
 const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR}[-–/]${YEAR}(?![-/.]?\d))`;
 const AMOUNT = String.raw`\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d)`;
 const EMAIL = String.raw`[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]*[^\s@<>()[\],;:".!?]`;
+const GAP_CHAR = String.raw`[\s./()+·•\p{Pd}\p{Cf}]`;
+const LINE_OR_SENTENCE_END = String.raw`(?:[\r\n]|\.[\s)])`;
+const BREAK = String.raw`(?=${GAP_CHAR}{0,7}${LINE_OR_SENTENCE_END})${GAP_CHAR}{1,8}`;
+const GAP = String.raw`(?:(?!${LINE_OR_SENTENCE_END}|\(\d+ \p{L})${GAP_CHAR}){1,4}(?!${FULL_DATE})`;
+const AFTER_PHONE = String.raw`(?:after|at|before|between|during|ext|from|if|on|or|today|tomorrow|until|when|x)(?!\p{L})`;
+const NEXT_FACT = String.raw`(?:${DATE}|\d{1,2}:\d\d|\d{1,3},\d{3}|[1-9]\d?(?:%|\+?[\s-]+(?!${AFTER_PHONE})\p{L}))`;
+const ANY_GAP = String.raw`(?:${GAP}|${BREAK}(?!${NEXT_FACT}))?`;
+const digits = (count: number): string =>
+  String.raw`\p{Nd}(?:${ANY_GAP}\p{Nd}){${count - 1}}`;
 // The CRM accepts any phone number of 7 to 20 digits. Longer runs go too.
-// A number stops at the end of a sentence or line, and before a date or a
-// bracketed count.
-const PHONE_GAP = String.raw`(?:(?:(?![\r\n]|\.[\s)]|\(\d+ \p{L})[\s./()+·•\p{Pd}\p{Cf}]){1,4}(?!${FULL_DATE}))?`;
-const PHONE = String.raw`[+(]{0,2}\p{Nd}(?:${PHONE_GAP}\p{Nd}){6,}`;
+// Until a number has the digits its prefix calls for, a sentence or line end
+// only splits it. After that, one ends it, unless what follows can only be more
+// of the number. When it is unclear, the digits are removed.
+const WHOLE_PHONE = [
+  String.raw`\(?\+\(?(?!1)${digits(10)}`,
+  String.raw`[+(]{0,2}1${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{4}(?!\p{Nd})`,
+  String.raw`\(?(?=0)(?!\d{4}(?:${GAP})?\d{4}${BREAK})${digits(9)}`,
+  String.raw`[+(]{0,2}${digits(7)}`,
+].join("|");
+const MORE_PHONE = String.raw`(?:0\d\d|(?!${YEAR})\d{3,4}(?=\s+${AFTER_PHONE}|\s*(?:$|[.;!?)](?!\d))))`;
+const PHONE = String.raw`(?:${WHOLE_PHONE})(?:(?:${GAP}|${BREAK}(?=${MORE_PHONE}))?\p{Nd})*`;
+// Two years in a row have as many digits as a phone number.
+const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\d)|(?<=\b(?:in|since) )${YEAR}(?=${BREAK})`;
+const KEPT = `(?<kept>${DATE}|${AMOUNT}|${CLOSING_YEAR})`;
 const LINK = String.raw`[a-z][a-z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;
 
 // Dates and amounts can have as many digits as a phone number, so each pattern
 // matches them too and its callers keep them.
-const EMAIL_OR_PHONE = new RegExp(
-  `${EMAIL}|(?<kept>${DATE}|${AMOUNT})|${PHONE}`,
-  "giu",
-);
-const CONTACT_OR_LINK = new RegExp(
-  `${EMAIL}|${LINK}|(?<kept>${DATE}|${AMOUNT})|${PHONE}`,
-  "giu",
-);
+const EMAIL_OR_PHONE = new RegExp(`${EMAIL}|${KEPT}|${PHONE}`, "giu");
+const CONTACT_OR_LINK = new RegExp(`${EMAIL}|${LINK}|${KEPT}|${PHONE}`, "giu");
 
 const removeMatches = (text: string, pattern: RegExp): string =>
   text.replace(pattern, (...match) => match.at(-1).kept ?? "[removed]");
@@ -72,10 +85,14 @@ const normalizeName = (name: string): string =>
       .match(/[\p{L}\p{N}]+/gu) ?? []
   ).join(" ");
 
-const toNumberKey = (number: string, textAfter: string): string | undefined => {
+const toNumberKey = (
+  number: string,
+  textBefore: string,
+  textAfter: string,
+): string | undefined => {
   const value = number.replace(/[, ]/g, "").toLowerCase();
   if (WHOLE_DATE.test(number)) return value;
-  const unit = readUnit(textAfter, MONEY.test(number));
+  const unit = readUnit(textBefore, textAfter, MONEY.test(number));
   if (unit === undefined) return YEAR_OR_TIME.test(number) ? value : undefined;
   return `${value} ${unit}`;
 };
@@ -83,7 +100,11 @@ const toNumberKey = (number: string, textAfter: string): string | undefined => {
 const listNumberClaims = (text: string): Claim[] =>
   [...text.matchAll(NUMBER)].map(({ 0: number, index }) => ({
     text: number,
-    key: toNumberKey(number, text.slice(index + number.length)),
+    key: toNumberKey(
+      number,
+      text.slice(0, index),
+      text.slice(index + number.length),
+    ),
   }));
 
 const listNameClaims = (

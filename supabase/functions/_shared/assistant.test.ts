@@ -370,6 +370,32 @@ describe("assistant", () => {
     }
   });
 
+  it.each([
+    "555. 0100",
+    "555\n0100",
+    "555.\r\n\r\n0100",
+    "512. 555. 0100",
+    "512\n555\n0100",
+    "(512) 555. 0100",
+    "512. 555-0100",
+    "+1 512 555. 0100",
+    "1-512-555\n1234",
+    "+44 20 7946. 0958",
+    "+44 7700 900. 123",
+    "020 7946. 1234",
+    "0412 345. 678",
+    "01 23 45 67. 89",
+    "138 1234. 5678",
+  ])("core: sends no part of a phone number split as %j", async (phone) => {
+    const facts = { ...FACTS, research_summary: `Call ${phone} after lunch.` };
+    const { requests, fetch } = recordRequests(answer(DRAFT));
+
+    await generate(CONFIG, { ...FIRST_EMAIL, facts }, { fetch });
+
+    const [{ content }] = requests[0].body.messages;
+    expect(content).toContain('"Call [removed] after lunch."');
+  });
+
   it("core: keeps dates, amounts and short numbers in CRM text", () => {
     const reply_summary =
       "Moved 123456 rows in 2024-2025 and paid $1,200,000. 2026 is open. Free on 2026-12-01 15:00 or 12/02/2026.";
@@ -395,6 +421,16 @@ describe("assistant", () => {
     ["Call 555-0100 (12 providers).", "(12 providers)."],
     ["Grew to 12. 2026-12-01 is open.", "Grew to 12. 2026-12-01 is open."],
     ["Flat in 2024. 2025 was better.", "Flat in 2024. 2025 was better."],
+    ["Up in 2024. 120 providers left.", "Up in 2024. 120 providers left."],
+    ["Flat in 2023\n2024\n2025", "Flat in 2023\\n2024\\n2025"],
+    ["Grew to 12. 2024-2025 was flat.", "Grew to 12. 2024-2025 was flat."],
+    ["Moved 123456. 12 providers left.", "Moved 123456. 12 providers left."],
+    ["Call 0800 1111. 12 providers asked.", "12 providers asked."],
+    ["Call +44 20 7946 0958. 2026 is open.", "2026 is open."],
+    ["Call 555. 0100. 2026-12-01 is open.", "2026-12-01 is open."],
+    ["Call 555\n0100\n12 providers asked.", "12 providers asked."],
+    ["Call 555-0100. 120 providers asked.", "120 providers asked."],
+    ["Call 555-0100. 15:00 is free.", "15:00 is free."],
   ])(
     "core: keeps the facts beside a phone number in %j",
     async (text, kept) => {
@@ -594,6 +630,50 @@ describe("assistant", () => {
     ["They pay $500/month.", "You pay $500/week.", ["$500"]],
     ["They pay $500/month.", "You pay $500 each month, as agreed.", []],
     ["They pay $500 a month.", "You pay $500 a month per site.", ["$500"]],
+    ...[
+      "You pay $500 a month for each practice.",
+      "You pay $500 a month for every practice.",
+      "You pay $500 a month for a practice.",
+      "You pay $500 a month for your practice.",
+      "You pay $500 a month for all practices.",
+      "You pay $500 a month for each.",
+      "You pay $500 a month, per practice.",
+      "You pay $500 a month (per practice).",
+      "You pay $500 a month in fees for each practice.",
+      "You pay $500 a month\nfor each practice.",
+      "You pay $500 a month, which is for each practice.",
+      "You pay $500 a month by practice.",
+      "You pay $500 a month for each provider and practice.",
+      "You pay $500 a month.",
+      "You pay $500-a-month for each practice.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 a month for each provider.",
+      body,
+      ["$500"],
+    ]),
+    ...[
+      "You pay $500 a month for each provider.",
+      "You pay $500 per month for every provider, as agreed.",
+      "You pay $500/month per provider.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 a month for each provider.",
+      body,
+      [],
+    ]),
+    ["They pay $500 a month.", "You pay $500 a month for a site.", ["$500"]],
+    ["They pay $500 a month for it.", "You pay $500 a month for it.", ["$500"]],
+    ["Has 30 claims for each site.", "Your 30 claims for each team.", ["30"]],
+    ["A 12-month plan per site.", "A 12-month plan per team.", ["12"]],
+    ["Each site pays $500 a month.", "Each team pays $500 a month.", ["$500"]],
+    ["Each site pays $500 a month.", "Each site pays $500 a month.", []],
+    ["Each site has 30 claims.", "Each team has 30 claims.", ["30"]],
+    ["Has 30 claims.", "Would that help each of your 30 claims?", []],
+    ["Has 30 providers.", "Your 30 providers are ready for launch.", []],
+    [
+      "A weekly fee of $500 per site.",
+      "A monthly fee of $500 per site.",
+      ["$500"],
+    ],
     ["A weekly fee of $500.", "A monthly fee of $500.", ["$500"]],
     ["It is $500 for the month.", "It is $500 for the week.", ["$500"]],
     ["They work 40 hours a week.", "You work 40 hours a month.", ["40"]],
