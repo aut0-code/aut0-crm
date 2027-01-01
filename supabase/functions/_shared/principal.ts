@@ -74,6 +74,11 @@ export const isAuthAccessRevoked = ({
   deleted_at != null ||
   (banned_until != null && !isPastTimestamp(banned_until));
 
+export const isAgentAccount = (
+  metadata: Record<string, unknown> | null | undefined,
+): boolean =>
+  metadata?.crm_role === "agent" || metadata?.actor_type === "agent";
+
 const membershipFromTrustedSources = (
   userId: string,
   sale: SaleMembership | null,
@@ -85,7 +90,7 @@ const membershipFromTrustedSources = (
     sale.disabled === false && !isAuthAccessRevoked(authUser)
       ? "active"
       : "revoked";
-  if (metadata.crm_role === "agent") {
+  if (isAgentAccount(metadata)) {
     const agentId = metadata.crm_agent_id;
     if (typeof agentId !== "string" || !agentId.trim()) return null;
     return {

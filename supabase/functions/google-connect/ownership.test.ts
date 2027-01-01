@@ -145,6 +145,12 @@ let serve: (req: Request) => Promise<Response>;
 const query = async (text: string, values: unknown[] = []) =>
   (await database.query<Row>(text, values)).rows;
 
+const setMetadata = (userId: string, metadata: Row) =>
+  query("update auth.users set raw_app_meta_data = $2 where id = $1", [
+    userId,
+    metadata,
+  ]);
+
 const salesIdOf = async (userId: string) =>
   Number(
     (await query("select id from public.sales where user_id = $1", [userId]))[0]
@@ -251,7 +257,9 @@ beforeEach(async () => {
   await database.exec(
     "delete from vault.secrets; delete from public.crm_google_accounts;",
   );
-  for (const { id, email, administrator = false, secondary = [] } of MEMBERS) {
+  for (const member of MEMBERS) {
+    const { id, email, administrator = false, secondary = [] } = member;
+    await setMetadata(id, member.metadata ?? {});
     await query(
       `update public.sales
        set first_name = $2, last_name = 'Synthetic', email = $3,
@@ -330,6 +338,38 @@ describe("connecting your own account", () => {
     await expectNothingStored();
     expect(provider.exchangeCode).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["only the actor type", { actor_type: "agent" }],
+    [
+      "the actor type beside an approver role",
+      { crm_role: "approver", actor_type: "agent" },
+    ],
+  ])(
+    "refuses an agent session marked by %s on every action and stores nothing",
+    async (_case, metadata) => {
+      await setMetadata(AGENT, {});
+      const pending = await consent(AGENT, AGENT_EMAIL);
+      await connect(APPROVER, DESIGNATED);
+      await setMetadata(AGENT, metadata);
+      const before = [await readSecrets(), await readAccounts()];
+      vi.clearAllMocks();
+
+      const replies = [
+        await start(AGENT, AGENT_EMAIL),
+        await start(AGENT, DESIGNATED),
+        await send(AGENT, pending),
+        await verifyRead(AGENT, AGENT_EMAIL),
+        await disconnect(AGENT, DESIGNATED),
+        await send(AGENT),
+      ];
+
+      expect(replies.map(({ status }) => status)).toEqual(Array(6).fill(403));
+      expect([await readSecrets(), await readAccounts()]).toEqual(before);
+      expect(provider.exchangeCode).not.toHaveBeenCalled();
+      expect(provider.revokeGrant).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a second person until the first disconnects", async () => {
     const early = await consent(SAM, SHARED);
