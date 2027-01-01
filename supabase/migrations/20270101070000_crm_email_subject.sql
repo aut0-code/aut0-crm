@@ -12,10 +12,14 @@ as $$
     and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
     and crm_private.is_sales_summary(p_subject)
     and (
-      -- A capital letter also starts a word, as in "NewPt" or "PtJane".
+      -- "PT" can be joined to other letters in any case, as in "NEWPT" or "ptjane", so a word that starts or
+      -- ends with it counts as a mention unless it is one of those listed. A capital letter also starts a word
+      -- inside a longer one, as in "OurPtJane".
       not (
         p_subject ~* 'patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])'
-        or p_subject ~ 'Pts?(?![a-z])|[a-z]PTs?(?![A-Za-z])|P\.T(?![A-Za-z])|(?<![A-Z])PT[A-Z][a-z]'
+        or p_subject ~* '(?<![a-z])(?!(accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt)s?(?![a-z]))[a-z]+p([._/-]\s?)?t(s|s?names?)?(?![a-z])'
+        or p_subject ~* '(?<![a-z])(?!pt(o|a|an|p|sd|osis)(?![a-z]))(in|out|new|[ap]m)?pt[a-z]'
+        or p_subject ~ 'Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]'
       )
       or exists (
         select 1

@@ -55,10 +55,22 @@ const SAFE_SUBJECT = new RegExp(
   String.raw`^(\s*(re|fwd?)\s*:)*${SAFE_SEPARATOR}*${SAFE_PHRASE}(${SAFE_SEPARATOR}+${SAFE_PHRASE})*${SAFE_SEPARATOR}*$`,
   "i",
 );
+// "PT" can be joined to other letters in any case, as in "NEWPT" or "ptjane", so a word that starts or ends
+// with it counts as a mention unless it is one of these.
+const WORD_ENDING_IN_PT = String.raw`accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt`;
+const WORD_STARTING_WITH_PT = "pt(o|a|an|p|sd|osis)";
 const PATIENT_MENTIONS = [
   /patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])/i,
-  // A capital letter also starts a word, as in "NewPt" or "PtJane".
-  /Pts?(?![a-z])|[a-z]PTs?(?![A-Za-z])|P\.T(?![A-Za-z])|(?<![A-Z])PT[A-Z][a-z]/,
+  new RegExp(
+    String.raw`(?<![a-z])(?!(${WORD_ENDING_IN_PT})s?(?![a-z]))[a-z]+p([._/-]\s?)?t(s|s?names?)?(?![a-z])`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`(?<![a-z])(?!${WORD_STARTING_WITH_PT}(?![a-z]))(in|out|new|[ap]m)?pt[a-z]`,
+    "i",
+  ),
+  // A capital letter also starts a word inside a longer one, as in "OurPtJane".
+  /Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]/,
 ];
 const DISPUTE_MENTION =
   /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;

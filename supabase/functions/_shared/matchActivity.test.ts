@@ -27,6 +27,8 @@ const SENSITIVE_SUBJECTS = [
   "Outpatient billing for Synthetic Person",
   "3pmPt on file: Synthetic Person",
   "3pm P.T. on file: Synthetic Person",
+  "3pm NEWPT on file: Synthetic Person",
+  "3pm newpt on file: Synthetic Person",
   "Synthetic Person is our 3pm Pt",
   "Re: Synthetic Person's outpatient billing",
   "eClaim number 998877",
