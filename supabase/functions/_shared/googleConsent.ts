@@ -14,6 +14,7 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const STATE_BYTES = 32;
 const CODE_VERIFIER_BYTES = 32;
 const MAX_READ_ATTEMPTS = 2;
+const REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const EMAIL_PATTERN = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
 
 const CONSENT_ERRORS = {
@@ -49,6 +50,10 @@ const CONSENT_ERRORS = {
   connection_disconnected: [409, "This Google account is disconnected"],
   reconnect_required: [409, "Reconnect this Google account"],
   provider_error: [502, "Google could not complete the request"],
+  provider_unavailable: [
+    503,
+    "Google is temporarily unavailable. Try again later",
+  ],
   storage_error: [500, "The Google connection could not be processed"],
 } as const satisfies Record<string, readonly [number, string]>;
 
@@ -100,7 +105,7 @@ export type GoogleOAuthProvider = {
     redirectUri: string;
     codeVerifier: string;
   }): Promise<GoogleExchange | ProviderFailure>;
-  refreshGrant?(grant: GoogleGrant): Promise<GoogleRefresh | ProviderFailure>;
+  refreshGrant(grant: GoogleGrant): Promise<GoogleRefresh | ProviderFailure>;
   revokeGrant(grant: GoogleGrant): Promise<{ ok: true } | ProviderFailure>;
   readWithGrant(input: {
     accountEmail: string;
@@ -172,9 +177,26 @@ export type GoogleConsentTransaction = {
   ownerNames(saleIds: readonly number[]): Promise<Map<number, string>>;
 };
 
-/** Transactions must be atomic and serialized against each other. */
+type GrantReader = Pick<GoogleConsentTransaction, "get" | "ownedAddresses">;
+
+export type GoogleRefreshTransaction = {
+  read: GrantReader;
+  withConsentLock<R>(
+    work: (tx: GoogleConsentTransaction) => Promise<R>,
+  ): Promise<R>;
+};
+
 export type GoogleConsentStore = {
+  /** Transactions must be atomic and serialized against each other. */
   transact<T>(work: (tx: GoogleConsentTransaction) => Promise<T>): Promise<T>;
+  /**
+   * One atomic transaction that only excludes other refreshes of the same account,
+   * until `withConsentLock` also serializes it against `transact`.
+   */
+  refreshUnderLock<T>(
+    accountId: string,
+    work: (tx: GoogleRefreshTransaction) => Promise<T>,
+  ): Promise<T>;
 };
 
 type StoreDeps = {
@@ -244,7 +266,7 @@ const requireHuman = (principal: Principal): HumanPrincipal => {
 };
 
 const isOwnAddress = async (
-  tx: GoogleConsentTransaction,
+  tx: GrantReader,
   saleId: number,
   accountEmail: string,
   config: GoogleConnectConfig,
@@ -592,7 +614,7 @@ const markReconnectNeeded = async (
 };
 
 const requireReadable = async (
-  tx: GoogleConsentTransaction,
+  tx: GrantReader,
   accountEmail: string,
   ownerSaleId: number | undefined,
   config: GoogleConnectConfig,
@@ -606,43 +628,142 @@ const requireReadable = async (
   }
 };
 
+type OpenedGrant = { connection: ConnectedRecord; grant: GoogleGrant };
+
+type BrokenGrant = {
+  connection: ConnectedRecord;
+  reconnectReason: ReconnectReason;
+};
+
+const checkGrant = async (
+  tx: GrantReader,
+  accountId: string,
+  capability: GoogleCapability,
+  config: GoogleConnectConfig,
+  revokedCredentialRef?: string,
+): Promise<OpenedGrant | BrokenGrant | null> => {
+  const connection = await tx.get("connection", accountId);
+  if (!connection) throw new GoogleConsentError("connection_missing");
+  const { accountEmail, ownerSaleId } = connection;
+  await requireReadable(tx, accountEmail, ownerSaleId, config);
+  if (connection.status === "disconnected") {
+    throw new GoogleConsentError("connection_disconnected");
+  }
+  if (connection.status === "reconnect_needed") return null;
+
+  const { scopes, credentialRef } = connection;
+  if (credentialRef === revokedCredentialRef) {
+    return { connection, reconnectReason: "provider_revoked" };
+  }
+  if (scopes.length === 0 || !scopes.every(isCapabilityScope)) {
+    return { connection, reconnectReason: "scopes_changed" };
+  }
+  if (!scopes.includes(GOOGLE_CAPABILITIES[capability])) {
+    throw new GoogleConsentError("capability_missing");
+  }
+  const grant = await tx.get("credential", credentialRef);
+  return grant
+    ? { connection, grant }
+    : { connection, reconnectReason: "credential_missing" };
+};
+
+const openGrantInTx = async (
+  tx: GoogleConsentTransaction,
+  accountId: string,
+  capability: GoogleCapability,
+  config: GoogleConnectConfig,
+  revokedCredentialRef?: string,
+): Promise<OpenedGrant | null> => {
+  const checked = await checkGrant(
+    tx,
+    accountId,
+    capability,
+    config,
+    revokedCredentialRef,
+  );
+  if (checked && "reconnectReason" in checked) {
+    await markReconnectNeeded(tx, checked.connection, checked.reconnectReason);
+    return null;
+  }
+  return checked;
+};
+
 const openGrant = async (
-  accountEmail: string,
+  accountId: string,
   capability: GoogleCapability,
   { config, store }: GoogleConsentDeps,
   revokedCredentialRef?: string,
-): Promise<{ connection: ConnectedRecord; grant: GoogleGrant }> => {
-  const accountId = await toAccountId(accountEmail);
-  const opened = await store.transact(async (tx) => {
-    const connection = await tx.get("connection", accountId);
-    await requireReadable(tx, accountEmail, connection?.ownerSaleId, config);
-    if (!connection) throw new GoogleConsentError("connection_missing");
-    if (connection.status === "disconnected") {
-      throw new GoogleConsentError("connection_disconnected");
-    }
-    if (connection.status === "reconnect_needed") return null;
-
-    const { scopes, credentialRef } = connection;
-    if (credentialRef === revokedCredentialRef) {
-      await markReconnectNeeded(tx, connection, "provider_revoked");
-      return null;
-    }
-    if (scopes.length === 0 || !scopes.every(isCapabilityScope)) {
-      await markReconnectNeeded(tx, connection, "scopes_changed");
-      return null;
-    }
-    if (!scopes.includes(GOOGLE_CAPABILITIES[capability])) {
-      throw new GoogleConsentError("capability_missing");
-    }
-    const grant = await tx.get("credential", credentialRef);
-    if (!grant) {
-      await markReconnectNeeded(tx, connection, "credential_missing");
-      return null;
-    }
-    return { connection, grant };
-  });
+): Promise<OpenedGrant> => {
+  const opened = await store.transact((tx) =>
+    openGrantInTx(tx, accountId, capability, config, revokedCredentialRef),
+  );
   if (!opened) throw new GoogleConsentError("reconnect_required");
   return opened;
+};
+
+const isFresh = ({ expiresAt }: GoogleGrant, now: Date) =>
+  Date.parse(expiresAt) - now.getTime() >= REFRESH_BUFFER_MS;
+
+const resolveGrant = async (
+  accountId: string,
+  capability: GoogleCapability,
+  deps: GoogleConsentDeps,
+): Promise<OpenedGrant> => {
+  const { config, provider, store, now } = deps;
+  const opened = await openGrant(accountId, capability, deps);
+  if (isFresh(opened.grant, now())) return opened;
+
+  // A throw rolls the transaction back, and with it a reconnect_needed mark.
+  const outcome = await store.refreshUnderLock<
+    OpenedGrant | GoogleConsentErrorCode
+  >(accountId, async ({ read, withConsentLock }) => {
+    const held = await checkGrant(read, accountId, capability, config);
+    if (!held || "reconnectReason" in held) {
+      // Without the consent lock, a reconnect between two reads looks broken.
+      const latest = await withConsentLock((tx) =>
+        openGrantInTx(tx, accountId, capability, config),
+      );
+      return latest ?? "reconnect_required";
+    }
+    if (isFresh(held.grant, now())) return held;
+
+    const { credentialRef } = held.connection;
+    const refreshed = await callProviderRedacted(() =>
+      provider.refreshGrant(held.grant),
+    );
+    if (!refreshed.ok && refreshed.reason === "provider_error") {
+      return "provider_unavailable";
+    }
+    return withConsentLock(async (tx) => {
+      const latest = await openGrantInTx(
+        tx,
+        accountId,
+        capability,
+        config,
+        refreshed.ok ? undefined : credentialRef,
+      );
+      if (!refreshed.ok || latest?.connection.credentialRef !== credentialRef) {
+        return "reconnect_required";
+      }
+      await tx.put("credential", credentialRef, refreshed.grant);
+      return { connection: latest.connection, grant: refreshed.grant };
+    });
+  });
+  if (typeof outcome === "string") throw new GoogleConsentError(outcome);
+  return outcome;
+};
+
+/** `accessToken` is for server-side Google calls only. */
+export const getGoogleAccess = async (
+  accountId: string,
+  capability: GoogleCapability,
+  deps: GoogleConsentDeps,
+): Promise<{ connection: GoogleConnectionSummary; accessToken: string }> => {
+  const { connection, grant } = await resolveGrant(accountId, capability, deps);
+  return {
+    connection: toClientConnection(connection),
+    accessToken: grant.accessToken,
+  };
 };
 
 /**
@@ -655,7 +776,8 @@ export const executeGoogleRead = async (
   capability: GoogleCapability = "read_mail",
 ): Promise<{ connection: GoogleConnectionSummary; data: unknown }> => {
   const accountEmail = requireAccountEmail(rawAccountEmail);
-  let current = await openGrant(accountEmail, capability, deps);
+  const accountId = await toAccountId(accountEmail);
+  let current = await resolveGrant(accountId, capability, deps);
 
   for (let attempt = 0; attempt < MAX_READ_ATTEMPTS; attempt++) {
     const { connection, grant } = current;
@@ -664,7 +786,7 @@ export const executeGoogleRead = async (
     );
     const isRevoked = !result.ok && result.reason === "revoked";
     current = await openGrant(
-      accountEmail,
+      accountId,
       capability,
       deps,
       isRevoked ? connection.credentialRef : undefined,

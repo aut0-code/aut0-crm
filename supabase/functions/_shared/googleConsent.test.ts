@@ -5,72 +5,13 @@ import type * as GoogleConnect from "../google-connect/index.ts";
 import type * as GoogleConsent from "./googleConsent.ts";
 import type { TrustedMembershipRecord } from "./principal.ts";
 
-const { vault, runVaultSql } = vi.hoisted(() => {
-  const vault = {
-    secrets: new Map<string, string>(),
-    statements: [] as string[],
-    failOn: null as string | null,
-    queue: Promise.resolve() as Promise<unknown>,
-  };
-  const runVaultSql = async (query: string, values: string[]) => {
-    if (query.includes("crm_private.record_google_account")) {
-      return { rows: [] };
-    }
-    vault.statements.push(query);
-    if (vault.failOn && query.includes(vault.failOn)) {
-      throw new Error(`permission denied near ${values.join(" ")}`);
-    }
-    if (query.includes("pg_advisory_xact_lock")) return { rows: [] };
-    if (query.includes("delete from vault.secrets")) {
-      vault.secrets.delete(values[0]);
-      return { rows: [] };
-    }
-    if (query.includes("vault.create_secret")) {
-      const [secret, name] = values;
-      if (vault.secrets.has(name)) throw new Error("duplicate secret name");
-      vault.secrets.set(name, secret);
-      return { rows: [] };
-    }
-    if (query.includes("from vault.decrypted_secrets")) {
-      const isMatch = query.includes("starts_with")
-        ? (name: string) => name.startsWith(values[0])
-        : (name: string) => name === values[0];
-      const rows = [...vault.secrets]
-        .filter(([name]) => isMatch(name))
-        .map(([name, value]) => ({ name, value }));
-      return { rows };
-    }
-    if (query.includes("from public.sales")) return { rows: [] };
-    throw new Error(`Unexpected SQL: ${query}`);
-  };
-  return { vault, runVaultSql };
-});
+const { vault, readVault, reset, kyselyModule, dbModule } = await vi.hoisted(
+  async () =>
+    (await import("../google-connect/fakeVault.ts")).createFakeVault(),
+);
 
-vi.mock("../_vendor/esm/kysely.js", () => ({
-  sql: (strings: TemplateStringsArray, ...values: string[]) => ({
-    execute: () => runVaultSql(strings.join("$"), values),
-  }),
-}));
-vi.mock("./db.ts", () => ({
-  db: {
-    transaction: () => ({
-      execute: (work: (trx: unknown) => Promise<unknown>) => {
-        const run = async () => {
-          const snapshot = new Map(vault.secrets);
-          try {
-            return await work({});
-          } catch (error) {
-            vault.secrets = snapshot;
-            throw error;
-          }
-        };
-        const result = vault.queue.then(run);
-        vault.queue = result.catch(() => undefined);
-        return result;
-      },
-    }),
-  },
-}));
+vi.mock("../_vendor/esm/kysely.js", () => kyselyModule);
+vi.mock("./db.ts", () => dbModule);
 vi.mock("./authentication.ts", async () => {
   const { respondWithPrincipal } = await import("./principal.ts");
   type Next = (req: Request, extra?: unknown) => Promise<Response>;
@@ -138,8 +79,15 @@ const buildExchange = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const REFRESHED_GRANT = {
+  accessToken: "SYNTH-ACCESS-REFRESHED",
+  refreshToken: "SYNTH-REFRESH-1",
+  expiresAt: "2026-12-28T12:00:00.000Z",
+};
+
 const provider = {
   exchangeCode: vi.fn(),
+  refreshGrant: vi.fn(),
   revokeGrant: vi.fn(),
   readWithGrant: vi.fn(),
 };
@@ -163,7 +111,7 @@ const fetchSpy = vi.fn();
 const buildDeps = () => ({
   getEnv: (name: string) => env[name],
   store: google.createVaultConsentStore(),
-  providers: { disabled: provider, test: provider },
+  providers: { disabled: provider, test: provider, live: provider },
   now: () => now,
 });
 
@@ -212,24 +160,26 @@ const verifyRead = (accountEmail = SALES) =>
 const disconnect = (accountEmail = SALES) =>
   send("approver", { action: "disconnect", accountEmail });
 
+const buildConsentDeps = () => ({
+  ...buildDeps(),
+  config: google.loadGoogleConsentConfig((name) => env[name]),
+  provider,
+});
+
 const readGoogle = (capability?: GoogleConsent.GoogleCapability) =>
-  consent.executeGoogleRead(
-    SALES,
-    {
-      ...buildDeps(),
-      config: google.loadGoogleConsentConfig((name) => env[name]),
-      provider,
-    },
+  consent.executeGoogleRead(SALES, buildConsentDeps(), capability);
+
+const getAccess = async (
+  capability: GoogleConsent.GoogleCapability = "read_mail",
+) =>
+  consent.getGoogleAccess(
+    await consent.toAccountId(SALES),
     capability,
+    buildConsentDeps(),
   );
 
 const toChallenge = (verifier: string) =>
   createHash("sha256").update(verifier).digest("base64url");
-
-const readVault = (kind: "state" | "connection" | "credential") =>
-  [...vault.secrets]
-    .filter(([name]) => name.startsWith(`crm_google_${kind}:`))
-    .map(([, value]) => JSON.parse(value));
 
 const readStatus = async (accountEmail = SALES) => {
   const { body } = await send("approver");
@@ -248,16 +198,16 @@ const useEventsIdentity = (subject = "subject-events") =>
 
 beforeEach(async () => {
   vi.resetModules();
-  vault.secrets = new Map();
-  vault.statements = [];
-  vault.failOn = null;
-  vault.queue = Promise.resolve();
+  reset();
   env = { ...ENV };
   now = START_TIME;
   // The deployed handler reads the system clock, not buildDeps().now.
   vi.useFakeTimers({ toFake: ["Date"], now: START_TIME });
   logs = [];
   provider.exchangeCode.mockReset().mockResolvedValue(buildExchange());
+  provider.refreshGrant
+    .mockReset()
+    .mockResolvedValue({ ok: true, grant: REFRESHED_GRANT });
   provider.revokeGrant.mockReset().mockResolvedValue({ ok: true });
   provider.readWithGrant
     .mockReset()
@@ -1041,6 +991,88 @@ describe("guarded reads, revocation and disconnect", () => {
   });
 });
 
+describe("access for server-side Google calls", () => {
+  const FIVE_MINUTES_LEFT = new Date("2026-12-28T10:55:00.000Z");
+
+  it("returns the stored token while five minutes remain, and a stored new one after that", async () => {
+    await connect();
+
+    now = FIVE_MINUTES_LEFT;
+    const stored = await getAccess();
+    now = new Date(FIVE_MINUTES_LEFT.getTime() + 1);
+    const refreshed = await getAccess();
+    const later = await getAccess("read_calendar");
+
+    expect(stored).toMatchObject({
+      accessToken: "SYNTH-ACCESS-1",
+      connection: { accountEmail: SALES, status: "connected" },
+    });
+    expect(refreshed.accessToken).toBe("SYNTH-ACCESS-REFRESHED");
+    expect(later.accessToken).toBe("SYNTH-ACCESS-REFRESHED");
+    expect(provider.refreshGrant.mock.calls).toEqual([[buildExchange().grant]]);
+    expect(readVault("credential")).toEqual([REFRESHED_GRANT]);
+  });
+
+  it("refuses a capability the account never allowed without refreshing", async () => {
+    await connect();
+    now = FIVE_MINUTES_LEFT;
+
+    await expect(getAccess("send_mail")).rejects.toMatchObject({
+      code: "capability_missing",
+    });
+    expect(provider.refreshGrant).not.toHaveBeenCalled();
+  });
+
+  const REFRESH_RESULTS = [
+    ["ok", { ok: true, grant: REFRESHED_GRANT }],
+    ["revoked", { ok: false, reason: "revoked" }],
+  ] as const;
+
+  it.each(REFRESH_RESULTS)(
+    "a disconnect during a refresh wins, and the result is dropped (%s)",
+    async (_case, result) => {
+      await connect();
+      now = new Date("2026-12-28T11:01:00.000Z");
+      provider.refreshGrant.mockImplementationOnce(async () => {
+        expect((await disconnect()).status).toBe(200);
+        return result;
+      });
+
+      await expect(getAccess()).rejects.toMatchObject({
+        code: "connection_disconnected",
+      });
+      expect(await readStatus()).toMatchObject({ status: "disconnected" });
+      expect(readVault("credential")).toEqual([]);
+    },
+  );
+
+  it.each(REFRESH_RESULTS)(
+    "a reconnect during a refresh keeps its own credential (%s)",
+    async (_case, result) => {
+      await connect();
+      now = new Date("2026-12-28T11:01:00.000Z");
+      const reconnected = {
+        ...REFRESHED_GRANT,
+        accessToken: "SYNTH-ACCESS-RECONNECTED",
+      };
+      provider.exchangeCode.mockResolvedValue(
+        buildExchange({ grant: reconnected }),
+      );
+      provider.refreshGrant.mockImplementationOnce(async () => {
+        expect((await connect()).status).toBe(200);
+        return result;
+      });
+
+      await expect(getAccess()).rejects.toMatchObject({
+        code: "reconnect_required",
+      });
+      expect(await readStatus()).toMatchObject({ status: "connected" });
+      expect(readVault("credential")).toEqual([reconnected]);
+      expect((await getAccess()).accessToken).toBe("SYNTH-ACCESS-RECONNECTED");
+    },
+  );
+});
+
 describe("confidentiality boundary", () => {
   it("keeps grants, references, codes, states and mailbox content out of responses and logs", async () => {
     const { state } = await start();
@@ -1270,7 +1302,7 @@ describe("simulated Google identity in test mode", () => {
   });
 
   it.each([
-    ["GOOGLE_CONNECT_MODE", "live"],
+    ["GOOGLE_CONNECT_MODE", "preview"],
     ["GOOGLE_DESIGNATED_ACCOUNTS", `${TEST_SALES},${SALES}`],
     ["GOOGLE_DESIGNATED_ACCOUNTS", "sales@sub.example.invalid"],
     ["GOOGLE_DESIGNATED_ACCOUNTS", "sales@example.invalid.example.test"],
@@ -1368,6 +1400,25 @@ describe("simulated Google identity in test mode", () => {
       accountEmail: TEST_SALES,
     });
     expect(read.status).toBe(200);
+  });
+
+  it("refreshes an expired simulated grant", async () => {
+    await grantThroughConsent();
+    const [earlier] = readVault("credential");
+    vi.setSystemTime(START_TIME.getTime() + 61 * 60 * 1000);
+
+    const read = await sendDeployed({
+      action: "verify_read",
+      accountEmail: TEST_SALES,
+    });
+
+    expect(read.status).toBe(200);
+    const [refreshed] = readVault("credential");
+    expect(refreshed.accessToken).not.toBe(earlier.accessToken);
+    expect(refreshed).toMatchObject({
+      refreshToken: earlier.refreshToken,
+      expiresAt: "2026-12-28T12:01:00.000Z",
+    });
   });
 
   it("does not restore earlier access through a simulated consent after a disconnect", async () => {

@@ -2,7 +2,7 @@
 
 How to run, connect, disable and revoke the capture of sales emails and meetings from the designated Google accounts.
 
-**Capture is off by default, and no live capture exists yet.** The deployed functions have no Google provider, so they read nothing from Google. Today you can only run a replay. The sections marked *Later* describe steps that need a live provider and the owner's approval first.
+**Connections and capture are both off by default, and no live capture exists yet.** With `GOOGLE_CONNECT_MODE=live`, people can connect, check and disconnect real Google accounts once the owner approves it. `google-sync` still has no live mode, so a connected account is not captured: today you can only run a replay.
 
 Replace every `<placeholder>`. Never commit a real account, client ID, secret or token, or put one in a ticket or log.
 
@@ -39,10 +39,11 @@ These are server settings of the Edge Functions. Keep real values in private run
 | `GOOGLE_SYNC_GMAIL_LABEL_IDS`  | sync          | `<gmail-label-id>`, comma-separated, at least one                           |
 | `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels                           |
 | `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`                                                             |
-| `GOOGLE_CONNECT_MODE`          | consent       | Unset, or `test` for simulated consent with synthetic accounts on loopback  |
-| `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | The app root, `<origin>/`, comma-separated, matched exactly                 |
+| `GOOGLE_CONNECT_MODE`          | consent       | Unset (no request reaches Google), `live`, or `test` for simulated consent with synthetic accounts on loopback |
+| `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | The app root, `<origin>/`, comma-separated, matched exactly. In `live` mode each must use HTTPS, must not be a loopback address and must not contain `#` |
 | `GOOGLE_OAUTH_CLIENT_ID`       | consent       | `<google-oauth-client-id>`                                                  |
-| `GOOGLE_OAUTH_AUTH_URL`        | consent       | `<google-authorization-url>`                                                |
+| `GOOGLE_OAUTH_CLIENT_SECRET`   | consent       | `<client-secret>`. Required in `live` mode, unused otherwise |
+| `GOOGLE_OAUTH_AUTH_URL`        | consent       | `<google-authorization-url>`. In `live` mode Google's own, `https://accounts.google.com/o/oauth2/v2/auth` |
 
 ## Run a replay
 
@@ -73,48 +74,110 @@ In replay mode every JSON answer, and every log line of a run, carries `"mode": 
 
 - Record it as a replay, with the revision and the command. Never call it a live pass, a live sync or proof that Google access works.
 - Calling the deployed function in `replay` mode is not live either. It has no provider, so a connected account reports `failed` with `provider_unavailable`. The call still updates the sync status of each account.
-- A live pass needs a live provider, an approved connection and a separate check of the captured records. None of these exist yet.
+- A live pass needs a live mode in `google-sync`, an approved connection and a separate check of the captured records. The first does not exist yet, so no live pass is possible.
 
-## Later: before the first live connection
+## Set up live connections
 
-Do not start until all of these are done:
+The owner approves each `<designated-account>` and each `<domain>` first. Then an operator does this once:
 
-1. A reviewed change adds a live provider and a live mode to `google-connect` and `google-sync`. Today `live` is refused as `config_invalid`. With `GOOGLE_CONNECT_MODE` unset, `start` can still return a consent URL, but the callback always ends in 502 `provider_error`.
-2. A reviewed change adds the callback page at `<redirect-uri>`. The CRM has no such page yet.
-3. The owner approves each `<designated-account>` and the exact labels and calendar.
-4. The owner creates the OAuth client in `<google-cloud-project>` with `<redirect-uri>` as its only redirect URI (HTTPS, without a `#` fragment) and these two scopes only:
-    - `https://www.googleapis.com/auth/gmail.readonly`
-    - `https://www.googleapis.com/auth/calendar.readonly`
+1. In `<google-cloud-project>`, which must belong to the single Google Workspace organization, set the audience of the OAuth app to **Internal**. Only people in that organization can then give consent, and Google asks for no public verification, also for restricted scopes such as reading Gmail.
+2. Enable the Gmail API, and the Google Calendar API and Google Drive API if their capabilities are used. Add the scopes from the table below that you will use, and no others.
+3. Create an OAuth client of type *Web application* with `<origin>/` as its only redirect URI. It must use HTTPS, must not be a loopback address and must not contain `#`. The app root finishes every connection that was started in Settings.
+4. Set the client secret, then the other consent settings. Never put the secret in a file, ticket or log:
 
-Send every request below as `POST https://<project-ref>.supabase.co/functions/v1/google-connect` with the header `Authorization: Bearer <approver-access-token>`. A `GET` lists the connections. While any consent setting is invalid, every request except disconnect is refused with 503 `config_invalid`, also the `GET`.
-
-## Later: consent and OAuth callback
-
-1. An approver starts the connection:
-
-    ```json
-    { "action": "start", "accountEmail": "<designated-account>", "redirectUri": "<redirect-uri>" }
+    ```sh
+    npx supabase secrets set GOOGLE_OAUTH_CLIENT_SECRET=<client-secret> --project-ref <project-ref>
+    npx supabase secrets set \
+      GOOGLE_OAUTH_CLIENT_ID=<google-oauth-client-id> \
+      GOOGLE_OAUTH_AUTH_URL=<google-authorization-url> \
+      GOOGLE_ALLOWED_REDIRECT_URIS=<origin>/ \
+      GOOGLE_DESIGNATED_ACCOUNTS=<designated-account> \
+      --project-ref <project-ref>
     ```
 
-2. The approver opens the returned `authorizationUrl` within 10 minutes, signs in as `<designated-account>` and checks that Google asks for the two read scopes only. Otherwise, cancel.
-3. Google returns the browser to `<redirect-uri>?code=<code>&state=<state>`. The callback page sends both values once, as the same approver, and never logs them:
+5. Turn live connections on:
+
+    ```sh
+    npx supabase secrets set GOOGLE_CONNECT_MODE=live --project-ref <project-ref>
+    ```
+
+6. List the connections. The answer must be 200. A 503 `config_invalid` means that the client secret is missing, or that a redirect URI, the authorization URL or another setting breaks a rule in [Settings](#settings).
+
+Send every request below as `POST https://<project-ref>.supabase.co/functions/v1/google-connect` with the header `Authorization: Bearer <access-token>`. A `GET` lists the connections. While any consent setting is invalid, every request except disconnect is refused with 503 `config_invalid`, also the `GET`.
+
+An approver connects a `<designated-account>`. Everybody can connect their own address in an allowed `<domain>`. Agents can do neither.
+
+### Capabilities and scopes
+
+Each capability is one Google scope. Ask only for what the account needs now, and add more later.
+
+| Capability | Scope | Requested by default |
+| --- | --- | --- |
+| `read_mail` | `https://www.googleapis.com/auth/gmail.readonly` | Yes |
+| `read_calendar` | `https://www.googleapis.com/auth/calendar.readonly` | Yes |
+| `send_mail` | `https://www.googleapis.com/auth/gmail.send` | No |
+| `write_calendar` | `https://www.googleapis.com/auth/calendar.events` | No |
+| `files` | `https://www.googleapis.com/auth/drive.file` | No |
+
+Granting a capability does not turn on a feature that uses it. Live capture and live sending are not available yet.
+
+## Connect an account
+
+An approver connects a designated account with **Connect** under *Google connections* in Settings. That asks for the two default capabilities and finishes by itself: continue at step 4.
+
+**Not available yet:** Settings cannot ask for other capabilities or connect an account that is not designated. Send the requests yourself for those:
+
+1. Start the connection. Leave `capabilities` out for the two defaults:
+
+    ```json
+    { "action": "start", "accountEmail": "<account>", "redirectUri": "<origin>/", "capabilities": ["read_mail", "read_calendar"] }
+    ```
+
+2. Open the returned `authorizationUrl` within 10 minutes, sign in as `<account>` and check that Google asks only for the requested access. Otherwise, cancel.
+3. Google returns the browser to `<origin>/?code=<code>&state=<state>`. No page finishes a connection that you started yourself, and the app removes both values from the address. Before step 2, open the network panel of the browser in that tab and keep its log, then copy the values from the request to `<origin>/`. Send them once, as the same person, and never store or share them:
 
     ```json
     { "action": "callback", "state": "<state>", "code": "<code>" }
     ```
 
-4. List the connections. The account must show `connected` with the two scopes.
+4. List the connections. The account must show `connected` with the requested scopes.
+5. Check that the access works. This needs `read_mail`. It reads only the mailbox profile and returns no mail:
 
-A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. Then fix the cause and start again from step 1:
+    ```json
+    { "action": "verify_read", "accountEmail": "<account>" }
+    ```
 
-| Code                                                   | Cause                                                                                 |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `state_expired`, `state_replayed`, `invalid_state`     | The request is too old, already used, unknown, or cancelled by a disconnect           |
-| `state_actor_mismatch`                                 | Another approver started it                                                           |
-| `account_mismatch`, `account_not_designated`           | Somebody signed in with another account, or the account is no longer designated       |
-| `scope_excessive`, `scope_insufficient`                | Google granted more or less than the two read scopes                                  |
-| `account_binding_conflict`, `subject_already_bound`    | The account or Google identity is already bound. Disconnect the old connection first  |
-| `provider_error`                                       | Google could not complete the exchange, or no provider is deployed                    |
+To add access later, repeat these steps and name only the new capability, such as `"capabilities": ["send_mail"]`. Google keeps the earlier access and adds the new one. If the person declines, the earlier access stays as it was.
+
+The CRM stores the account that Google says signed in, and only if it is the one you asked for. It renews access by itself when fewer than five minutes remain.
+
+### When a connection is refused
+
+A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. It skips this when the same Google identity may still have a working connection, because Google would end that access too. Fix the cause and start again from step 1:
+
+| Code | Cause and recovery |
+| --- | --- |
+| `redirect_uri_not_allowed` | `redirectUri` does not exactly match an entry in `GOOGLE_ALLOWED_REDIRECT_URIS` |
+| `state_expired`, `state_replayed`, `invalid_state` | The request is too old, already used, unknown, or cancelled by a disconnect |
+| `state_actor_mismatch` | Another person started it |
+| `approval_forbidden` | The account is designated, and the caller is neither an approver nor the owner of that address in an allowed domain. Agents are always refused |
+| `account_mismatch`, `account_not_designated` | Somebody signed in with another account, or the account is not designated and is not the caller's own address in an allowed domain |
+| `unverified_identity` | Google has not verified the address of the account |
+| `account_owned_elsewhere` | Another person connected this account. They, an approver or an administrator must disconnect it first |
+| `scope_excessive`, `scope_insufficient` | Google granted access that the CRM does not know, or no capability, or left out access that the account already had |
+| `offline_access_missing` | Google sent no refresh token and the CRM has none, so access would end within an hour. Remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections), then start again |
+| `account_binding_conflict`, `subject_already_bound` | The account or Google identity is already bound. Disconnect the old connection first |
+| `provider_error` | Google could not complete the exchange, for example because the client secret is wrong, or `GOOGLE_CONNECT_MODE` is unset |
+
+### When a connected account stops working
+
+| Sign | Meaning | Recovery |
+| --- | --- | --- |
+| Status `reconnect_needed`, code `reconnect_required` | Google no longer accepts the stored access, for example because the person removed the app (`provider_revoked`), or the stored access is missing or no longer valid (`credential_missing`, `scopes_changed`). The CRM deleted what it had stored | Connect the account again. If the list already shows `connected`, somebody just did: repeat the request |
+| 503 `provider_unavailable` | Google could not be reached or failed while the CRM renewed the access. The account stays `connected` and nothing is lost | Try again later. If it goes on, check `GOOGLE_CONNECT_MODE`, the client ID and the client secret |
+| 502 `provider_error` | Access is valid, but Google could not complete the check | Try again. If it goes on, check that the Gmail API is enabled |
+| 403 `capability_missing` | The account never allowed this capability | Add the capability as described above |
+| 409 `connection_disconnected`, 404 `connection_missing` | The account was disconnected, or never connected | Connect it |
 
 ## Disable capture
 
@@ -126,28 +189,30 @@ npx supabase secrets unset GOOGLE_SYNC_MODE --project-ref <project-ref>
 
 Then call `google-sync` as an approver. It must answer 404 `sync_disabled`. A run that had already started can still finish its pages. To stop that too, disconnect the account: the run checks the connection before each page.
 
-## Later: revoke access
+## Revoke access
 
 For one account, in this order:
 
 1. Disconnect it in the CRM. This works even when the other consent settings are broken or the account is no longer designated:
 
     ```json
-    { "action": "disconnect", "accountEmail": "<designated-account>" }
+    { "action": "disconnect", "accountEmail": "<account>" }
     ```
 
-    The CRM deletes its stored Google credential, cancels pending consent requests for the account, and then asks Google to revoke the grant.
+    The CRM deletes its stored Google credential, cancels pending consent requests for the account, and then asks Google to revoke the grant. Google revokes everything that the account allowed this app, not one capability.
 
 2. Check the answer to that request. It must be 200 with `data.connection.status` set to `disconnected`, which confirms the CRM side even while the consent settings are broken. After any other answer, fix the cause and repeat step 1. Then read `data.providerRevocation`:
 
     | Value         | Next step                                                                             |
     | ------------- | ------------------------------------------------------------------------------------- |
     | `confirmed`   | None. Google revoked the grant                                                        |
-    | `unconfirmed` | The CRM no longer has the credential, but the grant may still exist at Google. Do step 3 |
+    | `unconfirmed` | The CRM no longer has the credential, but Google could not be reached or refused, or the consent settings are broken or off. The grant may still exist at Google. Do step 3 |
     | `no_grant`    | The CRM held no credential, so it revoked nothing at Google. Do step 3 unless an earlier answer was `confirmed` |
 
-3. As `<designated-account>`, remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections) in the Google Account.
+3. As `<account>`, remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections) in the Google Account.
 4. List the connections once every consent setting is valid. The account must show `disconnected`. A 503 `config_invalid` says nothing about the disconnect: rely on step 2, fix the settings and list again.
-5. If it must not be connected again, remove it from `GOOGLE_DESIGNATED_ACCOUNTS`. If it was the only account, finish step 4 first and disable capture too: an empty list is refused as `config_invalid`, also when you list the connections.
+5. If it must not be connected again, remove it from `GOOGLE_DESIGNATED_ACCOUNTS`. If it was the only account, disable capture too: `google-sync` refuses an empty list as `config_invalid`. Without a designated account or an allowed domain, `google-connect` can only list connections and disconnect, and a disconnect then answers `unconfirmed` or `no_grant`.
+
+To turn live connections off for everybody, disconnect each account first. Then run `npx supabase secrets unset GOOGLE_CONNECT_MODE --project-ref <project-ref>`. After that no request reaches Google, so a later disconnect can only answer `unconfirmed` or `no_grant`.
 
 Revoking does not delete activities, match reviews or the sync status that the CRM already stored. After a new consent, the first run can report `skipped` for up to an hour, until the wait after the last failure ends.
