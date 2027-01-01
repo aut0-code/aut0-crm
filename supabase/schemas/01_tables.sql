@@ -331,6 +331,13 @@ create table public.crm_activity_events (
   interest text
     constraint crm_activity_events_interest_check
     check (interest in ('expressed', 'meeting_accepted')),
+  outcome text
+    constraint crm_activity_events_outcome_check
+    check (
+      outcome is null
+      or (channel = 'call' and outcome in ('spoke', 'left_message', 'no_answer', 'wrong_number'))
+      or (channel = 'meeting' and outcome in ('went_well', 'no_decision', 'did_not_show'))
+    ),
   constraint crm_activity_events_interest_source_check
     check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),
@@ -421,6 +428,13 @@ create table public.crm_outreach_draft_revisions (
   constraint crm_outreach_draft_revisions_parent_fkey
     foreign key (parent_revision_id, draft_id)
     references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+);
+
+-- No foreign keys: the loser is gone, and the winner can lose a later merge.
+create table crm_private.contact_merges (
+  loser_id bigint primary key,
+  winner_id bigint not null,
+  merged_at timestamp with time zone not null default clock_timestamp()
 );
 
 -- Contact, company and deal IDs are history, not foreign keys: the insert trigger checks that they
