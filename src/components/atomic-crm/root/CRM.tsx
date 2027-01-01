@@ -29,6 +29,7 @@ import deals, { DealListMobile } from "../deals";
 import { Layout } from "../layout/Layout";
 import { MobileLayout } from "../layout/MobileLayout";
 import { MorePage } from "../layout/MorePage";
+import { catchGoogleConsentReturn } from "../login/googleConsentReturn";
 import { catchGoogleReturn } from "../login/googleInvitation";
 import { finishGoogleSignIn } from "../login/googleSignIn";
 import { SignupPage } from "../login/SignupPage";
@@ -138,14 +139,23 @@ export const CRM = ({
   noteStatuses = defaultNoteStatuses,
   taskTypes = defaultTaskTypes,
   title = defaultTitle,
-  dataProvider = defaultDataProviderBuilder(),
-  authProvider = defaultAuthProviderBuilder(),
+  dataProvider: customDataProvider,
+  authProvider: customAuthProvider,
   i18nProvider = defaulti18nProvider,
   store = defaultStore,
   disableTelemetry,
   ...rest
 }: CRMProps) => {
   useState(catchGoogleReturn);
+  useState(catchGoogleConsentReturn);
+  const dataProvider = useMemo(
+    () => customDataProvider ?? defaultDataProviderBuilder(),
+    [customDataProvider],
+  );
+  const authProvider = useMemo(
+    () => customAuthProvider ?? defaultAuthProviderBuilder(),
+    [customAuthProvider],
+  );
 
   useEffect(() => {
     if (

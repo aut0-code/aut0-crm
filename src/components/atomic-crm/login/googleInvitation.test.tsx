@@ -16,6 +16,7 @@ import { getAuthProvider } from "../providers/supabase/authProvider";
 import { getSupabaseClient } from "../providers/supabase/supabase";
 import { config } from "../root/config";
 import { CRM } from "../root/CRM";
+import { rememberGoogleConsent } from "./googleConsentReturn";
 
 vi.mock("../root/config", () => ({
   config: {
@@ -393,7 +394,7 @@ describe("Continue with Google on the invitation", () => {
     expect(window.location.hash).toBe("#/login");
   });
 
-  it("leaves another Google response alone after an abandoned invitation and an email sign-in", async () => {
+  it("does not take another Google response after an abandoned invitation and an email sign-in", async () => {
     const abandoned = await openInvitation();
     await leaveForGoogle(abandoned, GOOGLE);
     await goBackFromGoogle(abandoned);
@@ -412,7 +413,7 @@ describe("Continue with Google on the invitation", () => {
     );
 
     await expectToday(screen, invitee.first_name);
-    expect(window.location.search).toContain("code=consent-code");
+    expect(window.location.search).not.toMatch(/(code|state)=/);
   });
 
   it("returns to Settings from its own Google consent after an abandoned invitation", async () => {
@@ -427,12 +428,13 @@ describe("Continue with Google on the invitation", () => {
     await expect
       .element(abandoned.getByRole("heading", { name: "Settings", level: 1 }))
       .toBeVisible();
+    rememberGoogleConsent("synthetic-state", "#/settings");
     await abandoned.unmount();
 
-    const screen = await returnFromGoogle(
-      { code: "consent-code", state: "synthetic-state" },
-      "/settings",
-    );
+    const screen = await returnFromGoogle({
+      code: "consent-code",
+      state: "synthetic-state",
+    });
 
     await expect
       .element(screen.getByRole("heading", { name: "Settings", level: 1 }))

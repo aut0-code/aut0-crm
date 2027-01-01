@@ -17,8 +17,11 @@ export const startGoogleSignIn = (): SupabaseClient => {
   return createGoogleClient(GOOGLE_SIGN_IN_KEY);
 };
 
+export const hasGoogleSignInAttempt = (): boolean =>
+  hasGoogleAttempt(GOOGLE_SIGN_IN_KEY);
+
 const takeCode = (): string | null => {
-  if (!hasGoogleAttempt(GOOGLE_SIGN_IN_KEY) || !isSignInReturn()) return null;
+  if (!hasGoogleSignInAttempt() || !isSignInReturn()) return null;
   const code = new URLSearchParams(window.location.search).get("code");
   if (code) removeOAuthReturn();
   return code;
