@@ -706,17 +706,18 @@ create table crm_private.gmail_held_participants (
     unique nulls not distinct (fixture_run_id, source_event_id, contact_id, sales_id)
 );
 
--- One row for each email that Gmail capture could not link to one person. It stays as the audit
+-- One row for each email or meeting that capture could not link to one person. It stays as the audit
 -- record once a teammate resolves it, so the ids it names have no foreign key: merging or deleting
 -- a contact, practice or member does not change who was chosen, or by whom.
 create table public.crm_match_queue (
   id bigint generated always as identity primary key,
   source text not null
-    constraint crm_match_queue_source_check check (source = 'gmail'),
+    constraint crm_match_queue_source_check check (source in ('gmail', 'google_calendar')),
   source_event_id text not null
     constraint crm_match_queue_source_event_id_check check (source_event_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,254}$'),
   channel text not null
-    constraint crm_match_queue_channel_check check (channel = 'email'),
+    constraint crm_match_queue_channel_check
+    check (channel = case source when 'gmail' then 'email' when 'google_calendar' then 'meeting' end),
   direction text not null
     constraint crm_match_queue_direction_check check (direction in ('inbound', 'outbound')),
   occurred_at timestamptz not null,
@@ -724,11 +725,17 @@ create table public.crm_match_queue (
     constraint crm_match_queue_summary_check check (crm_private.is_sales_summary(summary)),
   source_url text
     constraint crm_match_queue_source_url_check
-    check (length(source_url) <= 2048 and source_url ~ '^https://mail\.google\.com/mail/u/0/#all/[0-9a-f]+$'),
+    check (
+      length(source_url) <= 2048
+      and source_url ~ case source
+        when 'gmail' then '^https://mail\.google\.com/mail/u/0/#all/[0-9a-f]+$'
+        else '^https://calendar\.google\.com/calendar/event\?eid=[A-Za-z0-9_-]+={0,2}$'
+      end
+    ),
   held_at timestamptz not null default now(),
   fixture_run_id text references public.fixture_runs(run_id),
   event_id bigint references public.crm_activity_events(id) on delete set null,
-  -- Stays true when the event is deleted with its contact or practice, so the message is never logged again.
+  -- Stays true when the event is deleted with its contact or practice, so the item is never logged again.
   has_logged_event boolean not null default false,
   resolved_contact_id bigint,
   resolved_company_id bigint,
@@ -748,6 +755,33 @@ create table public.crm_match_queue (
         and (event_id is null or has_logged_event)
     end
   )
+);
+
+-- What calendar capture needs to update a held meeting, kept after its resolution so that the
+-- meeting is never held twice. The guest keys are hashes of addresses, so no API role reads them.
+create table crm_private.calendar_held_meetings (
+  item_id bigint primary key references public.crm_match_queue(id) on delete cascade,
+  fixture_run_id text references public.fixture_runs(run_id),
+  meeting_key text not null,
+  account_key text not null,
+  interest text
+    constraint calendar_held_meetings_interest_check check (interest = 'meeting_accepted'),
+  guest_responses jsonb not null,
+  participant_ids jsonb not null,
+  constraint calendar_held_meetings_meeting_key
+    unique nulls not distinct (fixture_run_id, meeting_key)
+);
+
+-- What the guest lists of a meeting last showed: its teammates, and the responses of guests whose own
+-- address identifies one contact. A later partial list leaves some of them out. The guest keys are
+-- hashes of addresses, so no API role reads them.
+create table crm_private.calendar_guest_lists (
+  fixture_run_id text references public.fixture_runs(run_id),
+  meeting_key text not null,
+  teammate_ids bigint[] not null,
+  guest_responses jsonb not null,
+  constraint calendar_guest_lists_meeting_key
+    unique nulls not distinct (fixture_run_id, meeting_key)
 );
 
 create table public.crm_customers (
@@ -971,6 +1005,9 @@ create unique index contact_channels_current_contact_idx
 create unique index contact_channels_current_company_idx
   on public.contact_channels (company_id, kind, crm_private.channel_key(kind, value))
   where retired_at is null;
+create index contact_channels_office_email_idx
+  on public.contact_channels (lower(btrim(value)))
+  where company_id is not null and kind = 'email' and retired_at is null;
 create index contacts_company_id_idx on public.contacts using btree (company_id);
 create index deal_notes_deal_id_idx on public.deal_notes using btree (deal_id);
 create index deals_company_id_idx on public.deals using btree (company_id);

@@ -32,6 +32,7 @@ const CLEAR_CAPTURE = `
   delete from crm_private.gmail_message_copies;
   delete from crm_private.gmail_held_participants;
   delete from public.crm_calendar_copies;
+  delete from crm_private.calendar_guest_lists;
   delete from public.crm_google_sync_cursors;
   delete from vault.secrets where name like 'crm\\_google\\_%';
 `;
