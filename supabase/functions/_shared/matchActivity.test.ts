@@ -40,6 +40,11 @@ const SENSITIVE_SUBJECTS = [
   "3pm ourptsynthetic Person",
   "3pm OurPtSynthetic Person",
 ];
+// Only the capture screen refuses these, not crm_private.is_email_subject.
+const UNLISTED_LABEL_SUBJECTS = [
+  "3pm ESTPTSynthetic Person",
+  "Biopsy results for Synthetic Person",
+];
 const SALES_SUBJECTS = [
   SUBJECT,
   "Demo at 3pm PT",
@@ -248,6 +253,7 @@ describe("an email that names no single person", () => {
     "Patient full name: Synthetic Person",
     "The claim number is 998877",
     ...SENSITIVE_SUBJECTS,
+    ...UNLISTED_LABEL_SUBJECTS,
   ])("holds and resolves an email without its subject %j", async (subject) => {
     const first = await capture({ subject });
     const second = await capture({ subject });
@@ -266,7 +272,7 @@ describe("an email that names no single person", () => {
     );
   });
 
-  it.each(SENSITIVE_SUBJECTS)(
+  it.each([...SENSITIVE_SUBJECTS, ...UNLISTED_LABEL_SUBJECTS])(
     "logs a direct reply once without its subject %j",
     async (subject) => {
       const first = await capture({ from: JANE, subject });
@@ -281,6 +287,12 @@ describe("an email that names no single person", () => {
       expect(JSON.stringify(logged)).not.toMatch(/Synthetic|Person|998877/);
     },
   );
+
+  it.each(SALES_SUBJECTS)("keeps the sales subject %j", async (subject) => {
+    await capture({ from: JANE, subject });
+
+    expect(await events()).toMatchObject([{ subject }]);
+  });
 
   it("fills the subject of an open item when the email is captured again", async () => {
     await capture();

@@ -945,6 +945,25 @@ const UNLABELLED_DETAILS = [
   "I.D.R. 99-88-77",
 ];
 
+// Only the capture screen refuses these, not crm_private.is_email_subject.
+const UNLISTED_LABELS = [
+  "3pm ESTPTSynthetic Person",
+  "3pm estptsynthetic",
+  "3pm CURRENTPTSYNTHETIC",
+  "ESTPT_Synthetic",
+  "Biopsy results for Synthetic Person",
+  "Biopsy results for Synthetic",
+  "Synthetic's MRI",
+  "Re: Synthetic Person",
+  "SYNTHETIC PERSON",
+  "Follow-up: Person, Synthetic",
+  "Surgery for S. Person",
+  "Billing call about Synthetic-Person",
+  "Pricing call. Synthetic had knee pain",
+  "Claim for Synthetic",
+  "Demo for \u674e\u5c0f\u9f99",
+];
+
 const SALES_SUBJECTS = [
   "Pricing for claim reviews",
   "Outpatient billing in 2027",
@@ -968,6 +987,8 @@ const SALES_SUBJECTS = [
   "Description of our options",
   "Pricing review on 12 Sept",
   "NeoBank pricing for 2027",
+  "NeoBank's onboarding plan and next steps",
+  "Radiology group proposal",
 ];
 
 describe("email subject", () => {
@@ -986,6 +1007,11 @@ describe("email subject", () => {
     ["a patient name", "Patient name: Synthetic Person", null],
     ["a claim number", "Claim #998877", null],
     ...UNLABELLED_DETAILS.map((subject): [string, string, null] => [
+      `"${subject}"`,
+      subject,
+      null,
+    ]),
+    ...UNLISTED_LABELS.map((subject): [string, string, null] => [
       `"${subject}"`,
       subject,
       null,
@@ -1102,6 +1128,7 @@ describe("email subject", () => {
 describe("translateGmailPage", () => {
   it.each([
     "3pm OurPtSynthetic Person",
+    ...UNLISTED_LABELS,
     ..."in out new old our my your his her their the am pm"
       .split(" ")
       .flatMap((label) => [

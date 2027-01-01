@@ -1,4 +1,5 @@
 import { z } from "../_vendor/esm/zod.js";
+import { SALES_WORD } from "./emailSubjectWords.ts";
 import {
   addParticipants,
   fillSubjects,
@@ -41,7 +42,8 @@ const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 
 const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
-// Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// Keep the patterns below in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// Only this screen also limits the words outside SALES_WORD.
 // A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
 // only the words below. April and May are also names, so a month needs a number.
 const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
@@ -69,6 +71,12 @@ const PATIENT_MENTIONS = [
   ),
   /Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]/,
 ];
+const KNOWN_WORD = new RegExp(
+  String.raw`(?<!\p{L})(${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(['’]s)?(?!\p{L})`,
+  "giu",
+);
+const WORD = /\p{L}[\p{L}\p{M}]*(['’]s(?!\p{L}))?/gu;
+const LONE_NEW_WORD = /^(?!.*pt)[\p{Script=Latin}'’]+$/iu;
 const DISPUTE_MENTION =
   /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
@@ -181,11 +189,23 @@ const isExcluded = (message: GmailMessage): boolean =>
     BULK_PRECEDENCE.test(value),
   );
 
+/**
+ * A name cannot be told from other words, so one unknown word may stay, such as a practice's name.
+ * Two may be a full name, or a clinical word and a surname. "PT" inside one may join a label to a name.
+ */
+const mayNamePatient = (text: string): boolean => {
+  const unknown = text.replace(KNOWN_WORD, " ").match(WORD) ?? [];
+  return (
+    unknown.length > 1 || unknown.some((word) => !LONE_NEW_WORD.test(word))
+  );
+};
+
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&
   findTextReasons(text).length === 0 &&
   (SAFE_SUBJECT.test(text) ||
-    !PATIENT_MENTIONS.some((pattern) => pattern.test(text))) &&
+    (!PATIENT_MENTIONS.some((pattern) => pattern.test(text)) &&
+      !mayNamePatient(text))) &&
   !(DISPUTE_MENTION.test(text) && /\d/.test(text));
 
 const readSubject = (message: GmailMessage): string | null => {
