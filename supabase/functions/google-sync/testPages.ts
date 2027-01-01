@@ -30,7 +30,7 @@ const email = (id: string, from: string, messageId: string, at: string) => ({
   },
 });
 
-export const directEmail = (id: string) =>
+const directEmail = (id: string) =>
   email(id, JANE, DIRECT_EMAIL_ID, "2026-01-05T10:00:00Z");
 
 const sharedReply = email(

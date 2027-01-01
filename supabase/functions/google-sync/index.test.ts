@@ -8,7 +8,6 @@ import type {
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleSync from "./index.ts";
 import {
-  directEmail,
   JANE,
   lastPage,
   MARKER,
@@ -118,6 +117,7 @@ const PEOPLE: [string, object][] = [
   ],
 ];
 
+const FOUNDER = "founder@example.test";
 const OUTSIDER = "outsider@example.test";
 const COMPANY_ID = 301;
 const JANE_ID = 101;
@@ -752,39 +752,198 @@ describe("a captured replay", () => {
     expect(stored).not.toMatch(EMAIL_LEAK);
   });
 
-  it("keeps no part of a calendar page whose guest is ambiguous", async () => {
+  const readCalendarPage = (...items: ReturnType<typeof meeting>[]) => {
     onRead = ({ stream }) =>
       stream.source === "gmail"
-        ? lastPage("gmail-cp-1", [directEmail("18c0000000000001")])
-        : lastPage("cal-cp-1", [
-            meeting(),
-            meeting({ id: "ambiguousmeeting", guest: OFFICE }),
-          ]);
+        ? lastPage("gmail-cp-1", [])
+        : lastPage("cal-cp-1", items);
+  };
+
+  const readHeldMeetings = () =>
+    query("select * from crm_private.calendar_held_meetings");
+
+  const unclear = { id: "unclearmeeting", guest: OFFICE };
+  const moved = {
+    ...unclear,
+    day: "2026-03-10",
+    updated: "2026-01-06T10:00:00Z",
+  };
+  const cancelled = {
+    ...moved,
+    updated: "2026-01-07T10:00:00Z",
+    status: "cancelled",
+  };
+
+  it("logs a clear meeting, holds an unclear one and moves the calendar to its next checkpoint", async () => {
+    readCalendarPage(meeting(), meeting(unclear));
 
     const answer = await call();
 
     expect(reportsOf(answer)).toEqual([
-      { source: "gmail", outcome: "completed", pages: 1, items: 1 },
-      {
-        source: "calendar",
-        outcome: "failed",
-        pages: 0,
-        items: 0,
-        errorCode: "processing_failed",
-      },
+      { source: "gmail", outcome: "completed", pages: 1, items: 0 },
+      { source: "calendar", outcome: "completed", pages: 1, items: 2 },
     ]);
-    expect(await readTimeline()).toMatchObject([{ source: "gmail" }]);
-    expect(await readDeals()).toEqual([]);
-    expect(await query("select 1 from public.crm_calendar_copies")).toEqual([]);
     expect(await readPositions()).toMatchObject([
       {
         source: "calendar",
-        status: "backoff",
-        failure_count: 1,
-        checkpoint: null,
-        page_token: null,
+        status: "idle",
+        failure_count: 0,
+        checkpoint: "cal-cp-1",
       },
-      { source: "gmail", status: "idle", checkpoint: "gmail-cp-1" },
+      { source: "gmail" },
+    ]);
+    expect(await readTimeline()).toMatchObject([
+      {
+        source: "google_calendar",
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting accepted: 2026-03-05/),
+      },
+    ]);
+    const queue = await readQueue();
+    expect(queue).toMatchObject([
+      {
+        source: "google_calendar",
+        channel: "meeting",
+        direction: "outbound",
+        summary: expect.stringMatching(/^Meeting accepted: 2026-03-05/),
+        source_url:
+          "https://calendar.google.com/calendar/event?eid=c3ludGhldGlj",
+        resolved_at: null,
+      },
+    ]);
+    const stored = JSON.stringify([queue, await readHeldMeetings()]);
+    expect(stored).not.toContain(MARKER);
+    expect(stored).not.toMatch(EMAIL_LEAK);
+  });
+
+  it("keeps at most one item for a replayed, moved and cancelled held meeting", async () => {
+    readCalendarPage(meeting(unclear));
+    await call();
+    const held = await readQueue();
+    expect(held).toHaveLength(1);
+
+    await call();
+    expect(await readQueue()).toEqual(held);
+
+    readCalendarPage(meeting(moved));
+    await call();
+    expect(await readQueue()).toMatchObject([
+      {
+        id: held[0].id,
+        summary: expect.stringMatching(/^Meeting accepted: 2026-03-10/),
+      },
+    ]);
+
+    readCalendarPage(meeting(cancelled));
+    await call();
+    expect(await readQueue()).toEqual([]);
+    expect(await readHeldMeetings()).toEqual([]);
+    expect(await readTimeline()).toEqual([]);
+  });
+
+  it("keeps a resolved meeting with its contact when it moves", async () => {
+    readCalendarPage(meeting(unclear));
+    await call();
+    const [item] = await readQueue();
+
+    await resolveAsApprover(item.id, OMAR_ID);
+
+    const readMeetings = () =>
+      query(
+        `select contact_id, interest, split_part(summary, ' ', 2) as state,
+           split_part(summary, ' ', 3) as day
+         from public.crm_activity_events order by occurred_at, id`,
+      );
+    const resolved = {
+      contact_id: OMAR_ID,
+      interest: "meeting_accepted",
+      state: "accepted:",
+      day: "2026-03-05",
+    };
+    expect(await readMeetings()).toEqual([resolved]);
+    const closedQueue = await readQueue();
+    expect(closedQueue).toMatchObject([
+      { id: item.id, resolved_contact_id: OMAR_ID, has_logged_event: true },
+    ]);
+
+    await call();
+    expect(await readMeetings()).toEqual([resolved]);
+
+    readCalendarPage(meeting(moved));
+    await call();
+    await call();
+    const followed = { ...resolved, interest: null, day: "2026-03-10" };
+    expect(await readMeetings()).toEqual([resolved, followed]);
+
+    readCalendarPage(meeting(cancelled));
+    await call();
+    expect(await readMeetings()).toEqual([
+      resolved,
+      followed,
+      { ...followed, state: "cancelled:" },
+    ]);
+    expect(await readQueue()).toEqual(closedQueue);
+    expect(await readDeals()).toEqual([
+      { stage: "initial", contact_ids: [OMAR_ID] },
+    ]);
+  });
+
+  it("adds nothing when another account syncs the same version of a resolved meeting", async () => {
+    await putConnection(FOUNDER, { status: "connected" });
+    env = {
+      ...REPLAY_ENV,
+      GOOGLE_DESIGNATED_ACCOUNTS: `${SALES}, ${FOUNDER}`,
+    };
+    const readCopiesOf = (...accounts: string[]) => {
+      onRead = ({ stream }) =>
+        stream.source === "calendar" && accounts.includes(stream.accountEmail)
+          ? lastPage("cal-cp-1", [meeting(unclear)])
+          : lastPage("empty-cp-1", []);
+    };
+    readCopiesOf(SALES);
+    await call();
+    const [item] = await readQueue();
+    await resolveAsApprover(item.id, OMAR_ID);
+    const timeline = await readTimeline();
+
+    readCopiesOf(SALES, FOUNDER);
+    await call();
+
+    expect(
+      await query("select 1 from public.crm_calendar_copies"),
+    ).toHaveLength(2);
+    expect(await readTimeline()).toEqual(timeline);
+  });
+
+  it("follows a resolved meeting to the contact its own was merged into, and logs nothing once that contact is deleted", async () => {
+    readCalendarPage(meeting(unclear));
+    await call();
+    const [item] = await readQueue();
+    await query(
+      "insert into public.contacts (id, first_name, last_name) values (103, 'Omar', 'Duplicate'), (104, 'Omar', 'Kept')",
+    );
+    await resolveAsApprover(item.id, 103);
+
+    await query("select public.merge_contacts(103, 104)");
+    readCalendarPage(meeting(moved));
+    await call();
+    expect(await readTimeline()).toMatchObject([
+      { contact_id: 104 },
+      { contact_id: 104, summary: expect.stringContaining("2026-03-10") },
+    ]);
+
+    await query("delete from public.contacts where id = 104");
+    readCalendarPage(
+      meeting({ ...moved, day: "2026-03-12", updated: "2026-01-07T10:00:00Z" }),
+    );
+    const answer = await call();
+    expect(reportsOf(answer)).toMatchObject([
+      { source: "gmail" },
+      { source: "calendar", outcome: "completed" },
+    ]);
+    expect(await readTimeline()).toEqual([]);
+    expect(await readQueue()).toMatchObject([
+      { id: item.id, resolved_contact_id: 103 },
     ]);
   });
 });
