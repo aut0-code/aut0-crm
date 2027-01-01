@@ -395,10 +395,35 @@ test("an approver connects and disconnects a simulated Google account", async ({
     await expect(badge(account, "Not synced yet")).toHaveCount(2);
   }
 
-  await focusWithKeyboard(
-    page,
-    sales.getByRole("button", { name: `Connect ${SALES_ACCOUNT}` }),
+  const openConsentPage = async () => {
+    await focusWithKeyboard(
+      page,
+      sales.getByRole("button", { name: `Connect ${SALES_ACCOUNT}` }),
+    );
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "Simulated Google consent" }),
+    ).toBeVisible();
+    await expect(page.getByText(SALES_ACCOUNT)).toBeVisible();
+    await expect(page.getByRole("link")).toHaveText(["Allow", "Cancel"]);
+  };
+  await openConsentPage();
+  await focusWithKeyboard(page, page.getByRole("link", { name: "Cancel" }));
+  await page.keyboard.press("Enter");
+
+  await expect(google.getByRole("alert")).toHaveText(
+    "Google access was not granted. Nothing was connected.",
   );
+  await expect(page).toHaveURL(/^[^?]+\/#\/settings$/);
+  await expect(badge(sales, "Not connected")).toBeVisible();
+  await expect(badge(row(page, approver.email), "Approver")).toBeVisible();
+  expect(await readConnections(reader)).toEqual({
+    [SALES_ACCOUNT]: untouched,
+    [EVENTS_ACCOUNT]: untouched,
+  });
+
+  await openConsentPage();
+  await focusWithKeyboard(page, page.getByRole("link", { name: "Allow" }));
   await page.keyboard.press("Enter");
 
   const reconnect = sales.getByRole("button", {

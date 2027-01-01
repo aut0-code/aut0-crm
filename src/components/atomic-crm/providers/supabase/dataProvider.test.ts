@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CompanyTimelineEntry } from "../../types";
+import type {
+  CompanyTimelineEntry,
+  LogContactActivityParams,
+} from "../../types";
+import { ContactActivityError } from "../commons/contactActivity";
 import { getDataProvider } from "./dataProvider";
 
 const rpc = vi.fn();
@@ -40,6 +44,114 @@ describe("globalSearch", () => {
     await expect(
       getDataProvider().globalSearch("acme", ["companies"], 10),
     ).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("logContactActivity", () => {
+  const activity: LogContactActivityParams["activity"] = {
+    contact_id: "42",
+    channel: "call",
+    direction: "outbound",
+    occurred_at: "2026-12-30T11:20:00.000Z",
+    summary: "Confirmed 2:00 PM",
+    outcome: "spoke",
+  };
+  const refuseWith = (hint: string | null, status = 400) =>
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "22023", message: "refused", hint },
+      status,
+    });
+
+  beforeEach(() => {
+    rpc.mockReset();
+  });
+
+  it("sends one command with the given request key and returns its ids", async () => {
+    const saved = { event_id: 7, task_id: 9, replayed: false };
+    rpc.mockResolvedValue({ data: [saved], error: null, status: 200 });
+
+    const result = await getDataProvider().logContactActivity({
+      requestKey: "form-1",
+      activity: { ...activity, deal_id: "5" },
+      followUp: {
+        text: "Send the agreement",
+        due_date: "2027-01-02T09:00:00.000Z",
+        sales_id: "3",
+      },
+    });
+
+    expect(result).toEqual(saved);
+    expect(rpc.mock.calls).toEqual([
+      [
+        "log_contact_activity",
+        {
+          p_request_key: "form-1",
+          p_activity: { ...activity, contact_id: 42, deal_id: 5 },
+          p_follow_up: {
+            text: "Send the agreement",
+            due_date: "2027-01-02T09:00:00.000Z",
+            sales_id: 3,
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("sends no follow-up when there is none", async () => {
+    rpc.mockResolvedValue({
+      data: [{ event_id: 7, task_id: null, replayed: false }],
+      error: null,
+      status: 200,
+    });
+
+    await getDataProvider().logContactActivity({
+      requestKey: "form-1",
+      activity,
+    });
+
+    expect(rpc.mock.calls[0][1]).toEqual({
+      p_request_key: "form-1",
+      p_activity: { ...activity, contact_id: 42 },
+      p_follow_up: null,
+    });
+  });
+
+  it("maps a sensitive refusal", async () => {
+    refuseWith("crm_activity_sensitive");
+
+    const error = await getDataProvider()
+      .logContactActivity({ requestKey: "form-1", activity })
+      .catch((error) => error);
+
+    expect(error).toBeInstanceOf(ContactActivityError);
+    expect(error).toMatchObject({ code: "sensitive", status: 400 });
+  });
+
+  it.each([
+    ["crm_activity_future", "future"],
+    ["crm_activity_outcome_invalid", "outcome"],
+    ["crm_activity_conflict", "conflict"],
+    ["crm_request_key_conflict", "conflict"],
+    ["crm_followup_owner_invalid", "followup_owner"],
+    ["crm_activity_invalid", "invalid"],
+  ])("maps the %s refusal to %s", async (hint, code) => {
+    refuseWith(hint);
+
+    await expect(
+      getDataProvider().logContactActivity({ requestKey: "form-1", activity }),
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("keeps the HTTP status of any other failure, so an expired session logs out", async () => {
+    refuseWith(null, 401);
+
+    const error = await getDataProvider()
+      .logContactActivity({ requestKey: "form-1", activity })
+      .catch((error) => error);
+
+    expect(error).not.toBeInstanceOf(ContactActivityError);
+    expect(error).toMatchObject({ status: 401 });
   });
 });
 
@@ -469,6 +581,7 @@ describe("company timeline", () => {
       direction: null,
       summary: null,
       interest: null,
+      outcome: null,
       source_url: null,
       note_id: null,
       draft_id: null,

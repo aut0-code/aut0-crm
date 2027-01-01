@@ -1,15 +1,18 @@
 import { HttpError } from "ra-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GOOGLE_CAPABILITIES } from "../../../../../supabase/functions/_shared/googleCapabilities";
 import { getSupabaseClient } from "./supabase";
 import {
   completeGoogleConnection,
   disconnectGoogleConnection,
   fetchGoogleConnections,
   fetchIsApprover,
+  fetchOwnGoogleConnections,
   fetchWorkspaceRoster,
   formatGoogleConnectError,
   formatWorkspaceAccessError,
+  GOOGLE_CAPABILITY_SCOPES,
   parseGoogleConsentReturn,
   startGoogleConnection,
   stripGoogleConsentParams,
@@ -176,6 +179,8 @@ const salesAccount = {
   disconnectedAt: null,
   reconnectReason: null,
   isDesignated: true,
+  isOwn: true,
+  ownerName: "Avery Approver",
 };
 const eventsAccount = {
   ...salesAccount,
@@ -184,6 +189,8 @@ const eventsAccount = {
   status: "not_connected",
   scopes: [],
   connectedAt: null,
+  isOwn: false,
+  ownerName: null,
 };
 const gmailCursor = {
   account_id: salesAccount.accountId,
@@ -320,6 +327,14 @@ describe("fetchGoogleConnections", () => {
       name: "malformed scopes",
       connections: [{ ...salesAccount, scopes: "gmail" }],
     },
+    {
+      name: "a missing ownership flag",
+      connections: [{ ...salesAccount, isOwn: undefined }],
+    },
+    {
+      name: "a malformed owner name",
+      connections: [{ ...salesAccount, ownerName: 7 }],
+    },
   ])("rejects a reply with $name", async ({ connections }) => {
     stubGoogle({ connect: replyWithConnections(connections) });
 
@@ -361,8 +376,85 @@ describe("fetchGoogleConnections", () => {
   });
 });
 
+describe("fetchOwnGoogleConnections", () => {
+  it("returns only the person's own connections with their sync state", async () => {
+    const ownAccount = {
+      ...salesAccount,
+      accountId: "c".repeat(64),
+      accountEmail: "avery@example.invalid",
+      isDesignated: false,
+    };
+    stubGoogle({
+      connect: replyWithConnections([
+        ownAccount,
+        { ...salesAccount, isOwn: false, ownerName: "Ada Admin" },
+        eventsAccount,
+      ]),
+      cursors: () =>
+        reply(200, [{ ...gmailCursor, account_id: ownAccount.accountId }]),
+    });
+
+    expect(await fetchOwnGoogleConnections()).toEqual([
+      {
+        ...ownAccount,
+        sync: [
+          {
+            source: "gmail",
+            status: "backoff",
+            lastSyncedAt: "2026-12-02T09:00:00.000Z",
+            lastErrorCode: "rate_limited",
+          },
+          { source: "calendar", ...NOT_SYNCED },
+        ],
+      },
+    ]);
+  });
+});
+
+describe("GOOGLE_CAPABILITY_SCOPES", () => {
+  it("names the same capabilities and scopes as the server", () => {
+    expect(GOOGLE_CAPABILITY_SCOPES).toEqual(GOOGLE_CAPABILITIES);
+  });
+});
+
 describe("startGoogleConnection", () => {
   const REDIRECT_URI = "http://127.0.0.1:5175/";
+
+  it.each([
+    {
+      name: "asks for the capabilities it was given",
+      capabilities: ["read_mail", "send_mail"] as const,
+      expected: { capabilities: ["read_mail", "send_mail"] },
+    },
+    {
+      name: "leaves the capabilities to the server when none are given",
+      capabilities: undefined,
+      expected: {},
+    },
+  ])("$name", async ({ capabilities, expected }) => {
+    let body: unknown;
+    stubGoogle({
+      connect: (init) => {
+        body = readBody(init);
+        return reply(200, {
+          data: { authorizationUrl: "http://127.0.0.1/consent?state=s1" },
+        });
+      },
+    });
+
+    await startGoogleConnection(
+      salesAccount.accountEmail,
+      REDIRECT_URI,
+      capabilities,
+    );
+
+    expect(body).toEqual({
+      action: "start",
+      accountEmail: salesAccount.accountEmail,
+      redirectUri: REDIRECT_URI,
+      ...expected,
+    });
+  });
 
   it("returns the consent page for the account and redirect it was given", async () => {
     stubGoogle({
@@ -545,6 +637,9 @@ describe("formatGoogleConnectError", () => {
     { code: "state_replayed", key: "consent_expired" },
     { code: "state_expired", key: "consent_expired" },
     { code: "scope_excessive", key: "scopes_unexpected" },
+    { code: "capability_missing", key: "capability_missing" },
+    { code: "offline_access_missing", key: "offline_access_missing" },
+    { code: "account_owned_elsewhere", key: "account_owned_elsewhere" },
   ])("explains $code", ({ code, key }) => {
     expect(
       formatGoogleConnectError(

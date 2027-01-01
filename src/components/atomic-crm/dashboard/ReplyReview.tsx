@@ -198,7 +198,7 @@ const ReplySection = <Item extends Reply>({
 };
 
 const ReplyText = ({
-  reply: { occurredAt, summary, sourceUrl },
+  reply: { channel, occurredAt, summary, sourceUrl },
   subject,
   summaryId,
   children,
@@ -228,7 +228,7 @@ const ReplyText = ({
             rel="noopener noreferrer"
             className="font-medium text-link hover:underline"
           >
-            {translate("open_email")}
+            {translate(channel === "meeting" ? "open_meeting" : "open_email")}
           </a>
         )}
       </div>
@@ -417,6 +417,7 @@ const HeldReplyRow = ({
       {canMatch && isOpen && (
         <ReplyMatchForm
           itemId={reply.id}
+          isMeeting={reply.channel === "meeting"}
           onReload={onReload}
           onCancel={cancel}
         />

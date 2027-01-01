@@ -2,6 +2,7 @@ import type {
   Company,
   Contact,
   ContactNote,
+  CrmActivityEvent,
   Deal,
   DealNote,
   Sale,
@@ -14,6 +15,7 @@ export interface Db {
   companies: Company[];
   contacts: Contact[];
   contact_notes: ContactNote[];
+  crm_activity_events: CrmActivityEvent[];
   deals: Deal[];
   deal_notes: DealNote[];
   sales: Sale[];

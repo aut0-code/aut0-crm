@@ -1,4 +1,8 @@
 import {
+  GOOGLE_CAPABILITIES,
+  type GoogleCapability,
+} from "../_shared/googleCapabilities.ts";
+import {
   GOOGLE_READ_SCOPES,
   GoogleConsentError,
   isAllowedDomain,
@@ -60,12 +64,30 @@ const parseCode = (code: string) => {
   return isSyntheticEmail(email) ? { email, scopes } : null;
 };
 
+interface SimulatedConsent {
+  accountEmail: string;
+  scopes: readonly string[];
+  location: string;
+  cancelLocation: string;
+}
+
+const addReturnParams = (
+  redirectUri: string,
+  params: Record<string, string>,
+): string => {
+  const target = new URL(redirectUri);
+  for (const [name, value] of Object.entries(params)) {
+    target.searchParams.set(name, value);
+  }
+  return target.toString();
+};
+
 export const simulateConsent = async (
   params: URLSearchParams,
   config: GoogleConnectConfig,
   maxStateLength: number,
   readGrantedScopes: (accountEmail: string) => Promise<readonly string[]>,
-): Promise<{ accountEmail: string; location: string }> => {
+): Promise<SimulatedConsent> => {
   const redirectUri = params.get("redirect_uri") ?? "";
   if (!config.allowedRedirectUris.includes(redirectUri)) {
     throw new GoogleConsentError("redirect_uri_not_allowed");
@@ -97,10 +119,75 @@ export const simulateConsent = async (
       ? await readGrantedScopes(accountEmail)
       : [];
   const granted = [...new Set([...earlier, ...scopes])];
-  const target = new URL(redirectUri);
-  target.searchParams.set("code", toCode(accountEmail, granted));
-  target.searchParams.set("state", state);
-  return { accountEmail, location: target.toString() };
+  return {
+    accountEmail,
+    scopes,
+    location: addReturnParams(redirectUri, {
+      code: toCode(accountEmail, granted),
+      state,
+    }),
+    cancelLocation: addReturnParams(redirectUri, {
+      error: "access_denied",
+      state,
+    }),
+  };
+};
+
+const CAPABILITY_LABELS: Record<GoogleCapability, string> = {
+  read_mail: "Read email",
+  read_calendar: "Read calendar",
+  send_mail: "Send email",
+  write_calendar: "Create and change calendar events",
+  files: "Use the Drive files you choose",
+};
+
+const HTML_ENTITIES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (character) => HTML_ENTITIES[character]);
+
+export const renderSimulatedConsentPage = ({
+  accountEmail,
+  scopes,
+  location,
+  cancelLocation,
+}: SimulatedConsent): string => {
+  const access = (Object.keys(CAPABILITY_LABELS) as GoogleCapability[])
+    .filter((capability) => scopes.includes(GOOGLE_CAPABILITIES[capability]))
+    .map((capability) => `<li>${CAPABILITY_LABELS[capability]}</li>`)
+    .join("");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated Google consent</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 26rem; margin: 10vh auto; padding: 0 1rem; overflow-wrap: anywhere; }
+nav { display: flex; gap: 0.75rem; }
+a { padding: 0.5rem 1rem; border: 1px solid; border-radius: 0.5rem; color: inherit; text-decoration: none; }
+a:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Simulated Google consent</h1>
+<p>aut0 CRM asks for access to <strong>${escapeHtml(accountEmail)}</strong>:</p>
+<ul>${access}</ul>
+<nav aria-label="Decision">
+<a href="${escapeHtml(location)}">Allow</a>
+<a href="${escapeHtml(cancelLocation)}">Cancel</a>
+</nav>
+</main>
+</body>
+</html>`;
 };
 
 const isSimulatedGrant = ({ accessToken }: GoogleGrant) =>

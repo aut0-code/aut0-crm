@@ -1,12 +1,18 @@
 import type { Identifier, DataProvider } from "ra-core";
 
-import type { Contact, Task, Deal, ContactNote } from "../../types";
+import type {
+  Contact,
+  ContactNote,
+  CrmActivityEvent,
+  Deal,
+  Task,
+} from "../../types";
 
 /**
  * Merge one contact (loser) into another contact (winner).
  *
  * This function copies properties from the loser to the winner contact,
- * transfers all associated data (tasks, notes, deals) from the loser to the winner,
+ * transfers all associated data (tasks, notes, activities, deals) from the loser to the winner,
  * and deletes the loser contact.
  */
 export const mergeContacts = async (
@@ -70,7 +76,28 @@ export const mergeContacts = async (
       }),
     ) || [];
 
-  // 3. Change contact in deals - replace loser ID with winner ID in contact_ids array
+  // 3. Reassign all logged activities from loser to winner
+  const { data: loserEvents } =
+    await dataProvider.getManyReference<CrmActivityEvent>(
+      "crm_activity_events",
+      {
+        target: "contact_id",
+        id: loserId,
+        pagination: { page: 1, perPage: 1000 },
+        sort: { field: "id", order: "ASC" },
+        filter: {},
+      },
+    );
+
+  const eventUpdates = loserEvents.map((event) =>
+    dataProvider.update<CrmActivityEvent>("crm_activity_events", {
+      id: event.id,
+      data: { contact_id: winnerId },
+      previousData: event,
+    }),
+  );
+
+  // 4. Change contact in deals - replace loser ID with winner ID in contact_ids array
   const { data: loserDeals } = await dataProvider.getList<Deal>("deals", {
     filter: { "contact_ids@cs": `{${loserId}}` },
     pagination: { page: 1, perPage: 1000 },
@@ -94,7 +121,7 @@ export const mergeContacts = async (
       });
     }) || [];
 
-  // 4. Update winner contact with loser data
+  // 5. Update winner contact with loser data
   const mergedEmails = mergeObjectArraysUnique(
     winnerContact.email_jsonb || [],
     loserContact.email_jsonb || [],
@@ -143,11 +170,12 @@ export const mergeContacts = async (
   await Promise.all([
     ...taskUpdates,
     ...noteUpdates,
+    ...eventUpdates,
     ...dealUpdates,
     winnerUpdate,
   ]);
 
-  // 5. Delete the loser contact
+  // 6. Delete the loser contact
   await dataProvider.delete<Contact>("contacts", {
     id: loserId,
     previousData: loserContact,

@@ -1,5 +1,6 @@
 import { areaMessagesEn } from "./messages";
 import { accessMessages } from "./messages/access";
+import { activityMessages } from "./messages/activity";
 import { sideSectionMessages } from "./messages/sideSection";
 import type { MessageSchema } from "./messages/types";
 
@@ -664,6 +665,7 @@ export const englishCrmMessages = {
       title: "Changelog",
     },
     activity: {
+      ...activityMessages.en,
       added_company: "%{name} added company",
       you_added_company: "You added company",
       added_contact: "%{name} added",
@@ -826,9 +828,13 @@ export const englishCrmMessages = {
             "This Google identity does not match the one already connected. Disconnect that account first.",
           account_mismatch:
             "Consent came from a different or unverified Google account. Sign in to Google with the listed account.",
+          account_owned_elsewhere:
+            "Someone else connected this Google account. They must disconnect it first.",
           account_not_designated:
             "This Google account is not designated for this workspace.",
           approval_forbidden: "Only approvers can change Google connections.",
+          capability_missing:
+            "This Google account did not allow this access. Reconnect it and allow the access.",
           complete: "The Google connection was not completed. Try again.",
           config_invalid:
             "Google connections are not set up on this server. Ask an administrator to check its configuration.",
@@ -838,6 +844,8 @@ export const englishCrmMessages = {
           disconnect: "The account was not disconnected. Try again.",
           human_required: "Only people can view Google connections.",
           load: "Google connections could not be loaded.",
+          offline_access_missing:
+            "Google did not grant lasting access. Start again and allow the access.",
           provider_error: "Google could not complete the request. Try again.",
           scopes_unexpected:
             "Google did not grant exactly the read-only access that was requested. Start again.",
