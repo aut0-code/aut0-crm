@@ -31,6 +31,9 @@ revoke all on function crm_private.retire_removed_channels() from public, anon, 
 revoke all on function crm_private.copy_contact_reach(bigint, bigint) from public, anon;
 grant execute on function crm_private.copy_contact_reach(bigint, bigint) to authenticated, service_role;
 
+revoke all on function crm_private.contact_merge_chain(bigint) from public, anon;
+grant execute on function crm_private.contact_merge_chain(bigint) to authenticated, service_role;
+
 revoke all on function crm_private.is_restricted_channel(text, text) from public, anon;
 grant execute on function crm_private.is_restricted_channel(text, text) to authenticated, service_role;
 
@@ -341,6 +344,9 @@ grant select on table
   public.crm_outreach_draft_recipients
 to authenticated, service_role;
 
+revoke all on public.crm_outreach_recipient_restrictions from public, anon, authenticated, service_role;
+grant select on public.crm_outreach_recipient_restrictions to authenticated, service_role;
+
 revoke all on public.crm_outreach_approval_decisions, public.crm_outreach_approval_state
 from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_outreach_approval_decisions_id_seq from public, anon, authenticated, service_role;
@@ -416,6 +422,8 @@ revoke all on table crm_private.pending_audit_histories from public, anon, authe
 revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
 revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
+revoke all on table crm_private.contact_merges from public, anon, authenticated, service_role;
+grant insert (loser_id, winner_id) on table crm_private.contact_merges to authenticated, service_role;
 revoke all on table crm_private.aut0_app_simulator from public, anon, authenticated, service_role;
 revoke all on sequence crm_private.aut0_app_simulator_id_seq from public, anon, authenticated, service_role;
 

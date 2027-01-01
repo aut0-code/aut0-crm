@@ -37,6 +37,9 @@ const RESET = `
   delete from public.crm_outreach_draft_revisions;
   delete from public.crm_outreach_drafts;
   delete from public.contact_restrictions;
+  delete from crm_private.contact_merges;
+  insert into public.contacts (id, first_name, last_name) values (3826, 'Riley', 'Duplicate')
+  on conflict do nothing;
   reset session_replication_role;
 `;
 

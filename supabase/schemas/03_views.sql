@@ -252,6 +252,14 @@ from public.crm_outreach_drafts as draft
 join public.crm_outreach_draft_revisions as revision on revision.id = draft.current_revision_id
 left join public.crm_outreach_approval_decisions as decision on decision.revision_id = draft.current_revision_id;
 
+create or replace view public.crm_outreach_recipient_restrictions with (security_invoker = on) as
+select
+  recipient.id as recipient_id,
+  restriction.reason_code
+from public.crm_outreach_draft_recipients as recipient
+cross join lateral crm_private.contact_merge_chain(recipient.contact_id) as merged(contact_id)
+join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id;
+
 -- One row per address and fixture run, because a run's contacts must not decide who owns an address in another.
 -- contact_id is null when the address cannot identify one person. Retired entries still
 -- count as owners, so retiring a shared address never hands its replies to one contact.
