@@ -153,12 +153,12 @@ Names of a business, such as `brand name`, do not count as a patient's name, unl
 
 A link is split if it runs straight into a line break, a tab or any other space than the plain one, or if it has a control or invisible character in it. The rest of it may be after the break, so neither the link nor a part of it is parsed or decoded. `https://research.example.invalid/report/7` at the end of a line counts as split too. A whole link in the same cell is still parsed and decoded.
 
-The screen reads a split link as text. It replaces only the codes that a normal encoder writes for a space, a line break, punctuation or an accented Latin letter, such as `%20`, `%2C` and `%C3%A9`, also if they are encoded more than once. Then it applies the rules above, with the same query keys as for a whole link. So `?year=2024` passes, and `?token=` and `?subject=` hold the cell.
+The screen reads a split link as text. It replaces only the codes that a normal encoder writes for a space, a line break, punctuation or an accented Latin letter, such as `%20`, `%2C`, `%7E`, `%E2%80%A6` and `%C3%A9`, also if they are encoded more than once. Then it applies the rules above, with the same query keys as for a whole link. So `?year=2024` passes, and `?token=` and `?subject=` hold the cell.
 
 A few split links hold the cell as `sensitive_text` even if the same whole link passes, because only the parser or decoder could clear them:
 
 - a host name that is not plain letters, digits, dots and single hyphens, or whose last part starts with a digit.
-- any other code, such as `%61` for the letter a, which can hide a word.
+- any other code. A normal encoder never writes one for a plain letter, a digit, `-`, `.` or `_`, so `%61` or `%5F` can hide a word, an access key or a path part. A code for a letter of another alphabet or a rare symbol such as `™` holds the cell too.
 - a backslash, or a path part `.` or `..` before the end of the link.
 - an invisible character inside `ical`, `embed` or a query key that gives access, such as `token`.
 - a Gmail search for a mail field, or the title of a Google Calendar template.

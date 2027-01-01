@@ -195,13 +195,21 @@ const SPLIT_LINK = new RegExp(
   String.raw`(https?:\/\/(?:\S+(?=[^\S ])|\S*(?!\s)${HIDDEN}\S*))`,
   "giu",
 );
-// A normal encoder writes these codes. It never writes one for a plain letter or digit.
-const MARKS = "\t\n\r !\"#$%&'()*+,/:;<=>?@[\\]^`{|}–—‘’“”";
-const ACCENTED_LETTERS = Array.from({ length: 64 }, (_, index) =>
-  String.fromCodePoint(0xc0 + index),
-);
+// A normal encoder writes codes for these. It never writes one for a plain letter or
+// digit or for "-", "." or "_", so such a code can hide a word, access key or path part.
+const ENCODED_CHARACTER = /^(?![-._])[\p{P}\p{S}\u00c0-\u00ff]$/u;
+const ENCODED_RANGES = [
+  [0x21, 0x7e],
+  [0xa1, 0xff],
+  [0x2010, 0x205e],
+];
+const ENCODED_CHARACTERS = ENCODED_RANGES.flatMap(([first, last]) =>
+  Array.from({ length: last - first + 1 }, (_, index) =>
+    String.fromCodePoint(first + index),
+  ),
+).filter((character) => ENCODED_CHARACTER.test(character));
 const KNOWN_CODES = new Map(
-  [...MARKS, ...ACCENTED_LETTERS].map((character) => [
+  [..."\t\n\r €", ...ENCODED_CHARACTERS].map((character) => [
     Buffer.from(character).toString("hex").replace(/../g, "%$&"),
     character,
   ]),

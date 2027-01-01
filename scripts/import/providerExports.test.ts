@@ -2167,6 +2167,12 @@ describe("i1-source-reference", () => {
     `${LINK}report/7?q=100%&x=a%2Cb\nmore`,
     `${LINK}claim\uFF05201234\nmore`,
     `${LINK}report/7?subject-\uFF21=${CHECK}\nmore`,
+    `${LINK}?q=the%7Epatient%7Egoes%7Eby%7E${CHECK}\nmore`,
+    `${LINK}?q=the%E2%80%A6patient%E2%80%A6goes%E2%80%A6by%E2%80%A6${CHECK}\nmore`,
+    `${LINK}report/7?subject%7E=${CHECK}\nmore`,
+    `${LINK}report/7?access%5Ftoken=${CHECK}\nmore`,
+    `${LINK}report/7?x%2Damz%2Ddate\nmore`,
+    `${LINK}idr/%2E/1234\nmore`,
   ].flatMap((value, index) =>
     (["profiles", "prospects"] as const).map(
       (file) => [index, file, value] as const,
@@ -2188,6 +2194,11 @@ describe("i1-source-reference", () => {
     `${LINK}report/7/.\n`,
     `https://research.example.invalid:8443/report/7\n`,
     `http://localhost/report/7\n`,
+    `${LINK}report/7?${new URLSearchParams({ range: "2020~2024" })}\n`,
+    `${LINK}report/7?range=2020~2024\n`,
+    `${LINK}report/7?range=2020%257E2024\n`,
+    `${LINK}report/2020%7E2024#a%7eb\n`,
+    `${LINK}report/7?${new URLSearchParams({ q: "\u00a72 \u00b7 20\u00b0 \u00abA\u00bb\u2026" })}\n`,
   ];
 
   it.each(BENIGN_SPLIT_LINKS)(
@@ -2214,6 +2225,22 @@ describe("i1-source-reference", () => {
       ]);
     },
   );
+
+  it.each([
+    ..."~!\"#$%&'()*+,/:;<=>?@[\\]^`{|}",
+    ..."\u00a1\u00a3\u00a7\u00a9\u00ab\u00ae\u00b0\u00b1\u00b6\u00b7\u00bb\u00bf\u00d7\u00f7",
+    ..."\u2010\u2011\u2013\u2014\u2018\u2019\u201c\u201d\u201e\u2020\u2022\u2026\u2030\u2032\u2039\u203a\u20ac",
+  ])("flags a source with the encoded mark %s in a split link", (mark) => {
+    const query = new URLSearchParams({ range: `2020${mark}2024` });
+    const source = `${LINK}report/7?${query}\n`;
+
+    const { sourcePendingReview } = convertSheets(withSource(source));
+
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(sourcePendingReview.map(({ digest }) => digest)).toEqual([
+      sha256(source),
+    ]);
+  });
 
   it.each([
     ...["year", "state", "tags", "report_id", "utm_source", "tokens", "x"],
