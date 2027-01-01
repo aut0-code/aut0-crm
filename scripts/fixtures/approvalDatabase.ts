@@ -2,6 +2,7 @@
 // in-process Postgres with the real migrations, grants and RLS policies.
 
 import type { PGlite } from "@electric-sql/pglite";
+import type { BrowserCommandContext } from "vitest/node";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 
 interface Answer {
@@ -54,13 +55,19 @@ const ERROR_STATUS: Record<string, number> = {
 const EMBED = /(\w+):(\w+)(?:!inner)?\(([\w,]*)\)/g;
 const FILTER = /^(not\.)?(eq|gte|in|is)\.(.*)$/;
 
-let opened: Promise<PGlite> | undefined;
+type Context = Pick<BrowserCommandContext, "testPath">;
 
-const openDatabase = () => {
-  opened ??= createTestDatabase().then(async (database) => {
-    await database.exec(FIXTURES);
-    return database;
-  });
+// Test files run in parallel, so each one resets and reads its own database.
+const databases = new Map<Context["testPath"], Promise<PGlite>>();
+
+const openDatabase = ({ testPath }: Context) => {
+  const opened =
+    databases.get(testPath) ??
+    createTestDatabase().then(async (database) => {
+      await database.exec(FIXTURES);
+      return database;
+    });
+  databases.set(testPath, opened);
   return opened;
 };
 
@@ -72,6 +79,22 @@ const orderAndLimit = (params: URLSearchParams, prefix = "") => {
 
 const toSelect = (table: string, params: URLSearchParams) => {
   const values: unknown[] = [];
+  const toCondition = (column: string, filter: string) => {
+    const [, not = "", operator, operand] = filter.match(FILTER) ?? [];
+    if (operator === "is" && operand === "null") {
+      return `${column} is ${not && "not"} null`;
+    }
+    if (operator === "eq" && !not) {
+      return `${column} = $${values.push(operand)}`;
+    }
+    if (operator === "gte" && !not) {
+      return `${column} >= $${values.push(operand)}`;
+    }
+    if (operator === "in" && !not) {
+      return `${column} = any($${values.push(operand.slice(1, -1).split(","))})`;
+    }
+    throw new Error(`Unsupported filter ${column}=${filter}`);
+  };
   const select = params.get("select") ?? "*";
   const columns = select.replace(
     EMBED,
@@ -95,20 +118,18 @@ const toSelect = (table: string, params: URLSearchParams) => {
           where revision_id = parent.id and ${childColumn} = $${values.push(filter.slice(3))}
         )`;
       }
-      const [, not = "", operator, operand] = filter.match(FILTER) ?? [];
-      if (operator === "is" && operand === "null") {
-        return `${column} is ${not && "not"} null`;
+      if (column === "or") {
+        const conditions = filter
+          .slice(1, -1)
+          .split(",")
+          .map((condition) => {
+            const [, name, rest] = condition.match(/^(\w+)\.(.+)$/) ?? [];
+            if (!name) throw new Error(`Unsupported filter or=${filter}`);
+            return toCondition(name, rest);
+          });
+        return `(${conditions.join(" or ")})`;
       }
-      if (operator === "eq" && !not) {
-        return `${column} = $${values.push(operand)}`;
-      }
-      if (operator === "gte" && !not) {
-        return `${column} >= $${values.push(operand)}`;
-      }
-      if (operator === "in" && !not) {
-        return `${column} = any($${values.push(operand.slice(1, -1).split(","))})`;
-      }
-      throw new Error(`Unsupported filter ${column}=${filter}`);
+      return toCondition(column, filter);
     });
   const where = filters.length ? `where ${filters.join(" and ")}` : "";
   return {
@@ -127,7 +148,7 @@ const toCall = (name: string, args: Record<string, unknown>) => ({
 });
 
 const requestCrm = async (
-  _context: unknown,
+  context: Context,
   userId: string,
   path: string,
   body: string | null,
@@ -138,7 +159,7 @@ const requestCrm = async (
   const { text, values } = rpc
     ? toCall(name, JSON.parse(body ?? "{}"))
     : toSelect(name, searchParams);
-  const database = await openDatabase();
+  const database = await openDatabase(context);
   try {
     return await database.transaction(async (transaction) => {
       await transaction.query(
@@ -162,20 +183,20 @@ const requestCrm = async (
 };
 
 /** Reads as the database owner, so no app code or RLS policy shapes the rows. */
-const readSavedRows = async (_context: unknown, query: string) =>
-  (await (await openDatabase()).query(query)).rows;
+const readSavedRows = async (context: Context, query: string) =>
+  (await (await openDatabase(context)).query(query)).rows;
 
-const resetApprovals = async () => {
-  await (await openDatabase()).exec(RESET);
+const resetApprovals = async (context: Context) => {
+  await (await openDatabase(context)).exec(RESET);
 };
 
 const restrictContact = async (
-  _context: unknown,
+  context: Context,
   contactId: number,
   reasonCode: string,
 ) => {
   await (
-    await openDatabase()
+    await openDatabase(context)
   ).query(
     "insert into public.contact_restrictions (contact_id, source, reason_code) values ($1, 'manual', $2)",
     [contactId, reasonCode],
@@ -183,10 +204,10 @@ const restrictContact = async (
 };
 
 const resetHeldReplies = async (
-  _context: unknown,
+  context: Context,
   replies: { sourceEventId: string; summary: string }[],
 ) => {
-  const database = await openDatabase();
+  const database = await openDatabase(context);
   await database.exec(
     "delete from public.crm_match_queue; delete from public.crm_activity_events; delete from public.deals;",
   );
@@ -199,10 +220,32 @@ const resetHeldReplies = async (
   }
 };
 
+const holdMeeting = async (context: Context, summary: string) => {
+  await (
+    await openDatabase(context)
+  ).query(
+    `with item as (
+       insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary, source_url)
+       values ('google_calendar', 'meeting.series.account.version', 'meeting', 'outbound', now() - interval '2 hours', $1,
+         'https://calendar.google.com/calendar/event?eid=c3ludGhldGlj')
+       returning id
+     )
+     insert into crm_private.calendar_held_meetings (item_id, meeting_key, account_key, interest, guest_responses, participant_ids)
+     select item.id, 'meeting', 'account', 'meeting_accepted', '[]', jsonb_build_array(
+       jsonb_build_object('kind', 'contact', 'id', 3821, 'response', 'accepted'),
+       jsonb_build_object('kind', 'sale', 'id', sale.id)
+     )
+     from item cross join public.sales as sale
+     where sale.user_id = $2`,
+    [summary, PREPARER],
+  );
+};
+
 export const approvalCommands = {
   requestCrm,
   readSavedRows,
   resetApprovals,
   restrictContact,
   resetHeldReplies,
+  holdMeeting,
 };
