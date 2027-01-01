@@ -79,7 +79,7 @@ A defective file stops the whole run with exit code 1, before anything is writte
 
 ## Exceptions
 
-A held prospect is in neither output file, and neither are its working rows. If an ID has several rows, a hold on one holds them all.
+A held prospect is in neither output file, and neither are its working rows. The one exception is a `Yes` that is [written without its unreviewed text](#a-yes-with-unreviewed-text). If an ID has several rows, a hold on one holds them all.
 
 | Code | Meaning |
 | --- | --- |
@@ -90,7 +90,7 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
 | `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
-| `unreviewed_text` | The `facility_name`, `group_name`, `city` or `state`, or the `firm_name` of an `RCM` link, does not have the [form of a name](#practices-firms-and-places). This usually [stops the import](#when-validation-stops-the-import). A prospect that is held as `sensitive_text` never gets this code. |
+| `unreviewed_text` | The `facility_name`, `group_name`, `city` or `state`, or the `firm_name` of an `RCM` link, does not have the [form of a name](#practices-firms-and-places). This usually [stops the import](#when-validation-stops-the-import), but a [`Yes` can still be written](#a-yes-with-unreviewed-text). A prospect that is held as `sensitive_text` never gets this code. |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Every other prospect also gets this code, without these exceptions, if [validation stops the import](#when-validation-stops-the-import). |
@@ -161,6 +161,25 @@ If the import could read a prospect that is held only because of [two specialtie
 - The CRM can already restrict the person. The import would then link them to the practice, which closes its channels. The export does not show this, so no such prospect is safe to leave out.
 
 The import could read a prospect if the resolver accepts it in an empty CRM, or rejects it only as `duplicate_row` or `ambiguous_rcm_firm`, because a company already in the CRM can settle which firm it is. One that it rejects for another reason, such as a malformed score, does not stop the import. Correct the row and convert again.
+
+#### A Yes with unreviewed text
+
+A prospect with a `Yes` in `do_not_contact` does not stop the import if its unreviewed text is not needed to find its practice:
+
+| The `Yes` row | `master.csv` has |
+| --- | --- |
+| Names no practice, and its city or state is unreviewed | Its ID, name, NPI and `Yes` |
+| Has a reviewed practice, city and state, and only its RCM firm is unreviewed | The same, and its practice name, city, state, phone and email |
+| Names a practice, and the name, city or state is unreviewed | Nothing. The import stops. |
+
+The last row stops because the CRM can have the practice under that same text. Without the text, the import would restrict the person but not link them to the practice, and its channels would stay open.
+
+A `Yes` that is written this way is still held as `unreviewed_text`, its working rows are still held as `held_prospect`, and it is not counted as pending review. Everybody else is imported as if the text were reviewed, so a contact that only the CRM restricts is still linked to its practice. The import still stops if:
+
+- validation also costs it another prospect that it could read, or
+- it accepts no other `Yes`, one that needs no change.
+
+Correct the row and convert again before you import, because a corrected export cannot be applied over an earlier batch.
 
 ### Names
 

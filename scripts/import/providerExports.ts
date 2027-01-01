@@ -387,7 +387,10 @@ const readValues = (facts: readonly Fact[], header: CanonicalHeader) =>
   );
 
 type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
-type Prospect = Carrier & { codes: Set<HoldCode> };
+type Prospect = Carrier & {
+  codes: Set<HoldCode>;
+  isSuppressionOnly?: true;
+};
 
 const findOwnCodes = (
   { cells }: SourceRow,
@@ -572,8 +575,8 @@ const ACCEPTABLE_REASONS: readonly Reason[] = [
   "ambiguous_rcm_firm",
 ];
 
-/** The IDs that the resolver accepts in an empty CRM or could in another. */
-const listReadableIds = (prospects: readonly Prospect[]) => {
+/** Whether the resolver accepts an ID in an empty CRM or could in another. */
+const createReadableCheck = (prospects: readonly Prospect[]) => {
   const kept = prospects.filter(isKept);
   const unreadable = new Set(
     resolveInEmptyCrm(kept)
@@ -582,9 +585,10 @@ const listReadableIds = (prospects: readonly Prospect[]) => {
       )
       .map(({ sourceId }) => sourceId),
   );
-  return kept.flatMap(({ source: { id } }) =>
-    id !== null && !unreadable.has(id) ? [id] : [],
+  const readable = new Set(
+    kept.map(({ source }) => source.id).filter((id) => !unreadable.has(id)),
   );
+  return ({ source: { id } }: Prospect) => id !== null && readable.has(id);
 };
 
 const hasUnreviewedText = ({ cells }: SourceRow) =>
@@ -608,24 +612,90 @@ const findValidationCodes = (
   ];
 };
 
+const PERSON_HEADERS: readonly CanonicalHeader[] = [
+  "Prospect ID",
+  "First Name",
+  "Last Name",
+  "NPI",
+  "Do Not Contact",
+];
+const PRACTICE_HEADERS: readonly CanonicalHeader[] = [
+  "Practice Name",
+  "Practice City",
+  "Practice State",
+  "Practice Phone",
+  "Practice Email",
+];
+
+/**
+ * None if the practice has an unreviewed name or place: the CRM can have it under that
+ * text, and only the link to it closes its channels.
+ */
+const findSuppressionFacts = ({
+  source: { cells },
+  facts,
+}: Prospect): Fact[] | null => {
+  const isReviewed = (header: string) =>
+    !cells[header] || HOLD_UNLESS[header](cells[header]);
+  const pick = (headers: readonly CanonicalHeader[]) =>
+    facts.filter(({ to }) => headers.includes(to));
+
+  if (listNames(facts, "Practice Name").length === 0) {
+    return pick(PERSON_HEADERS);
+  }
+  return ["facility_name", "group_name", "city", "state"].every(isReviewed)
+    ? pick([...PERSON_HEADERS, ...PRACTICE_HEADERS])
+    : null;
+};
+
+const toSuppressionOnly = (prospect: Prospect): Prospect => {
+  const isHeldForText =
+    prospect.codes.size === 1 && prospect.codes.has("unreviewed_text");
+  const facts =
+    isHeldForText && mayBeSuppressed(prospect)
+      ? findSuppressionFacts(prospect)
+      : null;
+  return facts
+    ? { ...prospect, facts, codes: new Set(), isSuppressionOnly: true }
+    : prospect;
+};
+
 /**
  * A validation hold removes a prospect and also holds its namesakes. Its channels can
  * be the ones that a Yes closes, and the CRM can restrict a contact that the export
- * does not. So if the import could read one of them, everybody is held.
+ * does not. So if the import could read one of them, everybody is held, unless each of
+ * them is a Yes that can be written without its unreviewed text and another Yes is read.
  */
 const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
-  const validated = settled.map((prospect) => {
-    const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
-    const codes = findValidationCodes(prospect, copies);
-    return { ...prospect, codes: new Set([...prospect.codes, ...codes]) };
-  });
-  const next = holdDependents(shareCodes(validated));
-  const readable = new Set(listReadableIds(next));
-  if (listReadableIds(settled).every((id) => readable.has(id))) {
-    return next;
-  }
-  return next.map((prospect) =>
+  const validated = shareCodes(
+    settled.map((prospect) => {
+      const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
+      const codes = findValidationCodes(prospect, copies);
+      return { ...prospect, codes: new Set([...prospect.codes, ...codes]) };
+    }),
+  );
+  const isExpected = createReadableCheck(settled);
+  const next = holdDependents(
+    validated.map((prospect) =>
+      isExpected(prospect) ? toSuppressionOnly(prospect) : prospect,
+    ),
+  );
+  const isReadable = createReadableCheck(next);
+  const isComplete = settled.every(
+    (prospect) => !isExpected(prospect) || isReadable(prospect),
+  );
+  const hasSuppressionOnly = next.some(
+    ({ isSuppressionOnly }) => isSuppressionOnly,
+  );
+  const hasOtherYes = next.some(
+    (prospect) =>
+      mayBeSuppressed(prospect) &&
+      !prospect.isSuppressionOnly &&
+      isReadable(prospect),
+  );
+  if (isComplete && (hasOtherYes || !hasSuppressionOnly)) return next;
+  return holdDependents(validated).map((prospect) =>
     isKept(prospect)
       ? { ...prospect, codes: new Set(["held_suppression" as const]) }
       : prospect,
@@ -812,8 +882,16 @@ const listSources = (kept: readonly Prospect[]): SourcePendingReview[] => {
 
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const prospects = readProspects(rows);
-  const keptProspects = prospects.filter(isKept);
-  const heldProspects = prospects.filter((prospect) => !isKept(prospect));
+  const writtenProspects = prospects.filter(isKept);
+  const keptProspects = writtenProspects.filter(
+    ({ isSuppressionOnly }) => !isSuppressionOnly,
+  );
+  const heldProspects = prospects.flatMap((prospect): Prospect[] => {
+    if (prospect.isSuppressionOnly) {
+      return [{ ...prospect, codes: new Set(["unreviewed_text"]) }];
+    }
+    return isKept(prospect) ? [] : [prospect];
+  });
   const heldIds = new Set(heldProspects.map(({ source }) => source.id));
   const isHeld = ({ id }: SourceRow) => id !== null && heldIds.has(id);
   const isWithheld = (row: SourceRow) => isHeld(row) || row.isSensitive;
@@ -848,7 +926,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     outputs: {
       master: toCanonicalCsv(
         "master",
-        keptProspects.map(({ facts }) =>
+        writtenProspects.map(({ facts }) =>
           facts.filter(({ to, value }) => isWritable(to, value)),
         ),
       ),
