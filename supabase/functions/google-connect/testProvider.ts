@@ -193,6 +193,12 @@ a:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
 const isSimulatedGrant = ({ accessToken }: GoogleGrant) =>
   accessToken.startsWith(ACCESS_TOKEN_PREFIX);
 
+const issueGrant = (refreshToken: string, now: Date): GoogleGrant => ({
+  accessToken: `${ACCESS_TOKEN_PREFIX}${crypto.randomUUID()}`,
+  refreshToken,
+  expiresAt: new Date(now.getTime() + GRANT_TTL_MS).toISOString(),
+});
+
 export const createTestGoogleProvider = (
   now: () => Date,
 ): GoogleOAuthProvider => ({
@@ -214,12 +220,16 @@ export const createTestGoogleProvider = (
         subject: `simulated-subject:${email}`,
       },
       scopes: [...IDENTITY_SCOPES, ...scopes],
-      grant: {
-        accessToken: `${ACCESS_TOKEN_PREFIX}${crypto.randomUUID()}`,
-        refreshToken: `${REFRESH_TOKEN_PREFIX}${crypto.randomUUID()}`,
-        expiresAt: new Date(now().getTime() + GRANT_TTL_MS).toISOString(),
-      },
+      grant: issueGrant(`${REFRESH_TOKEN_PREFIX}${crypto.randomUUID()}`, now()),
     };
+  },
+  async refreshGrant(grant) {
+    const { refreshToken } = grant;
+    if (!refreshToken) return { ok: false, reason: "revoked" };
+    return isSimulatedGrant(grant) &&
+      refreshToken.startsWith(REFRESH_TOKEN_PREFIX)
+      ? { ok: true, grant: issueGrant(refreshToken, now()) }
+      : PROVIDER_ERROR;
   },
   async revokeGrant(grant) {
     return isSimulatedGrant(grant) ? { ok: true } : PROVIDER_ERROR;
