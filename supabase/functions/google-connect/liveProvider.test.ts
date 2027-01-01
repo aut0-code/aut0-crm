@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoogleConnectConfig } from "../_shared/googleConsent.ts";
 import { createLiveGoogleProvider, isLiveConfig } from "./liveProvider.ts";
 
-const { readVault, reset, kyselyModule, dbModule } = await vi.hoisted(
+const { vault, readVault, reset, kyselyModule, dbModule } = await vi.hoisted(
   async () => (await import("./fakeVault.ts")).createFakeVault(),
 );
 
@@ -615,6 +615,54 @@ describe("google-connect in live mode", () => {
     expect(readVault("credential")).toMatchObject([
       { accessToken: "SYNTH-ACCESS-2" },
     ]);
+  });
+
+  describe("a failed refresh", () => {
+    let whileRefreshing: () => void;
+
+    beforeEach(async () => {
+      whileRefreshing = () => {};
+      await connect();
+      passMinutes(61);
+      replies[TOKEN_URL] = async () => {
+        whileRefreshing();
+        await new Promise((resolve) => setTimeout(resolve, SLOW_REPLY_MS));
+        vi.advanceTimersByTime(SLOW_REPLY_MS);
+        return new Response(BODY_MARKER, { status: 503 });
+      };
+    });
+
+    const expectOneSharedFailure = async (
+      reads: Awaited<ReturnType<typeof verifyRead>>[],
+    ) => {
+      expect(reads.map(({ status, body }) => [status, body.code])).toEqual(
+        reads.map(() => [503, "provider_unavailable"]),
+      );
+      expect(await refreshRequests()).toHaveLength(1);
+      expect(await readConnection()).toMatchObject({ status: "connected" });
+    };
+
+    it("is shared by concurrent calls, and a later call tries again", async () => {
+      await expectOneSharedFailure(
+        await Promise.all([verifyRead(), verifyRead(), verifyRead()]),
+      );
+
+      replies[TOKEN_URL] = json(REFRESHED);
+      expect((await verifyRead()).status).toBe(200);
+      expect(await refreshRequests()).toHaveLength(2);
+    });
+
+    it("is shared by a call that waited for the only database connection", async () => {
+      vault.hasOneConnection = true;
+      let late: ReturnType<typeof verifyRead> | undefined;
+      whileRefreshing = () => {
+        late ??= verifyRead();
+      };
+
+      const first = await verifyRead();
+
+      await expectOneSharedFailure([first, await late!]);
+    });
   });
 
   it("invalid_grant marks reconnect_needed", async () => {

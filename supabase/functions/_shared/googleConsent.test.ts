@@ -578,6 +578,80 @@ describe("minimal scopes and account binding", () => {
     expect(readVault("credential")).toHaveLength(1);
   });
 
+  describe("consent from an account that is already connected", () => {
+    const wrongGrant = {
+      ...buildExchange().grant,
+      accessToken: "SYNTH-ACCESS-WRONG",
+      refreshToken: "SYNTH-REFRESH-WRONG",
+    };
+
+    const consentAsSalesForEvents = async () => {
+      const { state } = await start(EVENTS, "approver", ["send_mail"]);
+      provider.exchangeCode.mockResolvedValue(
+        buildExchange({ scopes: [GMAIL, CALENDAR, SEND], grant: wrongGrant }),
+      );
+      return callback(state);
+    };
+
+    it("is revoked, and the access that ended with it needs a reconnect", async () => {
+      await connect();
+
+      const refused = await consentAsSalesForEvents();
+
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe("account_mismatch");
+      expect(provider.revokeGrant.mock.calls).toEqual([[wrongGrant]]);
+      expect(await readStatus(EVENTS)).toMatchObject({
+        status: "not_connected",
+      });
+      expect(await readStatus()).toMatchObject({
+        status: "reconnect_needed",
+        reconnectReason: "provider_revoked",
+      });
+      expect(readVault("credential")).toEqual([]);
+    });
+
+    it("leaves the earlier connection alone when Google does not confirm the revocation", async () => {
+      await connect();
+      provider.revokeGrant.mockRejectedValue(new Error("unreachable"));
+
+      const refused = await consentAsSalesForEvents();
+
+      expect(refused.body.code).toBe("account_mismatch");
+      expect(provider.revokeGrant).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toMatchObject({ status: "connected" });
+      expect(readVault("credential")).toEqual([buildExchange().grant]);
+    });
+
+    it("keeps a connection made while Google was revoking", async () => {
+      await connect();
+      provider.revokeGrant.mockImplementationOnce(async () => {
+        provider.exchangeCode.mockResolvedValue(buildExchange());
+        expect((await connect()).status).toBe(200);
+        return { ok: true };
+      });
+
+      await consentAsSalesForEvents();
+
+      expect(await readStatus()).toMatchObject({ status: "connected" });
+      expect(readVault("credential")).toHaveLength(1);
+    });
+
+    it("is revoked even when the store cannot say what is connected", async () => {
+      const { state } = await start(EVENTS);
+      provider.exchangeCode.mockImplementationOnce(async () => {
+        vault.failOn = "vault.decrypted_secrets";
+        return buildExchange({ grant: wrongGrant });
+      });
+
+      const refused = await callback(state);
+      vault.failOn = null;
+
+      expect(refused.body.code).toBe("account_mismatch");
+      expect(provider.revokeGrant.mock.calls).toEqual([[wrongGrant]]);
+    });
+  });
+
   it("allows a different subject only after an explicit disconnect", async () => {
     await connect();
     provider.exchangeCode.mockResolvedValue(
@@ -1069,6 +1143,51 @@ describe("access for server-side Google calls", () => {
       expect(await readStatus()).toMatchObject({ status: "connected" });
       expect(readVault("credential")).toEqual([reconnected]);
       expect((await getAccess()).accessToken).toBe("SYNTH-ACCESS-RECONNECTED");
+    },
+  );
+
+  it.each([
+    [
+      "takes over the rotated token when it inherited the old one",
+      null,
+      "SYNTH-REFRESH-ROTATED",
+    ],
+    [
+      "keeps the refresh token Google issued with it",
+      "SYNTH-REFRESH-OWN",
+      "SYNTH-REFRESH-OWN",
+    ],
+  ])(
+    "a capability added during a refresh %s",
+    async (_case, issued, refreshToken) => {
+      await connect();
+      now = new Date("2026-12-28T11:01:00.000Z");
+      const added = {
+        accessToken: "SYNTH-ACCESS-ADDED",
+        refreshToken: issued,
+        expiresAt: "2026-12-28T12:01:00.000Z",
+      };
+      provider.exchangeCode.mockResolvedValue(
+        buildExchange({ scopes: [GMAIL, CALENDAR, SEND], grant: added }),
+      );
+      provider.refreshGrant.mockImplementationOnce(async () => {
+        expect((await addSendMail()).status).toBe(200);
+        return {
+          ok: true,
+          grant: { ...REFRESHED_GRANT, refreshToken: "SYNTH-REFRESH-ROTATED" },
+        };
+      });
+      await getAccess().catch(() => undefined);
+
+      expect(readVault("credential")).toEqual([{ ...added, refreshToken }]);
+
+      now = new Date("2026-12-28T12:02:00.000Z");
+      await getAccess("send_mail");
+      expect(provider.refreshGrant).toHaveBeenLastCalledWith({
+        ...added,
+        refreshToken,
+      });
+      expect(await readStatus()).toMatchObject({ status: "connected" });
     },
   );
 });

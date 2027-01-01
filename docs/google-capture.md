@@ -39,7 +39,7 @@ These are server settings of the Edge Functions. Keep real values in private run
 | `GOOGLE_SYNC_GMAIL_LABEL_IDS`  | sync          | `<gmail-label-id>`, comma-separated, at least one                           |
 | `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels                           |
 | `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`                                                             |
-| `GOOGLE_CONNECT_MODE`          | consent       | Unset (no request reaches Google), `live`, or `test` for simulated consent with synthetic accounts on loopback |
+| `GOOGLE_CONNECT_MODE`          | consent       | Unset (the function sends Google no request, but a browser [can still open the consent page](#turn-live-connections-off)), `live`, or `test` for simulated consent with synthetic accounts on loopback |
 | `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | The app root, `<origin>/`, comma-separated, matched exactly. In `live` mode each must use HTTPS, must not be a loopback address and must not contain `#` |
 | `GOOGLE_OAUTH_CLIENT_ID`       | consent       | `<google-oauth-client-id>`                                                  |
 | `GOOGLE_OAUTH_CLIENT_SECRET`   | consent       | `<client-secret>`. Required in `live` mode, unused otherwise |
@@ -153,7 +153,17 @@ The CRM stores the account that Google says signed in, and only if it is the one
 
 ### When a connection is refused
 
-A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. It skips this when the same Google identity may still have a working connection, because Google would end that access too. Fix the cause and start again from step 1:
+A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. Google then ends all access that this person gave the app, so two cases differ:
+
+- **Somebody signed in with the requested account, and their Google identity may already have a working connection.** The CRM does not ask for the revocation, and the connection stays as it was.
+- **Somebody signed in with another account.** The CRM always asks for the revocation. If that other account was connected, it changes to `reconnect_needed` once Google confirms. Connect it again.
+
+**After `provider_error`, a grant can remain at Google.** If Google issues the tokens but the CRM then cannot read who signed in, it drops them and does not ask for a revocation. The CRM never learned which account signed in, so check it yourself:
+
+1. Sign in to Google as the account that gave consent and open [third-party connections](https://myaccount.google.com/connections).
+2. If `<google-oauth-app-name>` is listed and the CRM does not show that account as `connected`, remove it. If the account is `connected`, leave it: removing it ends that access too.
+
+Fix the cause and start again from step 1 of [Connect an account](#connect-an-account):
 
 | Code | Cause and recovery |
 | --- | --- |
@@ -167,7 +177,7 @@ A refused callback connects nothing new. If Google had already issued a grant, t
 | `scope_excessive`, `scope_insufficient` | Google granted access that the CRM does not know, or no capability, or left out access that the account already had |
 | `offline_access_missing` | Google sent no refresh token and the CRM has none, so access would end within an hour. Remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections), then start again |
 | `account_binding_conflict`, `subject_already_bound` | The account or Google identity is already bound. Disconnect the old connection first |
-| `provider_error` | Google could not complete the exchange, for example because the client secret is wrong, or `GOOGLE_CONNECT_MODE` is unset |
+| `provider_error` | Google could not complete the exchange, for example because the client secret is wrong, or `GOOGLE_CONNECT_MODE` is unset. Check for a remaining grant as described above |
 
 ### When a connected account stops working
 
@@ -212,8 +222,31 @@ For one account, in this order:
 
 3. As `<account>`, remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections) in the Google Account.
 4. List the connections once every consent setting is valid. The account must show `disconnected`. A 503 `config_invalid` says nothing about the disconnect: rely on step 2, fix the settings and list again.
-5. If it must not be connected again, remove it from `GOOGLE_DESIGNATED_ACCOUNTS`. If it was the only account, disable capture too: `google-sync` refuses an empty list as `config_invalid`. Without a designated account or an allowed domain, `google-connect` can only list connections and disconnect, and a disconnect then answers `unconfirmed` or `no_grant`.
+5. If it must not be connected again, [block it](#keep-an-account-from-being-connected-again).
 
-To turn live connections off for everybody, disconnect each account first. Then run `npx supabase secrets unset GOOGLE_CONNECT_MODE --project-ref <project-ref>`. After that no request reaches Google, so a later disconnect can only answer `unconfirmed` or `no_grant`.
+### Keep an account from being connected again
+
+An account can be connected in two ways, so close both:
+
+- **As a designated account, by an approver.** Remove it from `GOOGLE_DESIGNATED_ACCOUNTS`.
+- **As somebody's own address.** While its domain is in `GOOGLE_ALLOWED_DOMAINS`, every active member who has the address in their CRM profile can connect it, also after you removed it from the designated accounts. Remove the domain too. Nobody can then connect or use their own address there, and only designated accounts in that domain keep working. Removing the address from the profile is not enough, because members can add it back. If the member has left, revoke their access in Settings instead.
+
+Then list the connections. If somebody connected the account again in the meantime, repeat [Revoke access](#revoke-access) from step 1.
+
+If it was the only designated account, disable capture too: `google-sync` refuses an empty list as `config_invalid`. Without a designated account or an allowed domain, `google-connect` can only list connections and disconnect, and a disconnect then answers `unconfirmed` or `no_grant`.
+
+### Turn live connections off
+
+Disconnect each account first. Then run:
+
+```sh
+npx supabase secrets unset GOOGLE_CONNECT_MODE --project-ref <project-ref>
+```
+
+After that the function sends no request to Google, so a later disconnect can only answer `unconfirmed` or `no_grant`.
+
+**Browsers can still reach Google.** **Connect** in Settings and the `start` request still return Google's consent page, and the browser opens it. Tell people not to continue there: the callback always fails with 502 `provider_error` and nothing is connected, but Google may already list the app for that account. If somebody did give consent, remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections).
+
+### What stays in the CRM
 
 Revoking does not delete activities, match reviews or the sync status that the CRM already stored. After a new consent, the first run can report `skipped` for up to an hour, until the wait after the last failure ends.

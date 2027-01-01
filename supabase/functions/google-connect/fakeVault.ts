@@ -4,12 +4,15 @@ type FakeTransaction = {
 };
 
 const CONSENT_LOCK = "crm_google_consent";
+const CONNECTION = "connection";
 
 export const createFakeVault = () => {
   const vault = {
     secrets: new Map<string, string>(),
     statements: [] as string[],
     failOn: null as string | null,
+    /** The deployed pool has one connection per function instance. */
+    hasOneConnection: false,
   };
   const lockQueues = new Map<string, Promise<void>>();
 
@@ -74,6 +77,7 @@ export const createFakeVault = () => {
       vault.secrets = new Map();
       vault.statements = [];
       vault.failOn = null;
+      vault.hasOneConnection = false;
       lockQueues.clear();
     },
     kyselyModule: {
@@ -88,6 +92,7 @@ export const createFakeVault = () => {
           execute: async <T>(work: (trx: FakeTransaction) => Promise<T>) => {
             const trx: FakeTransaction = { secrets: null, releases: [] };
             try {
+              if (vault.hasOneConnection) await acquire(CONNECTION, trx);
               const result = await work(trx);
               if (trx.secrets) vault.secrets = trx.secrets;
               return result;
