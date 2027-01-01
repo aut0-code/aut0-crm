@@ -40,7 +40,7 @@ These are server settings of the Edge Functions. Keep real values in private run
 | `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels                           |
 | `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`                                                             |
 | `GOOGLE_CONNECT_MODE`          | consent       | Unset, or `test` for simulated consent with synthetic accounts on loopback  |
-| `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | `<redirect-uri>`, comma-separated, matched exactly                          |
+| `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | The app root, `<origin>/`, comma-separated, matched exactly                 |
 | `GOOGLE_OAUTH_CLIENT_ID`       | consent       | `<google-oauth-client-id>`                                                  |
 | `GOOGLE_OAUTH_AUTH_URL`        | consent       | `<google-authorization-url>`                                                |
 

@@ -146,7 +146,17 @@ type SyncCursorRow = {
 };
 
 const GOOGLE_FUNCTION = "google-connect";
-const CONSENT_PARAMS = ["code", "state", "error", "error_description"];
+const CONSENT_PARAMS = [
+  "code",
+  "state",
+  "error",
+  "error_description",
+  "scope",
+  "authuser",
+  "hd",
+  "prompt",
+  "iss",
+];
 
 const GOOGLE_ERROR_KEYS = new Map([
   ["access_denied", "access_denied"],
@@ -292,15 +302,18 @@ const isWebUrl = (value: unknown): value is string =>
 export const startGoogleConnection = async (
   accountEmail: string,
   redirectUri: string,
-): Promise<string> => {
+): Promise<{ authorizationUrl: string; state: string }> => {
   const reply = (await invokeFunction(GOOGLE_FUNCTION, {
     body: { action: "start", accountEmail, redirectUri },
   })) as { data?: { authorizationUrl?: unknown } } | null;
   const authorizationUrl = reply?.data?.authorizationUrl;
-  if (!isWebUrl(authorizationUrl)) {
+  const state =
+    isWebUrl(authorizationUrl) &&
+    new URL(authorizationUrl).searchParams.get("state");
+  if (!state) {
     throw new Error("The Google consent page could not be opened");
   }
-  return authorizationUrl;
+  return { authorizationUrl, state };
 };
 
 export const completeGoogleConnection = async ({

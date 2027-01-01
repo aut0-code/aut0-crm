@@ -19,7 +19,7 @@ This journey replays synthetic Gmail and Calendar items through the real `google
 Setup: a fresh isolated lane from the skill's Launch section, on slot 0. Simulated consent needs ports 5175 and 54341, so report BLOCKED on another slot. This must print `4`. If it does not, report BLOCKED.
 
 ```sh
-grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/#/settings,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
+grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
 ```
 
 Run the clean-up in Teardown, then this seed from the checkout, before each screen size:

@@ -81,6 +81,10 @@ from public, anon, authenticated, service_role;
 revoke all on function public.record_aut0_app_response(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.record_aut0_app_response(jsonb) to service_role;
 
+revoke all on function public.execute_customer_setup(text, bigint, integer)
+from public, anon, authenticated, service_role;
+grant execute on function public.execute_customer_setup(text, bigint, integer) to authenticated;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
