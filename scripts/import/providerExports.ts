@@ -390,21 +390,14 @@ const hasUnreviewedName = (row: SourceRow) =>
     (header) => header in row.cells && isUnreviewed(row, header),
   );
 
-const findTextCodes = ({ source, related }: Carrier): HoldCode[] => {
-  if ([source, ...related].some(({ isSensitive }) => isSensitive)) {
-    return ["sensitive_text"];
-  }
-  const links = related.filter(
-    (row) => row.file === "firmLinks" && isRepresentableLink(row),
-  );
-  return [
-    ...(isSourceReference(source.cells.research_source)
-      ? []
-      : ["unreviewed_source" as const]),
-    ...([source, ...links].some(hasUnreviewedName)
-      ? ["unreviewed_text" as const]
-      : []),
-  ];
+const hasSensitiveText = ({ source, related }: Carrier) =>
+  [source, ...related].some(({ isSensitive }) => isSensitive);
+
+const findTextCodes = (carrier: Carrier): HoldCode[] => {
+  if (hasSensitiveText(carrier)) return ["sensitive_text"];
+  return isSourceReference(carrier.source.cells.research_source)
+    ? []
+    : ["unreviewed_source"];
 };
 
 /** Blanking would make these rows equal, and the resolver would accept one. */
@@ -414,6 +407,23 @@ const hidesSpecialtyConflict = (copies: readonly SourceRow[]) => {
     values.size > 1 &&
     [...values].some((value) => value && !isWritable("Specialty", value))
   );
+};
+
+/** Kept apart, because these holds can cost the import a Yes that it would read. */
+const findValidationCodes = (
+  carrier: Carrier,
+  copies: readonly SourceRow[],
+): HoldCode[] => {
+  const links = carrier.related.filter(
+    (row) => row.file === "firmLinks" && isRepresentableLink(row),
+  );
+  const isUnreviewedText =
+    !hasSensitiveText(carrier) &&
+    [carrier.source, ...links].some(hasUnreviewedName);
+  return [
+    ...(hidesSpecialtyConflict(copies) ? ["multiple_facts" as const] : []),
+    ...(isUnreviewedText ? ["unreviewed_text" as const] : []),
+  ];
 };
 
 const ownerOf = ({ id, row }: SourceRow) => id ?? row;
@@ -496,22 +506,27 @@ const mayBeSuppressed = ({ source }: Prospect) =>
 const differs = (a: string, b: string) =>
   a !== "" && b !== "" && normalize(a) !== normalize(b);
 
-/** An unreviewed value does not say where a row is, so it counts as blank. */
-const readLocation = (row: SourceRow, header: "city" | "state") =>
-  isUnreviewed(row, header) ? "" : row.cells[header];
+type CellCheck = (row: SourceRow, header: string) => boolean;
 
-const isElsewhere = (a: SourceRow, b: SourceRow) =>
-  (["city", "state"] as const).some((header) =>
-    differs(readLocation(a, header), readLocation(b, header)),
+/** An unknown value does not say where a row is, so it counts as blank. */
+const isElsewhere = (a: SourceRow, b: SourceRow, isUnknown: CellCheck) =>
+  ["city", "state"].some(
+    (header) =>
+      !isUnknown(a, header) &&
+      !isUnknown(b, header) &&
+      differs(a.cells[header], b.cells[header]),
   );
 
 const ANY_PRACTICE = "";
 
-/** An unreviewed name can stand for any practice. */
-const listSuppressedNames = ({ source, facts }: Prospect) => [
+/** An unknown name can stand for any practice. */
+const listSuppressedNames = (
+  { source, facts }: Prospect,
+  isUnknown: CellCheck,
+) => [
   ...listNames(facts, "Practice Name"),
   ...(["facility_name", "group_name"].some((header) =>
-    isUnreviewed(source, header),
+    isUnknown(source, header),
   )
     ? [ANY_PRACTICE]
     : []),
@@ -520,10 +535,13 @@ const listSuppressedNames = ({ source, facts }: Prospect) => [
 /**
  * Do Not Contact closes every channel of the practice, but the import reads it only
  * from the prospects that the resolver accepts. A lost one may be meant for any
- * practice of its name, or of any name if its own is unreviewed, that is not
+ * practice of its name, or of any name if its own is unknown, that is not
  * clearly elsewhere.
  */
-const createSuppressionCheck = (prospects: readonly Prospect[]) => {
+const createSuppressionCheck = (
+  prospects: readonly Prospect[],
+  isUnknown: CellCheck,
+) => {
   const practices = resolvePractices(prospects.filter(isKept));
   const findPractice = ({ source: { id } }: Prospect) =>
     id === null ? undefined : practices.get(id);
@@ -533,7 +551,7 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
     suppressed
       .filter(({ source: { id } }) => id === null || !practices.has(id))
       .flatMap((prospect) =>
-        listSuppressedNames(prospect).map((name) => ({
+        listSuppressedNames(prospect, isUnknown).map((name) => ({
           name,
           source: prospect.source,
         })),
@@ -550,15 +568,18 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
         ?.some(
           ({ source }) =>
             ownerOf(source) !== ownerOf(prospect.source) &&
-            !isElsewhere(prospect.source, source),
+            !isElsewhere(prospect.source, source, isUnknown),
         ),
     );
 };
 
 /** Each hold can take away what another prospect depends on, so this repeats. */
-const holdDependents = (prospects: readonly Prospect[]): Prospect[] => {
+const holdDependents = (
+  prospects: readonly Prospect[],
+  isUnknown: CellCheck,
+): Prospect[] => {
   const isNamesake = createNamesakeCheck(prospects);
-  const hasLostSuppression = createSuppressionCheck(prospects);
+  const hasLostSuppression = createSuppressionCheck(prospects, isUnknown);
 
   const next = prospects.map((prospect) => {
     if (!isKept(prospect)) return prospect;
@@ -571,7 +592,52 @@ const holdDependents = (prospects: readonly Prospect[]): Prospect[] => {
   const isSettled = next.every(
     (prospect, index) => prospect === prospects[index],
   );
-  return isSettled ? next : holdDependents(shareCodes(next));
+  return isSettled ? next : holdDependents(shareCodes(next), isUnknown);
+};
+
+const addCodes = (
+  prospects: readonly Prospect[],
+  findCodes: (prospect: Prospect) => readonly HoldCode[],
+): Prospect[] =>
+  prospects.map((prospect) => ({
+    ...prospect,
+    codes: new Set([...prospect.codes, ...findCodes(prospect)]),
+  }));
+
+const settle = (prospects: readonly Prospect[], isUnknown: CellCheck) =>
+  holdDependents(shareCodes(prospects), isUnknown);
+
+const listReadSuppressions = (prospects: readonly Prospect[]) => {
+  const kept = prospects.filter(isKept);
+  const practices = resolvePractices(kept);
+  return kept
+    .filter(mayBeSuppressed)
+    .flatMap(({ source: { id } }) =>
+      id !== null && practices.has(id) ? [id] : [],
+    );
+};
+
+/**
+ * A Yes also closes the practices that only the CRM links its person to. So if the
+ * validation costs the import a Yes, everybody without one waits for it.
+ */
+const holdForLostSuppressions = (
+  validated: Prospect[],
+  unvalidated: readonly Prospect[],
+): Prospect[] => {
+  const read = listReadSuppressions(validated);
+  const isLost = listReadSuppressions(unvalidated).some(
+    (id) => !read.includes(id),
+  );
+  if (!isLost) return validated;
+  return settle(
+    addCodes(validated, (prospect) =>
+      isKept(prospect) && !mayBeSuppressed(prospect)
+        ? ["held_suppression"]
+        : [],
+    ),
+    isUnreviewed,
+  );
 };
 
 const toPhone = (text: string) =>
@@ -649,9 +715,6 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     );
     const codes = new Set<HoldCode>([
       ...findOwnCodes(source, facts, links),
-      ...(hidesSpecialtyConflict(byOwner.get(ownerOf(source)) ?? [])
-        ? ["multiple_facts" as const]
-        : []),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
       ...findTextCodes(carrier),
@@ -660,7 +723,13 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     return { ...carrier, codes };
   });
 
-  return holdDependents(shareCodes(decided));
+  const validated = addCodes(decided, (prospect) =>
+    findValidationCodes(prospect, byOwner.get(ownerOf(prospect.source)) ?? []),
+  );
+  return holdForLostSuppressions(
+    settle(validated, isUnreviewed),
+    settle(decided, () => false),
+  );
 };
 
 const toCanonicalCsv = (

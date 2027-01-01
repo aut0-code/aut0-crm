@@ -1185,27 +1185,102 @@ describe("i1-identity", () => {
     );
 
     it.each<[string, object]>([
-      ["a different state", { city: "Testville 2", state: "NH" }],
-      ["a different city", { city: "Elsewhere", state: "Massachusetts" }],
+      ["no practice", { group_name: "", state: "Massachusetts" }],
+      ["another state", { city: "Testville 2", state: "NH" }],
+      ["another city", { city: "Elsewhere", state: "Massachusetts" }],
       [
-        "a different state and an unreviewed name",
+        "an unreviewed name in another state",
         { group_name: "Synthetic Alder Birch", state: "NH" },
       ],
-    ])("is accepted when the held suppressed prospect has %s", (_, cells) => {
+    ])(
+      "waits with every prospect without a Yes when the suppressed one is held for its text and has %s",
+      (_, cells) => {
+        const result = convertSheets({
+          prospects: withCells(
+            withCells(prospects, 4, { ...cells, phone: "", email: "" }),
+            5,
+            { do_not_contact: "Yes" },
+          ),
+        });
+
+        expect(result.held).toContainEqual({
+          file: "prospects",
+          row: 5,
+          codes: ["unreviewed_text"],
+        });
+        expect(result.held).toContainEqual(HELD_COLLEAGUE);
+        expect(result.resolved.accepted).toEqual(["SYN-P05"]);
+      },
+    );
+
+    const EYE_CLINIC_FIRM = {
+      firmLinks: [firmLinks[0], ["SYN-P05", "Fixture Eye Clinic", "RCM"]],
+    };
+    const withSuppressedClient = withCells(prospects, 5, {
+      do_not_contact: "Yes",
+    });
+
+    it.each<[string, string[][]]>([
+      [
+        "an unreviewed city",
+        withCells(withSuppressedClient, 2, { city: "Sampleton 2" }),
+      ],
+      [
+        "two unlisted specialties",
+        [
+          ...withCells(withSuppressedClient, 2, { specialty: "Unlisted one" }),
+          withCells(prospects, 2, { specialty: "Unlisted two" })[2],
+        ],
+      ],
+    ])(
+      "is held when the suppressed prospect waits for a namesake with %s",
+      (_, sheet) => {
+        const result = convertSheets({ ...EYE_CLINIC_FIRM, prospects: sheet });
+
+        expect(result.held).toContainEqual({
+          file: "prospects",
+          row: 6,
+          codes: ["held_namesake"],
+        });
+        expect(result.held).toContainEqual({
+          file: "prospects",
+          row: 2,
+          codes: ["held_suppression"],
+        });
+      },
+    );
+
+    it("is held when the suppressed prospect waits for a namesake that waits for another unreviewed name", () => {
+      const withUnclearAnswer = withCells(prospects, 7, {
+        group_name: "Synthetic Alder Birch",
+        do_not_contact: "Maybe",
+      });
+
       const result = convertSheets({
-        prospects: withCells(prospects, 4, {
-          ...cells,
-          phone: "",
-          email: "",
-        }),
+        prospects: withUnclearAnswer,
+        firmLinks: [...firmLinks, ["SYN-P04", "Fixture Eye Clinic", "RCM"]],
       });
 
       expect(result.held).toContainEqual({
         file: "prospects",
         row: 5,
-        codes: ["unreviewed_text"],
+        codes: ["held_namesake"],
       });
-      expect(result.resolved.accepted).toContain("SYN-P03");
+      expect(result.resolved.accepted).toEqual([]);
+    });
+
+    it("is accepted when the suppressed prospect has a valid other state", () => {
+      const result = convertSheets({
+        prospects: withCells(prospects, 4, {
+          state: "NH",
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.resolved.accepted).toEqual(
+        expect.arrayContaining(["SYN-P03", "SYN-P04"]),
+      );
     });
 
     it("is accepted when a prospect with an unreviewed practice name says No", () => {
