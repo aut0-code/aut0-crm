@@ -693,6 +693,26 @@ describe("Supabase errors after a logout", () => {
     expect(readCachedSale()).toEqual(nextSale);
   });
 
+  // A server error or a lost connection says nothing about the next person.
+  it.each([500, 0])(
+    "keeps the next person signed in when a late 401 arrives and their own check gets a %i",
+    async (status) => {
+      const authProvider = getAuthProvider();
+      await authProvider.logout({});
+      signInAs("user-b");
+      respondWithSale(buildSale({ id: 2, user_id: "user-b" }));
+      await authProvider.checkAuth({});
+      localStorage.removeItem(CURRENT_SALE_KEY);
+      respondWithError(status);
+
+      await expect(
+        authProvider.checkError(unauthorized),
+      ).resolves.toBeUndefined();
+
+      expect(signOut).toHaveBeenCalledOnce();
+    },
+  );
+
   it("still ends the session of a verified member on a 403", async () => {
     await expect(
       getAuthProvider().checkError({ status: 403 }),

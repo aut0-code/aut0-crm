@@ -14,6 +14,11 @@ import {
 import { config, type RuntimeConfig } from "../../root/config";
 import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
+import {
+  getCurrentSession,
+  isFromAnotherSession,
+  type CurrentSession,
+} from "./currentSession";
 import { getSupabaseClient } from "./supabase";
 
 const getBaseAuthProvider = (): AuthProvider => {
@@ -132,34 +137,6 @@ export async function getIsInitialized() {
   return hasRealSales || hasFixtureSales;
 }
 
-interface CurrentSession {
-  userId: string;
-  /** Differs between two sessions of the same user. */
-  key: string;
-}
-
-// Unlike the token itself, its session_id claim survives a token refresh.
-const getSessionId = (accessToken: string): string => {
-  try {
-    const payload = accessToken
-      .split(".")[1]
-      .replace(/-/g, "+")
-      .replace(/_/g, "/");
-    return JSON.parse(atob(payload)).session_id ?? accessToken;
-  } catch {
-    return accessToken;
-  }
-};
-
-// Reads the stored session, which all tabs share.
-const getCurrentSession = async (): Promise<CurrentSession | undefined> => {
-  const { data, error } = await getSupabaseClient().auth.getSession();
-  if (error || data.session == null) return undefined;
-
-  const { user, access_token } = data.session;
-  return { userId: user.id, key: `${user.id}/${getSessionId(access_token)}` };
-};
-
 const readCachedSale = (userId: string): CurrentSale | undefined => {
   const cachedValue = getLocalStorage()?.getItem(CURRENT_SALE_CACHE_KEY);
   if (cachedValue == null) return undefined;
@@ -205,6 +182,8 @@ let hasSignedOut = false;
 interface OwnSale {
   sale: CurrentSale | null;
   isUnverified: boolean;
+  /** The server refused this session itself, rather than failing to answer. */
+  isRefused: boolean;
 }
 
 /**
@@ -231,7 +210,11 @@ const readOwnSale = async (
     // postgrest-js reports status 0 when it gets no usable response.
     const cachedSale =
       status === 0 ? readCachedSale(session.userId) : undefined;
-    return { sale: cachedSale ?? null, isUnverified: cachedSale == null };
+    return {
+      sale: cachedSale ?? null,
+      isUnverified: cachedSale == null,
+      isRefused: status === 401 || status === 403,
+    };
   }
 
   if (sale == null || sale.disabled) {
@@ -240,7 +223,7 @@ const readOwnSale = async (
     cacheSale(sale);
     setSignInNotice(undefined);
   }
-  return { sale, isUnverified: false };
+  return { sale, isUnverified: false, isRefused: false };
 };
 
 const getSale = async (): Promise<CurrentSale | undefined> => {
@@ -378,12 +361,15 @@ export const getAuthProvider = (): AuthProvider => {
     checkError: async (error) => {
       if (await isLoggedOut()) return;
       if (error.status === 401 || error.status === 403) {
+        if (await isFromAnotherSession(error)) return;
         const ownSale = await readOwnSale();
-        if (ownSale && !ownSale.isUnverified) {
-          const { sale } = ownSale;
-          if (sale == null || sale.disabled) throw refuseRemovedMember();
-          // The 401 answers a request that an earlier session sent.
-          if (error.status === 401) return;
+        if (ownSale) {
+          const { sale, isUnverified, isRefused } = ownSale;
+          if (!isUnverified && (sale == null || sale.disabled)) {
+            throw refuseRemovedMember();
+          }
+          // The 401 may answer a request that an earlier session sent.
+          if (error.status === 401 && !isRefused) return;
         }
       }
       return baseAuthProvider.checkError(error);
