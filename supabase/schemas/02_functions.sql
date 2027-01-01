@@ -3408,15 +3408,15 @@ begin
   from public.crm_customer_setup_requests
   where request_id = (p_response ->> 'request_id')::uuid
   for update;
+  if coalesce(v_request.app_org_id, v_customer.app_org_id) <> v_org_id then
+    raise exception using
+      errcode = '22023', message = 'customer is linked to another aut0-app org', hint = 'crm_aut0_app_org_conflict';
+  end if;
   if v_request.state <> 'pending' then
     return v_request;
   end if;
 
   if p_response ->> 'result' = 'succeeded' then
-    if v_customer.app_org_id <> v_org_id then
-      raise exception using
-        errcode = '22023', message = 'customer is linked to another aut0-app org', hint = 'crm_aut0_app_org_conflict';
-    end if;
     begin
       update public.crm_customers
       set app_org_id = v_org_id, app_linked_at = now(), updated_at = now()

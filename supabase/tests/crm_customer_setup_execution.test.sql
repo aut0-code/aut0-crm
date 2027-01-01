@@ -5,7 +5,7 @@ set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(36);
+select plan(40);
 
 create function pg_temp.attempt(p_role text, p_sql text, p_user_id uuid default null)
 returns text
@@ -155,6 +155,11 @@ select is(
 )
 from example, requests_before as before
 where example.name = 'late success' and before.customer_id = -3;
+select is(
+  pg_temp.deliver(response || '{"org_id": "org-synthetic-other"}'), '22023 crm_aut0_app_org_conflict',
+  'a second org for a settled success is refused'
+)
+from example where name = 'created';
 select set_eq(
   'select * from public.crm_customer_setup_requests', 'select * from requests_before', 'delivering again changes no request'
 );
@@ -194,6 +199,21 @@ select is(
   pg_temp.outcome(-5), '["pending", null, null, null, false, null, false]',
   'a refused shared org leaves the request pending and the customer unlinked'
 );
+
+update public.crm_customers set app_org_id = 'org-synthetic-relinked-' || -id, app_linked_at = '2026-01-02' where id in (-2, -3);
+select is(
+  pg_temp.deliver(response), '22023 crm_aut0_app_org_conflict',
+  'a late second org for a failed request is refused once the customer is linked'
+)
+from example where name = 'late success';
+select is(
+  pg_temp.deliver(response)::jsonb, to_jsonb(before),
+  format('the %s example delivered again after a later link returns the settled row', name)
+)
+from (values (1, 'existing', -2), (2, 'failed', -3)) as delivery(position, name, customer_id)
+join example using (name)
+join requests_before as before using (customer_id)
+order by position;
 select set_eq('select id from public.crm_customers', 'select id from customers_before', 'no response inserts a customer');
 
 select is(pg_temp.open_request(-1, 2), '23505', 'a linked customer cannot get another live request');
