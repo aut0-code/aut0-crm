@@ -191,13 +191,22 @@ describe("an email that names no single person", () => {
     },
   );
 
-  it("holds an email whose subject names a patient without that subject", async () => {
-    const report = await capture({ subject: "Patient name: Synthetic Person" });
+  it.each([
+    "Patient name: Synthetic Person",
+    "Patient full name: Synthetic Person",
+    "The claim number is 998877",
+  ])("holds and resolves an email without its subject %j", async (subject) => {
+    const report = await capture({ subject });
+    const held = await queueItems();
+    await resolve({ contactId: JANE_ID });
 
-    const items = await queueItems();
+    const logged = await events();
     expect(report).toMatchObject({ logged: 0, held: 1 });
-    expect(items).toMatchObject([{ subject: null, resolved_at: null }]);
-    expect(JSON.stringify(items)).not.toContain("Synthetic Person");
+    expect(held).toMatchObject([{ subject: null, resolved_at: null }]);
+    expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
+    expect(JSON.stringify([held, logged, await queueItems()])).not.toMatch(
+      /Synthetic Person|998877/,
+    );
   });
 
   it("fills the subject of an open item when the email is captured again", async () => {
@@ -215,6 +224,7 @@ describe("an email that names no single person", () => {
     ["a line break", "Pricing\ncall"],
     ["201 characters", "a".repeat(201)],
     ["a patient name", "Patient name: x"],
+    ["an unlabelled claim number", "The claim number is 998877"],
   ])("refuses a held subject with %s", async (_case, subject) => {
     await capture();
 
