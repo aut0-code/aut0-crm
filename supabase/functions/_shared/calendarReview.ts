@@ -10,6 +10,12 @@ export const RESPONSE_STATUSES = [
 
 export type ResponseStatus = (typeof RESPONSE_STATUSES)[number];
 
+export const STATUS_LABELS: Record<ResponseStatus, string> = {
+  needsAction: "Meeting invitation pending",
+  tentative: "Meeting tentatively accepted",
+  accepted: "Meeting accepted",
+  declined: "Meeting declined",
+};
 /** A guest's last known response, or null once the guest left. The key is a hash of the address. */
 type GuestResponse = { key: string; response: ResponseStatus | null };
 
@@ -75,6 +81,11 @@ export const listResponses = (
   guests: readonly GuestResponse[],
 ): ResponseStatus[] => guests.flatMap(({ response }) => response ?? []);
 
+export const readResponse = (summary: string): ResponseStatus | undefined =>
+  RESPONSE_STATUSES.find((status) =>
+    summary.startsWith(`${STATUS_LABELS[status]}: `),
+  );
+
 const isIn = (guests: readonly { key: string }[], key: string): boolean =>
   guests.some((guest) => guest.key === key);
 
@@ -104,22 +115,55 @@ export const mergeGuests = (
     .map(({ key, response }) => ({ key, response })),
 ];
 
-const TEAMMATES_LABEL = "; team member IDs ";
+const TEAMMATES = /; team member IDs (\d+(?:, \d+)*)$/;
 
-/** A partial list can omit teammates, so on its own that does not change the summary that is already logged. */
-export const addTeammates = (
-  state: string,
-  teammates: readonly number[],
-  isPartialList: boolean,
-  logged: string | undefined,
-): string => {
-  if (isPartialList && logged?.split(TEAMMATES_LABEL)[0] === state) {
-    return logged;
-  }
-  return teammates.length > 0
-    ? `${state}${TEAMMATES_LABEL}${teammates.join(", ")}`
-    : state;
+export const readTeammates = (summary: string): number[] =>
+  TEAMMATES.exec(summary)?.[1].split(", ").map(Number) ?? [];
+
+export const formatTeammates = (ids: readonly number[]): string =>
+  ids.length > 0 ? `; team member IDs ${ids.join(", ")}` : "";
+
+type LoggedState = { changedAt: number; summary: string };
+
+type ContactState = LoggedState & { contactId: number; account: string };
+
+/** The teammates of the newest state, because a full list can have removed one from it. */
+export const listKnownTeammates = (
+  logged: readonly LoggedState[],
+  current: StoredMeeting | null,
+): number[] => {
+  const held =
+    current && !current.decision
+      ? [
+          {
+            changedAt: Date.parse(current.occurred_at),
+            summary: current.summary,
+          },
+        ]
+      : [];
+  const states = [...logged, ...held];
+  const newest = Math.max(...states.map(({ changedAt }) => changedAt));
+  return readTeammates(
+    states.find(({ changedAt }) => changedAt === newest)?.summary ?? "",
+  );
 };
+
+/** A partial list can name a new teammate and leave out a contact whose timeline shows the meeting. */
+export const listContactsMissingTeammates = (
+  open: readonly ContactState[],
+  responses: readonly ContactResponse[],
+  teammates: readonly number[],
+  version: number,
+): ContactResponse[] =>
+  open.flatMap(({ contactId, account, summary, changedAt }) => {
+    const response = readResponse(summary);
+    const logged = readTeammates(summary);
+    const isMissing =
+      changedAt <= version &&
+      !responses.some((entry) => entry.contactId === contactId) &&
+      teammates.some((id) => !logged.includes(id));
+    return response && isMissing ? [{ contactId, account, response }] : [];
+  });
 
 /** A partial list can omit a contact who is still a guest. `open` are the contacts whose timeline shows the meeting. */
 export const listCarriedContacts = (
