@@ -49,13 +49,14 @@ export const meeting = ({
   status = "confirmed",
   attendees = [{ email: guest, responseStatus: "accepted" }],
   attendeesOmitted = false,
+  title = MARKER,
 } = {}) => ({
   providerItemId: id,
   payload: {
     id,
     status,
     updated,
-    summary: MARKER,
+    summary: title,
     htmlLink: "https://www.google.com/calendar/event?eid=c3ludGhldGlj",
     organizer: { email: SALES, self: true },
     start: { dateTime: `${day}T14:00:00Z`, timeZone: "UTC" },

@@ -118,6 +118,7 @@ const PEOPLE: [string, object][] = [
   ],
 ];
 
+const TEAMMATE_EMAIL = "person-4262@example.test";
 const FOUNDER = "founder@example.test";
 const OUTSIDER = "outsider@example.test";
 const COMPANY_ID = 301;
@@ -951,6 +952,25 @@ describe("a captured replay", () => {
     ]);
   });
 
+  it("logs a clear meeting once when a partial list leaves out a teammate, and again when a full list does", async () => {
+    const guest = { email: JANE, responseStatus: "accepted" };
+    const teammate = { email: TEAMMATE_EMAIL, responseStatus: "accepted" };
+    const updated = "2026-01-06T10:00:00Z";
+    readCalendarPage(
+      meeting({ attendees: [guest, teammate] }),
+      meeting({ attendees: [guest], attendeesOmitted: true, updated }),
+    );
+    await call();
+    expect(await readTimeline()).toHaveLength(1);
+
+    readCalendarPage(
+      meeting({ attendees: [guest], updated: "2026-01-07T10:00:00Z" }),
+    );
+    await call();
+
+    expect(await readTimeline()).toHaveLength(2);
+  });
+
   describe("after a shared guest is resolved", () => {
     type Guests = Record<string, string>;
 
@@ -959,6 +979,7 @@ describe("a captured replay", () => {
       day: string,
       guests: Guests,
       attendeesOmitted = false,
+      title = MARKER,
     ) =>
       meeting({
         id: "unclearmeeting",
@@ -969,6 +990,7 @@ describe("a captured replay", () => {
           responseStatus,
         })),
         attendeesOmitted,
+        title,
       });
 
     const capture = async (...versions: ReturnType<typeof meeting>[]) => {
@@ -1191,6 +1213,123 @@ describe("a captured replay", () => {
           "accepted 2026-03-10",
           "accepted 2026-03-22",
           "accepted 2026-03-23",
+        ]);
+        expect(await readDeals()).toEqual([
+          { stage: "initial", contact_ids: [JANE_ID] },
+        ]);
+      },
+    );
+
+    it.each<[string, [Guests, "partial"?][], string[]]>([
+      [
+        "a title edit",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "accepted" }],
+          [{ [JANE]: "accepted", [OFFICE]: "accepted" }],
+        ],
+        ["accepted"],
+      ],
+      [
+        "a title edit beside a pending shared address",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "needsAction" }],
+          [{ [JANE]: "accepted", [OFFICE]: "needsAction" }],
+        ],
+        ["accepted"],
+      ],
+      [
+        "a title edit beside an accepted shared address",
+        [
+          [{ [JANE]: "needsAction", [OFFICE]: "accepted" }],
+          [{ [JANE]: "needsAction", [OFFICE]: "accepted" }],
+        ],
+        ["invitation pending", "accepted"],
+      ],
+      [
+        "partial lists without the contact's own address",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "needsAction" }],
+          [{}, "partial"],
+          [{ [OFFICE]: "needsAction" }, "partial"],
+        ],
+        ["accepted"],
+      ],
+      [
+        "a partial list without the contact's own address and a teammate",
+        [
+          [
+            {
+              [JANE]: "accepted",
+              [OFFICE]: "accepted",
+              [TEAMMATE_EMAIL]: "accepted",
+            },
+          ],
+          [{ [OFFICE]: "accepted" }, "partial"],
+        ],
+        ["accepted"],
+      ],
+      [
+        "a partial list that first names the shared address",
+        [[{ [JANE]: "accepted" }], [{ [OFFICE]: "needsAction" }, "partial"]],
+        ["accepted"],
+      ],
+      [
+        "the shared address accepting later",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "needsAction" }],
+          [{ [JANE]: "accepted", [OFFICE]: "accepted" }],
+        ],
+        ["accepted"],
+      ],
+      [
+        "the shared address being invited later",
+        [
+          [{ [JANE]: "accepted" }],
+          [{ [JANE]: "accepted", [OFFICE]: "accepted" }],
+        ],
+        ["accepted"],
+      ],
+      [
+        "the contact's own address leaving an accepted shared one",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "accepted" }],
+          [{ [OFFICE]: "accepted" }],
+        ],
+        ["accepted"],
+      ],
+      [
+        "the contact's own address leaving a pending shared one",
+        [
+          [{ [JANE]: "accepted", [OFFICE]: "needsAction" }],
+          [{ [OFFICE]: "needsAction" }],
+          [{}, "partial"],
+        ],
+        ["accepted", "invitation pending"],
+      ],
+    ])(
+      "logs each state of the contact once when the meeting is resolved after %s",
+      async (_change, versions, labels) => {
+        for (const [index, [guests, partial]] of versions.entries()) {
+          await capture(
+            version(
+              5 + index,
+              "2026-03-05",
+              guests,
+              partial === "partial",
+              `Synthetic title ${index}`,
+            ),
+          );
+        }
+        expect(await readStatesOf(JANE_ID)).toHaveLength(1);
+
+        await resolveHeld(JANE_ID);
+        await call();
+
+        expect(await readStatesOf(JANE_ID)).toEqual(
+          labels.map((label) => `${label} 2026-03-05`),
+        );
+        expect(await readQueue()).toMatchObject([
+          { event_id: expect.any(Number), has_logged_event: true },
         ]);
         expect(await readDeals()).toEqual([
           { stage: "initial", contact_ids: [JANE_ID] },
