@@ -772,6 +772,18 @@ create table crm_private.calendar_held_meetings (
     unique nulls not distinct (fixture_run_id, meeting_key)
 );
 
+-- What the guest lists of a meeting last showed: its teammates, and the responses of guests whose own
+-- address identifies one contact. A later partial list leaves some of them out. The guest keys are
+-- hashes of addresses, so no API role reads them.
+create table crm_private.calendar_guest_lists (
+  fixture_run_id text references public.fixture_runs(run_id),
+  meeting_key text not null,
+  teammate_ids bigint[] not null,
+  guest_responses jsonb not null,
+  constraint calendar_guest_lists_meeting_key
+    unique nulls not distinct (fixture_run_id, meeting_key)
+);
+
 create table public.crm_customers (
   id bigint generated always as identity primary key,
   company_id bigint

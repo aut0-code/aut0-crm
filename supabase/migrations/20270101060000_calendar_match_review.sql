@@ -32,11 +32,28 @@ create table crm_private.calendar_held_meetings (
 alter table crm_private.calendar_held_meetings enable row level security;
 revoke all on table crm_private.calendar_held_meetings from public, anon, authenticated, service_role;
 
+-- What the guest lists of a meeting last showed: its teammates, and the responses of guests whose own
+-- address identifies one contact. A later partial list leaves some of them out. The guest keys are
+-- hashes of addresses, so no API role reads them.
+create table crm_private.calendar_guest_lists (
+  fixture_run_id text references public.fixture_runs(run_id),
+  meeting_key text not null,
+  teammate_ids bigint[] not null,
+  guest_responses jsonb not null,
+  constraint calendar_guest_lists_meeting_key
+    unique nulls not distinct (fixture_run_id, meeting_key)
+);
+
+alter table crm_private.calendar_guest_lists enable row level security;
+revoke all on table crm_private.calendar_guest_lists from public, anon, authenticated, service_role;
+
 -- Logs a held meeting on the person a reviewer chose, with its teammates that still exist. Capture logs
--- every other known guest with their own response, so the activity does not name them. It reuses the
--- person's own activity if that still shows the held meeting, unless only the held guest accepted.
--- Capture logs no unchanged state, so that activity can be older than the held version. As in calendar
--- capture, an acceptance counts as interest once for each series.
+-- every other known guest with their own response, so the activity does not name them. An acceptance
+-- counts first, then the last response of the person's own address, then that of the held guest. It
+-- reuses the person's own activity if that still shows the held meeting. Capture logs no unchanged
+-- state, so that activity can be older than the held version, but not if a full guest list has since
+-- removed one of its teammates. As in calendar capture, an acceptance counts as interest once for each
+-- series.
 create or replace function crm_private.log_held_meeting(
   p_event jsonb,
   p_contact_id bigint,
@@ -50,15 +67,26 @@ set search_path = ''
 as $$
 declare
   v_logged public.crm_activity_events;
-  v_is_listed constant boolean := p_participant_ids @> jsonb_build_array(
-    jsonb_build_object('kind', 'contact', 'id', p_contact_id)
+  v_own_label constant text := (
+    select case held.response
+      when 'accepted' then 'Meeting accepted'
+      when 'tentative' then 'Meeting tentatively accepted'
+      when 'declined' then 'Meeting declined'
+      when 'needsAction' then 'Meeting invitation pending'
+    end
+    from jsonb_to_recordset(p_participant_ids) as held(kind text, id bigint, response text)
+    where held.kind = 'contact' and held.id = p_contact_id
   );
   -- A partial guest list can leave out teammates, so they do not tell two states apart.
   v_teammates constant text := '; team member IDs .*$';
-  v_held_state constant text := regexp_replace(p_event ->> 'summary', v_teammates, '');
+  v_summary constant text := case
+    when v_own_label is null or p_event ->> 'summary' like 'Meeting accepted: %' then p_event ->> 'summary'
+    else v_own_label || substring(p_event ->> 'summary' from ': .*$')
+  end;
+  v_held_state constant text := regexp_replace(v_summary, v_teammates, '');
   v_logged_state text;
   v_event jsonb := p_event || jsonb_build_object(
-    'source', 'google_calendar', 'channel', 'meeting', 'contact_id', p_contact_id
+    'source', 'google_calendar', 'channel', 'meeting', 'contact_id', p_contact_id, 'summary', v_summary
   );
   v_event_id bigint;
 begin
@@ -70,19 +98,24 @@ begin
   order by stored.occurred_at desc, stored.id desc
   limit 1;
   v_logged_state := regexp_replace(v_logged.summary, v_teammates, '');
-  if v_logged_state = v_held_state
+  if (
+      v_logged_state = v_held_state
+      and not exists (
+        select 1
+        from public.crm_activity_participants as participant
+        where participant.event_id = v_logged.id
+          and participant.sales_id is not null
+          and not p_participant_ids @> jsonb_build_array(
+            jsonb_build_object('kind', 'sale', 'id', participant.sales_id)
+          )
+      )
+    )
     or (
-      v_logged_state ~ (case
+      v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
+      and v_logged_state ~ (case
         when v_held_state like 'Meeting accepted: %' then '^Meeting accepted: '
         else '^Meeting (accepted|tentatively accepted|declined|invitation pending): '
       end)
-      and (
-        v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
-        or (
-          v_is_listed
-          and split_part(v_logged_state, ': ', 2) = split_part(v_held_state, ': ', 2)
-        )
-      )
     )
   then
     v_event := v_event || jsonb_build_object(

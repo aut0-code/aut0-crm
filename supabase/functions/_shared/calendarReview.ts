@@ -1,5 +1,5 @@
 import type { GoogleSyncSink } from "./googleSync.ts";
-import type { SalesSummaryRecord } from "./salesPrivacy.ts";
+import type { ParticipantRef, SalesSummaryRecord } from "./salesPrivacy.ts";
 
 export const RESPONSE_STATUSES = [
   "needsAction",
@@ -17,12 +17,23 @@ export const STATUS_LABELS: Record<ResponseStatus, string> = {
   declined: "Meeting declined",
 };
 /** A guest's last known response, or null once the guest left. The key is a hash of the address. */
-type GuestResponse = { key: string; response: ResponseStatus | null };
+export type GuestResponse = {
+  key: string;
+  response: ResponseStatus | null;
+  /** The accounts whose lists showed the guest. Only they can later show that the guest is gone. */
+  accounts: readonly string[];
+};
 
-type ListedGuest = { key: string; response: ResponseStatus };
+export type ListedGuest = { key: string; response: ResponseStatus };
+
+export type HasLeft = (guest: GuestResponse) => boolean;
+
+/** A contact has the response of their own addresses, which a held guest's response does not replace. */
+type HeldParticipant = ParticipantRef & { response?: ResponseStatus };
 
 /** A meeting with a guest address that does not identify one person. */
-export type HeldMeeting = SalesSummaryRecord & {
+export type HeldMeeting = Omit<SalesSummaryRecord, "participant_ids"> & {
+  participant_ids: readonly HeldParticipant[];
   meeting_key: string;
   account_key: string;
   source_event_id: string;
@@ -58,18 +69,19 @@ export type ContactResponse = {
 type FollowedDecision = {
   item: HeldMeeting;
   response: ResponseStatus | undefined;
+  /** Whether neither a resolved guest nor an own address of the contact is still a guest. */
+  hasLeft: boolean;
 };
 
 type GuestListChange = {
   listed: readonly ListedGuest[];
-  /** The responses of the decided contact's own addresses on the list. */
+  /** The last known responses of the decided contact's own addresses. */
   own: readonly ResponseStatus[];
-  /** The response that the decided contact's timeline shows now. */
-  latest: ResponseStatus | undefined;
+  isOwnListed: boolean;
   account: string;
-  isPartialList: boolean;
   isNewer: boolean;
-  canShowDepartures: boolean;
+  isNewVersion: boolean;
+  hasLeft: HasLeft;
 };
 
 export const pickResponse = (
@@ -92,27 +104,34 @@ const isIn = (guests: readonly { key: string }[], key: string): boolean =>
 const updateGuests = (
   known: readonly GuestResponse[],
   listed: readonly ListedGuest[],
-  isGone: (key: string) => boolean,
+  account: string,
+  hasLeft: HasLeft,
 ): GuestResponse[] =>
-  known.map(({ key, response }) => ({
-    key,
-    response:
-      listed.find((guest) => guest.key === key)?.response ??
-      (isGone(key) ? null : response),
-  }));
+  known.map((guest) => {
+    const update = listed.find(({ key }) => key === guest.key);
+    if (update) {
+      return {
+        key: guest.key,
+        response: update.response,
+        accounts: [...new Set([...guest.accounts, account])],
+      };
+    }
+    return hasLeft(guest) ? { ...guest, response: null, accounts: [] } : guest;
+  });
 
 /** Keeps the order of the known guests, because the first response counts when nobody accepted. */
 export const mergeGuests = (
   known: readonly GuestResponse[],
   listed: readonly ListedGuest[],
-  isGone: (key: string) => boolean,
+  account: string,
+  hasLeft: HasLeft,
 ): GuestResponse[] => [
-  ...updateGuests(known, listed, isGone).filter(
+  ...updateGuests(known, listed, account, hasLeft).filter(
     ({ response }) => response !== null,
   ),
   ...listed
     .filter(({ key }) => !isIn(known, key))
-    .map(({ key, response }) => ({ key, response })),
+    .map(({ key, response }) => ({ key, response, accounts: [account] })),
 ];
 
 const TEAMMATES = /; team member IDs (\d+(?:, \d+)*)$/;
@@ -137,37 +156,23 @@ export const nameRecordedTeammates = (
   summary.replace(TEAMMATES, "") +
   formatTeammates(sortUnique([...readTeammates(summary), ...participants]));
 
-type ContactState = {
+export type ContactState = {
   contactId: number;
   account: string;
   changedAt: number;
   summary: string;
 };
 
-/**
- * The teammates of the newest state, because a full list can have removed one from it. The
- * decided contact's activity can be older than the held version whose teammates it was given.
- */
+/** The teammates of the newest state, because a full list can have removed one from it. */
 export const listKnownTeammates = (
   logged: readonly ContactState[],
-  current: StoredMeeting | null,
 ): number[] => {
-  const heldAt = current ? Date.parse(current.occurred_at) : 0;
-  const decidedId = current?.decision?.contact_id;
-  const states = [
-    ...logged.map(({ contactId, changedAt, summary }) => ({
-      changedAt:
-        contactId === decidedId ? Math.max(changedAt, heldAt) : changedAt,
-      summary,
-    })),
-    ...(current && !current.decision
-      ? [{ changedAt: heldAt, summary: current.summary }]
-      : []),
-  ];
-  const newest = Math.max(...states.map(({ changedAt }) => changedAt));
-  return states
-    .filter(({ changedAt }) => changedAt === newest)
-    .flatMap(({ summary }) => readTeammates(summary));
+  const newest = Math.max(...logged.map(({ changedAt }) => changedAt));
+  return sortUnique(
+    logged
+      .filter(({ changedAt }) => changedAt === newest)
+      .flatMap(({ summary }) => readTeammates(summary)),
+  );
 };
 
 /** A partial list can name a new teammate and leave out a contact whose timeline shows the meeting. */
@@ -187,18 +192,27 @@ export const listContactsMissingTeammates = (
     return response && isMissing ? [{ contactId, account, response }] : [];
   });
 
-/** A partial list can omit a contact who is still a guest. `open` are the contacts whose timeline shows the meeting. */
+/** The contacts whom a list leaves out although they can still be guests. `open` are those whose timeline shows the meeting. */
 export const listCarriedContacts = (
   current: HeldMeeting | null,
-  open: readonly { contactId: number }[],
-): number[] =>
-  current
-    ? current.participant_ids.flatMap(({ kind, id }) =>
-        kind === "contact" ? [id] : [],
-      )
-    : open.map(({ contactId }) => contactId);
+  open: readonly ContactState[],
+  canShowDeparture: (account: string) => boolean,
+): HeldParticipant[] => {
+  const known =
+    current?.participant_ids.filter(({ kind }) => kind === "contact") ??
+    open.map(({ contactId, summary }) => ({
+      kind: "contact" as const,
+      id: contactId,
+      response: readResponse(summary),
+    }));
+  return known.filter(({ id }) =>
+    open.some(
+      ({ contactId, account }) =>
+        contactId === id && !canShowDeparture(account),
+    ),
+  );
+};
 
-/** Only the account that saw an omitted guest can later show that the guest is gone. */
 export const toGuestAccount = (
   known: readonly GuestResponse[],
   listed: readonly ListedGuest[],
@@ -217,11 +231,11 @@ export const followDecision = (
   {
     listed,
     own,
-    latest,
+    isOwnListed,
     account,
-    isPartialList,
     isNewer,
-    canShowDepartures,
+    isNewVersion,
+    hasLeft,
   }: GuestListChange,
 ): FollowedDecision => {
   const before = current.guest_responses;
@@ -229,25 +243,20 @@ export const followDecision = (
   const after = updateGuests(
     before,
     listed,
-    () => !isPartialList && (isListed || canShowDepartures),
+    account,
+    (guest) => (isListed || isNewVersion) && hasLeft(guest),
   );
   const item = {
     ...current,
     guest_responses: after,
     account_key: toGuestAccount(after, listed, account, current),
   };
-  const isConcerned = isListed || own.length > 0 || (isPartialList && isNewer);
-  if (!isConcerned) return { item, response: undefined };
-
-  // A response that no shared address gave came from an own address that the partial list leaves out.
-  const isOwnOmitted =
-    isPartialList &&
-    own.length === 0 &&
-    latest !== pickResponse(listResponses(before));
-  const ownResponses = isOwnOmitted && latest ? [latest] : own;
+  const response = pickResponse([...own, ...listResponses(after)]);
+  const isConcerned = isListed || isOwnListed || isNewer;
   return {
     item,
-    response: pickResponse([...ownResponses, ...listResponses(after)]),
+    response: isConcerned ? response : undefined,
+    hasLeft: !response,
   };
 };
 

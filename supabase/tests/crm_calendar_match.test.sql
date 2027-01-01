@@ -186,13 +186,19 @@ select is(
 select is(
   has_table_privilege(role_name, 'crm_private.calendar_held_meetings', 'select, insert, update, delete, truncate')
     or has_any_column_privilege(role_name, 'crm_private.calendar_held_meetings', 'select, insert, update')
+    or has_table_privilege(role_name, 'crm_private.calendar_guest_lists', 'select, insert, update, delete, truncate')
+    or has_any_column_privilege(role_name, 'crm_private.calendar_guest_lists', 'select, insert, update')
     or has_function_privilege(role_name, 'crm_private.log_held_meeting(jsonb, bigint, text, jsonb)', 'execute'),
-  false, format('%s cannot reach held meeting details or log one directly', role_name)
+  false, format('%s cannot reach held meeting details or guest lists, or log a held meeting directly', role_name)
 )
 from unnest(array['anon', 'authenticated', 'service_role']) as role_name;
 select is(
-  (select relrowsecurity from pg_class where oid = 'crm_private.calendar_held_meetings'::regclass), true,
-  'held meeting details have row level security'
+  (
+    select bool_and(relrowsecurity)
+    from pg_class
+    where oid in ('crm_private.calendar_held_meetings'::regclass, 'crm_private.calendar_guest_lists'::regclass)
+  ), true,
+  'held meeting details and guest lists have row level security'
 );
 
 select * from finish();

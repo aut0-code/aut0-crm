@@ -439,6 +439,7 @@ revoke all on table crm_private.gmail_message_copies from public, anon, authenti
 revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
 revoke all on table crm_private.calendar_held_meetings from public, anon, authenticated, service_role;
+revoke all on table crm_private.calendar_guest_lists from public, anon, authenticated, service_role;
 revoke all on table crm_private.contact_merges from public, anon, authenticated, service_role;
 grant insert (loser_id, winner_id) on table crm_private.contact_merges to authenticated, service_role;
 revoke all on table crm_private.aut0_app_simulator from public, anon, authenticated, service_role;

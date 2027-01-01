@@ -101,6 +101,10 @@ export const RUN_TABLES = [
     },
   ),
   marked("crm_private.calendar_held_meetings", "item_id::text"),
+  marked(
+    "crm_private.calendar_guest_lists",
+    compositeKey("fixture_run_id", "meeting_key"),
+  ),
   marked("public.crm_match_queue"),
   marked("public.crm_activity_events"),
   marked("public.crm_customer_setup_requests"),

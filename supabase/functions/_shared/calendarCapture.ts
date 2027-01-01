@@ -1,39 +1,34 @@
 import { z } from "../_vendor/esm/zod.js";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
+import { toGuestKey, toKey, updateGuestList } from "./calendarGuestList.ts";
 import {
   followDecision,
   formatTeammates,
   listCarriedContacts,
   listContactResponses,
   listContactsMissingTeammates,
-  listKnownTeammates,
   listResponses,
   mergeGuests,
   nameRecordedTeammates,
   pickResponse,
-  readResponse,
   readTeammates,
   RESPONSE_STATUSES,
   sortUnique,
   STATUS_LABELS,
   toGuestAccount,
   type ContactResponse,
+  type HasLeft,
   type HeldMeeting,
   type ResponseStatus,
   type StoredMeeting,
   type UpdateReview,
 } from "./calendarReview.ts";
 import {
-  sha256Hex,
   type GoogleSyncSink,
   type SyncEvent,
   type SyncStream,
 } from "./googleSync.ts";
-import {
-  MAX_FUTURE_SKEW_MS,
-  type ParticipantRef,
-  type SalesSummaryRecord,
-} from "./salesPrivacy.ts";
+import { MAX_FUTURE_SKEW_MS, type SalesSummaryRecord } from "./salesPrivacy.ts";
 
 export type { HeldMeeting, UpdateReview };
 
@@ -42,7 +37,7 @@ const ACTIVITY_CHANNEL = "meeting";
 const EVENT_URL_PREFIX = "https://calendar.google.com/calendar/event?eid=";
 const EVENT_LINK_ID = /[?&]eid=([\w-]{1,1024}={0,2})(?:[&#]|$)/;
 const PRIVATE_VISIBILITIES = ["private", "confidential"];
-const KEY_LENGTH = 32;
+const ACCOUNT_KEY_LENGTH = 32;
 const MAX_LISTED_TEAMMATES = 20;
 
 const CANCELLED_LABEL = "Meeting cancelled";
@@ -189,9 +184,6 @@ type Capture = {
   query: Query;
   updateReview: UpdateReview;
 };
-
-const toKey = async (value: string): Promise<string> =>
-  (await sha256Hex(value)).slice(0, KEY_LENGTH);
 
 const toSourceEventId = async (
   { meeting, series, account }: MeetingKeys,
@@ -433,7 +425,7 @@ const keyGuests = (
 ): Promise<Guest[]> =>
   Promise.all(
     people.map(async ({ email, responseStatus }) => ({
-      key: await toKey(JSON.stringify([meetingKey, email])),
+      key: await toGuestKey(meetingKey, email),
       email,
       response: responseStatus,
     })),
@@ -452,24 +444,6 @@ const listGuests = (
   );
 };
 
-const groupByContact = (
-  guests: readonly Guest[],
-  { contactIds }: Directory,
-): Map<number, ResponseStatus[]> => {
-  const known = guests.flatMap(({ email, response }) => {
-    const contactId = contactIds.get(email);
-    return contactId == null ? [] : [{ contactId, response }];
-  });
-  return new Map(
-    known.map(({ contactId }) => [
-      contactId,
-      known
-        .filter((entry) => entry.contactId === contactId)
-        .map(({ response }) => response),
-    ]),
-  );
-};
-
 const listTeammates = (
   { organizer, attendees }: Meeting,
   { saleIds }: Directory,
@@ -481,11 +455,6 @@ const listTeammates = (
       ({ email }) => saleIds.get(email) ?? [],
     ),
   ]).slice(0, MAX_LISTED_TEAMMATES);
-
-const toRefs = (
-  kind: ParticipantRef["kind"],
-  ids: Iterable<number>,
-): ParticipantRef[] => Array.from(ids, (id) => ({ kind, id }));
 
 const logContactStates = async (
   contacts: readonly ContactResponse[],
@@ -511,22 +480,26 @@ const logContactStates = async (
   return { logged, interest };
 };
 
-const toHeldMeeting = async (
+const updateHeld = async (
   { meeting, guests, view }: MeetingChange,
   unclear: readonly Guest[],
-  contactIds: Iterable<number>,
+  hasLeft: HasLeft,
+  contacts: HeldMeeting["participant_ids"],
   teammates: readonly number[],
   current: HeldMeeting | null,
 ): Promise<HeldMeeting | null> => {
   const { keys, isOurs, toState } = view;
   const held = mergeGuests(
     current?.guest_responses ?? [],
-    unclear.map(({ key, response }) => ({ key, response })),
-    (key) =>
-      !meeting.attendeesOmitted || guests.some((guest) => guest.key === key),
+    unclear,
+    keys.account,
+    hasLeft,
   );
   const response = pickResponse(listResponses(held));
   if (!response) return null;
+  const isOlder =
+    current !== null && meeting.updated < Date.parse(current.occurred_at);
+  if (isOlder && unclear.length === 0) return current;
   const account = toGuestAccount(held, guests, keys.account, current);
   const state = toState(response, teammates);
   return {
@@ -537,28 +510,10 @@ const toHeldMeeting = async (
     interest: isOurs && response === "accepted" ? "meeting_accepted" : null,
     guest_responses: held,
     participant_ids: [
-      ...toRefs("contact", contactIds),
-      ...toRefs("sale", teammates),
+      ...contacts,
+      ...teammates.map((id) => ({ kind: "sale" as const, id })),
     ],
   };
-};
-
-const updateHeld = async (
-  change: MeetingChange,
-  unclear: readonly Guest[],
-  contactIds: Iterable<number>,
-  teammates: readonly number[],
-  current: HeldMeeting | null,
-): Promise<HeldMeeting | null> => {
-  const { meeting, closableAccounts } = change;
-  if (unclear.length === 0) {
-    if (!current) return null;
-    if (!meeting.attendeesOmitted) {
-      return closableAccounts.includes(current.account_key) ? null : current;
-    }
-    if (meeting.updated < Date.parse(current.occurred_at)) return current;
-  }
-  return toHeldMeeting(change, unclear, contactIds, teammates, current);
 };
 
 const captureGuests = async (
@@ -568,45 +523,67 @@ const captureGuests = async (
 ): Promise<{ item: HeldMeeting | null; result: EventResult }> => {
   const { meeting, guests, view, closableAccounts, isNewVersion } = change;
   const { keys } = view;
+  const isPartialList = meeting.attendeesOmitted;
+  const hasLeft: HasLeft = ({ accounts }) =>
+    !isPartialList &&
+    (accounts.includes(keys.account) ||
+      accounts.every((account) => closableAccounts.includes(account)));
   const decidedId = current?.decision?.contact_id ?? null;
   const isDecided = ({ key }: Guest) =>
-    decidedId !== null &&
+    Boolean(current?.decision) &&
     (current?.guest_responses.some((guest) => guest.key === key) ?? false);
   const undecided = guests.filter((guest) => !isDecided(guest));
-  const contacts = groupByContact(undecided, directory);
+  const own = undecided.filter(
+    ({ email }) => directory.contactIds.get(email) != null,
+  );
   const unclear = undecided.filter(
     ({ email }) => directory.contactIds.get(email) === null,
   );
+  const ownContactIds = new Set(
+    own.flatMap(({ email }) => directory.contactIds.get(email) ?? []),
+  );
 
   const stored = await loadStates(keys.meeting, query);
+  const open = stored.filter(({ summary }) => OPEN_SUMMARY.test(summary));
+  const { teammates, listResponsesOf } = await updateGuestList(
+    {
+      meetingKey: keys.meeting,
+      account: keys.account,
+      listed: guests,
+      own,
+      ownContactIds,
+      decidedId,
+      tracked: stored.filter(({ summary }) => summary !== WITHDRAWN_SUMMARY),
+      hasLeft,
+      toTeammates: (known) =>
+        listTeammates(meeting, directory, isPartialList ? known : []),
+    },
+    query,
+  );
+  const contacts = new Map(
+    Array.from(ownContactIds, (id) => [id, listResponsesOf(id)]),
+  );
+
   const latest = stored.find(({ contactId }) => contactId === decidedId);
   const followed =
     current && decidedId !== null
       ? followDecision(current, {
           listed: guests,
-          own: contacts.get(decidedId) ?? [],
-          latest: latest && readResponse(latest.summary),
+          own: listResponsesOf(decidedId),
+          isOwnListed: ownContactIds.has(decidedId),
           account: keys.account,
-          isPartialList: meeting.attendeesOmitted,
           isNewer: !latest || meeting.updated > latest.changedAt,
-          canShowDepartures:
-            isNewVersion && closableAccounts.includes(current.account_key),
+          isNewVersion,
+          hasLeft,
         })
       : null;
-  const open = stored.filter(({ summary }) => OPEN_SUMMARY.test(summary));
-  const tracked = stored.filter(({ summary }) => summary !== WITHDRAWN_SUMMARY);
-  const teammates = listTeammates(
-    meeting,
-    directory,
-    meeting.attendeesOmitted ? listKnownTeammates(tracked, current) : [],
-  );
   const listed = listContactResponses(
     contacts,
     keys.account,
     decidedId,
     followed,
   );
-  const responses = meeting.attendeesOmitted
+  const responses = isPartialList
     ? [
         ...listed,
         ...listContactsMissingTeammates(
@@ -624,14 +601,15 @@ const captureGuests = async (
     view,
     query,
   );
-  const departed = stored.filter(
-    ({ contactId, account }) =>
-      isNewVersion &&
-      !meeting.attendeesOmitted &&
-      (unclear.length === 0 || contactId === decidedId) &&
-      !responses.some((entry) => entry.contactId === contactId) &&
-      closableAccounts.includes(account),
-  );
+  const departed = stored.filter(({ contactId, account }) => {
+    if (!isNewVersion || isPartialList) return false;
+    if (contactId === decidedId) return followed?.hasLeft;
+    return (
+      unclear.length === 0 &&
+      !ownContactIds.has(contactId) &&
+      closableAccounts.includes(account)
+    );
+  });
   const closed = await closeStates(
     keys,
     departed,
@@ -639,13 +617,28 @@ const captureGuests = async (
     query,
   );
 
-  const carried = meeting.attendeesOmitted
-    ? listCarriedContacts(current, open)
-    : [];
-  const contactIds = new Set([...contacts.keys(), ...carried]);
+  const heldContacts = [
+    ...Array.from(contacts, ([id, responses]) => ({
+      kind: "contact" as const,
+      id,
+      response: pickResponse(responses),
+    })),
+    ...listCarriedContacts(
+      current,
+      open,
+      (account) => !isPartialList && closableAccounts.includes(account),
+    ).filter(({ id }) => !ownContactIds.has(id)),
+  ];
   const item = current?.decision
     ? (followed?.item ?? current)
-    : await updateHeld(change, unclear, contactIds, teammates, current);
+    : await updateHeld(
+        change,
+        unclear,
+        hasLeft,
+        heldContacts,
+        teammates,
+        current,
+      );
   const isHeld = !current?.decision && item !== null && item !== current;
   const unchanged = responses.length > 0 ? "unchanged" : "unrelated";
   const outcome = logged + closed > 0 ? "logged" : unchanged;
@@ -735,7 +728,7 @@ const captureEvent = async (
   const keys: MeetingKeys = {
     meeting: await toKey(id),
     series: await toKey(recurringEventId ?? id),
-    account: page.stream.accountId.slice(0, KEY_LENGTH),
+    account: page.stream.accountId.slice(0, ACCOUNT_KEY_LENGTH),
   };
 
   const status = toCopyStatus(event.data, page);

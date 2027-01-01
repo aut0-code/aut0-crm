@@ -7,7 +7,7 @@ This journey replays synthetic Gmail and Calendar items through the real `google
 ## Source paths
 
 - `supabase/functions/google-sync/index.ts`
-- `supabase/functions/_shared/googleSync.ts`, `gmailCapture.ts`, `gmailCaptureStore.ts`, `calendarCapture.ts`, `calendarCopies.ts`, `matchActivity.ts`
+- `supabase/functions/_shared/googleSync.ts`, `gmailCapture.ts`, `gmailCaptureStore.ts`, `calendarCapture.ts`, `calendarCopies.ts`, `calendarGuestList.ts`, `matchActivity.ts`
 - `public.contact_timeline` in `supabase/schemas/03_views.sql`
 - `src/components/atomic-crm/dashboard/ReplyReview.tsx`, `InterestedReplies.tsx`
 - `src/components/atomic-crm/settings/GoogleConnections.tsx`
@@ -177,6 +177,7 @@ delete from public.deals;
 delete from crm_private.gmail_message_copies;
 delete from crm_private.gmail_held_participants;
 delete from public.crm_calendar_copies;
+delete from crm_private.calendar_guest_lists;
 delete from public.crm_google_sync_cursors;
 delete from vault.secrets where name like 'crm\_google\_%';
 CLEAN

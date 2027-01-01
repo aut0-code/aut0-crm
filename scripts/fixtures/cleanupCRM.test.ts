@@ -41,6 +41,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "crm_private.gmail_held_participants": 0,
   "public.crm_activity_participants": 0,
   "crm_private.calendar_held_meetings": 0,
+  "crm_private.calendar_guest_lists": 0,
   "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
   "public.crm_customer_setup_requests": 0,
@@ -355,6 +356,7 @@ describe("previewCleanup", () => {
       ${addMatch({})}
       insert into crm_private.calendar_held_meetings (item_id, fixture_run_id, meeting_key, account_key, guest_responses, participant_ids)
       select id, '${RUN}', 'meeting', 'account', '[]', '[]' from public.crm_match_queue where fixture_run_id = '${RUN}';
+      insert into crm_private.calendar_guest_lists values ('${RUN}', 'meeting', '{}', '[]');
       `,
       () => previewUnchanged(RUN),
     );
@@ -372,6 +374,7 @@ describe("previewCleanup", () => {
       "crm_private.gmail_message_copies": 1,
       "crm_private.gmail_held_participants": 1,
       "crm_private.calendar_held_meetings": 1,
+      "crm_private.calendar_guest_lists": 1,
       "public.crm_match_queue": 1,
       "public.crm_google_accounts": 1,
       "public.tags": 1,
