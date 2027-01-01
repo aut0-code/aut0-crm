@@ -375,6 +375,12 @@ const dataForAccountManagerFilter = {
       last_name: "Hopper",
       sales_id: 1,
     }),
+    buildContact({
+      first_name: "Una",
+      id: 3,
+      last_name: "Owned",
+      sales_id: null,
+    }),
   ],
   sales: [
     buildSale({ administrator: true, first_name: "Jane", id: 0 }),

@@ -11,6 +11,7 @@ import {
   useMemo,
   type ComponentType,
   type ReactNode,
+  useState,
 } from "react";
 import { MemoryRouter } from "react-router";
 import cloneDeep from "lodash/cloneDeep";
@@ -202,9 +203,10 @@ export const StoryWrapper = ({
     [],
   );
 
+  // Clear localStorage before the CRM reads it, to prevent data pollution from previous story / test, since we persist react-query cache in localStorage.
+  useState(() => localStorage.clear());
+
   useEffect(() => {
-    // Clear localStorage on mount to prevent data pollution from previous story / test, since we persist react-query cache in localStorage.
-    localStorage.clear();
     // Sonner replays still-active toasts to every new <Toaster>, so dismiss ours on
     // unmount or they reappear in the next story / test.
     return () => {

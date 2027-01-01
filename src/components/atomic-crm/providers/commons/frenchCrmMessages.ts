@@ -159,8 +159,6 @@ export const frenchCrmMessages = {
       background: {
         last_activity_on: "Dernière activité le %{date}",
         added_on: "Ajouté le %{date}",
-        followed_by: "Suivi par %{name}",
-        followed_by_you: "Suivi par vous",
         status_none: "Aucun",
       },
       position_at: "%{title} chez",
@@ -236,6 +234,7 @@ export const frenchCrmMessages = {
         today: "Aujourd'hui",
         tags: "Étiquettes",
         tasks: "Tâches",
+        unassigned: "Non attribué",
       },
       channels: {
         empty:

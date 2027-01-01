@@ -427,6 +427,17 @@ describe("verifying a restore point", () => {
        values ('gmail', 'held', 'email', 'inbound', now(), 'Received a sales email', 'synthetic-run')`,
       "delete from public.crm_match_queue where fixture_run_id = 'synthetic-run'",
     ],
+    [
+      "Google account",
+      `insert into auth.users (id, email, is_sso_user) values
+         ('00000000-0000-4000-8000-000000000901', 'member@example.invalid', true);
+       insert into public.crm_google_accounts
+         (account_id, account_email, owner_sales_id, status, connected_at, fixture_run_id)
+       select encode(sha256('member@example.invalid'), 'hex'), 'member@example.invalid',
+         id, 'reconnect_needed', now(), 'synthetic-run'
+       from public.sales where user_id = '00000000-0000-4000-8000-000000000901'`,
+      "delete from public.crm_google_accounts where fixture_run_id = 'synthetic-run'",
+    ],
   ])(
     "rejects a restore point with a marked %s and accepts one after its cleanup",
     async (_name, plant, cleanup) => {
@@ -445,7 +456,7 @@ describe("verifying a restore point", () => {
     },
   );
 
-  it("lets the service role read every public table that marks fixture rows", async () => {
+  it("lets the service role read the run marker of every public table that has one", async () => {
     const { rows: unreadable } = await database.query(`
       select class.relname as name
       from pg_catalog.pg_attribute attribute
@@ -453,7 +464,7 @@ describe("verifying a restore point", () => {
       where class.relnamespace = 'public'::regnamespace
         and class.relkind in ('r', 'p')
         and attribute.attname = 'fixture_run_id'
-        and not has_table_privilege('service_role', class.oid, 'select')`);
+        and not has_column_privilege('service_role', class.oid, attribute.attnum, 'select')`);
 
     expect(unreadable).toEqual([]);
   });

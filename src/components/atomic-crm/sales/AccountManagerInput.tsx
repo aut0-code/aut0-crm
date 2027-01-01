@@ -5,6 +5,7 @@ import { ReferenceInput } from "@/components/admin/reference-input";
 import { ToggleFilterButton } from "@/components/admin/toggle-filter-button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
+import { ownedBy } from "./ownerFilters";
 import {
   getSaleName,
   useOtherAccountManagers,
@@ -61,7 +62,7 @@ export const AccountManagerFilter = ({
           className={className}
           label={<span className="min-w-0 truncate">{getSaleName(sale)}</span>}
           size={size}
-          value={{ sales_id: sale.id }}
+          value={ownedBy(sale.id)}
         />
       ))}
     </>

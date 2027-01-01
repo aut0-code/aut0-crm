@@ -67,7 +67,10 @@ const isPastTimestamp = (value: unknown): boolean => {
   );
 };
 
-export const isAuthAccessRevoked = ({ banned_until, deleted_at }: AuthUser) =>
+export const isAuthAccessRevoked = ({
+  banned_until,
+  deleted_at,
+}: Pick<AuthUser, "banned_until" | "deleted_at">) =>
   deleted_at != null ||
   (banned_until != null && !isPastTimestamp(banned_until));
 

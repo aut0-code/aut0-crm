@@ -22,10 +22,10 @@ import { DetailItem, DetailList } from "../misc/redesign/DetailList";
 import { SectionCard } from "../misc/redesign/SectionCard";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
-import { useGetSalesName } from "../sales/useGetSalesName";
 import { TagCreateModal } from "../tags/TagCreateModal";
 import { TagEditModal } from "../tags/TagEditModal";
 import type { Company, Contact, Deal, Tag } from "../types";
+import { ContactAccountManager } from "./ContactAccountManager";
 import { useContactDeals } from "./useContactDeals";
 import { useContactTagEdits } from "./useContactTagEdits";
 
@@ -84,17 +84,14 @@ const ContactDetailRows = ({
 }) => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
-  const accountManager = useGetSalesName(contact.sales_id ?? undefined);
   const location = company && companyLocation(company);
   const isCompanyMissing = contact.company_id != null && !company;
 
   return (
     <DetailList>
-      {contact.sales_id != null && (
-        <DetailItem label={translate("resources.contacts.fields.sales_id")}>
-          {accountManager}
-        </DetailItem>
-      )}
+      <DetailItem label={translate("resources.contacts.fields.sales_id")}>
+        <ContactAccountManager contact={contact} className="justify-end" />
+      </DetailItem>
       {location && (
         <DetailItem label={translate("crm.contacts.details.practice_location")}>
           {location}

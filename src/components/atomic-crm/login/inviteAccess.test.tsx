@@ -57,6 +57,7 @@ const revoked = {
 };
 const unknown = { email: "unknown@example.invalid" };
 
+const ACCESS_REMOVED_PATH = "/login?reason=access_removed";
 const RECORD_PATH = "/contacts/1/show";
 const NOTE = "Private invite-access note";
 const PRIVATE_TEXTS = ["Prospect", NOTE, "Invite Access Clinic", "Iris"];
@@ -157,8 +158,8 @@ const expectRecord = async (screen: RenderResult) => {
   await expectPath(RECORD_PATH);
 };
 
-const expectSignedOut = async (screen: RenderResult) => {
-  await expectPath("/login");
+const expectSignedOut = async (screen: RenderResult, path = "/login") => {
+  await expectPath(path);
   await expect
     .element(screen.getByRole("button", { name: "Sign in" }))
     .toBeEnabled();
@@ -262,13 +263,28 @@ describe("invite access", () => {
   );
 
   it.each([
-    { ...DESKTOP, reason: "expired", endSession: expireSession },
-    { ...MOBILE, reason: "expired", endSession: expireSession },
-    { ...DESKTOP, reason: "revoked", endSession: revokeInvited },
-    { ...MOBILE, reason: "revoked", endSession: revokeInvited },
+    {
+      ...DESKTOP,
+      reason: "expired",
+      endSession: expireSession,
+      path: "/login",
+    },
+    { ...MOBILE, reason: "expired", endSession: expireSession, path: "/login" },
+    {
+      ...DESKTOP,
+      reason: "revoked",
+      endSession: revokeInvited,
+      path: ACCESS_REMOVED_PATH,
+    },
+    {
+      ...MOBILE,
+      reason: "revoked",
+      endSession: revokeInvited,
+      path: ACCESS_REMOVED_PATH,
+    },
   ])(
     "never shows the record when a session is $reason and the server is slow on $size",
-    async ({ width, height, endSession }) => {
+    async ({ width, height, endSession, path }) => {
       await page.viewport(width, height);
       const screen = await openRecordAsInvited();
       if (width === MOBILE.width) await expectRecordSavedForOfflineUse();
@@ -280,10 +296,10 @@ describe("invite access", () => {
       const reloaded = await reloadApp(screen);
       await waitForPendingSave();
       releaseReplies();
-      await expectPath("/login");
+      await expectPath(path);
 
       expect(stopWatching()).toEqual([]);
-      await expectSignedOut(reloaded);
+      await expectSignedOut(reloaded, path);
     },
   );
 

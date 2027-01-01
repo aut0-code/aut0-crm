@@ -2,7 +2,7 @@ import type { Identifier } from "ra-core";
 import { useGetManyAggregate } from "ra-core";
 
 export const useGetSalesName = (
-  id?: Identifier,
+  id?: Identifier | null,
   options?: { enabled?: boolean },
 ) => {
   const enabled = options?.enabled ?? id != null;

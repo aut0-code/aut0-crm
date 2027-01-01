@@ -364,6 +364,45 @@ describe("Google sign-in", () => {
       ).rejects.toThrow(REFUSED);
     });
 
+    it.each([
+      ["banned", "banned_until = now() + interval '1 day'"],
+      ["banned forever", "banned_until = 'infinity'"],
+      ["deleted", "deleted_at = now()"],
+    ])(
+      "refuses to add or use a Google identity on a %s account whose member is still enabled",
+      async (_case, revocation) => {
+        const revoke = (userId: string) =>
+          rowsOf(`update auth.users set ${revocation} where id = $1`, [userId]);
+        await linkGoogle(APPROVER, googleIdentity(APPROVER_EMAIL));
+        await revoke(MEMBER);
+        await revoke(APPROVER);
+        const before = await accessRows();
+
+        await expect(
+          linkGoogle(MEMBER, googleIdentity(MEMBER_EMAIL)),
+        ).rejects.toThrow(REFUSED);
+        await expect(
+          signInWithGoogle(googleIdentity(APPROVER_EMAIL)),
+        ).rejects.toThrow(REFUSED);
+
+        expect(await memberOf(MEMBER)).toMatchObject([{ disabled: false }]);
+        expect(await accessRows()).toEqual(before);
+      },
+    );
+
+    it("accepts a Google identity once a ban has ended", async () => {
+      await rowsOf(
+        "update auth.users set banned_until = now() - interval '1 day' where id = $1",
+        [MEMBER],
+      );
+
+      await linkGoogle(MEMBER, googleIdentity(MEMBER_EMAIL));
+
+      expect(await signInWithGoogle(googleIdentity(MEMBER_EMAIL))).toEqual([
+        { user_id: MEMBER },
+      ]);
+    });
+
     it("refuses a Google identity on an agent account", async () => {
       await expect(
         linkGoogle(AGENT, googleIdentity(AGENT_EMAIL)),

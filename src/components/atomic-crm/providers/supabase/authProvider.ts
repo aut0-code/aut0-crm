@@ -5,9 +5,20 @@ import {
   abandonGoogleInvitation,
   startGoogleInvitation,
 } from "../../login/googleInvitation";
+import { startGoogleSignIn } from "../../login/googleSignIn";
+import {
+  getNoticeRedirect,
+  getNoticeRefusal,
+  setSignInNotice,
+} from "../../login/signInNotice";
 import { config, type RuntimeConfig } from "../../root/config";
 import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
+import {
+  getCurrentSession,
+  isFromAnotherSession,
+  type CurrentSession,
+} from "./currentSession";
 import { getSupabaseClient } from "./supabase";
 
 const getBaseAuthProvider = (): AuthProvider => {
@@ -126,34 +137,6 @@ export async function getIsInitialized() {
   return hasRealSales || hasFixtureSales;
 }
 
-interface CurrentSession {
-  userId: string;
-  /** Differs between two sessions of the same user. */
-  key: string;
-}
-
-// Unlike the token itself, its session_id claim survives a token refresh.
-const getSessionId = (accessToken: string): string => {
-  try {
-    const payload = accessToken
-      .split(".")[1]
-      .replace(/-/g, "+")
-      .replace(/_/g, "/");
-    return JSON.parse(atob(payload)).session_id ?? accessToken;
-  } catch {
-    return accessToken;
-  }
-};
-
-// Reads the stored session, which all tabs share.
-const getCurrentSession = async (): Promise<CurrentSession | undefined> => {
-  const { data, error } = await getSupabaseClient().auth.getSession();
-  if (error || data.session == null) return undefined;
-
-  const { user, access_token } = data.session;
-  return { userId: user.id, key: `${user.id}/${getSessionId(access_token)}` };
-};
-
 const readCachedSale = (userId: string): CurrentSale | undefined => {
   const cachedValue = getLocalStorage()?.getItem(CURRENT_SALE_CACHE_KEY);
   if (cachedValue == null) return undefined;
@@ -199,6 +182,8 @@ let hasSignedOut = false;
 interface OwnSale {
   sale: CurrentSale | null;
   isUnverified: boolean;
+  /** The server refused this session itself, rather than failing to answer. */
+  isRefused: boolean;
 }
 
 /**
@@ -225,15 +210,20 @@ const readOwnSale = async (
     // postgrest-js reports status 0 when it gets no usable response.
     const cachedSale =
       status === 0 ? readCachedSale(session.userId) : undefined;
-    return { sale: cachedSale ?? null, isUnverified: cachedSale == null };
+    return {
+      sale: cachedSale ?? null,
+      isUnverified: cachedSale == null,
+      isRefused: status === 401 || status === 403,
+    };
   }
 
   if (sale == null || sale.disabled) {
     getLocalStorage()?.removeItem(CURRENT_SALE_CACHE_KEY);
   } else {
     cacheSale(sale);
+    setSignInNotice(undefined);
   }
-  return { sale, isUnverified: false };
+  return { sale, isUnverified: false, isRefused: false };
 };
 
 const getSale = async (): Promise<CurrentSale | undefined> => {
@@ -301,9 +291,18 @@ const checkMembership = async (signal?: AbortSignal) => {
 
   if (sale == null || sale.disabled) {
     await endLocalSession();
-    throw { redirectTo: "/login", message: "crm.auth.access_removed" };
+    throw refuseRemovedMember();
   }
 };
+
+const refuseRemovedMember = () => {
+  setSignInNotice("access_removed");
+  return getNoticeRefusal();
+};
+
+/** Without an error, tells ra-core that nobody is signed in yet: the page is leaving. */
+const rejectUntilReturn = (error: Error | null) =>
+  Promise.reject(error ?? undefined);
 
 function clearCache() {
   sessionEpoch += 1;
@@ -318,34 +317,28 @@ export const getAuthProvider = (): AuthProvider => {
   return {
     ...baseAuthProvider,
     login: async (params) => {
+      setSignInNotice(undefined);
       if (!params.isInvitation && !params.session) abandonGoogleInvitation();
       if (params.ssoDomain) {
-        const { error } = await getSupabaseClient().auth.signInWithSSO({
+        const { error } = await startGoogleSignIn().auth.signInWithSSO({
           domain: params.ssoDomain,
         });
-        if (error) {
-          throw error;
-        }
-        return;
+        return rejectUntilReturn(error);
       }
       if (params.googleDomain) {
         const { origin, pathname } = window.location;
         const { auth } = params.isInvitation
           ? startGoogleInvitation()
-          : getSupabaseClient();
+          : startGoogleSignIn();
         const { error } = await auth.signInWithOAuth({
           provider: "google",
           options: {
-            // Supabase Auth appends the session as a fragment, so this has none.
             redirectTo: `${origin}${pathname}`,
             // Google does not enforce `hd`: the database refuses other domains.
             queryParams: { hd: params.googleDomain, prompt: "select_account" },
           },
         });
-        if (error) {
-          throw error;
-        }
-        return;
+        return rejectUntilReturn(error);
       }
       if (params.session) {
         const { error } = await getSupabaseClient().auth.setSession(
@@ -363,9 +356,22 @@ export const getAuthProvider = (): AuthProvider => {
       if (error) {
         throw error;
       }
+      return getNoticeRedirect();
     },
     checkError: async (error) => {
       if (await isLoggedOut()) return;
+      if (error.status === 401 || error.status === 403) {
+        if (await isFromAnotherSession(error)) return;
+        const ownSale = await readOwnSale();
+        if (ownSale) {
+          const { sale, isUnverified, isRefused } = ownSale;
+          if (!isUnverified && (sale == null || sale.disabled)) {
+            throw refuseRemovedMember();
+          }
+          // The 401 may answer a request that an earlier session sent.
+          if (error.status === 401 && !isRefused) return;
+        }
+      }
       return baseAuthProvider.checkError(error);
     },
     checkAuth: async (params) => {
@@ -392,7 +398,9 @@ export const getAuthProvider = (): AuthProvider => {
       }
 
       await checkInitialized(params?.signal);
-      await baseAuthProvider.checkAuth(params);
+      await baseAuthProvider.checkAuth(params).catch((error) => {
+        throw getNoticeRefusal() ?? error;
+      });
       await checkMembership(params?.signal);
     },
     canAccess: async (params) => {
