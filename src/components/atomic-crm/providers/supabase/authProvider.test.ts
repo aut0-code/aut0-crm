@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setSignInNotice } from "../../login/signInNotice";
 import {
   getAuthProvider,
   getIsInitialized,
@@ -33,9 +34,13 @@ const {
 
 vi.mock("../../root/config", () => ({ config }));
 
+vi.mock("../../login/googleSignIn", () => ({
+  startGoogleSignIn: () => ({ auth: { signInWithOAuth } }),
+}));
+
 vi.mock("./supabase", () => ({
   getSupabaseClient: () => ({
-    auth: { signOut, signInWithOAuth, getSession, getUser },
+    auth: { signOut, getSession, getUser },
     from: (table: string) => ({
       select: (columns: string) =>
         table === "init_state"
@@ -124,6 +129,7 @@ const listContacts = { action: "list", resource: "contacts" };
 
 beforeEach(() => {
   vi.resetAllMocks();
+  setSignInNotice(undefined);
   localStorage.removeItem(IS_INITIALIZED_KEY);
   localStorage.removeItem(CURRENT_SALE_KEY);
   config.supabaseUrl = LOOPBACK_URL;
@@ -196,8 +202,8 @@ describe("Supabase session membership", () => {
     respondWithSale(sale);
 
     await expect(getAuthProvider().checkAuth({})).rejects.toEqual({
-      redirectTo: "/login",
-      message: "crm.auth.access_removed",
+      redirectTo: "/login?reason=access_removed",
+      message: false,
     });
 
     expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
@@ -646,6 +652,8 @@ describe("Supabase errors after a logout", () => {
   it.each([401, 403])(
     "ends a session that the server refuses with %i",
     async (status) => {
+      respondWithError(status);
+
       await expect(
         getAuthProvider().checkError({ status }),
       ).rejects.toBeUndefined();
@@ -664,9 +672,64 @@ describe("Supabase errors after a logout", () => {
     const authProvider = getAuthProvider();
     await authProvider.logout({});
     signInAs("user-b");
+    respondWithError(401);
 
     await expect(authProvider.checkError(unauthorized)).rejects.toBeUndefined();
   });
+
+  it("keeps the next person signed in when a late 401 of the previous one arrives", async () => {
+    const authProvider = getAuthProvider();
+    await authProvider.logout({});
+    signInAs("user-b");
+    const nextSale = buildSale({ id: 2, user_id: "user-b" });
+    respondWithSale(nextSale);
+    await authProvider.checkAuth({});
+
+    await expect(
+      authProvider.checkError(unauthorized),
+    ).resolves.toBeUndefined();
+
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(readCachedSale()).toEqual(nextSale);
+  });
+
+  // A server error or a lost connection says nothing about the next person.
+  it.each([500, 0])(
+    "keeps the next person signed in when a late 401 arrives and their own check gets a %i",
+    async (status) => {
+      const authProvider = getAuthProvider();
+      await authProvider.logout({});
+      signInAs("user-b");
+      respondWithSale(buildSale({ id: 2, user_id: "user-b" }));
+      await authProvider.checkAuth({});
+      localStorage.removeItem(CURRENT_SALE_KEY);
+      respondWithError(status);
+
+      await expect(
+        authProvider.checkError(unauthorized),
+      ).resolves.toBeUndefined();
+
+      expect(signOut).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("still ends the session of a verified member on a 403", async () => {
+    await expect(
+      getAuthProvider().checkError({ status: 403 }),
+    ).rejects.toBeUndefined();
+  });
+
+  it.each([401, 403])(
+    "gives the reason when a %i comes from removed access",
+    async (status) => {
+      respondWithSale(buildSale({ disabled: true }));
+
+      await expect(getAuthProvider().checkError({ status })).rejects.toEqual({
+        redirectTo: "/login?reason=access_removed",
+        message: false,
+      });
+    },
+  );
 
   it("ends the next session when it expires after a logout", async () => {
     const authProvider = getAuthProvider();
@@ -971,7 +1034,9 @@ describe("Google sign-in", () => {
       return reply;
     });
 
-    await getAuthProvider().login({ googleDomain: "aut0.io" });
+    await expect(
+      getAuthProvider().login({ googleDomain: "aut0.io" }),
+    ).rejects.toBeUndefined();
 
     expect(destination.origin + destination.pathname).toBe(
       `${LOOPBACK_URL}/auth/v1/authorize`,

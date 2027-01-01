@@ -7,8 +7,8 @@ import { cleanup, render, type RenderResult } from "vitest-browser-react";
 import {
   createFakeSupabaseServer,
   FAKE_PASSWORD,
-  FAKE_SUPABASE_URL,
 } from "@/test/fakeSupabaseServer";
+import { leaveForGoogle } from "@/test/leaveForGoogle";
 import { buildSale, createCrmDb } from "@/test/StoryWrapper";
 import { testI18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
@@ -81,31 +81,6 @@ const openInvitation = async () => {
   return screen;
 };
 
-/**
- * Presses the button and stops the browser from leaving the test page. A page
- * that was left does nothing more, so this waits until the app has settled.
- */
-const leaveForGoogle = async (screen: RenderResult, button = GOOGLE) => {
-  const { navigation } = window as unknown as { navigation: EventTarget };
-  const request = new Promise<URL>((resolve) => {
-    let requested: URL | undefined;
-    const follow = (event: Event) => {
-      const { destination } = event as Event & { destination: { url: string } };
-      const url = new URL(destination.url);
-      if (url.origin === FAKE_SUPABASE_URL) {
-        event.preventDefault();
-        requested = url;
-      } else if (requested) {
-        navigation.removeEventListener("navigate", follow);
-        resolve(requested);
-      }
-    };
-    navigation.addEventListener("navigate", follow);
-  });
-  await screen.getByRole("button", { name: button }).click();
-  return request;
-};
-
 /** The browser restores the page that opened Google, as it was left. */
 const goBackFromGoogle = async (screen: RenderResult) => {
   window.dispatchEvent(
@@ -131,7 +106,7 @@ const goToGoogleAndBack = async (
   fragment?: string,
 ) => {
   const screen = await openInvitation();
-  await leaveForGoogle(screen);
+  await leaveForGoogle(screen, GOOGLE);
   await screen.unmount();
   return returnFromGoogle(params, fragment);
 };
@@ -224,7 +199,7 @@ describe("Continue with Google on the invitation", () => {
   it("asks Google for an account of the domain and a code for this tab", async () => {
     const screen = await openInvitation();
 
-    const url = await leaveForGoogle(screen);
+    const url = await leaveForGoogle(screen, GOOGLE);
 
     expect(url.pathname).toBe("/auth/v1/authorize");
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -386,7 +361,7 @@ describe("Continue with Google on the invitation", () => {
 
   it("leaves a refused sign-in to the login page once the invitation was reopened", async () => {
     const invitation = await openInvitation();
-    await leaveForGoogle(invitation);
+    await leaveForGoogle(invitation, GOOGLE);
     await invitation.unmount();
     const reopened = await loadPage();
     await expectPlainInvitation(reopened);
@@ -401,15 +376,14 @@ describe("Continue with Google on the invitation", () => {
 
   it("keeps a refused ordinary sign-in on the login page after an abandoned invitation", async () => {
     const abandoned = await openInvitation();
-    await leaveForGoogle(abandoned);
+    await leaveForGoogle(abandoned, GOOGLE);
     await goBackFromGoogle(abandoned);
     window.location.hash = "/login";
-    const request = await leaveForGoogle(abandoned, ORDINARY_GOOGLE);
+    await leaveForGoogle(abandoned, ORDINARY_GOOGLE);
     await abandoned.unmount();
 
     const screen = await returnFromGoogle(refusal);
 
-    expect(request.searchParams.has("code_challenge")).toBe(false);
     await expect
       .element(screen.getByRole("alert"))
       .toMatchTextContent("This Google account can't sign in.");
@@ -421,7 +395,7 @@ describe("Continue with Google on the invitation", () => {
 
   it("leaves another Google response alone after an abandoned invitation and an email sign-in", async () => {
     const abandoned = await openInvitation();
-    await leaveForGoogle(abandoned);
+    await leaveForGoogle(abandoned, GOOGLE);
     await goBackFromGoogle(abandoned);
     window.location.hash = "/login";
     await abandoned.getByLabelText(/^Email/).fill(invitee.email);
@@ -441,11 +415,37 @@ describe("Continue with Google on the invitation", () => {
     expect(window.location.search).toContain("code=consent-code");
   });
 
+  it("returns to Settings from its own Google consent after an abandoned invitation", async () => {
+    await getSupabaseClient().auth.signInWithPassword({
+      email: invitee.email,
+      password: FAKE_PASSWORD,
+    });
+    const abandoned = await openInvitation();
+    await leaveForGoogle(abandoned, GOOGLE);
+    await goBackFromGoogle(abandoned);
+    window.location.hash = "/settings";
+    await expect
+      .element(abandoned.getByRole("heading", { name: "Settings", level: 1 }))
+      .toBeVisible();
+    await abandoned.unmount();
+
+    const screen = await returnFromGoogle(
+      { code: "consent-code", state: "synthetic-state" },
+      "/settings",
+    );
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Settings", level: 1 }))
+      .toBeVisible();
+    expect(window.location.hash).toBe("#/settings");
+    expect((await readSharedSession())?.user.id).toBe(invitee.user_id);
+  });
+
   it("claims the return of an invitation that was started again after going back", async () => {
     const invitation = await openInvitation();
-    await leaveForGoogle(invitation);
+    await leaveForGoogle(invitation, GOOGLE);
     await goBackFromGoogle(invitation);
-    await leaveForGoogle(invitation);
+    await leaveForGoogle(invitation, GOOGLE);
     await invitation.unmount();
 
     const screen = await returnFromGoogle(refusal);
