@@ -260,6 +260,8 @@ export const englishCrmMessages = {
           "The fields you left alone now show the latest values. Check them, then save again.",
         both_changed:
           "You both changed these fields. Saving replaces these values with yours:",
+        tags_added: "Tags added by someone else: %{tags}",
+        tags_removed: "Tags removed by someone else: %{tags}",
         blank: "Blank",
       },
       outreach: {

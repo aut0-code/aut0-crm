@@ -319,7 +319,7 @@ begin
 end;
 $$;
 
--- Gives the winner of a merge the practice links, channels, activity, research edits and solo customer of the loser.
+-- Records the merge, and gives the winner the practice links, channels, activity, research edits and solo customer of the loser.
 -- Both merge paths call it before they update the winner and delete the loser.
 create or replace function crm_private.copy_contact_reach(p_loser_id bigint, p_winner_id bigint)
 returns void
@@ -327,6 +327,8 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  insert into crm_private.contact_merges (loser_id, winner_id) values (p_loser_id, p_winner_id);
+
   insert into public.contact_company_memberships (contact_id, company_id, role)
   select p_winner_id, company_id, role
   from public.contact_company_memberships
@@ -813,6 +815,20 @@ begin
 end;
 $$;
 
+create or replace function crm_private.advance_contact_last_seen()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.contacts
+  set last_seen = new.occurred_at
+  where id = new.contact_id and (last_seen is null or last_seen < new.occurred_at);
+  return null;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "public"."handle_contact_saved"() RETURNS "trigger"
     LANGUAGE "plpgsql"
     SET "search_path" TO 'public'
@@ -1192,6 +1208,7 @@ declare
   v_links constant text[] := array['contact_id', 'company_id', 'deal_id'];
   v_event public.crm_activity_events;
   v_stored public.crm_activity_events;
+  v_constraint text;
 begin
   if jsonb_typeof(p_event) is distinct from 'object'
     or not p_event ?& v_required
@@ -1202,7 +1219,7 @@ begin
       where not case
         when field.key = any (v_required) then jsonb_typeof(field.value) = 'string'
         when field.key = any (v_links) then jsonb_typeof(field.value) in ('number', 'null')
-        when field.key = 'source_url' then jsonb_typeof(field.value) in ('string', 'null')
+        when field.key in ('source_url', 'outcome') then jsonb_typeof(field.value) in ('string', 'null')
         else false
       end
     )
@@ -1245,16 +1262,22 @@ begin
 
     insert into public.crm_activity_events (
       source, source_event_id, channel, direction, occurred_at, summary, source_url,
-      contact_id, company_id, deal_id, actor_type, actor_id, actor_sales_id, fixture_run_id
+      contact_id, company_id, deal_id, actor_type, actor_id, actor_sales_id, fixture_run_id, outcome
     ) values (
       v_event.source, v_event.source_event_id, v_event.channel, v_event.direction, v_event.occurred_at,
       btrim(v_event.summary, E' \t\r\n'), v_event.source_url,
       v_event.contact_id, v_event.company_id, v_event.deal_id,
-      v_event.actor_type, substr(v_principal, strpos(v_principal, ':') + 1), v_event.actor_sales_id, v_event.fixture_run_id
+      v_event.actor_type, substr(v_principal, strpos(v_principal, ':') + 1), v_event.actor_sales_id, v_event.fixture_run_id,
+      v_event.outcome
     )
     on conflict do nothing
     returning * into v_stored;
   exception when check_violation or not_null_violation or data_exception then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = 'crm_activity_events_outcome_check' then
+      raise exception using
+        errcode = '22023', message = 'invalid activity outcome', hint = 'crm_activity_outcome_invalid';
+    end if;
     raise exception using errcode = '22023', message = 'invalid activity event', hint = 'crm_activity_invalid';
   end;
 
@@ -2207,6 +2230,24 @@ begin
 end;
 $$;
 
+-- SECURITY DEFINER: a member can follow a merge but not read the table of merges.
+create or replace function crm_private.contact_merge_chain(p_contact_id bigint)
+returns setof bigint
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with recursive chain as (
+    select p_contact_id as contact_id
+    union
+    select merge.winner_id
+    from chain
+    join crm_private.contact_merges as merge on merge.loser_id = chain.contact_id
+  )
+  select contact_id from chain;
+$$;
+
 create or replace function crm_private.enforce_outreach_decision_insert()
 returns trigger
 language plpgsql
@@ -2239,7 +2280,8 @@ begin
   if new.decision = 'approved' and exists (
     select 1
     from public.crm_outreach_draft_recipients as recipient
-    join public.contact_restrictions as restriction on restriction.contact_id = recipient.contact_id
+    cross join lateral crm_private.contact_merge_chain(recipient.contact_id) as merged(contact_id)
+    join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id
     where recipient.revision_id = new.revision_id
   ) then
     raise exception using

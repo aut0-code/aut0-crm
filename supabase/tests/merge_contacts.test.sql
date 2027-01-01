@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(11);
+select plan(12);
 
 insert into public.user_invitations (user_id)
 values ('00000000-0000-4000-8000-000000000009');
@@ -20,10 +20,10 @@ insert into public.companies (id, name, logo) values
   (-2, 'Test Loser Practice', '{}'),
   (-3, 'Test Winner Practice', '{}');
 
-insert into public.contacts (id, first_name, avatar) values
-  (-11, 'Winner', '{}'),
-  (-12, 'Loser', '{}'),
-  (-13, 'Bystander', '{}');
+insert into public.contacts (id, first_name, avatar, gender) values
+  (-11, 'Winner', '{}', 'male'),
+  (-12, 'Loser', '{}', 'female'),
+  (-13, 'Bystander', '{}', null);
 
 insert into public.contact_company_memberships (contact_id, company_id, role) values
   (-11, -1, 'doctor'),
@@ -52,6 +52,11 @@ values (-31, -12, 'Test note', now());
 insert into public.deals (id, name, stage, contact_ids)
 values (-41, 'Test deal', 'initial', '{-12,-13}');
 
+create temporary table cleared_gender as
+select * from public.save_provider_edit(jsonb_build_object(
+  'id', -11, 'expected_revision', public.get_provider_revision(-11), 'gender', ''
+));
+
 create temporary table merge_result as
 select public.merge_contacts(-12, -11) as id;
 
@@ -59,6 +64,11 @@ reset role;
 
 select results_eq(
   'table merge_result', 'values (-11::bigint)', 'an ordinary member can merge two contacts'
+);
+
+select results_eq(
+  'select gender from public.contacts where id = -11', $$values ('female')$$,
+  'a winner whose gender was cleared takes the gender of the loser'
 );
 
 select bag_eq(

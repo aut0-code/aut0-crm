@@ -120,6 +120,7 @@ const renderCrm = async (
       tags: [
         { id: 1, name: "Owner operator", color: "#eddcd2" },
         { id: 2, name: "Colorado", color: "#fff1e6" },
+        { id: 3, name: "Second site", color: "#fde2e4" },
       ],
       companies: [
         buildCompany({ id: HARBOR, name: "Harbor" }),
@@ -184,7 +185,7 @@ const addChannel = async (
   await screen.getByLabelText(VALUE_LABELS[kind]).fill(value);
 };
 
-const pickTag = async (screen: Screen, name: string) => {
+const toggleTag = async (screen: Screen, name: string) => {
   await screen.getByRole("combobox", { name: "Tags" }).click();
   await screen.getByRole("option", { name }).click();
   await userEvent.keyboard("{Escape}");
@@ -300,17 +301,17 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     ]);
   });
 
-  it("keeps the chosen tags and saves nothing when the tags are refused", async () => {
+  it("keeps the chosen tags and writes none when the save is refused", async () => {
     const { saves } = startServer();
     const serve = answer.getMockImplementation()!;
     answer.mockImplementation((path, body) =>
-      path === "contacts" ? failure() : serve(path, body),
+      path === "save_provider_edit" ? failure() : serve(path, body),
     );
     const screen = await renderCrm(viewport, "/contacts/1/show");
     const tags = screen.getByRole("combobox", { name: "Tags" });
     await openEdit(screen);
     await expect.element(tags).toHaveTextContent("Owner operator");
-    await pickTag(screen, "Colorado");
+    await toggleTag(screen, "Colorado");
 
     await save(screen);
 
@@ -319,6 +320,99 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       .toBeVisible();
     await expect.element(tags).toHaveTextContent("Owner operator, Colorado");
     expect(saves).toEqual([]);
+    expect(answer.mock.calls.map(([path]) => path)).not.toContain("contacts");
+  });
+
+  it("names the tags someone else changed and saves them with the user's own", async () => {
+    const { saves, saveElsewhere } = startServer();
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const alert = screen.getByRole("alert");
+    const tags = screen.getByRole("combobox", { name: "Tags" });
+    await openEdit(screen);
+    await expect.element(tags).toHaveTextContent("Owner operator");
+    await toggleTag(screen, "Colorado");
+    await saveElsewhere(screen, { tags: [3] });
+
+    await save(screen);
+
+    await expect
+      .element(alert)
+      .toMatchTextContent("Tags added by someone else: Second site");
+    await expect
+      .element(alert)
+      .toMatchTextContent("Tags removed by someone else: Owner operator");
+    await expect.element(tags).toHaveTextContent("Second site, Colorado");
+    expect(saves).toEqual([]);
+
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      expected_revision: "revision-0-1",
+      tags: [3, 2],
+    });
+  });
+
+  it.each([
+    {
+      change: "removes and then adds back a tag",
+      first: [],
+      second: [1],
+      firstReport: "Tags removed by someone else: Owner operator",
+      secondReport: "Tags added by someone else: Owner operator",
+      saved: [1, 2],
+    },
+    {
+      change: "adds and then removes a tag",
+      first: [1, 3],
+      second: [1],
+      firstReport: "Tags added by someone else: Second site",
+      secondReport: "Tags removed by someone else: Second site",
+      saved: [1, 2],
+    },
+  ])(
+    "reports each conflict's own tag changes when someone else $change",
+    async ({ first, second, firstReport, secondReport, saved }) => {
+      const { saves, saveElsewhere } = startServer();
+      const screen = await renderCrm(viewport, "/contacts/1/show");
+      const alert = screen.getByRole("alert");
+      await openEdit(screen);
+      await screen.getByLabelText("Title or specialty").fill("My title");
+      await toggleTag(screen, "Colorado");
+      await saveElsewhere(screen, { tags: first });
+      await save(screen);
+      await expect.element(alert).toMatchTextContent(firstReport);
+
+      await saveElsewhere(screen, { tags: second, background: "Second" });
+      await save(screen);
+
+      await expect
+        .element(screen.getByLabelText("Background"))
+        .toHaveValue("Second");
+      await expect.element(alert).toMatchTextContent(secondReport);
+      await expect.element(alert).not.toMatchTextContent(firstReport);
+      await save(screen);
+      await expect.poll(() => saves.length).toBe(1);
+      expect(saves[0]).toMatchObject({
+        expected_revision: "revision-0-2",
+        title: "My title",
+        tags: saved,
+      });
+    },
+  );
+
+  it("sends no gender after the select is cleared", async () => {
+    const { saves } = startServer();
+    const screen = await renderCrm(viewport, "/contacts/1/show");
+    const gender = screen.getByRole("combobox", { name: "Gender" });
+    await openEdit(screen);
+    await expect.element(gender).toHaveTextContent("She/Her");
+
+    await screen.getByRole("button", { name: "Clear value" }).click();
+    await save(screen);
+
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0].gender).toBeNull();
   });
 
   it("merges a concurrent change into the form and saves on the next press", async () => {
@@ -385,7 +479,13 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     const conflicts = screen.getByRole("alert").getByRole("listitem");
     await openEdit(screen);
     await screen.getByLabelText("Title or specialty").fill("My title");
-    await saveElsewhere(screen, { title: "Their title", background: "First" });
+    await toggleTag(screen, "Owner operator");
+    await toggleTag(screen, "Colorado");
+    await saveElsewhere(screen, {
+      title: "Their title",
+      background: "First",
+      tags: [1, 3],
+    });
     await save(screen);
     await expect.element(conflicts).toHaveTextContent("Title: Their title");
 
@@ -406,6 +506,7 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
       title: "My title",
       background: "Second",
       company_id: LAKESIDE,
+      tags: [3, 2],
     });
   });
 
