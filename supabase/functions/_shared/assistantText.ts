@@ -41,11 +41,13 @@ const NEXT_CONTACT = new RegExp(`${EMAIL}|(?<run>${DIGIT_RUN})`, "uy");
 const REST_OF_EMAIL = new RegExp(EMAIL_END, "uy");
 const THOUSANDS = /(?<!\p{Nd}{4}),\d{3}(?!\d)/uy;
 const FIRST_TOKEN = /^(?:[+(]|\p{Nd}+)/u;
-// A group that starts with zero, unless it ends a time, decimal or longer
-// number. A zero before a period is a count.
-const TRUNK_PREFIX = /(?<!\p{Nd}[:,./]?)0(?!\.)/u;
+const PLUS_OR_AREA_CODE_IN_PARENS = /\+|\(\p{Nd}+\)/u;
+// None of the next prefixes can end a time, decimal or longer number.
+const TRUNK_PREFIX = /(?<!\p{Nd}[:,./]?)0\p{Nd}{2}/gu;
+// A zero before a period is a count.
+const LEADING_ZERO = /(?<!\p{Nd}[:,./]?)0(?!\.)/gu;
 // Three digits and a year range read as a phone number grouped 3-4-4.
-const AREA_CODE = /(?<!\p{Nd}[:,./]?)\p{Nd}{3}[\s\p{Pd}]+$/u;
+const AREA_CODE = /(?<!\p{Nd}[:,./]?)\p{Nd}{3}[\s\p{Pd}]+$/gu;
 const PREFIX_CONTEXT_LENGTH = 2;
 
 type Span = { start: number; end: number };
@@ -58,9 +60,32 @@ const isNorthAmerican = (phone: string): boolean =>
     phone.replace(/(?<=\p{Nd})\P{Nd}+/gu, " ").replaceAll("(", ""),
   );
 
-const hasPhonePrefix = (textBeforeDate: string, date: string): boolean =>
-  TRUNK_PREFIX.test(textBeforeDate) ||
-  (AREA_CODE.test(textBeforeDate) && STARTS_WITH_YEAR_RANGE.test(date));
+const matchAt = (
+  pattern: RegExp,
+  text: string,
+  start: number,
+): RegExpExecArray | null => {
+  pattern.lastIndex = start;
+  return pattern.exec(text);
+};
+
+// A year range has the shape of a phone number's last eight digits, so weaker
+// prefixes count before it, unless a sentence ends between them.
+const hasPhonePrefix = (
+  textBefore: string,
+  head: string,
+  separator: string,
+  date: string,
+): boolean => {
+  const text = textBefore + head + separator;
+  const has = (prefix: RegExp): boolean =>
+    matchAt(prefix, text, textBefore.length) !== null;
+  if (PLUS_OR_AREA_CODE_IN_PARENS.test(head) || has(TRUNK_PREFIX)) return true;
+  if (SENTENCE_END.test(separator) || !STARTS_WITH_YEAR_RANGE.test(date)) {
+    return false;
+  }
+  return head.includes("(") || has(LEADING_ZERO) || has(AREA_CODE);
+};
 
 // Only North American numbers have a fixed length. Digits that follow any other
 // phone number may still be part of it.
@@ -83,8 +108,7 @@ const splitRun = (
       isBeforeDate &&
       digitCount < MIN_PHONE_DIGITS &&
       /\s/.test(separator) &&
-      !/[+(]/.test(head) &&
-      !hasPhonePrefix(textBefore + head + separator, rest);
+      !hasPhonePrefix(textBefore, head, separator, rest);
     if (isWholePhone || isShortNumber) {
       const opening = separator.match(/[+(]{0,2}$/)?.[0] ?? "";
       return {
@@ -94,15 +118,6 @@ const splitRun = (
     }
   }
   return { length: run.length, next: run.length };
-};
-
-const matchAt = (
-  pattern: RegExp,
-  text: string,
-  start: number,
-): RegExpExecArray | null => {
-  pattern.lastIndex = start;
-  return pattern.exec(text);
 };
 
 const isPhoneLength = (text: string): boolean =>

@@ -385,6 +385,30 @@ describe("assistant", () => {
     },
   );
 
+  it.each([
+    "2026-12-01 is open.",
+    "2024-2025 is open.",
+    "(2026-12-01) is open.",
+  ])("core: keeps %j after any time in every request", (fact) => {
+    const times = Array.from({ length: 24 }, (_, hour) => [
+      `${hour}:00`,
+      `${hour}:30`,
+      `${String(hour).padStart(2, "0")}:05`,
+    ]).flat();
+    const research_summary = times
+      .map((time) => `Free at ${time}. ${fact}`)
+      .join(" ");
+    const facts = { ...FACTS, research_summary };
+
+    for (const [name, input] of REVIEWED_REQUESTS) {
+      const [{ content }] = buildRequest({ ...input, facts }, MODEL).messages;
+
+      expect(content, name).toContain(
+        `"research_summary":"${research_summary}"`,
+      );
+    }
+  });
+
   it("core: removes email addresses and phone numbers from CRM text", () => {
     const text =
       "Write to jane.doe+work@example.test, or call (512) 555-0100, 512.555.0101, +1 512 555 0102 or +44 20 7946 0958 after 2026-12-01.";
@@ -458,6 +482,11 @@ describe("assistant", () => {
     "12. 03 - 2024-2025",
     "12. +49 2024-2025",
     "12. (512) 2024-2025",
+    "03 / 2024-2025",
+    "03 20 2024-2025",
+    "020. 2026-12-01",
+    "+49. 2026-12-01",
+    "(512) 555. 2024-2025",
   ])("core: sends no part of a phone number split as %j", (phone) => {
     for (const rest of [
       " after lunch.",
@@ -541,6 +570,18 @@ describe("assistant", () => {
     "Reached 1,000. 2026-12-01 is open.",
     "Fell to 0.5 2026-12-01.",
     "Rose to 12.05 2026-12-01.",
+    "Free at 10:30 (2026-12-01).",
+    "Free at 09:00:30. 2026-12-01 is open.",
+    "Free at 09.30. 2024-2025 was flat.",
+    "Free at 10h00 2026-12-01.",
+    "Reached 10,500. 2026-12-01 is open.",
+    "Reached 10,500 — 2024-2025 was flat.",
+    "Paid $100 12 2026-12-01.",
+    "Opened 03/2024. 2026-12-01 is open.",
+    "Opened 03/2024. 2024-2025 was flat.",
+    "Room 05 2026-12-01.",
+    "Added providers (12). 2026-12-01 is open.",
+    "Added providers (12). 2024-2025 was flat.",
   ])("core: keeps dates, amounts and short numbers in CRM text %j", (text) => {
     expect(removeContactDetails(text)).toBe(text);
   });
