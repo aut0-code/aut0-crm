@@ -32,8 +32,8 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | all five | `prospect_id` | Prospect ID | The stable ID, and the only key between the files. |
 | `prospects.csv` | `npi` | NPI | Blank means unknown. |
 | | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. A [placeholder or an organization](#names) is not a person. |
-| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. A [missing-value label](#missing-value-labels) counts as blank. |
-| | `city`, `state` | Practice City, Practice State | A [missing-value label](#missing-value-labels) counts as blank. |
+| | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. Only an [organization name](#practices-firms-and-places). A [missing-value label](#missing-value-labels) counts as blank. |
+| | `city`, `state` | Practice City, Practice State | Only a [place name and a US state or territory code](#practices-firms-and-places). A [missing-value label](#missing-value-labels) counts as blank. |
 | | `specialty` | Specialty | Only a [known specialty](#specialties). Any other is left blank and waits for review. |
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
@@ -45,8 +45,8 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `Did we reach out to them?` | *left out* | It has no date, channel or outcome. |
 | `sales_profiles.csv` | `profile_summary` | Sales Profile, *always blank* | Read, screened and compared, but [never written](#sales-summaries). |
 | | `research_source` | *left out* | Research Source describes the prospect row. |
-| `prospect_firm_links.csv` | `firm_name` | RCM Firm | |
-| | `relationship_type` | *checked* | Must be `RCM`. |
+| `prospect_firm_links.csv` | `firm_name` | RCM Firm | Only an [organization name](#practices-firms-and-places). A [missing-value label](#missing-value-labels) counts as blank. |
+| | `relationship_type` | *checked* | Must be `RCM`. Never written. |
 | `npi_quarantine.csv` | `npi` | *matched* | Finds the prospect by NPI, by its digits only. |
 | | `quarantine_reason` | *left out* | Free text about an identity problem. |
 
@@ -61,7 +61,7 @@ A value is a label only if both of these are true, by the word lists in `scripts
 - Every word is in `LABEL_WORDS`, so `Unknown Creek Clinic` is kept.
 - It says that the value is missing. It is a single word, holds one of `MISSING_WORDS`, ends in one of `MISSING_LAST_WORDS`, or names only an arrangement, such as `Private Practice`. So `N/A (Not Provided)` is a label, and `First State Clinic` is kept.
 
-The lists are not complete, so check the practices in a preview for others. A US state or territory code in `state` is never a label, so `ID` stays Idaho.
+The lists are not complete, so check the practices in a preview for others. A US state or territory code in `state` is never a label, so `ID` stays Idaho. Neither is a code in another Unicode form. One with circled letters is not read as blank, so the [form check](#practices-firms-and-places) holds it.
 
 ## Refusals
 
@@ -90,9 +90,10 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
 | `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `unreviewed_text` | The `facility_name`, `group_name`, `city` or `state`, or the `firm_name` of an `RCM` link, does not have the [form of a name](#practices-firms-and-places). This usually [stops the import](#when-validation-stops-the-import). A prospect that is held as `sensitive_text` never gets this code. |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
-| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Neither exception applies if two [specialties](#specialties) of one ID stop the import. |
+| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Every other prospect also gets this code, without these exceptions, if [validation stops the import](#when-validation-stops-the-import). |
 | `held_prospect` | A working row of a held prospect. |
 
 The other codes only count. They hold nothing:
@@ -127,9 +128,39 @@ A `specialty` is written only if it is in `KNOWN_SPECIALTIES` in `scripts/import
 
 Any other value is left blank. If the resolver accepts the prospect, it keeps its other fields and counts as `specialty_pending_review`. `convertProviderExports` returns a private reference to it in `specialtyPendingReview`, with the same three parts as a [summary's](#sales-summaries). Its `field` is always `specialty`, and its `prospectId` is in the private `prospects.csv`. The command does not print it. A specialty that the screen finds sensitive holds the prospect as `sensitive_text` instead, and gets no reference.
 
-If the rows of one ID have different specialties and one is not known, blanking it could make the rows equal, so the ID is held as `multiple_facts`. That hold can also hold a prospect with `Yes` in `do_not_contact`, as `held_namesake`. The import would then miss a `Yes`, so every other prospect is held as `held_suppression`, and an import stops with `no_accepted_rows`. It also stops if the resolver rejects the prospect with the `Yes` only as `ambiguous_rcm_firm`, because a company already in the CRM can settle which firm it is. Correct the specialties and convert again.
+If the rows of one ID have different specialties and one is not known, blanking it could make the rows equal, so the ID is held as `multiple_facts`. That hold can also hold another prospect as `held_namesake`. If the import could read that one, [it stops](#when-validation-stops-the-import). Correct the specialties and convert again.
 
 The list holds the specialties of the fixtures and the app, so a real one such as Neurology is flagged until somebody adds it.
+
+### Practices, firms and places
+
+These values decide which practice the import finds and which channels a `Yes` in `do_not_contact` closes. Blanking one could lose that `Yes`, so a value without the right form holds the prospect as `unreviewed_text`, and the private `held` list has its row. The checks are in `scripts/import/providerExportText.ts`:
+
+- `facility_name`, `group_name` and `firm_name` have at most 8 words and 80 characters, and only letters, digits, spaces and `& ' ’ . , - / ( )`. One word is `firm` or in `ENTITY_WORDS`, such as Clinic or Partners.
+- `city` has at most 4 words and 40 characters, and only letters, spaces and `. ' ’ -`.
+- None of these has a word in `SENTENCE_WORDS`, such as `her`, `was` or `after`.
+- `state` is a US state or territory code of exactly two letters.
+
+How a value is read:
+
+- Letters and digits of any alphabet count, and so do combining accents. Upper and lower case, and Unicode compatibility forms such as full-width letters, count the same.
+- The limits on characters and length hold for the value as it is in the export and for its Unicode NFKC form. So a symbol such as `™` fails, although its NFKC form is two letters.
+- Words are read from the NFKC form. Every character that is not a letter, digit or accent ends a word, with two exceptions. An apostrophe does not, so `it's` is read as `its`. Neither does a period between single letters or digits, so `P.L.L.C.` is one word and `St.Mary` is two.
+- The output keeps the spelling of the export, with each run of spaces as one space and none at the ends.
+
+The checks cannot tell every name from a phrase:
+
+- A short phrase without a word in `SENTENCE_WORDS` can pass, such as `Call Synthetic Clinic`. Check the practices, firms and cities in a preview.
+- A real name can be held, such as `Testville Dermatology`, which has no organization word, or `Synthetic Alder DO PLLC`, because `do` is in `SENTENCE_WORDS`. So is a state that is spelled out. Correct the export, or add the organization word to `ENTITY_WORDS`. A word there also holds a prospect whose [person name](#names) has it.
+
+#### When validation stops the import
+
+If the import could read a prospect that is held only because of [two specialties](#specialties) of one ID or an unreviewed practice, firm or place, every other prospect is held as `held_suppression`, and the import stops with `no_accepted_rows`. This also covers the `held_namesake` of such a prospect. Any of them can protect somebody else, not only one with a `Yes` in `do_not_contact`:
+
+- It can have the phone or email of the practice that the `Yes` of a colleague closes.
+- The CRM can already restrict the person. The import would then link them to the practice, which closes its channels. The export does not show this, so no such prospect is safe to leave out.
+
+The import could read a prospect if the resolver accepts it in an empty CRM, or rejects it only as `duplicate_row` or `ambiguous_rcm_firm`, because a company already in the CRM can settle which firm it is. One that it rejects for another reason, such as a malformed score, does not stop the import. Correct the row and convert again.
 
 ### Names
 

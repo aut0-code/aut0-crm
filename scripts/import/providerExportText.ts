@@ -71,6 +71,10 @@ const STATE_CODES = toWordSet(
 // ID is Idaho here, although "id" is also a missing-value word.
 export const isStateCode = (text: string) => STATE_CODES.has(normalize(text));
 
+/** The output keeps the text as it is written, so symbols that only normalize to a code fail. */
+export const isPlainStateCode = (text: string) =>
+  /^\p{L}{2}$/u.test(text) && isStateCode(text);
+
 const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
 const NAME_AFFIXES = toWordSet(
   "dr doctor prof professor mr mrs ms miss mx jr sr ii iii iv esq",
@@ -121,6 +125,57 @@ export const splitName = (name: string) => {
     parts.every((part) => NAME_PART.test(part) && !isNotPersonal(part));
   return parts.length === 2 && isPlain ? parts : null;
 };
+
+const SENTENCE_WORDS = toWordSet(
+  "i me he him his she her hers they them their it its you your we who whom",
+  "whose this that these those is are was were be been being has have had do",
+  "does did would could should must cannot to from with without about as into",
+  "after before under until during since because while when where if but than",
+  "then so not",
+);
+
+type NameForm = { characters: RegExp; maxLength: number; maxWords: number };
+
+const ORGANIZATION_FORM: NameForm = {
+  characters: /^[\p{L}\p{M}\p{Nd} &'’.,()/-]+$/u,
+  maxLength: 80,
+  maxWords: 8,
+};
+const PLACE_FORM: NameForm = {
+  characters: /^[\p{L}\p{M} '’.-]+$/u,
+  maxLength: 40,
+  maxWords: 4,
+};
+
+/** Letters with a period between them are one word, as in P.L.L.C. */
+const INITIALS =
+  /(?<![\p{L}\p{M}\p{N}])[\p{L}\p{N}](?:\.[\p{L}\p{N}])+(?![\p{L}\p{M}\p{N}])/gu;
+
+const readNameWords = (text: string, form: NameForm) => {
+  const name = normalize(text);
+  const words = name
+    .replace(INITIALS, (initials) => initials.replaceAll(".", ""))
+    .replace(/['’]/g, "")
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+  const isName =
+    // The output keeps the text as it is written, which can differ from its NFKC form.
+    [text, name].every(
+      (value) => form.characters.test(value) && value.length <= form.maxLength,
+    ) &&
+    words.length > 0 &&
+    words.length <= form.maxWords &&
+    !words.some((word) => SENTENCE_WORDS.has(word));
+  return isName ? words : null;
+};
+
+export const isOrganizationName = (text: string) =>
+  readNameWords(text, ORGANIZATION_FORM)?.some(
+    (word) => word === "firm" || ENTITY_WORDS.has(word),
+  ) ?? false;
+
+export const isPlaceName = (text: string) =>
+  readNameWords(text, PLACE_FORM) !== null;
 
 const canHoldPathOrIdentifier = (word: string) => /[\d/_=]/.test(word);
 
