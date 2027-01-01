@@ -92,12 +92,15 @@ type GoogleExchange = {
   grant: GoogleGrant;
 };
 
+type GoogleRefresh = { ok: true; grant: GoogleGrant };
+
 export type GoogleOAuthProvider = {
   exchangeCode(input: {
     code: string;
     redirectUri: string;
     codeVerifier: string;
   }): Promise<GoogleExchange | ProviderFailure>;
+  refreshGrant?(grant: GoogleGrant): Promise<GoogleRefresh | ProviderFailure>;
   revokeGrant(grant: GoogleGrant): Promise<{ ok: true } | ProviderFailure>;
   readWithGrant(input: {
     accountEmail: string;

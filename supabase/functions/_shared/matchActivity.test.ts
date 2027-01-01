@@ -253,6 +253,21 @@ describe("an email that names no single person", () => {
     });
   });
 
+  it("refuses a subject on a held meeting", async () => {
+    await capture();
+
+    await expect(
+      database.query(
+        `update public.crm_match_queue
+         set source = 'google_calendar', channel = 'meeting', source_url = null, subject = $1`,
+        [SUBJECT],
+      ),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_match_queue_subject_check",
+    });
+  });
+
   it("logs a direct unique reply for one person", async () => {
     const report = await capture({ from: JANE });
 

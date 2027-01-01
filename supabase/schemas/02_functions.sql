@@ -1605,8 +1605,113 @@ begin
 end;
 $$;
 
--- Links a held message to one person or one practice and logs it as activity. The first resolution
--- is final: a repeat returns its event, and another target is refused. It opens no deal.
+-- Logs a held meeting on the person a reviewer chose, with its teammates that still exist. Capture logs
+-- every other known guest with their own response, so the activity does not name them. An acceptance
+-- counts first, then the last response of the person's own address, then that of the held guest. It
+-- reuses the person's own activity if that still shows the held meeting. Capture logs no unchanged
+-- state, so that activity can be older than the held version, but not if a full guest list has since
+-- removed one of its teammates. As in calendar capture, an acceptance counts as interest once for each
+-- series.
+create or replace function crm_private.log_held_meeting(
+  p_event jsonb,
+  p_contact_id bigint,
+  p_interest text,
+  p_participant_ids jsonb
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_logged public.crm_activity_events;
+  v_own_label constant text := (
+    select case held.response
+      when 'accepted' then 'Meeting accepted'
+      when 'tentative' then 'Meeting tentatively accepted'
+      when 'declined' then 'Meeting declined'
+      when 'needsAction' then 'Meeting invitation pending'
+    end
+    from jsonb_to_recordset(p_participant_ids) as held(kind text, id bigint, response text)
+    where held.kind = 'contact' and held.id = p_contact_id
+  );
+  -- A partial guest list can leave out teammates, so they do not tell two states apart.
+  v_teammates constant text := '; team member IDs .*$';
+  v_summary constant text := case
+    when v_own_label is null or p_event ->> 'summary' like 'Meeting accepted: %' then p_event ->> 'summary'
+    else v_own_label || substring(p_event ->> 'summary' from ': .*$')
+  end;
+  v_held_state constant text := regexp_replace(v_summary, v_teammates, '');
+  v_logged_state text;
+  v_event jsonb := p_event || jsonb_build_object(
+    'source', 'google_calendar', 'channel', 'meeting', 'contact_id', p_contact_id, 'summary', v_summary
+  );
+  v_event_id bigint;
+begin
+  select * into v_logged
+  from public.crm_activity_events as stored
+  where stored.source = 'google_calendar'
+    and split_part(stored.source_event_id, '.', 1) = split_part(p_event ->> 'source_event_id', '.', 1)
+    and stored.contact_id = p_contact_id
+  order by stored.occurred_at desc, stored.id desc
+  limit 1;
+  v_logged_state := regexp_replace(v_logged.summary, v_teammates, '');
+  if (
+      v_logged_state = v_held_state
+      and not exists (
+        select 1
+        from public.crm_activity_participants as participant
+        where participant.event_id = v_logged.id
+          and participant.sales_id is not null
+          and not p_participant_ids @> jsonb_build_array(
+            jsonb_build_object('kind', 'sale', 'id', participant.sales_id)
+          )
+      )
+    )
+    or (
+      v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
+      and v_logged_state ~ (case
+        when v_held_state like 'Meeting accepted: %' then '^Meeting accepted: '
+        else '^Meeting (accepted|tentatively accepted|declined|invitation pending): '
+      end)
+    )
+  then
+    v_event := v_event || jsonb_build_object(
+      'source_event_id', v_logged.source_event_id,
+      'direction', v_logged.direction,
+      'occurred_at', v_logged.occurred_at
+    );
+  end if;
+
+  if p_interest is not null and not exists (
+    select 1
+    from public.crm_activity_events as stored
+    where stored.source = 'google_calendar'
+      and split_part(stored.source_event_id, '.', 2) = split_part(p_event ->> 'source_event_id', '.', 2)
+      and stored.contact_id = p_contact_id
+      and stored.interest is not null
+  ) then
+    select logged.event_id into strict v_event_id
+    from public.log_crm_interest(v_event || jsonb_build_object('interest', p_interest)) as logged;
+  else
+    select logged.event_id into strict v_event_id from public.log_crm_activity(v_event) as logged;
+  end if;
+
+  insert into public.crm_activity_participants (event_id, contact_id, sales_id)
+  select v_event_id, p_contact_id, null
+  union all
+  select v_event_id, null, sale.id
+  from jsonb_to_recordset(p_participant_ids) as held(kind text, id bigint)
+  join public.sales as sale on held.kind = 'sale' and sale.id = held.id
+  on conflict do nothing;
+
+  return v_event_id;
+end;
+$$;
+
+-- Links a held email to one person or one practice, or a held meeting to one person, and logs it as
+-- activity. The first resolution is final: a repeat returns its event, and another target is refused.
+-- An email opens no deal. An accepted meeting records interest, which can open one.
 create or replace function public.resolve_crm_match(
   p_item_id bigint,
   p_contact_id bigint,
@@ -1619,7 +1724,15 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_is_meeting constant boolean := exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.id = p_item_id
+      and item.source = 'google_calendar'
+      and item.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  );
   v_item public.crm_match_queue;
+  v_event jsonb;
   v_event_id bigint;
 begin
   if not crm_private.is_crm_member()
@@ -1635,8 +1748,15 @@ begin
       message = 'a resolution names one person or one practice and a reason without sensitive details',
       hint = 'crm_match_invalid';
   end if;
+  if v_is_meeting and p_contact_id is null then
+    raise exception using
+      errcode = '22023', message = 'a meeting resolves to one person', hint = 'crm_match_invalid';
+  end if;
 
-  -- Gmail capture takes this lock before any row lock, so the same order here cannot deadlock with it.
+  -- Capture takes its lock before any row lock, so the same order here cannot deadlock with it.
+  if v_is_meeting then
+    perform pg_advisory_xact_lock(hashtext('crm_calendar_capture'));
+  end if;
   perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
   select * into v_item
   from public.crm_match_queue as item
@@ -1665,8 +1785,7 @@ begin
     resolved_at = now()
   where item.id = v_item.id;
 
-  select logged.event_id into strict v_event_id
-  from public.log_crm_activity(jsonb_build_object(
+  v_event := jsonb_build_object(
     'source', v_item.source,
     'source_event_id', v_item.source_event_id,
     'channel', v_item.channel,
@@ -1676,18 +1795,26 @@ begin
     'source_url', v_item.source_url,
     'contact_id', p_contact_id,
     'company_id', p_company_id
-  )) as logged;
+  );
+  if v_is_meeting then
+    select crm_private.log_held_meeting(v_event, p_contact_id, held.interest, held.participant_ids)
+    into strict v_event_id
+    from crm_private.calendar_held_meetings as held
+    where held.item_id = v_item.id;
+  else
+    select logged.event_id into strict v_event_id from public.log_crm_activity(v_event) as logged;
 
-  update public.crm_activity_events as event
-  set subject = v_item.subject
-  where event.id = v_event_id
-    and event.subject is null
-    and v_item.subject is not null;
+    update public.crm_activity_events as event
+    set subject = v_item.subject
+    where event.id = v_event_id
+      and event.subject is null
+      and v_item.subject is not null;
 
-  if p_contact_id is not null then
-    insert into public.crm_activity_participants (event_id, contact_id)
-    values (v_event_id, p_contact_id)
-    on conflict do nothing;
+    if p_contact_id is not null then
+      insert into public.crm_activity_participants (event_id, contact_id)
+      values (v_event_id, p_contact_id)
+      on conflict do nothing;
+    end if;
   end if;
 
   update public.crm_match_queue as item set event_id = v_event_id, has_logged_event = true where item.id = v_item.id;
@@ -3610,6 +3737,119 @@ begin
   where id = v_request.id
   returning * into v_request;
   return v_request;
+end;
+$$;
+
+-- SECURITY DEFINER: members cannot write customers or requests. Each call returns the customer's current link,
+-- and a pending request is resent under its own id. A key names the customer it linked, and replays only for it.
+CREATE OR REPLACE FUNCTION "public"."execute_customer_setup"("p_request_key" "text", "p_setup_id" bigint, "p_expected_version" integer) RETURNS TABLE("setup_id" bigint, "customer_id" bigint, "link_state" "text", "app_org_id" "text", "request_id" "uuid", "replayed" boolean)
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_request_hash text;
+  v_claim record;
+  v_setup public.crm_customer_setups;
+  v_customer public.crm_customers;
+  v_request public.crm_customer_setup_requests;
+  v_response jsonb;
+  v_org_id text;
+begin
+  if not crm_private.is_crm_member()
+    or 'agent' in (auth.jwt() -> 'app_metadata' ->> 'actor_type', auth.jwt() -> 'app_metadata' ->> 'crm_role')
+    or not exists (
+      select 1
+      from auth.users as account
+      where account.id = auth.uid()
+        and account.raw_app_meta_data ->> 'actor_type' is distinct from 'agent'
+        and account.raw_app_meta_data ->> 'crm_role' is distinct from 'agent'
+        and account.deleted_at is null
+        and (account.banned_until is null or account.banned_until <= now())
+    )
+  then
+    raise exception using
+      errcode = '42501', message = 'only a CRM teammate can link a customer', hint = 'crm_customer_setup_forbidden';
+  end if;
+  if (p_setup_id is not null and p_expected_version >= 1) is not true then
+    raise exception using errcode = '22023', message = 'invalid customer setup version';
+  end if;
+
+  v_request_hash := crm_private.request_payload_hash(jsonb_build_object(
+    'setup_id', p_setup_id, 'expected_version', p_expected_version
+  ));
+  select * into v_claim
+  from crm_private.claim_request_key('execute_customer_setup', p_request_key, v_request_hash);
+
+  -- Locked before the setup, in the order that saving a setup and merging contacts use.
+  perform
+  from public.crm_customers as customer
+  where customer.id = (select setup.customer_id from public.crm_customer_setups as setup where setup.id = p_setup_id)
+  for update;
+  select setup.* into v_setup
+  from public.crm_customer_setups as setup
+  where setup.id = p_setup_id
+    and setup.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  for update;
+  if not found then
+    raise exception using
+      errcode = '22023', message = 'customer setup not found', hint = 'crm_customer_setup_not_found';
+  end if;
+  if v_claim.replayed and v_claim.result_entity_id is distinct from v_setup.customer_id then
+    raise exception using
+      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+  end if;
+  select customer.* into v_customer
+  from public.crm_customers as customer
+  where customer.id = v_setup.customer_id
+  for update;
+
+  select request.* into v_request
+  from public.crm_customer_setup_requests as request
+  where request.customer_id = v_setup.customer_id and request.kind = 'link_customer'
+  order by request.attempt desc
+  limit 1
+  for update;
+  v_org_id := coalesce(v_customer.app_org_id, v_request.app_org_id);
+
+  if v_org_id is null and not v_claim.replayed then
+    if v_request.state is distinct from 'pending' then
+      if v_setup.version <> p_expected_version then
+        raise exception using
+          errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+      end if;
+      if v_setup.status <> 'open' or v_setup.customer_id is null then
+        raise exception using
+          errcode = '22023', message = 'customer setup is not confirmed', hint = 'crm_customer_setup_not_ready';
+      end if;
+
+      insert into public.crm_customer_setup_requests as request (
+        setup_id, customer_id, kind, attempt, requested_by_sales_id, fixture_run_id
+      ) values (
+        v_setup.id, v_setup.customer_id, 'link_customer', coalesce(v_request.attempt, 0) + 1,
+        (select member.id from public.sales as member where member.user_id = auth.uid()), v_setup.fixture_run_id
+      )
+      returning request.* into v_request;
+    end if;
+
+    v_response := crm_private.call_aut0_app('link_customer', v_request.request_id, v_request.fixture_run_id);
+    if v_response is not null then
+      select * into v_request from public.record_aut0_app_response(v_response);
+      v_org_id := v_request.app_org_id;
+    end if;
+  end if;
+
+  if not v_claim.replayed then
+    perform crm_private.complete_request_key(
+      'execute_customer_setup', p_request_key, v_request_hash, 'crm_customers', v_setup.customer_id,
+      coalesce(v_request.request_id, gen_random_uuid())
+    );
+  end if;
+  return query select
+    v_setup.id, v_setup.customer_id,
+    case when v_org_id is null then v_request.state else 'linked' end,
+    v_org_id,
+    case when v_org_id is null or v_request.state <> 'failed' then v_request.request_id end,
+    v_claim.replayed;
 end;
 $$;
 

@@ -51,7 +51,8 @@ alter table public.crm_activity_events
 
 alter table public.crm_match_queue
   add column subject text
-    constraint crm_match_queue_subject_check check (subject is null or crm_private.is_email_subject(subject));
+    constraint crm_match_queue_subject_check
+    check (subject is null or (channel = 'email' and crm_private.is_email_subject(subject)));
 
 create or replace function public.resolve_crm_match(
   p_item_id bigint,
@@ -65,7 +66,15 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_is_meeting constant boolean := exists (
+    select 1
+    from public.crm_match_queue as item
+    where item.id = p_item_id
+      and item.source = 'google_calendar'
+      and item.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  );
   v_item public.crm_match_queue;
+  v_event jsonb;
   v_event_id bigint;
 begin
   if not crm_private.is_crm_member()
@@ -81,8 +90,15 @@ begin
       message = 'a resolution names one person or one practice and a reason without sensitive details',
       hint = 'crm_match_invalid';
   end if;
+  if v_is_meeting and p_contact_id is null then
+    raise exception using
+      errcode = '22023', message = 'a meeting resolves to one person', hint = 'crm_match_invalid';
+  end if;
 
-  -- Gmail capture takes this lock before any row lock, so the same order here cannot deadlock with it.
+  -- Capture takes its lock before any row lock, so the same order here cannot deadlock with it.
+  if v_is_meeting then
+    perform pg_advisory_xact_lock(hashtext('crm_calendar_capture'));
+  end if;
   perform pg_advisory_xact_lock(hashtext('crm_gmail_capture'));
   select * into v_item
   from public.crm_match_queue as item
@@ -111,8 +127,7 @@ begin
     resolved_at = now()
   where item.id = v_item.id;
 
-  select logged.event_id into strict v_event_id
-  from public.log_crm_activity(jsonb_build_object(
+  v_event := jsonb_build_object(
     'source', v_item.source,
     'source_event_id', v_item.source_event_id,
     'channel', v_item.channel,
@@ -122,18 +137,26 @@ begin
     'source_url', v_item.source_url,
     'contact_id', p_contact_id,
     'company_id', p_company_id
-  )) as logged;
+  );
+  if v_is_meeting then
+    select crm_private.log_held_meeting(v_event, p_contact_id, held.interest, held.participant_ids)
+    into strict v_event_id
+    from crm_private.calendar_held_meetings as held
+    where held.item_id = v_item.id;
+  else
+    select logged.event_id into strict v_event_id from public.log_crm_activity(v_event) as logged;
 
-  update public.crm_activity_events as event
-  set subject = v_item.subject
-  where event.id = v_event_id
-    and event.subject is null
-    and v_item.subject is not null;
+    update public.crm_activity_events as event
+    set subject = v_item.subject
+    where event.id = v_event_id
+      and event.subject is null
+      and v_item.subject is not null;
 
-  if p_contact_id is not null then
-    insert into public.crm_activity_participants (event_id, contact_id)
-    values (v_event_id, p_contact_id)
-    on conflict do nothing;
+    if p_contact_id is not null then
+      insert into public.crm_activity_participants (event_id, contact_id)
+      values (v_event_id, p_contact_id)
+      on conflict do nothing;
+    end if;
   end if;
 
   update public.crm_match_queue as item set event_id = v_event_id, has_logged_event = true where item.id = v_item.id;
