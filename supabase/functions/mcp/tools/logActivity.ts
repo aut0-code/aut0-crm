@@ -15,6 +15,12 @@ import {
   runTaskCommand,
 } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
+import {
+  claimRequest,
+  isFinerThanMicroseconds,
+  timedPayloads,
+  toMicroseconds,
+} from "../requestClaims.ts";
 import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
 import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
@@ -122,9 +128,11 @@ type ActivityTargets = Pick<
   "provider_id" | "organization_id" | "deal_id"
 >;
 
+const TIME_RULE =
+  "occurred_at must be a real ISO 8601 time with an offset, to the microsecond at most, and at most 24 hours ahead";
+
 const FIELD_RULES: Partial<Record<FieldError["field"], string>> = {
-  occurred_at:
-    "occurred_at must be a real ISO 8601 time with an offset, to the microsecond at most, and at most 24 hours ahead",
+  occurred_at: TIME_RULE,
   source_url:
     "source_url must be a private Google Mail or Calendar link, without a sharing token",
   summary: `summary must have 1 to ${MAX_SUMMARY_LENGTH} characters`,
@@ -156,7 +164,8 @@ export function checkContent(
   const result = validateSalesSummary({
     ...REQUIRED_FIELD_FILLERS,
     direction,
-    occurred_at,
+    // A finer time may belong to a saved key, so assertStorableTime refuses it only after the key check.
+    occurred_at: toMicroseconds(occurred_at),
     summary,
     ...(source_url !== undefined && { source_url }),
   });
@@ -168,6 +177,14 @@ export function checkContent(
     throw new RefusedRequest(`${rules.join(". ")}.`);
   }
   return result.record;
+}
+
+export function assertStorableTime({
+  occurred_at,
+}: Pick<ActivityInput, "occurred_at">) {
+  if (isFinerThanMicroseconds(occurred_at)) {
+    throw new RefusedRequest(`${TIME_RULE}.`);
+  }
 }
 
 export async function assertVisibleTargets(
@@ -273,6 +290,7 @@ async function recordEvent(
   input: ActivityInput,
   event: object,
 ): Promise<number> {
+  assertStorableTime(input);
   await assertVisibleTargets(query, input);
   await assertResolvedChannel(query, input);
   await assertActiveOwner(query, input.follow_up?.owner_sales_id);
@@ -301,17 +319,17 @@ async function logOnce(
     deal_id: input.deal_id,
   };
   const task = followUpTask(input);
-  const request = [
-    OPERATION,
-    request_key,
-    JSON.stringify({ ...facts, follow_up: task }),
-  ];
+  const { payload, legacyPayload } = timedPayloads(
+    { ...facts, follow_up: task },
+    input.occurred_at,
+  );
   // Before the target checks, because a merge or a deletion can remove an original target.
-  const [{ replayed, result_entity_id }] = (await query(
-    `select replayed, result_entity_id
-     from crm_private.claim_request_key($1, $2, crm_private.request_payload_hash($3::jsonb))`,
-    request,
-  )) as { replayed: boolean; result_entity_id: number }[];
+  const { replayed, result_entity_id } = await claimRequest(query, {
+    operation: OPERATION,
+    key: request_key,
+    payload,
+    legacyPayload,
+  });
 
   let event_id = result_entity_id;
   if (replayed) {
@@ -328,7 +346,7 @@ async function logOnce(
       `select crm_private.complete_request_key(
          $1, $2, crm_private.request_payload_hash($3::jsonb), 'crm_activity_events', $4, gen_random_uuid()
        )`,
-      [...request, event_id],
+      [OPERATION, request_key, JSON.stringify(payload), event_id],
     );
   }
   if (!task) return { event_id, task_id: null, replayed };
