@@ -146,6 +146,7 @@ export const RUN_TABLES = [
   marked("public.companies"),
   marked("public.tags"),
   marked("public.crm_import_batches"),
+  marked("public.crm_google_accounts", "account_id"),
   marked("public.sales"),
   accountRow("public.user_invitations", "user_id"),
   { ...accountRow("auth.identities", "user_id"), keySql: "id::text" },

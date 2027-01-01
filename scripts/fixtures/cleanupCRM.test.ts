@@ -55,6 +55,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.companies": 3,
   "public.tags": 0,
   "public.crm_import_batches": 0,
+  "public.crm_google_accounts": 0,
   "public.sales": 3,
   "public.user_invitations": 0,
   "auth.identities": 3,
@@ -307,6 +308,8 @@ describe("previewCleanup", () => {
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
+      insert into public.crm_google_accounts (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id)
+      select encode(sha256('member@example.invalid'), 'hex'), 'member@example.invalid', ${memberOf(RUN)}, '{}', 'reconnect_needed', now(), '${RUN}';
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -326,6 +329,7 @@ describe("previewCleanup", () => {
       "crm_private.gmail_message_copies": 1,
       "crm_private.gmail_held_participants": 1,
       "public.crm_match_queue": 1,
+      "public.crm_google_accounts": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
       "public.crm_customers": 1,
