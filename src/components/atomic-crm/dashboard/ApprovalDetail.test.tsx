@@ -30,6 +30,7 @@ const session = vi.hoisted(() => {
     member: null as Member | null,
     isServerDown: false,
     openRequests: 0,
+    readGate: null as Promise<void> | null,
     decisionGate: null as Promise<void> | null,
     decisionRequests: [] as Record<string, unknown>[],
   };
@@ -40,6 +41,7 @@ vi.mock("../providers/supabase/supabase", async () => {
     auth: { persistSession: false },
     global: {
       fetch: async (input, init) => {
+        await session.readGate;
         if (session.isServerDown) return new Response(null, { status: 403 });
         const { pathname, search } = new URL(String(input));
         if (pathname.endsWith("/rpc/decide_outreach_draft")) {
@@ -218,6 +220,11 @@ const expectDecision = (sentence: string) =>
 
 const reasonField = () => page.getByLabelText("Reason (optional)");
 
+const expectLoadError = async (message: string) => {
+  await expectText(page.getByRole("alert"), message);
+  await expect.element(button("Retry")).toBeVisible();
+};
+
 const approvalsLink = () =>
   page
     .getByRole("navigation", { name: "Main" })
@@ -225,6 +232,7 @@ const approvalsLink = () =>
 
 beforeEach(async () => {
   session.isServerDown = false;
+  session.readGate = null;
   session.decisionGate = null;
   session.decisionRequests = [];
   await commands.resetApprovals();
@@ -1085,6 +1093,179 @@ describe("Sidebar count after another session changes the drafts", () => {
 
     await expect.element(button("Approve")).toBeVisible();
     await expect.element(approvalsLink()).toHaveTextContent("Approvals2");
+  });
+});
+
+describe.each(VIEWPORTS)(
+  "Failed refresh of the list on $surface",
+  ({ surface, width, height }) => {
+    const isPhone = surface === "mobile";
+    const emptyState = () =>
+      page.getByText("No drafts are waiting for approval");
+
+    beforeEach(async () => {
+      await page.viewport(width, height);
+    });
+
+    const leaveApprovals = async () => {
+      if (!isPhone) {
+        await page.getByRole("link", { name: "Today" }).click();
+        await expect.element(region("Draft review")).not.toBeInTheDocument();
+      }
+      await waitForRequests();
+    };
+    const returnToApprovals = async () => {
+      if (isPhone) window.dispatchEvent(new Event("visibilitychange"));
+      else await approvalsLink().click();
+    };
+
+    it("shows the error in place of an earlier empty queue", async () => {
+      await openAs(AVERY, "/approvals");
+      await expect.element(emptyState()).toBeVisible();
+      await leaveApprovals();
+      await prepare([write(JORDAN, "Intro")]);
+      session.isServerDown = true;
+
+      await returnToApprovals();
+
+      await expectLoadError("Approvals could not be loaded.");
+      await expect.element(emptyState()).not.toBeInTheDocument();
+
+      session.isServerDown = false;
+      await button("Retry").click();
+
+      await expectText(region("Pending").getByRole("link"), "Intro");
+      await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("does not call the queue empty while it is still refreshing", async () => {
+      await openAs(AVERY, "/approvals");
+      await expect.element(emptyState()).toBeVisible();
+      await leaveApprovals();
+      let answer = () => {};
+      session.readGate = new Promise((resolve) => {
+        answer = resolve;
+      });
+
+      await returnToApprovals();
+
+      await expect
+        .element(region(isPhone ? "Pending" : "Draft review"))
+        .toBeVisible();
+      await expect.element(emptyState()).not.toBeInTheDocument();
+
+      answer();
+
+      await expect.element(emptyState()).toBeVisible();
+    });
+
+    it("shows the error in place of earlier pending drafts and opens none", async () => {
+      const message = write(JORDAN, "Intro");
+      await prepare([message]);
+      await openAs(AVERY, "/approvals");
+      await expect.element(region("Pending").getByRole("link")).toBeVisible();
+      if (!isPhone) await expectMessage(message.body);
+      await leaveApprovals();
+      session.isServerDown = true;
+
+      await returnToApprovals();
+
+      await expectLoadError("Approvals could not be loaded.");
+      await expect.element(region("Pending")).not.toBeInTheDocument();
+      await expect.element(region("Message")).not.toBeInTheDocument();
+      await expect.element(emptyState()).not.toBeInTheDocument();
+
+      session.isServerDown = false;
+      await button("Retry").click();
+
+      await expectText(region("Pending").getByRole("link"), "Intro");
+      if (!isPhone) await expectMessage(message.body);
+    });
+  },
+);
+
+describe("Failed refresh of an open draft", () => {
+  const message = write(JORDAN, "Intro");
+
+  beforeEach(async () => {
+    await page.viewport(1280, 800);
+  });
+
+  it("shows the error in place of the earlier text until Retry succeeds", async () => {
+    const draft = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft.draft_id}`);
+    await expectMessage(message.body);
+    await waitForRequests();
+    await revise(draft, [write(JORDAN, "Second intro")]);
+    session.isServerDown = true;
+
+    await button("Refresh").click();
+
+    const review = region("Draft review");
+    await expectText(
+      review.getByRole("alert"),
+      "This draft could not be loaded.",
+    );
+    await expect.element(region("Message")).not.toBeInTheDocument();
+    await expect.element(decisionButtons()).not.toBeInTheDocument();
+
+    session.isServerDown = false;
+    await review.getByRole("button", { name: "Retry" }).click();
+
+    await expectMessage(write(JORDAN, "Second intro").body);
+    await expect.element(button("Approve")).toBeEnabled();
+  });
+
+  it("still says that the decision was saved when only the reload fails", async () => {
+    const draft = await prepare([message]);
+    let saveDecision = () => {};
+    session.decisionGate = new Promise((resolve) => {
+      saveDecision = resolve;
+    });
+    await openAs(AVERY, `/approvals/${draft.draft_id}`);
+    await button("Approve").click();
+    await expect.poll(() => session.decisionRequests).toHaveLength(1);
+    await waitForRequests();
+    session.isServerDown = true;
+
+    saveDecision();
+
+    const review = region("Draft review");
+    await expectText(review.getByRole("alert"), "The decision was saved");
+    await expectMessage(message.body);
+    expect(await readDecisions()).toMatchObject([
+      { ...draft, decision: "approved" },
+    ]);
+
+    session.isServerDown = false;
+    await button("Reload the draft").click();
+
+    await expectDecision("Version 1 was approved");
+  });
+
+  it("keeps the refusal when the new version cannot be loaded", async () => {
+    const draft = await prepare([message]);
+    await openAs(AVERY, `/approvals/${draft.draft_id}`);
+    await expect.element(button("Approve")).toBeEnabled();
+    await waitForRequests();
+    await revise(draft, [write(JORDAN, "Second intro")]);
+    await button("Approve").click();
+    await expect.element(button("Load the new version")).toBeEnabled();
+    await waitForRequests();
+    session.isServerDown = true;
+
+    await button("Load the new version").click();
+
+    const refusal = region("Draft review").getByRole("alert");
+    await expectText(refusal, "This draft could not be loaded.");
+    await expectText(refusal, "Nothing was approved or sent.");
+
+    session.isServerDown = false;
+    await button("Load the new version").click();
+
+    await expectMessage(write(JORDAN, "Second intro").body);
+    await expect.element(button("Approve")).toBeEnabled();
+    expect(await readDecisions()).toEqual([]);
   });
 });
 

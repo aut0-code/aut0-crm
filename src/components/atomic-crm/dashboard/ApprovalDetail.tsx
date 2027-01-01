@@ -1,9 +1,4 @@
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type UseQueryResult,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslate, type Identifier } from "ra-core";
 import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useParams } from "react-router";
@@ -39,7 +34,7 @@ ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
 export type DraftReviewProps = {
   draft: ApprovalDraft;
-  refetch: UseQueryResult<ApprovalDraft | null>["refetch"];
+  refetch: () => Promise<ApprovalDraft | null>;
 };
 
 type ReviewLayout = { Review: ComponentType<DraftReviewProps> };
@@ -55,20 +50,23 @@ const LoadedDraft = ({
   Review,
 }: ReviewLayout & { draftId: number }) => {
   const translate = useTranslate();
+  const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
+  const queryKey = ["approval-draft", draftId];
+  const loadDraft = async () => {
+    const loaded =
+      await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
+    void queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
+    return loaded;
+  };
   const canLoad = isSupabaseBackend() && Number.isSafeInteger(draftId);
   const {
     data: draft,
     error,
     refetch,
   } = useQuery({
-    queryKey: ["approval-draft", draftId],
-    queryFn: async ({ client }) => {
-      const loaded =
-        await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
-      void client.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
-      return loaded;
-    },
+    queryKey,
+    queryFn: loadDraft,
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
     staleTime: Infinity,
@@ -78,8 +76,19 @@ const LoadedDraft = ({
     meta: { persist: false },
   });
 
-  if (draft) return <Review draft={draft} refetch={refetch} />;
-  if (!canLoad || draft === null) {
+  // Leaves a failure to the decision form, which must keep its own message.
+  const reloadDraft = async () => {
+    const loaded = await loadDraft();
+    // Writing to a draft that is no longer open would cache it for its next opening.
+    if (queryClient.getQueryData(queryKey) !== undefined) {
+      void queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, loaded);
+    }
+    return loaded;
+  };
+
+  if (draft && !error) return <Review draft={draft} refetch={reloadDraft} />;
+  if (!canLoad || (draft === null && !error)) {
     return <p>{translate("crm.approvals.not_found")}</p>;
   }
   return (
@@ -230,14 +239,18 @@ const DecisionForm = ({
     networkMode: "always",
     onSuccess: async () => {
       onDecided();
-      const { isSuccess } = await refetch();
-      if (isSuccess) onReloaded();
+      try {
+        await refetch();
+      } catch {
+        return; // The form then shows the "not_refreshed" problem.
+      }
+      onReloaded();
     },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY }),
   });
   const reload = useMutation({
-    mutationFn: () => refetch({ throwOnError: true }),
+    mutationFn: refetch,
     networkMode: "always",
     onSuccess: () => {
       decide.reset();

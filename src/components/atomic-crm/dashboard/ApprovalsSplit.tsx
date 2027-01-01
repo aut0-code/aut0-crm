@@ -36,7 +36,7 @@ export const ApprovalsSplit = () => {
       />
       <div className="flex flex-wrap items-start gap-6">
         <div className="min-w-0 flex-[1_1_320px]">
-          {queue ? (
+          {queue && !error ? (
             <QueuePanel
               queue={queue}
               filters={filters}
@@ -70,8 +70,12 @@ export const FirstPendingRedirect = () => {
   const { queue, error, isFetching } = useApprovalQueue();
   const { search } = useLocation();
 
-  if (!queue && error && !isFetching) return null;
-  if (queue && queue.pending.length === 0) {
+  if (error && !isFetching) return null;
+  // The cached queue can miss a new draft, or name one that was already decided.
+  if (!queue || isFetching) {
+    return <ListSkeleton aria-label={translate("crm.common.loading")} />;
+  }
+  if (queue.pending.length === 0) {
     return (
       <EmptyState
         icon={CircleCheck}
@@ -79,10 +83,6 @@ export const FirstPendingRedirect = () => {
         description={translate("crm.approvals.empty_description")}
       />
     );
-  }
-  // The cached queue can name a draft that someone else already decided.
-  if (!queue || isFetching) {
-    return <ListSkeleton aria-label={translate("crm.common.loading")} />;
   }
   return (
     <Navigate

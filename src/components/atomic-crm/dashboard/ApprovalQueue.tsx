@@ -27,15 +27,16 @@ const SHOWN_ADDRESS_COUNT = 2;
 
 export const ApprovalQueue = () => {
   const translate = useTranslate();
-  const { queue, error, refetch } = useApprovalQueue();
+  const { queue, error, isFetching, refetch } = useApprovalQueue();
 
   return (
     <ApprovalPage title={translate("crm.approvals.title")}>
-      {queue ? (
+      {queue && !error ? (
         <>
           <QueueSection
             title={translate("crm.approvals.pending")}
             items={queue.pending}
+            isFetching={isFetching}
           />
           {queue.decided.length > 0 && (
             <QueueSection
@@ -64,15 +65,19 @@ const FROM_QUEUE: ApprovalLinkState = { isFromQueue: true };
 const QueueSection = ({
   title,
   items,
+  isFetching = false,
 }: {
   title: string;
   items: ApprovalQueueItem[];
+  isFetching?: boolean;
 }) => {
   const translate = useTranslate();
   return (
     <section aria-label={title} className="flex flex-col gap-3">
       <h2 className="text-lg leading-[1.45] font-semibold">{title}</h2>
-      {items.length === 0 ? (
+      {items.length === 0 && isFetching ? (
+        <ListSkeleton aria-label={translate("crm.common.loading")} />
+      ) : items.length === 0 ? (
         <EmptyState
           icon={CircleCheck}
           title={translate("crm.approvals.empty")}
