@@ -783,6 +783,16 @@ describe("configuration", () => {
 });
 
 describe("the sender's Google grant", () => {
+  it("sends when the sender also allowed writing calendar events", async () => {
+    const request = toRequest(await approve([recipient(EVENTS)]));
+    await putConnection(SALES, { scopes: [GMAIL_SEND, CALENDAR_WRITE] });
+
+    const answer = await post(request);
+
+    expect(answer.status).toBe(200);
+    expect(sendTestMessage).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [
       "was never connected",
@@ -813,8 +823,11 @@ describe("the sender's Google grant", () => {
       "grant_scope_missing",
     ],
     [
-      "can write calendar events",
-      () => putConnection(SALES, { scopes: [GMAIL_SEND, CALENDAR_WRITE] }),
+      "has a scope that is not a known capability",
+      () =>
+        putConnection(SALES, {
+          scopes: [GMAIL_SEND, "https://mail.google.com/"],
+        }),
       "grant_scope_excessive",
     ],
     [
