@@ -105,7 +105,7 @@ The owner approves each `<designated-account>` and each `<domain>` first. Then a
 
 Send every request below as `POST https://<project-ref>.supabase.co/functions/v1/google-connect` with the header `Authorization: Bearer <access-token>`. A `GET` lists the connections. While any consent setting is invalid, every request except disconnect is refused with 503 `config_invalid`, also the `GET`.
 
-An approver connects a `<designated-account>`. Everybody can connect their own address in an allowed `<domain>`. Agents can do neither.
+An approver connects a `<designated-account>`. Everybody can connect their own address in an allowed `<domain>`. Agents can do neither, and cannot list connections (403 `human_required`).
 
 ### Capabilities and scopes
 
@@ -178,6 +178,7 @@ A refused callback connects nothing new. If Google had already issued a grant, t
 | 502 `provider_error` | Access is valid, but Google could not complete the check | Try again. If it goes on, check that the Gmail API is enabled |
 | 403 `capability_missing` | The account never allowed this capability | Add the capability as described above |
 | 409 `connection_disconnected`, 404 `connection_missing` | The account was disconnected, or never connected | Connect it |
+| 500 `storage_error` | The CRM could not read or save the connection | List the connections to see the current status, then try again. If it goes on, check the database |
 
 ## Disable capture
 
