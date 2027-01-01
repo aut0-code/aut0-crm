@@ -16,7 +16,8 @@ import {
   type DeliverySnapshot,
 } from "../_shared/deliveryPolicy.ts";
 import {
-  GOOGLE_READ_SCOPES,
+  GOOGLE_CAPABILITIES,
+  isCapabilityScope,
   parseAccountEmail,
   toAccountId,
 } from "../_shared/googleConsent.ts";
@@ -32,11 +33,6 @@ import type { HumanPrincipal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
 
 const MAX_BODY_LENGTH = 16_384;
-const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
-const ALLOWED_SCOPES: readonly string[] = [
-  ...GOOGLE_READ_SCOPES,
-  GMAIL_SEND_SCOPE,
-];
 
 const GOOGLE_DELIVERY_ERRORS = {
   test_mode_required: [403, "Google delivery only runs in test mode"],
@@ -158,10 +154,10 @@ const parseSendConnection = (
   ) {
     throw new GoogleDeliveryError("grant_invalid");
   }
-  if (!connection.scopes.includes(GMAIL_SEND_SCOPE)) {
+  if (!connection.scopes.includes(GOOGLE_CAPABILITIES.send_mail)) {
     throw new GoogleDeliveryError("grant_scope_missing");
   }
-  if (!connection.scopes.every((scope) => ALLOWED_SCOPES.includes(scope))) {
+  if (!connection.scopes.every(isCapabilityScope)) {
     throw new GoogleDeliveryError("grant_scope_excessive");
   }
   return connection;

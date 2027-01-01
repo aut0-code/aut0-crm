@@ -666,7 +666,7 @@ describe("ContactList", () => {
     await expect.element(screen.getByText("27 selected")).toBeVisible();
     await screen.getByRole("button", { name: "Previous" }).click();
 
-    await expect.element(rowOf(screen, "Contact 2")).toBeVisible();
+    await expect.element(rowOf(screen, "Contact 26")).toBeVisible();
     await expect.element(selectAll).not.toBeInTheDocument();
   });
 

@@ -847,6 +847,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/googleConsentReturn.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/googleClient.ts",
           "type": "registry:component"
         },
