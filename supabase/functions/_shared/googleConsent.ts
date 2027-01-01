@@ -1,4 +1,4 @@
-import type { Principal } from "./principal.ts";
+import type { HumanPrincipal, Principal } from "./principal.ts";
 
 export const GOOGLE_READ_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -15,6 +15,10 @@ const CONSENT_ERRORS = {
   invalid_input: [400, "Invalid request"],
   config_invalid: [503, "Google connections are not configured"],
   account_not_designated: [403, "This Google account is not designated"],
+  account_owned_elsewhere: [
+    409,
+    "This Google account belongs to another person until they disconnect it",
+  ],
   redirect_uri_not_allowed: [400, "Redirect URI is not allowed"],
   invalid_state: [400, "Unknown consent request"],
   state_expired: [400, "The consent request expired"],
@@ -60,6 +64,10 @@ export type GoogleConsentConfig = {
   authorizationEndpoint: string;
 };
 
+export type GoogleConnectConfig = GoogleConsentConfig & {
+  allowedDomains: readonly string[];
+};
+
 export type GoogleGrant = {
   accessToken: string;
   refreshToken: string | null;
@@ -103,6 +111,8 @@ type ConnectionOwner = {
   accountEmail: string;
   connectedByUserId: string;
   connectedAt: string;
+  /** Absent on a connection stored before accounts had owners. */
+  ownerSaleId?: number;
 };
 
 type ConnectedRecord = ConnectionOwner & {
@@ -112,7 +122,7 @@ type ConnectedRecord = ConnectionOwner & {
   scopes: readonly string[];
 };
 
-type GoogleConnectionRecord =
+export type GoogleConnectionRecord =
   | ConnectedRecord
   | (ConnectionOwner & {
       status: "reconnect_needed";
@@ -143,6 +153,9 @@ export type GoogleConsentTransaction = {
     value: RestrictedRecords[K],
   ): Promise<void>;
   delete(kind: RestrictedKind, key: string): Promise<void>;
+  /** The lower-case addresses of an active member, or none. */
+  ownedAddresses(saleId: number): Promise<string[]>;
+  ownerNames(saleIds: readonly number[]): Promise<Map<number, string>>;
 };
 
 /** Transactions must be atomic and serialized against each other. */
@@ -156,7 +169,7 @@ type StoreDeps = {
   now: () => Date;
 };
 
-export type GoogleConsentDeps = StoreDeps & { config: GoogleConsentConfig };
+export type GoogleConsentDeps = StoreDeps & { config: GoogleConnectConfig };
 
 export type GoogleConnectionSummary = {
   accountId: string;
@@ -166,6 +179,12 @@ export type GoogleConnectionSummary = {
   connectedAt: string | null;
   disconnectedAt: string | null;
   reconnectReason: ReconnectReason | null;
+};
+
+export type ListedGoogleConnection = GoogleConnectionSummary & {
+  isDesignated: boolean;
+  isOwn: boolean;
+  ownerName: string | null;
 };
 
 const toHex = (bytes: Uint8Array) =>
@@ -192,19 +211,57 @@ const requireAccountEmail = (raw: string): string => {
   return email;
 };
 
-const requireDesignated = (raw: string, config: GoogleConsentConfig) => {
-  const email = requireAccountEmail(raw);
-  if (!config.designatedAccounts.includes(email)) {
-    throw new GoogleConsentError("account_not_designated");
-  }
-  return email;
-};
+export const isAllowedDomain = (
+  accountEmail: string,
+  { allowedDomains }: GoogleConnectConfig,
+): boolean => allowedDomains.includes(accountEmail.split("@")[1]);
 
-const requireApprover = (principal: Principal) => {
-  if (principal.kind !== "human" || !principal.permissions.approve) {
+const requireHuman = (principal: Principal): HumanPrincipal => {
+  if (principal.kind !== "human") {
     throw new GoogleConsentError("approval_forbidden");
   }
   return principal;
+};
+
+const isOwnAddress = async (
+  tx: GoogleConsentTransaction,
+  saleId: number,
+  accountEmail: string,
+  config: GoogleConnectConfig,
+) =>
+  isAllowedDomain(accountEmail, config) &&
+  (await tx.ownedAddresses(saleId)).includes(accountEmail);
+
+const requireEligible = async (
+  tx: GoogleConsentTransaction,
+  person: HumanPrincipal,
+  accountEmail: string,
+  config: GoogleConnectConfig,
+) => {
+  const isDesignated = config.designatedAccounts.includes(accountEmail);
+  if (isDesignated && person.permissions.approve) return;
+  if (await isOwnAddress(tx, person.saleId, accountEmail, config)) return;
+  throw new GoogleConsentError(
+    isDesignated ? "approval_forbidden" : "account_not_designated",
+  );
+};
+
+const requireOwnAccount = async (
+  tx: GoogleConsentTransaction,
+  person: HumanPrincipal,
+  accountEmail: string,
+  config: GoogleConnectConfig,
+) => {
+  await requireEligible(tx, person, accountEmail, config);
+  const current = await tx.get("connection", await toAccountId(accountEmail));
+  if (
+    current &&
+    current.status !== "disconnected" &&
+    current.ownerSaleId !== undefined &&
+    current.ownerSaleId !== person.saleId
+  ) {
+    throw new GoogleConsentError("account_owned_elsewhere");
+  }
 };
 
 const hasOnlyReadScopes = (scopes: readonly string[]) =>
@@ -230,6 +287,7 @@ const toOwner = (connection: GoogleConnectionRecord): ConnectionOwner => ({
   accountEmail: connection.accountEmail,
   connectedByUserId: connection.connectedByUserId,
   connectedAt: connection.connectedAt,
+  ownerSaleId: connection.ownerSaleId,
 });
 
 export const toClientConnection = (
@@ -262,8 +320,8 @@ export const startConnection = async (
   input: { accountEmail: string; redirectUri: string },
   { config, store, now }: GoogleConsentDeps,
 ): Promise<{ authorizationUrl: string; expiresAt: string }> => {
-  const approver = requireApprover(principal);
-  const accountEmail = requireDesignated(input.accountEmail, config);
+  const person = requireHuman(principal);
+  const accountEmail = requireAccountEmail(input.accountEmail);
   if (!config.allowedRedirectUris.includes(input.redirectUri)) {
     throw new GoogleConsentError("redirect_uri_not_allowed");
   }
@@ -273,13 +331,14 @@ export const startConnection = async (
   const startedAt = now().getTime();
   const expiresAt = new Date(startedAt + STATE_TTL_MS).toISOString();
   await store.transact(async (tx) => {
+    await requireOwnAccount(tx, person, accountEmail, config);
     await deleteStates(
       tx,
       (pending) => Date.parse(pending.expiresAt) <= startedAt,
     );
     await tx.put("state", stateHash, {
       accountEmail,
-      initiatedByUserId: approver.userId,
+      initiatedByUserId: person.userId,
       redirectUri: input.redirectUri,
       expiresAt,
       isConsumed: false,
@@ -332,8 +391,13 @@ const assertExpectedExchange = (
   if (identity.emailVerified !== true || !identity.subject) {
     throw new GoogleConsentError("unverified_identity");
   }
-  if (requireDesignated(identity.email, config) !== expectedEmail) {
-    throw new GoogleConsentError("account_mismatch");
+  const consentedEmail = requireAccountEmail(identity.email);
+  if (consentedEmail !== expectedEmail) {
+    throw new GoogleConsentError(
+      config.designatedAccounts.includes(consentedEmail)
+        ? "account_mismatch"
+        : "account_not_designated",
+    );
   }
   if (!hasOnlyReadScopes(scopes)) {
     throw new GoogleConsentError("scope_excessive");
@@ -345,12 +409,17 @@ const assertExpectedExchange = (
 
 const bindConnection = async (
   exchange: GoogleExchange,
-  owner: ConnectionOwner,
+  person: HumanPrincipal,
+  accountEmail: string,
   stateHash: string,
-  store: GoogleConsentStore,
+  { config, store, now }: GoogleConsentDeps,
 ): Promise<ConnectedRecord> => {
   const connection: ConnectedRecord = {
-    ...owner,
+    accountId: await toAccountId(accountEmail),
+    accountEmail,
+    connectedByUserId: person.userId,
+    connectedAt: now().toISOString(),
+    ownerSaleId: person.saleId,
     status: "connected",
     providerSubject: exchange.identity.subject,
     credentialRef: crypto.randomUUID(),
@@ -361,6 +430,7 @@ const bindConnection = async (
     if (!(await tx.get("state", stateHash))) {
       throw new GoogleConsentError("invalid_state");
     }
+    await requireOwnAccount(tx, person, accountEmail, config);
     for (const { value: bound } of await tx.list("connection")) {
       if (bound.status === "disconnected") continue;
       const isSameAccount = bound.accountId === connection.accountId;
@@ -387,11 +457,14 @@ export const completeConnection = async (
   input: { state: string; code: string },
   deps: GoogleConsentDeps,
 ): Promise<GoogleConnectionSummary> => {
-  const { config, store, provider, now } = deps;
-  const approver = requireApprover(principal);
+  const { config, store, provider } = deps;
+  const person = requireHuman(principal);
   const stateHash = await sha256Hex(input.state);
-  const pending = await consumeState(stateHash, approver.userId, deps);
-  const accountEmail = requireDesignated(pending.accountEmail, config);
+  const pending = await consumeState(stateHash, person.userId, deps);
+  const { accountEmail } = pending;
+  await store.transact((tx) =>
+    requireOwnAccount(tx, person, accountEmail, config),
+  );
 
   const exchange = await callProviderRedacted(() =>
     provider.exchangeCode({
@@ -403,14 +476,8 @@ export const completeConnection = async (
 
   try {
     assertExpectedExchange(exchange, accountEmail, config);
-    const owner = {
-      accountId: await toAccountId(accountEmail),
-      accountEmail,
-      connectedByUserId: approver.userId,
-      connectedAt: now().toISOString(),
-    };
     return toClientConnection(
-      await bindConnection(exchange, owner, stateHash, store),
+      await bindConnection(exchange, person, accountEmail, stateHash, deps),
     );
   } catch (error) {
     await callProviderRedacted(() => provider.revokeGrant(exchange.grant));
@@ -432,12 +499,29 @@ const markReconnectNeeded = async (
   });
 };
 
+const requireReadable = async (
+  tx: GoogleConsentTransaction,
+  accountEmail: string,
+  ownerSaleId: number | undefined,
+  config: GoogleConnectConfig,
+) => {
+  if (config.designatedAccounts.includes(accountEmail)) return;
+  if (
+    ownerSaleId === undefined ||
+    !(await isOwnAddress(tx, ownerSaleId, accountEmail, config))
+  ) {
+    throw new GoogleConsentError("account_not_designated");
+  }
+};
+
 const openGrant = async (
+  accountEmail: string,
   accountId: string,
-  store: GoogleConsentStore,
+  { config, store }: GoogleConsentDeps,
 ): Promise<{ connection: ConnectedRecord; grant: GoogleGrant }> => {
   const opened = await store.transact(async (tx) => {
     const connection = await tx.get("connection", accountId);
+    await requireReadable(tx, accountEmail, connection?.ownerSaleId, config);
     if (!connection) throw new GoogleConsentError("connection_missing");
     if (connection.status === "disconnected") {
       throw new GoogleConsentError("connection_disconnected");
@@ -466,11 +550,12 @@ const openGrant = async (
  */
 export const executeGoogleRead = async (
   rawAccountEmail: string,
-  { config, store, provider }: GoogleConsentDeps,
+  deps: GoogleConsentDeps,
 ): Promise<{ connection: GoogleConnectionSummary; data: unknown }> => {
-  const accountEmail = requireDesignated(rawAccountEmail, config);
+  const { store, provider } = deps;
+  const accountEmail = requireAccountEmail(rawAccountEmail);
   const accountId = await toAccountId(accountEmail);
-  const { connection, grant } = await openGrant(accountId, store);
+  const { connection, grant } = await openGrant(accountEmail, accountId, deps);
 
   const result = await callProviderRedacted(() =>
     provider.readWithGrant({ accountEmail, grant }),
@@ -493,6 +578,20 @@ export const executeGoogleRead = async (
   throw new GoogleConsentError("reconnect_required");
 };
 
+export const verifyRead = async (
+  principal: Principal,
+  rawAccountEmail: string,
+  deps: GoogleConsentDeps,
+): Promise<GoogleConnectionSummary> => {
+  const person = requireHuman(principal);
+  const accountEmail = requireAccountEmail(rawAccountEmail);
+  await deps.store.transact((tx) =>
+    requireOwnAccount(tx, person, accountEmail, deps.config),
+  );
+  const { connection } = await executeGoogleRead(accountEmail, deps);
+  return connection;
+};
+
 export const disconnectConnection = async (
   principal: Principal,
   rawAccountEmail: string,
@@ -501,13 +600,20 @@ export const disconnectConnection = async (
   connection: GoogleConnectionSummary;
   providerRevocation: "confirmed" | "unconfirmed" | "no_grant";
 }> => {
-  requireApprover(principal);
+  const person = requireHuman(principal);
   const accountEmail = requireAccountEmail(rawAccountEmail);
   const accountId = await toAccountId(accountEmail);
 
   const { connection, grant } = await store.transact(async (tx) => {
     const current = await tx.get("connection", accountId);
     if (!current) throw new GoogleConsentError("connection_missing");
+    if (
+      current.ownerSaleId !== person.saleId &&
+      !person.permissions.approve &&
+      !person.administrator
+    ) {
+      throw new GoogleConsentError("approval_forbidden");
+    }
     await deleteStates(tx, (pending) => pending.accountEmail === accountEmail);
     if (current.status === "disconnected") {
       return { connection: current, grant: null };
@@ -535,18 +641,39 @@ export const disconnectConnection = async (
   };
 };
 
+const withoutPrivateFields = (
+  summary: GoogleConnectionSummary,
+): GoogleConnectionSummary => ({
+  ...summary,
+  connectedAt: null,
+  disconnectedAt: null,
+  reconnectReason: null,
+});
+
 export const listConnections = async (
   principal: Principal,
   { config, store }: GoogleConsentDeps,
-): Promise<(GoogleConnectionSummary & { isDesignated: boolean })[]> => {
+): Promise<ListedGoogleConnection[]> => {
   if (principal.kind !== "human") {
     throw new GoogleConsentError("human_required");
   }
-  const records = await store.transact((tx) => tx.list("connection"));
-  const stored = records.map(({ value }) => ({
-    ...toClientConnection(value),
-    isDesignated: config.designatedAccounts.includes(value.accountEmail),
-  }));
+  const { records, names } = await store.transact(async (tx) => {
+    const records = (await tx.list("connection")).map(({ value }) => value);
+    const ownerIds = records.flatMap(({ ownerSaleId }) => ownerSaleId ?? []);
+    return { records, names: await tx.ownerNames(ownerIds) };
+  });
+  const stored = records.map((record) => {
+    const { accountEmail, ownerSaleId } = record;
+    const summary = toClientConnection(record);
+    const isOwn = ownerSaleId === principal.saleId;
+    return {
+      ...(isOwn ? summary : withoutPrivateFields(summary)),
+      isDesignated: config.designatedAccounts.includes(accountEmail),
+      isOwn,
+      ownerName:
+        ownerSaleId === undefined ? null : (names.get(ownerSaleId) ?? null),
+    };
+  });
   const unconnected = await Promise.all(
     config.designatedAccounts
       .filter((email) => !stored.some((item) => item.accountEmail === email))
@@ -559,6 +686,8 @@ export const listConnections = async (
         disconnectedAt: null,
         reconnectReason: null,
         isDesignated: true,
+        isOwn: false,
+        ownerName: null,
       })),
   );
   return [...stored, ...unconnected];

@@ -9,13 +9,14 @@ import { db } from "../_shared/db.ts";
 import {
   completeConnection,
   disconnectConnection,
-  executeGoogleRead,
   GoogleConsentError,
   listConnections,
   parseAccountEmail,
   startConnection,
   toAccountId,
-  type GoogleConsentConfig,
+  verifyRead,
+  type GoogleConnectConfig,
+  type GoogleConnectionRecord,
   type GoogleConsentDeps,
   type GoogleConsentStore,
   type GoogleOAuthProvider,
@@ -49,18 +50,22 @@ const splitList = (raw: string | undefined) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-/** The designated accounts may be empty: only a read can do without one. */
-const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConsentConfig => {
+/** Both account lists may be empty: only a read can do without one. */
+const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConnectConfig => {
   const mode = parseConnectMode(getEnv);
   const accounts = splitList(getEnv("GOOGLE_DESIGNATED_ACCOUNTS"));
   const designatedAccounts = accounts
     .map(parseAccountEmail)
     .filter((email) => email !== null);
+  const allowedDomains = splitList(getEnv("GOOGLE_ALLOWED_DOMAINS")).map(
+    (domain) => domain.toLowerCase(),
+  );
   const allowedRedirectUris = splitList(getEnv("GOOGLE_ALLOWED_REDIRECT_URIS"));
   const clientId = getEnv("GOOGLE_OAUTH_CLIENT_ID")?.trim();
   const authorizationEndpoint = getEnv("GOOGLE_OAUTH_AUTH_URL")?.trim();
   if (
     designatedAccounts.length !== accounts.length ||
+    !allowedDomains.every((domain) => parseAccountEmail(`x@${domain}`)) ||
     allowedRedirectUris.length === 0 ||
     !clientId ||
     !authorizationEndpoint ||
@@ -70,6 +75,7 @@ const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConsentConfig => {
   }
   const config = {
     designatedAccounts,
+    allowedDomains,
     allowedRedirectUris,
     clientId,
     authorizationEndpoint,
@@ -82,15 +88,35 @@ const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConsentConfig => {
 
 export const loadGoogleConsentConfig = (
   getEnv: GetEnv,
-): GoogleConsentConfig => {
+): GoogleConnectConfig => {
   const config = loadGoogleReadConfig(getEnv);
-  if (config.designatedAccounts.length === 0) {
+  if (
+    config.designatedAccounts.length === 0 &&
+    config.allowedDomains.length === 0
+  ) {
     throw new GoogleConsentError("config_invalid");
   }
   return config;
 };
 
 const secretPrefix = (kind: RestrictedKind) => `crm_google_${kind}:`;
+
+// A deleted owner took the registry row along, and must not block a disconnect.
+const recordAccount = (connection: GoogleConnectionRecord) => {
+  const { accountId, accountEmail, ownerSaleId, status } = connection;
+  const isConnected = status === "connected";
+  return sql`
+    select crm_private.record_google_account(
+      ${accountId}, ${accountEmail}, ${ownerSaleId},
+      ${isConnected ? connection.scopes : []}, ${status},
+      ${connection.connectedAt},
+      ${status === "disconnected" ? connection.disconnectedAt : null}
+    )
+    where ${isConnected}::boolean or exists (
+      select 1 from public.crm_google_accounts where account_id = ${accountId}
+    )
+  `;
+};
 
 export const createVaultConsentStore = (): GoogleConsentStore => ({
   transact: (work) =>
@@ -128,8 +154,33 @@ export const createVaultConsentStore = (): GoogleConsentStore => ({
           await sql`select vault.create_secret(${JSON.stringify(value)}, ${secretPrefix(kind) + key})`.execute(
             trx,
           );
+          if (kind !== "connection") return;
+          const connection = value as GoogleConnectionRecord;
+          if (connection.ownerSaleId !== undefined) {
+            await recordAccount(connection).execute(trx);
+          }
         },
         delete: remove,
+        async ownedAddresses(saleId) {
+          const { rows } = await sql<{ email: string }>`
+            select lower(btrim(address.email)) as email
+            from public.sales as sale
+            cross join lateral (
+              select sale.email::text
+              union all
+              select jsonb_array_elements_text(sale.secondary_emails)
+            ) as address(email)
+            where sale.id = ${saleId} and not sale.disabled
+          `.execute(trx);
+          return rows.map(({ email }) => email);
+        },
+        async ownerNames(saleIds) {
+          const { rows } = await sql<{ id: number | bigint; name: string }>`
+            select id, concat_ws(' ', first_name, last_name) as name
+            from public.sales where id = any(${saleIds}::bigint[])
+          `.execute(trx);
+          return new Map(rows.map(({ id, name }) => [Number(id), name]));
+        },
       });
     }),
 });
@@ -235,13 +286,14 @@ const runCommand = async (
       return {
         connection: await completeConnection(principal, command, consentDeps),
       };
-    case "verify_read": {
-      const { connection } = await executeGoogleRead(
-        command.accountEmail,
-        consentDeps,
-      );
-      return { connection };
-    }
+    case "verify_read":
+      return {
+        connection: await verifyRead(
+          principal,
+          command.accountEmail,
+          consentDeps,
+        ),
+      };
   }
 };
 
@@ -341,7 +393,7 @@ export const createGoogleConnectHandler =
           if (req.method !== "GET" && req.method !== "POST") {
             return createErrorResponse(405, "Method Not Allowed");
           }
-          return PrincipalMiddleware(req.method === "GET" ? "read" : "approve")(
+          return PrincipalMiddleware(req.method === "GET" ? "read" : "edit")(
             req,
             user,
             (req, principal) => respond(req, principal, deps),

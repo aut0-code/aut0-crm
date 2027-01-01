@@ -35,6 +35,7 @@ These are server settings of the Edge Functions. Keep real values in private run
 | ------------------------------ | ------------- | --------------------------------------------------------------------------- |
 | `GOOGLE_SYNC_MODE`             | sync          | Unset (disabled) or `replay`                                                |
 | `GOOGLE_DESIGNATED_ACCOUNTS`   | sync, consent | `<designated-account>`, comma-separated. One invalid entry refuses them all |
+| `GOOGLE_ALLOWED_DOMAINS`       | consent       | `<domain>`, comma-separated. People may connect their own address there     |
 | `GOOGLE_SYNC_GMAIL_LABEL_IDS`  | sync          | `<gmail-label-id>`, comma-separated, at least one                           |
 | `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels                           |
 | `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`                                                             |
