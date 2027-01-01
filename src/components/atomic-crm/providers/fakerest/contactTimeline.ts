@@ -5,6 +5,7 @@ import type {
   ContactNote,
   ContactTimelineEntry,
   ContactTimelineFilter,
+  CrmActivityEvent,
   Deal,
 } from "../../types";
 
@@ -24,6 +25,7 @@ const buildEntry = (
   direction: null,
   summary: null,
   interest: null,
+  outcome: null,
   source_url: null,
   note_id: null,
   draft_id: null,
@@ -48,21 +50,29 @@ export const getContactTimeline = async (
     "entry_kind@neq": excludedKind,
   }: ContactTimelineFilter,
 ): Promise<ContactTimelineEntry[]> => {
-  const [{ data: notes }, { data: deals }, { data: contacts }] =
-    await Promise.all([
-      dataProvider.getList<ContactNote>("contact_notes", {
-        ...ALL_RECORDS,
-        filter: { contact_id },
-      }),
-      dataProvider.getList<Deal>("deals", {
-        ...ALL_RECORDS,
-        filter: { "contact_ids@cs": `{${contact_id}}` },
-      }),
-      dataProvider.getList<Contact>("contacts", {
-        ...ALL_RECORDS,
-        filter: { id: contact_id },
-      }),
-    ]);
+  const [
+    { data: notes },
+    { data: events },
+    { data: deals },
+    { data: contacts },
+  ] = await Promise.all([
+    dataProvider.getList<ContactNote>("contact_notes", {
+      ...ALL_RECORDS,
+      filter: { contact_id },
+    }),
+    dataProvider.getList<CrmActivityEvent>("crm_activity_events", {
+      ...ALL_RECORDS,
+      filter: { contact_id },
+    }),
+    dataProvider.getList<Deal>("deals", {
+      ...ALL_RECORDS,
+      filter: { "contact_ids@cs": `{${contact_id}}` },
+    }),
+    dataProvider.getList<Contact>("contacts", {
+      ...ALL_RECORDS,
+      filter: { id: contact_id },
+    }),
+  ]);
 
   return [
     ...notes.map((note) =>
@@ -75,6 +85,21 @@ export const getContactTimeline = async (
         actor_sales_id: note.sales_id,
         summary: note.text,
         note_id: note.id,
+      }),
+    ),
+    ...events.map((event) =>
+      buildEntry({
+        id: `event.${event.id}.${contact_id}`,
+        contact_id: event.contact_id,
+        occurred_at: event.occurred_at,
+        entry_kind: event.channel,
+        entry_group: "outreach",
+        actor_sales_id: event.actor_sales_id,
+        direction: event.direction,
+        summary: event.summary,
+        outcome: event.outcome,
+        deal_id: event.deal_id,
+        event_id: event.id,
       }),
     ),
     ...deals.map((deal) =>

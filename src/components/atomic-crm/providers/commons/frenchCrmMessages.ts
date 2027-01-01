@@ -1,6 +1,7 @@
 import type { CrmMessages } from "./englishCrmMessages";
 import { areaMessagesFr } from "./messages";
 import { accessMessages } from "./messages/access";
+import { activityMessages } from "./messages/activity";
 import { sideSectionMessages } from "./messages/sideSection";
 
 export const frenchCrmMessages = {
@@ -681,6 +682,7 @@ export const frenchCrmMessages = {
       title: "Notes de version",
     },
     activity: {
+      ...activityMessages.fr,
       added_company: "%{name} a ajouté l'entreprise",
       you_added_company: "Vous avez ajouté l'entreprise",
       added_contact: "%{name} a ajouté le contact",

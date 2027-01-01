@@ -28,11 +28,12 @@ import { getCompanyTimelineFilter } from "../commons/companyTimeline";
 import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { getCompanyAvatar } from "../commons/getCompanyAvatar";
 import { getContactAvatar } from "../commons/getContactAvatar";
-import { mergeContacts } from "../commons/mergeContacts";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { getCompanyTimeline } from "./companyTimeline";
 import { getContactTimeline } from "./contactTimeline";
+import { createContactWrites } from "./contactWrites";
 import { applyDealSideFilter } from "./dealSideFilter";
+import { createContactActivityLogger } from "./logContactActivity";
 import { getSearchResults } from "./search";
 import { withYearlyEstimate } from "./yearlyEstimate";
 import type { CrmDataProvider } from "../types";
@@ -156,7 +157,12 @@ export const createDataProvider = ({
   authProvider,
   silent = false,
 }: CreateFakeRestDataProviderOptions = {}): CrmDataProvider => {
-  const baseDataProvider = fakeRestDataProvider(db, !silent, latency);
+  const baseDataProvider = fakeRestDataProvider(
+    { ...db, crm_activity_events: db.crm_activity_events ?? [] },
+    !silent,
+    latency,
+  );
+  const contactWrites = createContactWrites(baseDataProvider);
   let taskUpdateType = TASK_DONE_NOT_CHANGED;
   let companiesToUpdate:
     { increment?: Identifier; decrement?: Identifier } | undefined = undefined;
@@ -181,7 +187,7 @@ export const createDataProvider = ({
   };
 
   const dataProviderWithCustomMethod: CrmDataProvider = {
-    ...baseDataProvider,
+    ...contactWrites.dataProvider,
     async getMany(resource: string, params: any) {
       if (resource === "tags" || resource === "contacts") {
         // like PostgREST, ignore unknown ids (a deleted tag may still be in cached contacts,
@@ -369,9 +375,12 @@ export const createDataProvider = ({
         maxResults,
       );
     },
-    mergeContacts: async (sourceId: Identifier, targetId: Identifier) => {
-      return mergeContacts(sourceId, targetId, baseDataProvider);
-    },
+    mergeContacts: contactWrites.mergeContacts,
+    logContactActivity: createContactActivityLogger({
+      baseDataProvider,
+      withContactLock: contactWrites.withContactLock,
+      getUserId: async () => (await getIdentity())?.id ?? null,
+    }),
     getConfiguration: async (): Promise<ConfigurationContextValue> => {
       const { data } = await baseDataProvider.getOne("configuration", {
         id: 1,
@@ -570,19 +579,8 @@ export const createDataProvider = ({
           ...params,
           data: { ...params.data, created_at: new Date().toISOString() },
         }),
-        afterCreate: async (result, dataProvider) => {
-          // update the task count in the related contact
-          const { contact_id } = result.data;
-          const { data: contact } = await dataProvider.getOne("contacts", {
-            id: contact_id,
-          });
-          await dataProvider.update("contacts", {
-            id: contact_id,
-            data: {
-              nb_tasks: (contact.nb_tasks ?? 0) + 1,
-            },
-            previousData: contact,
-          });
+        afterCreate: async (result) => {
+          await contactWrites.addToTaskCount(result.data.contact_id, 1);
           return result;
         },
         beforeUpdate: async (params) => {
@@ -596,43 +594,21 @@ export const createDataProvider = ({
           }
           return params;
         },
-        afterUpdate: async (result, dataProvider) => {
+        afterUpdate: async (result) => {
           // update the contact: if the task is done, decrement the nb tasks, otherwise increment it
-          const { contact_id } = result.data;
-          const { data: contact } = await dataProvider.getOne("contacts", {
-            id: contact_id,
-          });
           if (taskUpdateType !== TASK_DONE_NOT_CHANGED) {
-            await dataProvider.update("contacts", {
-              id: contact_id,
-              data: {
-                nb_tasks:
-                  taskUpdateType === TASK_MARKED_AS_DONE
-                    ? (contact.nb_tasks ?? 0) - 1
-                    : (contact.nb_tasks ?? 0) + 1,
-              },
-              previousData: contact,
-            });
+            await contactWrites.addToTaskCount(
+              result.data.contact_id,
+              taskUpdateType === TASK_MARKED_AS_DONE ? -1 : 1,
+            );
           }
           return result;
         },
-        afterDelete: async (result, dataProvider) => {
-          // update the task count in the related contact
-          const { contact_id } = result.data;
-          if (result.data.done_date) {
-            // if the task is done, we don't need to update the contact's nb of active tasks
-            return result;
+        afterDelete: async (result) => {
+          // if the task is done, we don't need to update the contact's nb of active tasks
+          if (!result.data.done_date) {
+            await contactWrites.addToTaskCount(result.data.contact_id, -1);
           }
-          const { data: contact } = await dataProvider.getOne("contacts", {
-            id: contact_id,
-          });
-          await dataProvider.update("contacts", {
-            id: contact_id,
-            data: {
-              nb_tasks: (contact.nb_tasks ?? 0) - 1,
-            },
-            previousData: contact,
-          });
           return result;
         },
       } satisfies ResourceCallbacks<Task>,
