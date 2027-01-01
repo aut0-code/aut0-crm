@@ -153,10 +153,17 @@ The CRM stores the account that Google says signed in, and only if it is the one
 
 ### When a connection is refused
 
-A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. Google then ends all access that this person gave the app, so two cases differ:
+A refused callback connects nothing new. If Google had already issued a grant, the CRM asks Google to revoke it but does not report the result, so check the account's third-party connections. Google then ends all access that this person gave the app, so these cases differ:
 
-- **Somebody signed in with the requested account, and their Google identity may already have a working connection.** The CRM does not ask for the revocation, and the connection stays as it was.
-- **Somebody signed in with another account.** The CRM always asks for the revocation. If that other account was connected, it changes to `reconnect_needed` once Google confirms. Connect it again.
+- **Somebody signed in with the requested account, and their Google identity already has a working connection that they own in the CRM.** The CRM does not ask for the revocation, and the connection stays as it was. It also does not ask when it cannot tell who owns the connection: the lookup failed, or an older connection has no recorded owner.
+- **Somebody signed in with the requested account, but another person owns the working connection of that Google identity.** The CRM asks for the revocation, and that can end the other person's access at Google too. For example, two people connect a shared address at the same time: the first to finish is connected, and the other gets 409 `account_owned_elsewhere`. The list can still show the first connection as `connected`, so check it as described below.
+- **Somebody signed in with another account.** The CRM always asks for the revocation. If that other account was connected, it changes to `reconnect_needed` once Google confirms and the CRM has saved the change. Connect it again. If it still shows `connected`, check it as described below.
+
+**After a revocation, the CRM can still show `connected`.** That lasts until it next uses the access and Google refuses. The person who owns the connection checks it:
+
+1. Send `verify_read`, as in step 5 of [Connect an account](#connect-an-account). 200 means that the access still works.
+2. After 409 `reconnect_required`, connect the account again.
+3. After 403 `capability_missing`, the connection has no `read_mail` and cannot be checked this way. Disconnect it, then connect it again with the capabilities it needs.
 
 **After `provider_error`, a grant can remain at Google.** If Google issues the tokens but the CRM then cannot read who signed in, it drops them and does not ask for a revocation. The CRM never learned which account signed in, so check it yourself:
 
@@ -173,7 +180,7 @@ Fix the cause and start again from step 1 of [Connect an account](#connect-an-ac
 | `approval_forbidden` | The account is designated, and the caller is neither an approver nor the owner of that address in an allowed domain. Agents are always refused |
 | `account_mismatch`, `account_not_designated` | Somebody signed in with another account, or the account is not designated and is not the caller's own address in an allowed domain |
 | `unverified_identity` | Google has not verified the address of the account |
-| `account_owned_elsewhere` | Another person connected this account. They, an approver or an administrator must disconnect it first |
+| `account_owned_elsewhere` | Another person connected this account. They, an approver or an administrator must disconnect it first. If you had already given consent at Google, that person must also check their connection as described above |
 | `scope_excessive`, `scope_insufficient` | Google granted access that the CRM does not know, or no capability, or left out access that the account already had |
 | `offline_access_missing` | Google sent no refresh token and the CRM has none, so access would end within an hour. Remove `<google-oauth-app-name>` under [third-party connections](https://myaccount.google.com/connections), then start again |
 | `account_binding_conflict`, `subject_already_bound` | The account or Google identity is already bound. Disconnect the old connection first |
