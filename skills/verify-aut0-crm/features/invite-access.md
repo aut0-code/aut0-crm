@@ -68,7 +68,7 @@ The file holds the marker, the contact id and the synthetic sign-ins. Unknown ha
    localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1, refresh_token: "expired-synthetic-token" }));
    ```
 
-7. Sign in as invited A and open `<record>`. Revoke that account with the command below, which prints an independent read of the saved state: `disabled` is `true` and `banned_until` is in the future. Reload. The app goes to `/#/login` with no private data. That screen gives no reason yet. Sign in as invited A again: the inline alert from step 2 appears.
+7. Sign in as invited A and open `<record>`. Revoke that account with the command below, which prints an independent read of the saved state: `disabled` is `true` and `banned_until` is in the future. Reload. The app goes to `/#/login?reason=access_removed` with no private data. One inline alert says `Your access to this CRM has been removed.` There is no toast. Sign in as invited A again: the inline alert from step 2 replaces it.
 
    ```sh
    node --env-file=.env.e2e --input-type=module <<'REVOKE'

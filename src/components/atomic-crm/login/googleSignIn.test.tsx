@@ -1,15 +1,19 @@
+import { StrictMode } from "react";
 import { memoryStore } from "ra-core";
 import { toast } from "sonner";
+import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import {
   createFakeSupabaseServer,
   FAKE_PASSWORD,
 } from "@/test/fakeSupabaseServer";
+import { leaveForGoogle } from "@/test/leaveForGoogle";
 import { buildSale, createCrmDb } from "@/test/StoryWrapper";
 import { testI18nProvider } from "../providers/commons/i18nProvider";
 import { createDataProvider } from "../providers/fakerest";
 import { getAuthProvider } from "../providers/supabase/authProvider";
+import { getSupabaseClient } from "../providers/supabase/supabase";
 import { CRM } from "../root/CRM";
 
 vi.mock("../root/config", () => ({
@@ -86,5 +90,183 @@ describe("return from a refused Google sign-in", () => {
     await expect
       .element(screen.getByRole("button", { name: /^Mira / }))
       .toBeVisible();
+  });
+});
+
+describe("Google sign-in", () => {
+  const vitestSearch = window.location.search;
+  const GOOGLE = "Sign in with Google";
+  const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
+  const PREVIOUS_RECORD = "Prospect-previous";
+  const PREVIOUS_CACHE = JSON.stringify({
+    buster: "2",
+    timestamp: Date.now(),
+    clientState: {
+      mutations: [],
+      queries: [
+        {
+          queryKey: ["previous"],
+          queryHash: '["previous"]',
+          state: {
+            data: PREVIOUS_RECORD,
+            dataUpdatedAt: Date.now(),
+            status: "success",
+            fetchStatus: "idle",
+          },
+        },
+      ],
+    },
+  });
+  let server: ReturnType<typeof createFakeSupabaseServer>;
+
+  const readOfflineCache = () => localStorage.getItem(OFFLINE_CACHE_KEY) ?? "";
+
+  const loadPage = () => {
+    const dataProvider = createDataProvider({
+      db: createCrmDb({ sales: [buildSale(member)] }),
+      silent: true,
+    });
+    const getConfiguration = vi.spyOn(dataProvider, "getConfiguration");
+    const screen = render(
+      <StrictMode>
+        <CRM
+          authProvider={getAuthProvider()}
+          dataProvider={dataProvider}
+          i18nProvider={testI18nProvider}
+          dashboard={() => <p>Dashboard page</p>}
+          store={memoryStore()}
+          disableTelemetry
+        />
+      </StrictMode>,
+    );
+    return { getConfiguration, screen };
+  };
+
+  const returnFromGoogle = (params: Record<string, string>) => {
+    const search = new URLSearchParams({
+      ...Object.fromEntries(new URLSearchParams(vitestSearch)),
+      ...params,
+    });
+    window.history.pushState(null, "", `?${search}#`);
+    return loadPage();
+  };
+
+  const goToGoogle = async () => {
+    window.location.hash = "/login";
+    const { getConfiguration, screen: opening } = loadPage();
+    const screen = await opening;
+    const url = await leaveForGoogle(screen, GOOGLE);
+    await expect
+      .element(screen.getByRole("button", { name: "Opening Google" }))
+      .toBeDisabled();
+    return { getConfiguration, screen, url };
+  };
+
+  const readHistory = () =>
+    (
+      window as unknown as { navigation: { entries: () => { url: string }[] } }
+    ).navigation
+      .entries()
+      .map(({ url }) => url);
+
+  beforeEach(() => {
+    localStorage.clear();
+    server = createFakeSupabaseServer([member]);
+    vi.stubGlobal("fetch", server.fetch);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    await getSupabaseClient().auth.signOut({ scope: "local" });
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState(null, "", `${vitestSearch || "?"}#`);
+    toast.dismiss();
+    await page.viewport(1280, 800);
+  });
+
+  it("asks for a code and touches neither the configuration nor the offline cache", async () => {
+    localStorage.setItem(OFFLINE_CACHE_KEY, PREVIOUS_CACHE);
+
+    const { getConfiguration, url } = await goToGoogle();
+
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      provider: "google",
+      hd: "aut0.io",
+      code_challenge: expect.any(String),
+    });
+    expect(getConfiguration).not.toHaveBeenCalled();
+    expect(readOfflineCache()).toBe(PREVIOUS_CACHE);
+  });
+
+  it.each([
+    { size: "desktop", width: 1280, height: 800, savesRecords: false },
+    { size: "mobile", width: 390, height: 844, savesRecords: true },
+  ])(
+    "opens the dashboard on $size without a token or code in the browser history",
+    async ({ width, height, savesRecords }) => {
+      await page.viewport(width, height);
+      const { screen: left } = await goToGoogle();
+      await left.unmount();
+      localStorage.setItem(OFFLINE_CACHE_KEY, PREVIOUS_CACHE);
+      server.pickGoogleAccount(member);
+
+      const { getConfiguration, screen } = returnFromGoogle({
+        code: "synthetic-code",
+      });
+
+      await expect
+        .element((await screen).getByText("Dashboard page"))
+        .toBeVisible();
+      expect(getConfiguration).toHaveBeenCalled();
+      expect(sessionStorage).toHaveLength(0);
+      if (savesRecords) await expect.poll(readOfflineCache).not.toBe("");
+      expect(readOfflineCache()).not.toContain(PREVIOUS_RECORD);
+      const { data } = await getSupabaseClient().auth.getSession();
+      expect(data.session?.user.id).toBe(member.user_id);
+      expect(readHistory().join()).not.toMatch(
+        /access_token|refresh_token|synthetic-code/,
+      );
+
+      window.history.back();
+      await expect.poll(() => window.location.hash).toBe("#/login");
+      expect(window.location.href).not.toMatch(/token|synthetic-code/);
+    },
+  );
+
+  it("says that the sign-in failed when the code no longer works", async () => {
+    const { screen: left } = await goToGoogle();
+    await left.unmount();
+
+    const screen = await returnFromGoogle({ code: "expired-code" }).screen;
+
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Authentication failed, please retry");
+    expect(window.location.href).not.toContain("expired-code");
+
+    await screen.getByLabelText(/^Email/).fill(member.email);
+    await screen.getByLabelText(/^Password/).fill(FAKE_PASSWORD);
+    await screen.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+  });
+
+  it("leaves the code of a Settings consent alone after an abandoned sign-in", async () => {
+    const { screen: left } = await goToGoogle();
+    await left.unmount();
+    await getSupabaseClient().auth.signInWithPassword({
+      email: member.email,
+      password: FAKE_PASSWORD,
+    });
+
+    const screen = await returnFromGoogle({
+      code: "consent-code",
+      state: "synthetic-state",
+    }).screen;
+
+    await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+    expect(window.location.search).toContain("code=consent-code");
   });
 });

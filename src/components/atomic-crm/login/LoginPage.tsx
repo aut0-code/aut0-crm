@@ -7,6 +7,7 @@ import { TextInput } from "@/components/admin/text-input";
 import { Layout } from "@/components/supabase/layout";
 import { config } from "../root/config";
 import { removeOAuthReturn } from "./oauthReturn";
+import { readNoticeMessage } from "./signInNotice";
 import { SignInAlert, SignInDivider } from "./SignInParts";
 import { GoogleSignInButton, SSOAuthButton } from "./SSOAuthButton";
 import {
@@ -79,7 +80,12 @@ export const LoginPage = (props: {
     navigate(location.pathname, { replace: true });
   }, [googleRefused, location.pathname, navigate]);
 
+  const noticeMessage = readNoticeMessage(location.search);
+
   const clearAlert = () => {
+    if (noticeMessage) {
+      navigate(location.pathname, { replace: true, state: location.state });
+    }
     setSignInFailed(false);
     setGoogleRefused(false);
   };
@@ -110,15 +116,17 @@ export const LoginPage = (props: {
             {translate("crm.auth.sign_in_subtitle")}
           </p>
         </div>
-        {signInFailed || googleRefused ? (
+        {noticeMessage || signInFailed || googleRefused ? (
           <SignInAlert>
-            {googleRefused
-              ? translate("crm.auth.google_refused", {
-                  _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
-                })
-              : translate("crm.auth.access_denied", {
-                  _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
-                })}
+            {noticeMessage
+              ? translate(noticeMessage)
+              : googleRefused
+                ? translate("crm.auth.google_refused", {
+                    _: "This Google account can't sign in. Use your invited aut0.io account, or ask an administrator for an invitation.",
+                  })
+                : translate("crm.auth.access_denied", {
+                    _: "This account can't sign in. Check your email and password, or ask an administrator for an invitation.",
+                  })}
           </SignInAlert>
         ) : null}
         {config.googleSignInDomain ? (

@@ -5,6 +5,12 @@ import {
   abandonGoogleInvitation,
   startGoogleInvitation,
 } from "../../login/googleInvitation";
+import { startGoogleSignIn } from "../../login/googleSignIn";
+import {
+  getNoticeRedirect,
+  getNoticeRefusal,
+  setSignInNotice,
+} from "../../login/signInNotice";
 import { config, type RuntimeConfig } from "../../root/config";
 import type { Sale } from "../../types";
 import { canAccess } from "../commons/canAccess";
@@ -232,6 +238,7 @@ const readOwnSale = async (
     getLocalStorage()?.removeItem(CURRENT_SALE_CACHE_KEY);
   } else {
     cacheSale(sale);
+    setSignInNotice(undefined);
   }
   return { sale, isUnverified: false };
 };
@@ -301,9 +308,18 @@ const checkMembership = async (signal?: AbortSignal) => {
 
   if (sale == null || sale.disabled) {
     await endLocalSession();
-    throw { redirectTo: "/login", message: "crm.auth.access_removed" };
+    throw refuseRemovedMember();
   }
 };
+
+const refuseRemovedMember = () => {
+  setSignInNotice("access_removed");
+  return getNoticeRefusal();
+};
+
+/** Without an error, tells ra-core that nobody is signed in yet: the page is leaving. */
+const rejectUntilReturn = (error: Error | null) =>
+  Promise.reject(error ?? undefined);
 
 function clearCache() {
   sessionEpoch += 1;
@@ -318,34 +334,28 @@ export const getAuthProvider = (): AuthProvider => {
   return {
     ...baseAuthProvider,
     login: async (params) => {
+      setSignInNotice(undefined);
       if (!params.isInvitation && !params.session) abandonGoogleInvitation();
       if (params.ssoDomain) {
-        const { error } = await getSupabaseClient().auth.signInWithSSO({
+        const { error } = await startGoogleSignIn().auth.signInWithSSO({
           domain: params.ssoDomain,
         });
-        if (error) {
-          throw error;
-        }
-        return;
+        return rejectUntilReturn(error);
       }
       if (params.googleDomain) {
         const { origin, pathname } = window.location;
         const { auth } = params.isInvitation
           ? startGoogleInvitation()
-          : getSupabaseClient();
+          : startGoogleSignIn();
         const { error } = await auth.signInWithOAuth({
           provider: "google",
           options: {
-            // Supabase Auth appends the session as a fragment, so this has none.
             redirectTo: `${origin}${pathname}`,
             // Google does not enforce `hd`: the database refuses other domains.
             queryParams: { hd: params.googleDomain, prompt: "select_account" },
           },
         });
-        if (error) {
-          throw error;
-        }
-        return;
+        return rejectUntilReturn(error);
       }
       if (params.session) {
         const { error } = await getSupabaseClient().auth.setSession(
@@ -363,9 +373,19 @@ export const getAuthProvider = (): AuthProvider => {
       if (error) {
         throw error;
       }
+      return getNoticeRedirect();
     },
     checkError: async (error) => {
       if (await isLoggedOut()) return;
+      if (error.status === 401 || error.status === 403) {
+        const ownSale = await readOwnSale();
+        if (ownSale && !ownSale.isUnverified) {
+          const { sale } = ownSale;
+          if (sale == null || sale.disabled) throw refuseRemovedMember();
+          // The 401 answers a request that an earlier session sent.
+          if (error.status === 401) return;
+        }
+      }
       return baseAuthProvider.checkError(error);
     },
     checkAuth: async (params) => {
@@ -392,7 +412,9 @@ export const getAuthProvider = (): AuthProvider => {
       }
 
       await checkInitialized(params?.signal);
-      await baseAuthProvider.checkAuth(params);
+      await baseAuthProvider.checkAuth(params).catch((error) => {
+        throw getNoticeRefusal() ?? error;
+      });
       await checkMembership(params?.signal);
     },
     canAccess: async (params) => {
