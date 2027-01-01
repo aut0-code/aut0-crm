@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test as base } from "./fixtures";
+import { personCard } from "./personCard";
 
 const adminSupabase = createClient(
   process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341",
@@ -264,7 +265,7 @@ const openIdentity = async (page: Page, isMobile: boolean, member: Member) => {
     await expect(profile.getByText(member.email)).toBeVisible();
     return profile;
   }
-  await page.getByRole("button", { name: fullName(member) }).click();
+  await personCard(page, fullName(member)).click();
   return page.getByRole("menu");
 };
 
