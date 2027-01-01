@@ -306,6 +306,93 @@ describe("assigning the selected contacts", () => {
     await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
   });
 
+  describe("when a later assignment succeeds after a partial failure", () => {
+    const failToAssignLead2ToMarie = async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { dataProvider, recover } = failUpdatesOf(
+        createProvider(buildContacts(4)),
+        2,
+      );
+      const screen = await renderList(dataProvider);
+      await select(screen, [1, 2, 3]);
+      await assignTo(screen, "Marie Curie");
+      await expect.element(screen.getByRole("alert")).toBeVisible();
+      recover();
+      return { dataProvider, screen };
+    };
+
+    const expectNoRetryForLead2 = async (screen: Screen) => {
+      await expect.poll(() => readSelectedNames(screen)).toEqual(["Lead 2"]);
+      await expect.element(screen.getByText("1 selected")).toBeVisible();
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("button", { name: "Try again" }))
+        .not.toBeInTheDocument();
+    };
+
+    it("does not offer the old retry when the contact given to someone else is selected again", async () => {
+      const { dataProvider, screen } = await failToAssignLead2ToMarie();
+      await assignTo(screen, "Me");
+      await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+
+      await select(screen, [2]);
+
+      await expectNoRetryForLead2(screen);
+      expect(await readOwners(dataProvider, [1, 2, 3])).toEqual([
+        MARIE,
+        ME,
+        MARIE,
+      ]);
+    });
+
+    it("does not offer the retry again once it succeeded", async () => {
+      const { screen } = await failToAssignLead2ToMarie();
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+
+      await select(screen, [2]);
+
+      await expectNoRetryForLead2(screen);
+    });
+
+    it("does not offer the old retry after assigning it together with another contact", async () => {
+      const { dataProvider, screen } = await failToAssignLead2ToMarie();
+      await select(screen, [4]);
+      await assignTo(screen, "Me");
+      await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
+
+      await select(screen, [2]);
+
+      await expectNoRetryForLead2(screen);
+      expect(await readOwners(dataProvider, [2, 4])).toEqual([ME, ME]);
+    });
+  });
+
+  it("retries with the latest chosen owner when a later assignment fails too", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { dataProvider, recover } = failUpdatesOf(
+      createProvider(buildContacts(3)),
+      2,
+    );
+    const screen = await renderList(dataProvider);
+    await select(screen, [1, 2, 3]);
+    await assignTo(screen, "Marie Curie");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("2 assigned, 1 could not be assigned.");
+
+    await assignTo(screen, "Me");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("0 assigned, 1 could not be assigned.");
+    recover();
+    await screen.getByRole("button", { name: "Try again" }).click();
+
+    await expect
+      .poll(() => readOwners(dataProvider, [1, 2, 3]))
+      .toEqual([MARIE, ME, MARIE]);
+  });
+
   describe("when the selection changes before the assignment ends", () => {
     it("keeps a contact selected meanwhile, and retries only the failed one", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});

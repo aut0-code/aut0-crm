@@ -46,15 +46,12 @@ export const useBulkAssign = (): BulkAssign => {
     );
     const selection = union(difference(latestSelection, assigned), failed);
     onSelect(selection);
-    if (failed.length) {
-      setLastFailure({
-        salesId,
-        assignedCount: assigned.length,
-        failed,
-        selection,
-      });
-      return;
-    }
+    setLastFailure(
+      failed.length
+        ? { salesId, assignedCount: assigned.length, failed, selection }
+        : undefined,
+    );
+    if (failed.length) return;
     notify("crm.contacts.assign.success", {
       type: "success",
       messageArgs: { smart_count: assigned.length },
