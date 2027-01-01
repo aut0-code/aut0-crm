@@ -69,7 +69,8 @@ const STATE_CODES = toWordSet(
 );
 
 // ID is Idaho here, although "id" is also a missing-value word.
-export const isStateCode = (text: string) => STATE_CODES.has(normalize(text));
+export const isStateCode = (text: string) =>
+  /^\p{L}{2}$/u.test(text) && STATE_CODES.has(normalize(text));
 
 const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
 const NAME_AFFIXES = toWordSet(
@@ -133,7 +134,7 @@ const SENTENCE_WORDS = toWordSet(
 type NameForm = { characters: RegExp; maxLength: number; maxWords: number };
 
 const ORGANIZATION_FORM: NameForm = {
-  characters: /^[\p{L}\p{M}\p{N} &'’.,()/-]+$/u,
+  characters: /^[\p{L}\p{M}\p{Nd} &'’.,()/-]+$/u,
   maxLength: 80,
   maxWords: 8,
 };
@@ -143,15 +144,22 @@ const PLACE_FORM: NameForm = {
   maxWords: 4,
 };
 
+/** Letters with a period between them are one word, as in P.L.L.C. */
+const INITIALS =
+  /(?<![\p{L}\p{M}\p{N}])[\p{L}\p{N}](?:\.[\p{L}\p{N}])+(?![\p{L}\p{M}\p{N}])/gu;
+
 const readNameWords = (text: string, form: NameForm) => {
   const name = normalize(text);
   const words = name
-    .replace(/['’.]/g, "")
+    .replace(INITIALS, (initials) => initials.replaceAll(".", ""))
+    .replace(/['’]/g, "")
     .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
   const isName =
-    form.characters.test(name) &&
-    name.length <= form.maxLength &&
+    // The output keeps the text as it is written, which can differ from its NFKC form.
+    [text, name].every(
+      (value) => form.characters.test(value) && value.length <= form.maxLength,
+    ) &&
     words.length > 0 &&
     words.length <= form.maxWords &&
     !words.some((word) => SENTENCE_WORDS.has(word));

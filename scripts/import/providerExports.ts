@@ -571,8 +571,8 @@ const ACCEPTABLE_REASONS: readonly Reason[] = [
   "ambiguous_rcm_firm",
 ];
 
-/** The suppressed IDs that the resolver accepts in an empty CRM or could in another. */
-const listReadableSuppressions = (prospects: readonly Prospect[]) => {
+/** The IDs that the resolver accepts in an empty CRM or could in another. */
+const listReadableIds = (prospects: readonly Prospect[]) => {
   const kept = prospects.filter(isKept);
   const unreadable = new Set(
     resolveInEmptyCrm(kept)
@@ -581,11 +581,9 @@ const listReadableSuppressions = (prospects: readonly Prospect[]) => {
       )
       .map(({ sourceId }) => sourceId),
   );
-  return kept
-    .filter(mayBeSuppressed)
-    .flatMap(({ source: { id } }) =>
-      id !== null && !unreadable.has(id) ? [id] : [],
-    );
+  return kept.flatMap(({ source: { id } }) =>
+    id !== null && !unreadable.has(id) ? [id] : [],
+  );
 };
 
 const hasUnreviewedText = ({ cells }: SourceRow) =>
@@ -610,8 +608,9 @@ const findValidationCodes = (
 };
 
 /**
- * A validation hold removes a prospect and also holds its namesakes. If that can
- * cost an import a Yes, everybody is held, so none can go without it.
+ * A validation hold removes a prospect and also holds its namesakes. Its channels can
+ * be the ones that a Yes closes, and the CRM can restrict a contact that the export
+ * does not. So if the import could read one of them, everybody is held.
  */
 const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
@@ -621,8 +620,8 @@ const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
     return { ...prospect, codes: new Set([...prospect.codes, ...codes]) };
   });
   const next = holdDependents(shareCodes(validated));
-  const readable = new Set(listReadableSuppressions(next));
-  if (listReadableSuppressions(settled).every((id) => readable.has(id))) {
+  const readable = new Set(listReadableIds(next));
+  if (listReadableIds(settled).every((id) => readable.has(id))) {
     return next;
   }
   return next.map((prospect) =>

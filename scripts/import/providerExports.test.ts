@@ -2642,10 +2642,13 @@ describe("i1-free-text", () => {
       expect(hasSecret(JSON.stringify(result))).toBe(false);
     };
 
-    it.each<[string, string, Partial<Sheets>]>([
+    const OTHER_IDS = ["SYN-P02", "SYN-P03", "SYN-P04", "SYN-P05", "SYN-P08"];
+
+    it.each<[string, string, string[], Partial<Sheets>]>([
       [
         "relationship_type",
         "unrepresentable_link",
+        OTHER_IDS,
         {
           firmLinks: [
             ...firmLinks,
@@ -2656,26 +2659,30 @@ describe("i1-free-text", () => {
       [
         "provider_name",
         "ambiguous_name",
+        OTHER_IDS,
         withProspect(1, { provider_name: NARRATIVE }),
       ],
       [
         "facility_name",
         "unreviewed_text",
+        [],
         withProspect(1, { facility_name: NARRATIVE }),
       ],
       [
         "group_name",
         "unreviewed_text",
+        [],
         withProspect(1, { facility_name: "", group_name: NARRATIVE }),
       ],
-      ["city", "unreviewed_text", withProspect(1, { city: NARRATIVE })],
-      ["state", "unreviewed_text", withProspect(1, { state: NARRATIVE })],
+      ["city", "unreviewed_text", [], withProspect(1, { city: NARRATIVE })],
+      ["state", "unreviewed_text", [], withProspect(1, { state: NARRATIVE })],
       [
         "firm_name",
         "unreviewed_text",
+        [],
         { firmLinks: [...firmLinks, ["SYN-P01", NARRATIVE, "RCM"]] },
       ],
-    ])("from %s, and holds the prospect as %s", (_, code, sheets) => {
+    ])("from %s, and holds the prospect as %s", (_, code, accepted, sheets) => {
       const result = convertSheets(sheets);
 
       expect(result.held).toContainEqual({
@@ -2688,13 +2695,7 @@ describe("i1-free-text", () => {
         row: 3,
         codes: ["held_prospect"],
       });
-      expect(readAccepted()).toEqual([
-        "SYN-P02",
-        "SYN-P03",
-        "SYN-P04",
-        "SYN-P05",
-        "SYN-P08",
-      ]);
+      expect(readAccepted()).toEqual(accepted);
       expectNoSecret(result);
     });
 
@@ -2752,7 +2753,15 @@ describe("i1-free-text", () => {
     ["city", "Testville 2"],
     ["city", "One Two Three Four Five"],
     ["city", "Testville".repeat(5)],
+    ["city", "Alder.her.Birch"],
+    ["city", "One.Two.Three.Four.Five"],
+    ["city", "\u2122"],
+    ["facility_name", "Alder.was.Birch Clinic"],
+    ["facility_name", "Fixture\u2122 Clinic"],
+    ["facility_name", "Fixture Clinic \u00b2"],
     ["state", "Massachusetts"],
+    ["state", "\u3383"],
+    ["state", "\ufb02"],
   ])("holds a %s without the form of a name: %s", (header, text) => {
     const result = convertSheets(withProspect(1, { [header]: text }));
 
@@ -2771,6 +2780,8 @@ describe("i1-free-text", () => {
     ["facility_name", "fixture firm 2"],
     ["city", "Fixture-by-the-Sea"],
     ["city", "St. Mary's"],
+    ["city", "St.Mary"],
+    ["facility_name", "Ｆｉｘｔｕｒｅ Clinic"],
     ["city", "Ca\u00f1on Fixture"],
     ["state", "ma"],
   ])("accepts the real form of a %s such as %s", (header, text) => {
@@ -2779,6 +2790,25 @@ describe("i1-free-text", () => {
     expect(readAccepted()).toContain("SYN-P01");
     expect(result.exceptions).toEqual(FIXTURE_EXCEPTIONS);
     expect(readOutput("master")).toContain(text);
+  });
+
+  it("imports the others when the resolver would reject the unreviewed prospect anyway", () => {
+    const result = convertSheets(
+      withProspect(1, { city: "Testville 2", lead_score: "not a score" }),
+    );
+
+    expect(result.held).toContainEqual({
+      file: "prospects",
+      row: 2,
+      codes: ["unreviewed_text"],
+    });
+    expect(readAccepted()).toEqual([
+      "SYN-P02",
+      "SYN-P03",
+      "SYN-P04",
+      "SYN-P05",
+      "SYN-P08",
+    ]);
   });
 
   it("holds every row of an ID when one has an unreviewed city", () => {
@@ -2979,33 +3009,41 @@ describe("i1-free-text", () => {
       });
     });
 
-    it("by stopping the import when it waits for a namesake with two unlisted specialties", () => {
-      const withSuppressedClient = withCells(prospects, 5, {
-        do_not_contact: "Yes",
-      });
+    it.each([
+      ["with a Yes", "Yes"],
+      ["that only the CRM can show to be restricted", ""],
+    ])(
+      "by stopping the import when a prospect %s waits for a namesake with two unlisted specialties",
+      (_, answer) => {
+        const withSuppressedClient = withCells(prospects, 5, {
+          do_not_contact: answer,
+        });
 
-      const result = convertSheets({
-        prospects: [
-          ...withCells(withSuppressedClient, 2, { specialty: "Unlisted one" }),
-          withCells(prospects, 2, { specialty: "Unlisted two" })[2],
-        ],
-        firmLinks: [firmLinks[0], ["SYN-P05", "Fixture Eye Clinic", "RCM"]],
-      });
+        const result = convertSheets({
+          prospects: [
+            ...withCells(withSuppressedClient, 2, {
+              specialty: "Unlisted one",
+            }),
+            withCells(prospects, 2, { specialty: "Unlisted two" })[2],
+          ],
+          firmLinks: [firmLinks[0], ["SYN-P05", "Fixture Eye Clinic", "RCM"]],
+        });
 
-      expect(result.held).toContainEqual({
-        file: "prospects",
-        row: 6,
-        codes: ["held_namesake"],
-      });
-      for (const row of [2, 4, 5]) {
         expect(result.held).toContainEqual({
           file: "prospects",
-          row,
-          codes: ["held_suppression"],
+          row: 6,
+          codes: ["held_namesake"],
         });
-      }
-      expect(readAccepted()).toEqual([]);
-    });
+        for (const row of [2, 4, 5]) {
+          expect(result.held).toContainEqual({
+            file: "prospects",
+            row,
+            codes: ["held_suppression"],
+          });
+        }
+        expect(readAccepted()).toEqual([]);
+      },
+    );
 
     it.each([
       ["city", "Testville 2"],
