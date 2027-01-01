@@ -1,5 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
+import difference from "lodash/difference";
+import intersection from "lodash/intersection";
 import isEqual from "lodash/isEqual";
+import union from "lodash/union";
 import { RotateCcw } from "lucide-react";
 import {
   RecordContextProvider,
@@ -7,6 +10,7 @@ import {
   useRecordContext,
   useTranslate,
   useTranslateLabel,
+  type Identifier,
 } from "ra-core";
 import { useEffect, useRef, useState } from "react";
 import { useFormContext, useFormState } from "react-hook-form";
@@ -20,6 +24,7 @@ import {
   type EditableField,
   type ProviderRecord,
 } from "../providers/supabase/provider-edit";
+import { useTags } from "../tags/useTags";
 import { Avatar } from "./Avatar";
 import { contactGender, translateContactGenderLabel } from "./contactModel";
 import { PROVIDER_META } from "./useProviderForm";
@@ -30,12 +35,36 @@ interface Merge {
   latest: ProviderRecord;
   editedFields: EditableField[];
   conflictingFields: EditableField[];
+  tags: Identifier[];
+  tagsAddedElsewhere: Identifier[];
+  tagsRemovedElsewhere: Identifier[];
 }
 
 const blankToNull = (value: unknown) => (value === "" ? null : (value ?? null));
 
 const isSame = (left: Values, right: Values, field: EditableField) =>
   isEqual(blankToNull(left[field]), blankToNull(right[field]));
+
+const mergeTags = (
+  opened: Values,
+  latest: ProviderRecord,
+  values: Values,
+  previous?: Merge,
+) => {
+  const openedTags = opened.tags ?? [];
+  const latestTags = latest.tags ?? [];
+  const formTags = values.tags ?? [];
+  const baseTags = (previous?.latest ?? opened).tags ?? [];
+  const tags = union(
+    difference(latestTags, difference(baseTags, formTags)),
+    difference(formTags, baseTags),
+  );
+  return {
+    tags,
+    tagsAddedElsewhere: intersection(difference(latestTags, openedTags), tags),
+    tagsRemovedElsewhere: difference(openedTags, latestTags, tags),
+  };
+};
 
 const mergeLatest = (
   opened: Values,
@@ -50,6 +79,7 @@ const mergeLatest = (
   );
   return {
     latest,
+    ...mergeTags(opened, latest, values, previous),
     editedFields,
     conflictingFields: editedFields.filter(
       (field) =>
@@ -86,6 +116,7 @@ export const ProviderConflictAlert = () => {
       EDITABLE_FIELDS.filter(
         (field) => !next.editedFields.includes(field),
       ).forEach((field) => setValue(field, latest[field]));
+      setValue("tags", next.tags);
       setValue("provider_channels", latest.provider_channels);
       setValue("provider_revision", latest.provider_revision);
       setMerge(next);
@@ -144,6 +175,14 @@ const MergeSummary = ({ merge }: { merge: Merge }) => {
   return (
     <>
       <p>{translate("resources.contacts.conflict.merged")}</p>
+      <ChangedTags
+        message="resources.contacts.conflict.tags_added"
+        ids={merge.tagsAddedElsewhere}
+      />
+      <ChangedTags
+        message="resources.contacts.conflict.tags_removed"
+        ids={merge.tagsRemovedElsewhere}
+      />
       {merge.conflictingFields.length > 0 && (
         <RecordContextProvider value={merge.latest}>
           <p>{translate("resources.contacts.conflict.both_changed")}</p>
@@ -160,6 +199,26 @@ const MergeSummary = ({ merge }: { merge: Merge }) => {
         </RecordContextProvider>
       )}
     </>
+  );
+};
+
+const ChangedTags = ({
+  message,
+  ids,
+}: {
+  message: string;
+  ids: Identifier[];
+}) => {
+  const translate = useTranslate();
+  const { data: tags, isPending } = useTags();
+  if (ids.length === 0 || isPending) return null;
+  const names = ids.map(
+    (id) => tags?.find((tag) => tag.id === id)?.name ?? `#${id}`,
+  );
+  return (
+    <p className="wrap-anywhere">
+      {translate(message, { tags: names.join(", ") })}
+    </p>
   );
 };
 
