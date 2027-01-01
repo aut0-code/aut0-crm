@@ -1306,6 +1306,152 @@ begin
 end;
 $$;
 
+create or replace function crm_private.assert_contact_activity(p_activity jsonb, p_follow_up jsonb)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_id constant text := '^[1-9][0-9]{0,17}$';
+  v_instant constant text := '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$';
+begin
+  if (p_activity ?& array['contact_id', 'channel', 'direction', 'occurred_at', 'summary']) is not true
+    or not p_follow_up ?& array['text', 'due_date']
+    or exists (
+      select 1
+      from jsonb_each(p_activity) as field
+      where not case field.key
+        when 'contact_id' then jsonb_typeof(field.value) = 'number' and field.value::text ~ v_id
+        when 'deal_id' then field.value = 'null' or (jsonb_typeof(field.value) = 'number' and field.value::text ~ v_id)
+        when 'channel' then field.value in ('"call"', '"text"', '"meeting"')
+        when 'direction' then field.value in ('"inbound"', '"outbound"')
+        when 'occurred_at' then jsonb_typeof(field.value) = 'string' and field.value #>> '{}' ~ v_instant
+        when 'summary' then jsonb_typeof(field.value) = 'string'
+        when 'outcome' then jsonb_typeof(field.value) in ('string', 'null')
+        else false
+      end
+    )
+    or exists (
+      select 1
+      from jsonb_each(p_follow_up) as field
+      where not case field.key
+        when 'text' then jsonb_typeof(field.value) = 'string'
+        when 'due_date' then jsonb_typeof(field.value) = 'string' and field.value #>> '{}' ~ v_instant
+        when 'type' then jsonb_typeof(field.value) in ('string', 'null')
+        when 'sales_id' then field.value = 'null' or (jsonb_typeof(field.value) = 'number' and field.value::text ~ v_id)
+        else false
+      end
+    )
+  then
+    raise data_exception;
+  end if;
+
+  perform (p_activity ->> 'occurred_at')::timestamptz, (p_follow_up ->> 'due_date')::timestamptz;
+exception when data_exception then
+  -- PostgreSQL's own message echoes the refused content.
+  raise exception using errcode = '22023', message = 'invalid activity', hint = 'crm_activity_invalid';
+end;
+$$;
+
+-- The UTC time zone gives one instant one request hash, whatever offset it was sent with.
+create or replace function public.log_contact_activity(
+  p_request_key text,
+  p_activity jsonb,
+  p_follow_up jsonb default null
+)
+returns table (event_id bigint, task_id bigint, replayed boolean)
+language plpgsql
+security invoker
+set search_path = ''
+set timezone = 'UTC'
+as $$
+declare
+  v_operation constant text := 'log_contact_activity';
+  v_facts jsonb;
+  v_task jsonb;
+  v_request_hash text;
+  v_claim record;
+  v_event record;
+  v_is_task_replayed boolean;
+  v_text text;
+begin
+  if crm_private.current_request_principal() not like 'user:%' then
+    raise exception using errcode = '42501', message = 'unauthorized caller';
+  end if;
+  perform crm_private.assert_contact_activity(p_activity, p_follow_up);
+
+  v_facts := jsonb_strip_nulls(
+    p_activity - 'summary' || jsonb_build_object('occurred_at', (p_activity ->> 'occurred_at')::timestamptz)
+  );
+  v_task := jsonb_strip_nulls(p_follow_up || jsonb_build_object(
+    'contact_id', p_activity -> 'contact_id',
+    'deal_id', p_activity -> 'deal_id',
+    'due_date', (p_follow_up ->> 'due_date')::timestamptz
+  ));
+  -- The summary is left out, because a retry can be reworded.
+  v_request_hash := crm_private.request_payload_hash(v_facts || jsonb_build_object('follow_up', v_task));
+  select * into v_claim
+  from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
+
+  if v_claim.replayed then
+    select stored.id, true as replayed into v_event
+    from public.crm_activity_events as stored
+    where stored.id = v_claim.result_entity_id;
+  else
+    if not exists (select 1 from public.contacts where id = (v_facts ->> 'contact_id')::bigint)
+      or (v_facts ? 'deal_id' and not exists (select 1 from public.deals where id = (v_facts ->> 'deal_id')::bigint))
+    then
+      raise exception using errcode = 'P0002', message = 'contact or opportunity not found', hint = 'crm_activity_invalid';
+    end if;
+
+    if (v_facts ->> 'occurred_at')::timestamptz > now() + interval '5 minutes' then
+      raise exception using errcode = '22023', message = 'activity time is in the future', hint = 'crm_activity_future';
+    end if;
+
+    foreach v_text in array array_remove(array[p_activity ->> 'summary', v_task ->> 'text'], null) loop
+      if v_text !~ '\S' or length(v_text) > 500 then
+        raise exception using errcode = '22023', message = 'invalid activity', hint = 'crm_activity_invalid';
+      end if;
+      if not crm_private.is_sales_summary(v_text) then
+        raise exception using
+          errcode = '22023',
+          message = 'leave out patient, claim or account details',
+          hint = 'crm_activity_sensitive';
+      end if;
+    end loop;
+
+    select logged.event_id as id, logged.replayed into v_event
+    from public.log_crm_activity(v_facts || jsonb_build_object(
+      'source', 'manual',
+      'source_event_id', auth.uid() || ':' || p_request_key,
+      'summary', p_activity -> 'summary'
+    )) as logged;
+    perform crm_private.complete_request_key(
+      v_operation, p_request_key, v_request_hash, 'crm_activity_events', v_event.id, gen_random_uuid()
+    );
+  end if;
+
+  if v_task is not null then
+    select saved.result_entity_id, saved.replayed into task_id, v_is_task_replayed
+    from public.execute_crm_command(p_request_key, 'create_task', v_task) as saved;
+  end if;
+
+  if v_event.replayed is distinct from v_claim.replayed
+    or v_is_task_replayed <> v_claim.replayed
+  then
+    raise exception using
+      errcode = '23505',
+      message = 'activity conflict: the request key was used for other records',
+      hint = 'crm_activity_conflict';
+  end if;
+
+  event_id := v_event.id;
+  replayed := v_claim.replayed;
+  return next;
+end;
+$$;
+
 -- Offsets are refused because PostgreSQL reads '-05:00' as a POSIX zone, five hours ahead of UTC.
 create or replace function public.overdue_tasks(p_time_zone text, p_now timestamptz default now())
 returns setof public.tasks
