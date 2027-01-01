@@ -94,6 +94,7 @@ grant execute on function crm_private.is_sales_summary(text) to authenticated, s
 revoke all on function crm_private.enforce_activity_scope() from public, anon, authenticated, service_role;
 revoke all on function crm_private.enforce_activity_participant_scope() from public, anon, authenticated, service_role;
 revoke all on function crm_private.add_held_participants() from public, anon, authenticated, service_role;
+revoke all on function crm_private.advance_contact_last_seen() from public, anon, authenticated, service_role;
 
 revoke all on function public.log_crm_activity(jsonb) from public, anon;
 grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;

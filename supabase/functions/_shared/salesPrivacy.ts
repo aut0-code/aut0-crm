@@ -66,7 +66,7 @@ export const DEFAULT_SOURCE_HOSTS: readonly string[] = [
 ];
 
 const ISO_WITH_OFFSET =
-  /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+  /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
 const BEARER_QUERY_KEYS = new Set([
   "token",
@@ -390,13 +390,17 @@ const checkDirection = (value: unknown): Checked<Direction> => {
 const checkOccurredAt = (value: unknown, now: Date): Checked<string> => {
   if (value == null) return { code: "missing" };
   if (typeof value !== "string") return { code: "invalid" };
-  const date = ISO_WITH_OFFSET.exec(value)?.[1];
+  const [, date, fraction = ""] = ISO_WITH_OFFSET.exec(value) ?? [];
   if (!date || !isCalendarDate(date)) return { code: "invalid" };
   const occurredAt = new Date(value);
   if (occurredAt.getTime() > now.getTime() + MAX_FUTURE_SKEW_MS) {
     return { code: "invalid" };
   }
-  return { value: occurredAt.toISOString() };
+  const microseconds = fraction.slice(".000".length).padEnd(3, "0");
+  const utc = occurredAt.toISOString();
+  return {
+    value: microseconds === "000" ? utc : utc.replace("Z", `${microseconds}Z`),
+  };
 };
 
 const toParticipantRef = (entry: unknown): ParticipantRef | undefined => {

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(63);
+select plan(84);
 
 create function pg_temp.activity(p_overrides jsonb default '{}')
 returns jsonb
@@ -277,6 +277,92 @@ select set_eq(
 select is(
   pg_temp.log_as_member('{"source_event_id": "call-1", "contact_id": -2}') -> 'replayed',
   'true', 'a source event repeated after the merge is still the same event'
+);
+
+insert into public.contacts (id, first_name, last_name) values (-3, 'Test', 'Provider Three');
+
+create function pg_temp.last_seen_after(p_overrides jsonb)
+returns timestamptz
+language plpgsql
+as $$
+begin
+  perform pg_temp.log_as_member('{"contact_id": -3}' || p_overrides);
+  return (select last_seen from public.contacts where id = -3);
+end;
+$$;
+
+select is(
+  pg_temp.last_seen_after(event), expected::timestamptz, label
+)
+from (values
+  (1, 'a captured email leaves last_seen empty', '{"source": "gmail", "source_event_id": "seen-1", "channel": "email", "occurred_at": "2026-02-09T10:00:00Z"}'::jsonb, null),
+  (2, 'a seeded event leaves last_seen empty', '{"source": "design_parity", "source_event_id": "seen-2", "occurred_at": "2026-02-09T10:00:00Z"}', null),
+  (3, 'a manual event sets an empty last_seen', '{"source_event_id": "seen-3", "occurred_at": "2026-02-02T10:00:00Z"}', '2026-02-02T10:00:00Z'),
+  (4, 'a later manual event moves last_seen forward', '{"source_event_id": "seen-4", "occurred_at": "2026-02-03T10:00:00Z"}', '2026-02-03T10:00:00Z'),
+  (5, 'an earlier manual event leaves last_seen unchanged', '{"source_event_id": "seen-5", "occurred_at": "2026-02-01T10:00:00Z"}', '2026-02-03T10:00:00Z'),
+  (6, 'a later MCP event moves last_seen forward', '{"source": "mcp", "source_event_id": "seen-6", "occurred_at": "2026-02-04T10:00:00Z"}', '2026-02-04T10:00:00Z')
+) as logged(position, label, event, expected)
+order by position;
+select is(
+  (select count(*) from public.crm_activity_events where contact_id = -3), 6::bigint,
+  'every event of the last_seen checks was stored'
+);
+
+select is(
+  pg_temp.log_as_member('{"contact_id": -3}' || event) -> 'replayed', 'false',
+  format('a member logs a %s with the outcome %s', event ->> 'channel', event ->> 'outcome')
+)
+from (values
+  ('{"source_event_id": "outcome-1", "channel": "call", "outcome": "spoke"}'::jsonb),
+  ('{"source_event_id": "outcome-2", "channel": "meeting", "outcome": "did_not_show"}'),
+  ('{"source_event_id": "outcome-3", "channel": "text", "outcome": null}')
+) as logged(event);
+
+select is(
+  pg_temp.log_as_member('{"source_event_id": "bad", "contact_id": -3}' || event),
+  '{"error": "22023", "text": "invalid activity outcome  crm_activity_outcome_invalid"}',
+  format('refused: %s with the outcome %s', event ->> 'channel', event ->> 'outcome')
+)
+from (values
+  ('{"channel": "call", "outcome": "went_well"}'::jsonb),
+  ('{"channel": "meeting", "outcome": "spoke"}'),
+  ('{"channel": "text", "outcome": "spoke"}'),
+  ('{"channel": "note", "outcome": "went_well"}'),
+  ('{"channel": "email", "outcome": "left_message"}'),
+  ('{"channel": "call", "outcome": "MARKER"}'),
+  ('{"channel": "call", "outcome": ""}')
+) as refused(event);
+select is(
+  pg_temp.log_as_member('{"source_event_id": "bad", "contact_id": -3, "outcome": 1}'),
+  '{"error": "22023", "text": "invalid activity event  crm_activity_invalid"}',
+  'refused: an outcome that is not text'
+);
+select is_empty(
+  $$select 1 from public.crm_activity_events where source_event_id = 'bad'$$,
+  'a refused outcome stores no event'
+);
+select throws_ok(
+  $$insert into public.crm_activity_events (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id, outcome)
+    values ('manual', 'bad', 'text', 'inbound', now(), 'Direct', -3, 'system', 'test', 'spoke')$$,
+  '23514',
+  'new row for relation "crm_activity_events" violates check constraint "crm_activity_events_outcome_check"',
+  'the table refuses a mismatched outcome written past the function'
+);
+
+select pg_temp.run_as(
+  'authenticated', '00000000-0000-4000-8000-000000000171',
+  $$with note as (insert into public.contact_notes (contact_id, text, date) values (-3, 'Prefers mornings', '2026-02-05T10:00:00Z') returning id)
+    select to_jsonb(id) from note$$
+);
+select is(
+  pg_temp.run_as('authenticated', '00000000-0000-4000-8000-000000000171', $$
+    select jsonb_agg(array[entry.entry_kind, entry.outcome] order by event.source_event_id nulls last)
+    from public.contact_timeline as entry
+    left join public.crm_activity_events as event on event.id = entry.event_id
+    where entry.contact_id = -3 and (event.source_event_id like 'outcome-%' or entry.note_id is not null)
+  $$),
+  '[["call", "spoke"], ["meeting", "did_not_show"], ["text", null], ["note", null]]'::jsonb,
+  'the contact timeline returns the outcome of an event, and none for a note'
 );
 
 create function pg_temp.race_for_source_event(p_first_ending text)
