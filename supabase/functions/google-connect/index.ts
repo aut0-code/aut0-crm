@@ -30,11 +30,22 @@ import { createErrorResponse } from "../_shared/utils.ts";
 import {
   createTestGoogleProvider,
   isSimulationConfig,
+  renderSimulatedConsentPage,
   simulateConsent,
 } from "./testProvider.ts";
 
 const MAX_INPUT_LENGTH = 4096;
 const SIMULATED_CONSENT_PATH = "/google-connect/simulated-consent";
+const CONSENT_PAGE_HEADERS = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  Vary: "Accept",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
 
 type GetEnv = (name: string) => string | undefined;
 
@@ -380,17 +391,26 @@ const respondToSimulatedConsent = async (
     if (req.method !== "GET") {
       return createErrorResponse(405, "Method Not Allowed");
     }
-    const { accountEmail, location } = await simulateConsent(
+    const consent = await simulateConsent(
       new URL(req.url).searchParams,
       loadGoogleConsentConfig(getEnv),
       MAX_INPUT_LENGTH,
       (email) => readGrantedScopes(store, email),
     );
-    event.accountId = await toAccountId(accountEmail);
+    event.accountId = await toAccountId(consent.accountEmail);
     console.warn("google-connect", JSON.stringify({ ...event, outcome: "ok" }));
+    if (req.headers.get("Accept")?.includes("text/html")) {
+      return new Response(renderSimulatedConsentPage(consent), {
+        headers: CONSENT_PAGE_HEADERS,
+      });
+    }
     return new Response(null, {
       status: 302,
-      headers: { Location: location, "Cache-Control": "no-store" },
+      headers: {
+        Location: consent.location,
+        "Cache-Control": "no-store",
+        Vary: "Accept",
+      },
     });
   } catch (error) {
     const { status, message, code } = toRedactedError(error);

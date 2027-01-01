@@ -848,10 +848,14 @@ export const frenchCrmMessages = {
             "Cette identité Google ne correspond pas à celle déjà connectée. Déconnectez d'abord ce compte.",
           account_mismatch:
             "Le consentement provient d'un compte Google différent ou non vérifié. Connectez-vous à Google avec le compte indiqué.",
+          account_owned_elsewhere:
+            "Une autre personne a connecté ce compte Google. Elle doit d'abord le déconnecter.",
           account_not_designated:
             "Ce compte Google n'est pas désigné pour cet espace de travail.",
           approval_forbidden:
             "Seuls les approbateurs peuvent modifier les connexions Google.",
+          capability_missing:
+            "Ce compte Google n'a pas autorisé cet accès. Reconnectez-le et autorisez l'accès.",
           complete: "La connexion Google n'a pas abouti. Réessayez.",
           config_invalid:
             "Les connexions Google ne sont pas configurées sur ce serveur. Demandez à un administrateur de vérifier sa configuration.",
@@ -862,6 +866,8 @@ export const frenchCrmMessages = {
           human_required:
             "Seules des personnes peuvent consulter les connexions Google.",
           load: "Impossible de charger les connexions Google.",
+          offline_access_missing:
+            "Google n'a pas accordé d'accès durable. Recommencez et autorisez l'accès.",
           provider_error: "Google n'a pas pu traiter la demande. Réessayez.",
           scopes_unexpected:
             "Google n'a pas accordé exactement l'accès en lecture seule demandé. Recommencez.",

@@ -1399,6 +1399,157 @@ describe("simulated Google identity in test mode", () => {
     ]);
   });
 
+  describe("consent page in a browser", () => {
+    const APP_ROOT = "http://127.0.0.1:5175/";
+
+    const navigate = (url: string | URL) =>
+      deployed(
+        new Request(url, {
+          headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+        }),
+      );
+
+    const unescapeHtml = (text: string) =>
+      text
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&#39;", "'")
+        .replaceAll("&amp;", "&");
+
+    const readLinks = (html: string) =>
+      Object.fromEntries(
+        [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(
+          ([, href, name]) => [name, new URL(unescapeHtml(href))],
+        ),
+      );
+
+    const readText = (html: string) =>
+      unescapeHtml(
+        html.replace(/<style>.*?<\/style>/s, "").replace(/<[^>]*>/g, " "),
+      );
+
+    beforeEach(() => {
+      env.GOOGLE_ALLOWED_REDIRECT_URIS = APP_ROOT;
+    });
+
+    it("serves a consent page with Allow and Cancel to a browser navigation", async () => {
+      const response = await navigate(
+        consentUrl({
+          redirect_uri: APP_ROOT,
+          scope: `openid email ${GMAIL} ${SEND}`,
+        }),
+      );
+      const html = await response.text();
+      const { Allow, Cancel, ...others } = readLinks(html);
+      const text = readText(html);
+
+      expect(response.status).toBe(200);
+      expect(Object.fromEntries(response.headers)).toMatchObject({
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        vary: "Accept",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      });
+      expect(response.headers.get("location")).toBeNull();
+      expect(others).toEqual({});
+      expect(Allow.origin + Allow.pathname).toBe(APP_ROOT);
+      expect(Object.fromEntries(Allow.searchParams)).toEqual({
+        code: `simulated:${TEST_SALES} ${GMAIL} ${SEND}`,
+        state: "synthetic-state",
+      });
+      expect(Cancel.origin + Cancel.pathname).toBe(APP_ROOT);
+      expect(Object.fromEntries(Cancel.searchParams)).toEqual({
+        error: "access_denied",
+        state: "synthetic-state",
+      });
+      expect(text).toContain(TEST_SALES);
+      expect(text).toContain("Read email");
+      expect(text).toContain("Send email");
+      expect(text).not.toContain("calendar");
+      expect(text).not.toMatch(/simulated:|synthetic-state|googleapis/);
+    });
+
+    it("escapes a state that holds markup on the consent page", async () => {
+      const state = `"><script>alert('x')</script>&amp;`;
+
+      const response = await navigate(
+        consentUrl({ redirect_uri: APP_ROOT, state }),
+      );
+      const html = await response.text();
+      const { Allow, Cancel } = readLinks(html);
+
+      expect(html).not.toMatch(/<script|alert\('/);
+      expect(Allow.searchParams.get("state")).toBe(state);
+      expect(Cancel.searchParams.get("state")).toBe(state);
+    });
+
+    it.each([undefined, "*/*", "application/json"])(
+      "keeps the redirect for a request that accepts %s",
+      async (accept) => {
+        const response = await deployed(
+          new Request(consentUrl({ redirect_uri: APP_ROOT }), {
+            headers: accept ? { Accept: accept } : {},
+          }),
+        );
+        const landing = new URL(response.headers.get("location")!);
+
+        expect(response.status).toBe(302);
+        expect(landing.searchParams.get("code")).toBe(
+          `simulated:${TEST_SALES}`,
+        );
+      },
+    );
+
+    it("refuses a browser navigation with an address outside the allowlist", async () => {
+      const response = await navigate(
+        consentUrl({ redirect_uri: "http://127.0.0.1:5175/elsewhere" }),
+      );
+
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).not.toContain("text/html");
+    });
+
+    it("connects nothing on Cancel and connects on a later Allow", async () => {
+      const openPage = async () => {
+        const { body } = await sendDeployed({
+          action: "start",
+          accountEmail: TEST_SALES,
+          redirectUri: APP_ROOT,
+        });
+        const page = await navigate(body.data.authorizationUrl);
+        return readLinks(await page.text());
+      };
+      const readSalesStatus = async () => {
+        const { body } = await sendDeployed();
+        return body.data.connections.find(
+          ({ accountEmail }: { accountEmail: string }) =>
+            accountEmail === TEST_SALES,
+        ).status;
+      };
+
+      const { Cancel } = await openPage();
+
+      expect(Cancel.searchParams.has("code")).toBe(false);
+      expect(await readSalesStatus()).toBe("not_connected");
+      expect(readVault("connection")).toEqual([]);
+      expect(readVault("credential")).toEqual([]);
+
+      const { Allow } = await openPage();
+      await sendDeployed({
+        action: "callback",
+        state: Allow.searchParams.get("state"),
+        code: Allow.searchParams.get("code"),
+      });
+
+      expect(await readSalesStatus()).toBe("connected");
+    });
+  });
+
   it("only answers a simulated consent page load", async () => {
     const response = await openConsent(consentUrl(), "POST");
 

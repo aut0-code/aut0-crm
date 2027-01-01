@@ -110,7 +110,7 @@ READ
 
 Run every step of this section and the next at 1280×800, then clean up, seed again and repeat both at 390×844 in a new browser context.
 
-1. Sign in as the approver and open `http://127.0.0.1:5175/#/settings`. Press **Connect** on `sales@example.invalid`. It reads `Connected`.
+1. Sign in as the approver and open `http://127.0.0.1:5175/#/settings`. Press **Connect** on `sales@example.invalid`, then **Allow** on the simulated consent page. It reads `Connected`.
 2. Run the replay command. `gmail` is `completed` with 4 items, `calendar` is `completed` with 3 items, and `providerReads` is 2.
 3. Run the independent read and keep its output. Jordan has four entries: an `outbound` email, an `inbound` email, and two `outbound` meeting entries. The newest entry has the later meeting date. Blake and Casey have none. The queue has one `inbound` email with a null `resolved_at`. There is one deal, because Jordan accepted a meeting.
 4. Run the same replay command again, then the read. The replay output and the read are both unchanged, with the same ids. The second run delivered the first meeting date again, after the newer one, and it did not come back.
