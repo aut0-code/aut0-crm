@@ -92,7 +92,7 @@ const toEmail = (
           header("From", from),
           header("To", to),
           header("Message-ID", messageId(id)),
-          header("Subject", secret(marker, "SUBJECT")),
+          header("Subject", `Patient name: ${secret(marker, "SUBJECT")}`),
           ...(isReply ? [header("In-Reply-To", messageId("01"))] : []),
         ],
         parts: [

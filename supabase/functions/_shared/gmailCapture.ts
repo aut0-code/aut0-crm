@@ -1,6 +1,7 @@
 import { z } from "../_vendor/esm/zod.js";
 import {
   addParticipants,
+  fillSubjects,
   holdParticipants,
   loadMessageStates,
   lockCapture,
@@ -12,6 +13,8 @@ import {
 } from "./gmailCaptureStore.ts";
 import { sha256Hex, type SyncEvent, type SyncStream } from "./googleSync.ts";
 import {
+  findTextReasons,
+  hasVisibleText,
   MAX_FUTURE_SKEW_MS,
   type Direction,
   type ParticipantRef,
@@ -35,6 +38,39 @@ const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\((?:[^()\\]|\\.)*\)/g;
 const GROUP_LABEL = /^[^@<>]*:/;
 const MAILBOX = /^(?:[^<>]*<([^<>]*)>|([^<>]*))$/;
 const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
+
+const MAX_SUBJECT_LENGTH = 200;
+const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
+// Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
+// only the words below. April and May are also names, so a month needs a number.
+const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
+const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
+const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
+const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;
+const SAFE_PHRASE = `(${INPATIENT_TERM}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD})`;
+const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
+const SAFE_SUBJECT = new RegExp(
+  String.raw`^(\s*(re|fwd?)\s*:)*${SAFE_SEPARATOR}*${SAFE_PHRASE}(${SAFE_SEPARATOR}+${SAFE_PHRASE})*${SAFE_SEPARATOR}*$`,
+  "i",
+);
+const WORD_ENDING_IN_PT = String.raw`accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt`;
+const WORD_STARTING_WITH_PT = "pt(o|a|an|p|sd|osis)";
+const PT_LABEL_PREFIX = "in|out|new|old|our|my|your|his|her|their|the|[ap]m";
+const PATIENT_MENTIONS = [
+  /patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])/i,
+  new RegExp(
+    String.raw`(?<![a-z])(?!(${WORD_ENDING_IN_PT})s?(?![a-z]))[a-z]+p([._/-]\s?)?t(s|s?names?)?(?![a-z])`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`(?<![a-z])(?!${WORD_STARTING_WITH_PT}(?![a-z]))(${PT_LABEL_PREFIX})?pt[a-z]`,
+    "i",
+  ),
+  /Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]/,
+];
+const DISPUTE_MENTION =
+  /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
 const SUMMARIES = {
   inbound: {
@@ -64,6 +100,7 @@ type GmailMessage = z.infer<typeof gmailHeadersOnlySchema>;
 
 type Envelope = Pick<SalesSummaryRecord, "occurred_at" | "source_url"> & {
   source_event_id: string;
+  subject: string | null;
   copyKey: string;
   isSent: boolean;
   isReply: boolean;
@@ -94,6 +131,7 @@ export type GmailPage = {
  */
 export type EmailActivity = SalesSummaryRecord & {
   source_event_id: string;
+  subject: string | null;
   contact_id: number | null;
 };
 
@@ -101,7 +139,7 @@ export type EmailActivity = SalesSummaryRecord & {
  * Must store the activities through `query`, once per `source_event_id`: the
  * sync cursor moves past them. A held message is delivered again only when a new
  * copy of it arrives. It then lists every participant known so far, which must
- * replace those of the stored item.
+ * replace those of the stored item. Capture itself stores the subjects.
  */
 export type HoldForReview = (
   activities: readonly EmailActivity[],
@@ -143,6 +181,26 @@ const isExcluded = (message: GmailMessage): boolean =>
     BULK_PRECEDENCE.test(value),
   );
 
+const isSafeSubject = (text: string): boolean =>
+  hasVisibleText(text) &&
+  findTextReasons(text).length === 0 &&
+  (SAFE_SUBJECT.test(text) ||
+    !PATIENT_MENTIONS.some((pattern) => pattern.test(text))) &&
+  !(DISPUTE_MENTION.test(text) && /\d/.test(text));
+
+const readSubject = (message: GmailMessage): string | null => {
+  const [raw] = headerValues(message, "subject");
+  if (!raw || !isSafeSubject(raw)) return null;
+  // Code points, as PostgreSQL's length() counts them.
+  const subject = Array.from(raw.replace(/\s+/g, " "))
+    .slice(0, MAX_SUBJECT_LENGTH)
+    .join("")
+    .trim();
+  return isSafeSubject(subject) && !UNSTORABLE_CHAR.test(subject)
+    ? subject
+    : null;
+};
+
 const readEnvelope = async (
   { eventKey, payload }: SyncEvent,
   accountId: string,
@@ -157,6 +215,7 @@ const readEnvelope = async (
   const [messageId] = headerValues(message, "message-id");
   return {
     source_event_id: messageId ? await sha256Hex(messageId) : eventKey,
+    subject: readSubject(message),
     copyKey: await sha256Hex(`${accountId}:${message.id}`),
     occurred_at: new Date(message.internalDate).toISOString(),
     source_url: `${MESSAGE_URL_PREFIX}${message.id}`,
@@ -282,8 +341,9 @@ const mergeParticipants = (
 const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
   const [first, ...others] = copies.map(({ activity }) => activity);
   return others.reduce(
-    (merged, { contact_id, participant_ids }) => ({
+    (merged, { subject, contact_id, participant_ids }) => ({
       ...merged,
+      subject: merged.subject ?? subject,
       contact_id: merged.contact_id === contact_id ? contact_id : null,
       participant_ids: mergeParticipants(
         merged.participant_ids,
@@ -343,7 +403,7 @@ const readMessages = async (
   };
 };
 
-/** Turns each eligible message into one activity that holds none of its text or addresses. */
+/** Turns each eligible message into one activity that holds its screened subject but no other text or address. */
 export const translateGmailPage = async (
   page: GmailPage,
   query: Query,
@@ -415,6 +475,7 @@ const capturePage = async (
   }
   const unresolved = outcomes.filter((outcome) => typeof outcome !== "string");
   if (unresolved.length > 0) await holdForReview(unresolved, query);
+  await fillSubjects(messages.map(mergeCopies), query);
   const countOf = (name: "logged" | "already_logged" | "held") =>
     outcomes.filter((outcome) => outcome === name).length;
   return {
