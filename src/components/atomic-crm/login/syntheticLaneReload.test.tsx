@@ -1,6 +1,6 @@
 import { memoryStore } from "ra-core";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 
 import {
   createFakeSupabaseServer,
@@ -71,7 +71,9 @@ describe("a signed-out browser that has opened a fixture-only synthetic lane", (
     vi.stubGlobal("fetch", server.fetch);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A mounted app would follow the hash reset and redirect to /login during the next test.
+    await cleanup();
     vi.unstubAllGlobals();
     window.location.hash = "";
   });
