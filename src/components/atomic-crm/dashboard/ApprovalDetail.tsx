@@ -32,8 +32,10 @@ export const ApprovalDetail = () => <OpenDraft Review={DraftReview} />;
 
 ApprovalDetail.path = `${ApprovalQueue.path}/:id`;
 
+type LoadedApprovalDraft = ApprovalDraft & { loadStartedAt: number };
+
 export type DraftReviewProps = {
-  draft: ApprovalDraft;
+  draft: LoadedApprovalDraft;
   refetch: () => Promise<unknown>;
 };
 
@@ -60,14 +62,18 @@ const LoadedDraft = ({
     refetch,
   } = useQuery({
     queryKey: ["approval-draft", draftId],
-    queryFn: async ({ client, signal }) => {
+    queryFn: async ({
+      client,
+      signal,
+    }): Promise<LoadedApprovalDraft | null> => {
       loadCount.current += 1;
+      const loadStartedAt = performance.now();
       const loaded =
         await fetchApprovalDraft(draftId).catch(rejectExpiredSession);
       // Using the signal also drops the load of a closed draft, so reopening starts a new one.
       signal.throwIfAborted();
       void client.invalidateQueries({ queryKey: APPROVAL_QUEUE_QUERY_KEY });
-      return loaded;
+      return loaded && { ...loaded, loadStartedAt };
     },
     enabled: canLoad,
     // The text must not change while someone reads it, but reopening reloads it.
@@ -245,6 +251,7 @@ const DecisionForm = ({
   const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
   const [reason, setReason] = useState("");
+  const [refusedAt, setRefusedAt] = useState(0);
   const decide = useMutation({
     mutationFn: (decision: ApprovalDecision["decision"]) =>
       decideOutreachDraft({
@@ -254,6 +261,8 @@ const DecisionForm = ({
       }).catch(rejectExpiredSession),
     // A decision made offline must fail now, not be sent once back online.
     networkMode: "always",
+    onMutate: () => reload.reset(),
+    onError: () => setRefusedAt(performance.now()),
     onSuccess: async () => {
       onDecided();
       try {
@@ -269,13 +278,12 @@ const DecisionForm = ({
   const reload = useMutation({
     mutationFn: refetch,
     networkMode: "always",
-    onSuccess: () => {
-      decide.reset();
-      onReloaded();
-    },
+    onSuccess: onReloaded,
   });
 
-  const problem: DecisionProblem | null = decide.isError
+  // Any load that starts after a refusal replaces it, not only the form's own reload.
+  const isRefused = decide.isError && refusedAt > draft.loadStartedAt;
+  const problem: DecisionProblem | null = isRefused
     ? getDecisionErrorKey(decide.error)
     : decide.isSuccess
       ? "not_refreshed"

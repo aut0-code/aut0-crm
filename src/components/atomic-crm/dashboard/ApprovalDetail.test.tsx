@@ -1448,6 +1448,103 @@ describe("Failed refresh of an open draft", () => {
     await expectMessage(second.body);
     await expect.element(reasonField()).toHaveValue("");
   });
+
+  describe("after a refused decision", () => {
+    const RESTRICTED = "A recipient is now marked do not contact.";
+    const LOAD_ERROR = "This draft could not be loaded.";
+    const reason = "Checked the synthetic intro";
+    const review = region("Draft review");
+
+    const openWithReason = async () => {
+      const draft = await prepare([message]);
+      await openAs(AVERY, `/approvals/${draft.draft_id}`);
+      await userEvent.fill(reasonField(), reason);
+      await waitForRequests();
+      return draft;
+    };
+    const approveRestricted = async () => {
+      await commands.restrictContact(JORDAN, "legal");
+      await button("Approve").click();
+      await expectText(review.getByRole("alert"), RESTRICTED);
+      await waitForRequests();
+    };
+    const expectRejectOnly = async () => {
+      await expectText(
+        region("Recipients"),
+        "Do not contact: there is a legal restriction.",
+      );
+      await expect.element(button("Reject")).toBeEnabled();
+      await expect.element(button("Approve")).not.toBeInTheDocument();
+      await expect.element(button("Reload the draft")).not.toBeInTheDocument();
+      await expect.element(page.getByText(RESTRICTED)).not.toBeInTheDocument();
+      await expect.element(page.getByText(LOAD_ERROR)).not.toBeInTheDocument();
+      await expect.element(reasonField()).toHaveValue(reason);
+    };
+
+    it.each([
+      { title: "a failed refresh", isReloadTried: false },
+      { title: "a failed reload and refresh", isReloadTried: true },
+    ])(
+      "offers the allowed decision when Retry succeeds after $title",
+      async ({ isReloadTried }) => {
+        const draft = await openWithReason();
+        await approveRestricted();
+        session.failedRead = "contact_restrictions";
+        if (isReloadTried) {
+          await button("Reload the draft").click();
+          await expectText(review.getByRole("alert"), LOAD_ERROR);
+          await waitForRequests();
+        }
+        await button("Refresh").click();
+        await expect.element(button("Retry")).toBeVisible();
+        await waitForRequests();
+
+        session.failedRead = "";
+        await button("Retry").click();
+
+        await expectRejectOnly();
+
+        await revise(draft, [second]);
+        await button("Reject").click();
+
+        await expectText(
+          review.getByRole("alert"),
+          "Nothing was approved or sent.",
+        );
+        await expect
+          .element(page.getByText(LOAD_ERROR))
+          .not.toBeInTheDocument();
+      },
+    );
+
+    it("offers the allowed decision when Refresh succeeds", async () => {
+      await openWithReason();
+      await approveRestricted();
+
+      await button("Refresh").click();
+
+      await expectRejectOnly();
+    });
+
+    it("keeps the refusal when a load from before it answers", async () => {
+      await openWithReason();
+      const answer = holdReads("crm_outreach_drafts");
+      await button("Refresh").click();
+      await expect.poll(() => session.heldRequests).toBe(1);
+      session.heldRead = "";
+      await approveRestricted();
+
+      answer();
+
+      await expectText(
+        region("Recipients"),
+        "Do not contact: there is a legal restriction.",
+      );
+      await expectText(review.getByRole("alert"), RESTRICTED);
+      await button("Reload the draft").click();
+      await expectRejectOnly();
+    });
+  });
 });
 
 describe("Approvals in French", () => {
