@@ -59,6 +59,8 @@ describe("redesign area messages", () => {
       "Le pipeline n'a pas pu être chargé.",
     ],
     ["crm.approvals.title", "Approvals", "Approbations"],
+    ["crm.activity.outcomes.spoke", "Spoke with them", "Personne jointe"],
+    ["crm.activity.load_more", "Load more activity", "Charger plus d'activité"],
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.contacts.timeline.title", "Timeline", "Chronologie"],
     ["crm.contacts.timeline.filters.all", "All", "Tout"],

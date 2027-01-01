@@ -29,16 +29,20 @@ type MatchValues = {
 
 export const ReplyMatchForm = ({
   itemId,
+  isMeeting,
   onReload,
   onCancel,
 }: {
   itemId: Reply["id"];
+  isMeeting: boolean;
   onReload: () => Promise<void>;
   onCancel: () => void;
 }) => {
   const translate = useTranslateReplies();
   const rejectExpiredSession = useRejectExpiredSession();
-  const [kind, setKind] = useState<ReplySubject["kind"]>("company");
+  const [kind, setKind] = useState<ReplySubject["kind"]>(
+    isMeeting ? "contact" : "company",
+  );
   const match = useMutation({
     mutationFn: (values: MatchValues) =>
       resolveHeldReply({
@@ -72,16 +76,18 @@ export const ReplyMatchForm = ({
           {translate(`problems.${problem}`)}
         </AlertBanner>
       )}
-      <SegmentedControl
-        aria-label={translate("match_to")}
-        className="self-start"
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: "company", label: translate("practice") },
-          { value: "contact", label: translate("person") },
-        ]}
-      />
+      {!isMeeting && (
+        <SegmentedControl
+          aria-label={translate("match_to")}
+          className="self-start"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "company", label: translate("practice") },
+            { value: "contact", label: translate("person") },
+          ]}
+        />
+      )}
       {kind === "company" ? (
         <ReferenceInput source="company_id" reference="companies">
           <AutocompleteInput

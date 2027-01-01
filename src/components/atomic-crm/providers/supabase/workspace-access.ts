@@ -80,6 +80,16 @@ export const formatWorkspaceAccessError = (
     : getSalesErrorNotification(error, fallbackMessage);
 };
 
+export const GOOGLE_CAPABILITY_SCOPES = {
+  read_mail: "https://www.googleapis.com/auth/gmail.readonly",
+  read_calendar: "https://www.googleapis.com/auth/calendar.readonly",
+  send_mail: "https://www.googleapis.com/auth/gmail.send",
+  write_calendar: "https://www.googleapis.com/auth/calendar.events",
+  files: "https://www.googleapis.com/auth/drive.file",
+} as const;
+
+export type GoogleCapability = keyof typeof GOOGLE_CAPABILITY_SCOPES;
+
 const CONNECTION_STATUSES = [
   "not_connected",
   "connected",
@@ -127,6 +137,8 @@ type GoogleConnectionSummary = {
   disconnectedAt: string | null;
   reconnectReason: (typeof RECONNECT_REASONS)[number] | null;
   isDesignated: boolean;
+  isOwn: boolean;
+  ownerName: string | null;
 };
 
 export type GoogleConnection = GoogleConnectionSummary & {
@@ -177,6 +189,9 @@ const GOOGLE_ERROR_KEYS = new Map([
   ["scope_insufficient", "scopes_unexpected"],
   ["connection_missing", "connection_missing"],
   ["provider_error", "provider_error"],
+  ["capability_missing", "capability_missing"],
+  ["offline_access_missing", "offline_access_missing"],
+  ["account_owned_elsewhere", "account_owned_elsewhere"],
 ]);
 
 const isOneOf = <T extends string>(
@@ -201,7 +216,9 @@ const isConnectionSummary = (
     isTextOrNull(connection.disconnectedAt) &&
     (connection.reconnectReason === null ||
       isOneOf(RECONNECT_REASONS, connection.reconnectReason)) &&
-    typeof connection.isDesignated === "boolean"
+    typeof connection.isDesignated === "boolean" &&
+    typeof connection.isOwn === "boolean" &&
+    isTextOrNull(connection.ownerName)
   );
 };
 
@@ -214,6 +231,8 @@ const pickSummaryFields = ({
   disconnectedAt,
   reconnectReason,
   isDesignated,
+  isOwn,
+  ownerName,
 }: GoogleConnectionSummary): GoogleConnectionSummary => ({
   accountId,
   accountEmail,
@@ -223,6 +242,8 @@ const pickSummaryFields = ({
   disconnectedAt,
   reconnectReason,
   isDesignated,
+  isOwn,
+  ownerName,
 });
 
 const parseGoogleConnections = (
@@ -278,10 +299,12 @@ const getSyncState = (
   };
 };
 
-export const fetchGoogleConnections = async (): Promise<GoogleConnection[]> => {
+const fetchConnectionsWhere = async (
+  isIncluded: (connection: GoogleConnectionSummary) => boolean,
+): Promise<GoogleConnection[]> => {
   const connections = parseGoogleConnections(
     await invokeFunction(GOOGLE_FUNCTION, { method: "GET" }),
-  ).filter(({ isDesignated }) => isDesignated);
+  ).filter(isIncluded);
   if (connections.length === 0) return [];
   const cursors = await fetchSyncCursors(
     connections.map(({ accountId }) => accountId),
@@ -294,6 +317,12 @@ export const fetchGoogleConnections = async (): Promise<GoogleConnection[]> => {
   }));
 };
 
+export const fetchGoogleConnections = (): Promise<GoogleConnection[]> =>
+  fetchConnectionsWhere(({ isDesignated }) => isDesignated);
+
+export const fetchOwnGoogleConnections = (): Promise<GoogleConnection[]> =>
+  fetchConnectionsWhere(({ isOwn }) => isOwn);
+
 const isWebUrl = (value: unknown): value is string =>
   typeof value === "string" &&
   URL.canParse(value) &&
@@ -302,9 +331,10 @@ const isWebUrl = (value: unknown): value is string =>
 export const startGoogleConnection = async (
   accountEmail: string,
   redirectUri: string,
+  capabilities?: readonly GoogleCapability[],
 ): Promise<{ authorizationUrl: string; state: string }> => {
   const reply = (await invokeFunction(GOOGLE_FUNCTION, {
-    body: { action: "start", accountEmail, redirectUri },
+    body: { action: "start", accountEmail, redirectUri, capabilities },
   })) as { data?: { authorizationUrl?: unknown } } | null;
   const authorizationUrl = reply?.data?.authorizationUrl;
   const state =
