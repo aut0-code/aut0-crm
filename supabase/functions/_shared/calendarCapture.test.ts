@@ -1035,7 +1035,6 @@ describe("captureCalendarPage", () => {
     it.each<[string, unknown]>([
       ["cancelled", cancelled("2026-01-07T09:00:00Z")],
       ["unrelated", moved({ guests: { [STRANGER]: "accepted" } })],
-      ["unreadable", moved({ end: null })],
     ])(
       "ignores an older acceptance when the newer version is %s and stored no activity",
       async (_label, newer) => {
@@ -1048,6 +1047,19 @@ describe("captureCalendarPage", () => {
         expect(await readDeals()).toEqual([]);
       },
     );
+
+    it("captures a readable version after an unreadable one, which stores nothing (#408 f-1)", async () => {
+      await capture([moved({ end: null })]);
+      const copies = await query(
+        "select 1 from public.crm_calendar_copies",
+        [],
+      );
+
+      await capture([accepted()]);
+
+      expect(copies.rows).toEqual([]);
+      expect(await readSummaries()).toEqual(matching(ACCEPTED));
+    });
   });
 
   describe("organizer and guest copies", () => {
