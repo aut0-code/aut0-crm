@@ -118,6 +118,8 @@ grant execute on function public.log_crm_interest(jsonb) to authenticated, servi
 revoke all on function crm_private.refuse_unresolved_match() from public, anon, authenticated, service_role;
 revoke all on function crm_private.refuse_relogged_match() from public, anon, authenticated, service_role;
 
+revoke all on function crm_private.log_held_meeting(jsonb, bigint, text, jsonb) from public, anon, authenticated, service_role;
+
 revoke all on function public.resolve_crm_match(bigint, bigint, bigint, text)
 from public, anon, authenticated, service_role;
 grant execute on function public.resolve_crm_match(bigint, bigint, bigint, text) to authenticated;
@@ -440,6 +442,8 @@ revoke all on table crm_private.pending_audit_histories from public, anon, authe
 revoke all on table crm_private.gmail_message_copies from public, anon, authenticated, service_role;
 revoke all on table crm_private.gmail_held_participants from public, anon, authenticated, service_role;
 grant select, update (contact_id) on table crm_private.gmail_held_participants to authenticated, service_role;
+revoke all on table crm_private.calendar_held_meetings from public, anon, authenticated, service_role;
+revoke all on table crm_private.calendar_guest_lists from public, anon, authenticated, service_role;
 revoke all on table crm_private.contact_merges from public, anon, authenticated, service_role;
 grant insert (loser_id, winner_id) on table crm_private.contact_merges to authenticated, service_role;
 revoke all on table crm_private.aut0_app_simulator from public, anon, authenticated, service_role;

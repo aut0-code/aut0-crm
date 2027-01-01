@@ -65,7 +65,7 @@ Each account has one report for Gmail and one for the calendar:
 | `lease_lost` | Another run took over. This one stopped writing                                                     |
 
 - An ambiguous email goes to match review, and the run continues.
-- An ambiguous meeting has no review store yet. Its page is rolled back and the calendar reports `processing_failed`, so that calendar stays behind until the match is unambiguous. Gmail and other accounts continue.
+- An ambiguous meeting also goes to match review. It waits there as one item, which a later move updates and a cancellation removes. The rest of its page is captured, and the calendar reports `completed` and moves to its next checkpoint.
 
 ### A replay is not a live pass
 
