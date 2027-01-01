@@ -799,6 +799,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/signInNotice.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/oauthReturn.ts",
           "type": "registry:component"
         },
@@ -807,7 +811,15 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/googleSignIn.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/googleInvitation.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/googleClient.ts",
           "type": "registry:component"
         },
         {
