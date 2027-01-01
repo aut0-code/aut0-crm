@@ -43,9 +43,17 @@ const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
 // Anyone can write a subject, so these are wider than the summary rules, which need a label next
 // to the value. Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
-// "PT" after a time is a time zone, not a patient.
-const PATIENT_MENTION =
-  /(?<![a-z])(?:patients?|(?<!\d\s?(?:[ap]\.?m\.?)?[\s(]{0,2})pts?)(?![a-z])/i;
+// A pattern cannot tell a name from other words, so only two uses are let through: inpatient or
+// outpatient before a business term, and "PT" as a time zone, which needs a clock time before it
+// and no free text after it.
+const PATIENT_MENTIONS = [
+  /(?<!(?:^|[^a-z])(?:in|out))patient/i,
+  /patient(?!s?\s+(?:(?:and|or)\s+(?:in|out)patient|(?:billing|coding|services?|clinics?|facilit(?:y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?)(?:[^a-z]|$)))/i,
+  /patient.{0,200}(?:name|[:#=](?!\d))|name.{0,200}patient/is,
+  /(?<![a-z])(?:(?:in|out)?pts?names?|(?:in|out)pts?|pts)(?![a-z])/i,
+  /(?<![a-z])(?<!(?:^|\D)(?:\d{1,2}(?::[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])/i,
+  /(?<![a-z])pt(?![a-z])(?![\s).,;!?/|-]*(?:$|\d{1,2}(?::[0-5]\d)?\s?[ap]\.?m|(?:on|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|demo|call|meeting)(?:[^a-z]|$)))/i,
+];
 const DISPUTE_MENTION =
   /(?<![a-z])(?:claim|clm|dispute|appeal|idr|arbitration|eob|denial)/i;
 
@@ -161,7 +169,7 @@ const isExcluded = (message: GmailMessage): boolean =>
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&
   findTextReasons(text).length === 0 &&
-  !PATIENT_MENTION.test(text) &&
+  !PATIENT_MENTIONS.some((pattern) => pattern.test(text)) &&
   !(DISPUTE_MENTION.test(text) && /\d/.test(text));
 
 const readSubject = (message: GmailMessage): string | null => {
