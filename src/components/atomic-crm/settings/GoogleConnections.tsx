@@ -9,24 +9,28 @@ import {
   isSupabaseBackend,
   useRejectExpiredSession,
 } from "../companies/useAccountLinks";
+import {
+  markConsentReported,
+  readCapturedConsent,
+  rememberGoogleConsent,
+  settleConsentReturn,
+} from "../login/googleConsentReturn";
 import { RelativeDate } from "../misc/RelativeDate";
 import { AlertBanner } from "../misc/redesign/AlertBanner";
 import { ListSkeleton } from "../misc/redesign/ListSkeleton";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import {
-  completeGoogleConnection,
   disconnectGoogleConnection,
   fetchGoogleConnections,
   fetchIsApprover,
   formatGoogleConnectError,
-  parseGoogleConsentReturn,
   startGoogleConnection,
-  stripGoogleConsentParams,
   type GoogleConnection,
-  type GoogleConsentReturn,
   type GoogleSyncState,
 } from "../providers/supabase/workspace-access";
 import { SettingsCard, SettingsRow, SettingsRows } from "./SettingsCard";
+
+const SETTINGS_HASH = "#/settings";
 
 const CONNECTIONS_QUERY_KEY = ["google-connections"];
 
@@ -56,57 +60,18 @@ const useTranslateGoogle = () => {
     translate(`crm.settings.google.${key}`, options);
 };
 
-const NOTHING_TO_REPORT = Promise.resolve(null);
-
-const consentOutcomes = new Map<string, Promise<string | null>>();
-
-const clearConsentReturn = () =>
-  window.history.replaceState(
-    window.history.state,
-    "",
-    stripGoogleConsentParams(window.location),
-  );
-
-/**
- * A consent code works once, but StrictMode runs effects twice and the browser's
- * Back button can reopen the same return: all of them share one request.
- */
-const settleConsentReturn = (
-  consentReturn: GoogleConsentReturn,
-): Promise<string | null> => {
-  const { state } = consentReturn;
-  const known = consentOutcomes.get(state);
-  if (known) return known;
-
-  const outcome = (
-    consentReturn.kind === "code"
-      ? completeGoogleConnection(consentReturn)
-      : Promise.reject(
-          new HttpError("Google refused consent", 400, {
-            code: consentReturn.error,
-          }),
-        )
-  ).finally(clearConsentReturn);
-  consentOutcomes.set(state, outcome);
-  return outcome;
-};
-
 const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
   const notify = useNotify();
-  const [consentReturn, setConsentReturn] = useState(() =>
-    parseGoogleConsentReturn(window.location.search),
-  );
+  const [consentReturn, setConsentReturn] = useState(readCapturedConsent);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (!consentReturn) return;
     let isCurrent = true;
-    const markReported = () =>
-      consentOutcomes.set(consentReturn.state, NOTHING_TO_REPORT);
     settleConsentReturn(consentReturn)
       .then(
         (account) => {
-          markReported();
+          markConsentReported();
           if (!isCurrent || account === null) return;
           notify("crm.settings.google.connect_success", {
             messageArgs: { account },
@@ -114,13 +79,12 @@ const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
         },
         (reason: unknown) => {
           if (!isCurrent) return;
-          markReported();
+          markConsentReported();
           setError(reason);
         },
       )
       .finally(() => {
         if (!isCurrent) return;
-        clearConsentReturn();
         setConsentReturn(null);
         headingRef.current?.focus();
       });
@@ -314,10 +278,10 @@ const ConnectionActions = ({
 
   const start = useMutation({
     mutationFn: () =>
-      startGoogleConnection(
-        accountEmail,
-        `${window.location.origin}/#/settings`,
-      ).catch(rejectExpiredSession),
+      // Google refuses a redirect address with a fragment.
+      startGoogleConnection(accountEmail, `${window.location.origin}/`).catch(
+        rejectExpiredSession,
+      ),
     onError: (error) => {
       if (!isDenied(error)) return;
       onControlsRemoved();
@@ -350,9 +314,10 @@ const ConnectionActions = ({
     disconnect.reset();
     // Unlike the options of useMutation, this callback is skipped after unmount.
     start.mutate(undefined, {
-      onSuccess: (authorizationUrl) => {
+      onSuccess: ({ authorizationUrl, state }) => {
         // The address changes before Settings unmounts when a page loads slowly.
         if (window.location.href === settingsUrl) {
+          rememberGoogleConsent(state, SETTINGS_HASH);
           window.location.assign(authorizationUrl);
         }
       },
