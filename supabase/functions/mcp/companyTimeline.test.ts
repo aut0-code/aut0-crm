@@ -48,6 +48,7 @@ const COLUMNS = [
   "deal_id",
   "event_id",
   "inbox_address",
+  "outcome",
 ];
 
 const MEMBERS = `
@@ -403,6 +404,7 @@ describe("company timeline", () => {
       deal_id: null,
       event_id: null,
       inbox_address: null,
+      outcome: null,
       ...values,
     });
     const logged = (event_id: number, contact_id: number | null) => ({
