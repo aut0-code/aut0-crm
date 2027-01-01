@@ -1,4 +1,5 @@
 import { z } from "../_vendor/esm/zod.js";
+import { readUnit } from "./assistantUnit.ts";
 
 export const timestamp = z.iso.datetime({ offset: true });
 const ISO_DATE_LENGTH = "2026-01-31".length;
@@ -8,11 +9,15 @@ const isTimestamp = (text: string): boolean =>
 const YEAR = String.raw`(?:19|20)\d\d`;
 const MONTH = String.raw`(?:0?[1-9]|1[0-2])`;
 const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
-const DATE = String.raw`(?<!\d)(?:${YEAR}[-/.]${MONTH}[-/.]${DAY}|(?:${MONTH}[-/.]${DAY}|${DAY}[-/.]${MONTH})[-/.]${YEAR}|${YEAR}[-–/]${YEAR})(?![-/.]?\d)`;
+const FULL_DATE = String.raw`(?:${YEAR}[-/.]${MONTH}[-/.]${DAY}|(?:${MONTH}[-/.]${DAY}|${DAY}[-/.]${MONTH})[-/.]${YEAR})(?![-/.]?\d)`;
+const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR}[-–/]${YEAR}(?![-/.]?\d))`;
 const AMOUNT = String.raw`\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d)`;
 const EMAIL = String.raw`[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]*[^\s@<>()[\],;:".!?]`;
 // The CRM accepts any phone number of 7 to 20 digits. Longer runs go too.
-const PHONE = String.raw`[+(]{0,2}\p{Nd}(?:[\s./()+·•\p{Pd}\p{Cf}]{0,4}\p{Nd}){6,}`;
+// A number stops at the end of a sentence or line, and before a date or a
+// bracketed count.
+const PHONE_GAP = String.raw`(?:(?:(?![\r\n]|\.[\s)]|\(\d+ \p{L})[\s./()+·•\p{Pd}\p{Cf}]){1,4}(?!${FULL_DATE}))?`;
+const PHONE = String.raw`[+(]{0,2}\p{Nd}(?:${PHONE_GAP}\p{Nd}){6,}`;
 const LINK = String.raw`[a-z][a-z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;
 
 // Dates and amounts can have as many digits as a phone number, so each pattern
@@ -46,7 +51,8 @@ const NUMBER = new RegExp(
   "giu",
 );
 const WHOLE_DATE = new RegExp(`^${DATE}$`, "u");
-const COUNTED_WORD = /^[^\p{L}\p{N}.,;:!?\n]*(\p{L}+)/u;
+const YEAR_OR_TIME = new RegExp(String.raw`^(?:${YEAR}|\d{1,2}:\d\d)$`);
+const MONEY = /\p{Sc}/u;
 const CAPITALIZED_RUN =
   /(?<![\p{L}\p{N}])\p{Ll}*\p{Lu}[\p{L}\p{N}'’&-]*(?: +(?:(?:&|of|of the) +)?\p{Lu}[\p{L}\p{N}'’&-]*)*/gu;
 const SENTENCE_START = /(?:^|[.!?:\n])[\s"'“”‘’(*•-]*$/u;
@@ -55,7 +61,8 @@ const SENTENCE_OPENER =
 const INNER_CAPITAL = /.\p{Lu}/u;
 const FIRST_PERSON = /^I(?:['’]\p{Ll}+)?$/u;
 
-type Claim = { text: string; key: string };
+// A claim without a key is too ambiguous to check, so it is never verified.
+type Claim = { text: string; key?: string };
 
 const normalizeName = (name: string): string =>
   (
@@ -65,16 +72,19 @@ const normalizeName = (name: string): string =>
       .match(/[\p{L}\p{N}]+/gu) ?? []
   ).join(" ");
 
-// A number counts something, so the word after it is part of the claim.
+const toNumberKey = (number: string, textAfter: string): string | undefined => {
+  const value = number.replace(/[, ]/g, "").toLowerCase();
+  if (WHOLE_DATE.test(number)) return value;
+  const unit = readUnit(textAfter, MONEY.test(number));
+  if (unit === undefined) return YEAR_OR_TIME.test(number) ? value : undefined;
+  return `${value} ${unit}`;
+};
+
 const listNumberClaims = (text: string): Claim[] =>
-  [...text.matchAll(NUMBER)].map(({ 0: number, index }) => {
-    const value = number.replace(/[, ]/g, "").toLowerCase();
-    const counted = WHOLE_DATE.test(number)
-      ? undefined
-      : COUNTED_WORD.exec(text.slice(index + number.length))?.[1];
-    const unit = counted?.toLowerCase().replace(/s$/, "") ?? "";
-    return { text: number, key: `${value} ${unit}` };
-  });
+  [...text.matchAll(NUMBER)].map(({ 0: number, index }) => ({
+    text: number,
+    key: toNumberKey(number, text.slice(index + number.length)),
+  }));
 
 const listNameClaims = (
   text: string,
@@ -101,6 +111,9 @@ const listContactClaims = (text: string): Claim[] =>
     .filter(({ groups }) => !groups?.kept)
     .map(([contact]) => ({ text: contact, key: contact.toLowerCase() }));
 
+const isHeld = ({ key }: Claim, known: Set<string>): boolean =>
+  key !== undefined && known.has(key);
+
 const withoutContacts = (text: string): string =>
   removeMatches(text, CONTACT_OR_LINK);
 
@@ -111,7 +124,7 @@ const toEvidence = (text: string): string =>
     : removeContactDetails(text);
 
 const toKeys = (claims: Claim[]): Set<string> =>
-  new Set(claims.map(({ key }) => key));
+  new Set(claims.flatMap(({ key }) => key ?? []));
 
 export const findUnverified = (output: unknown, data: unknown): string[] => {
   const evidence = listStrings(data).map(toEvidence);
@@ -126,12 +139,14 @@ export const findUnverified = (output: unknown, data: unknown): string[] => {
   const unverified = listStrings(output).flatMap((text) => {
     const remaining = withoutContacts(text);
     return [
-      ...listContactClaims(text).filter(({ key }) => !knownContacts.has(key)),
+      ...listContactClaims(text).filter(
+        (claim) => !isHeld(claim, knownContacts),
+      ),
       ...listNumberClaims(remaining).filter(
-        ({ key }) => !knownNumbers.has(key),
+        (claim) => !isHeld(claim, knownNumbers),
       ),
       ...listNameClaims(remaining).filter(
-        ({ key, isOrdinaryWord }) => !isOrdinaryWord && !knownNames.has(key),
+        (claim) => !claim.isOrdinaryWord && !isHeld(claim, knownNames),
       ),
     ];
   });
