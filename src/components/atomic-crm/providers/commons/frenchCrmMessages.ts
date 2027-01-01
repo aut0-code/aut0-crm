@@ -268,6 +268,8 @@ export const frenchCrmMessages = {
           "Les champs que vous n’avez pas modifiés affichent les dernières valeurs. Vérifiez-les, puis enregistrez à nouveau.",
         both_changed:
           "Vous avez tous deux modifié ces champs. L’enregistrement remplacera ces valeurs par les vôtres :",
+        tags_added: "Étiquettes ajoutées par quelqu’un d’autre : %{tags}",
+        tags_removed: "Étiquettes retirées par quelqu’un d’autre : %{tags}",
         blank: "Vide",
       },
       outreach: {
