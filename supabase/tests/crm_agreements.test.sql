@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(82);
+select plan(89);
 
 create function pg_temp.event(p_overrides jsonb default '{}')
 returns jsonb
@@ -469,6 +469,73 @@ select results_eq(
   ),
   $$values ('agreement-test', '{-10}'::bigint[])$$, 'a service splits a deal inside its fixture run'
 );
+
+insert into public.companies (id, name, logo) values (-3, 'Test Third Group', '{}'), (-4, 'Test Fourth Group', '{}');
+insert into public.contacts (id, first_name, last_name, company_id)
+select id, 'Test', format('Doctor %s', -id), company_id
+from (values (-20, -3), (-21, -3), (-22, -4), (-23, -3), (-24, -3), (-25, -3)) as doctor(id, company_id);
+
+insert into named_deals
+select label, (pg_temp.log_interest(event) ->> 'deal_id')::bigint
+from (values
+  ('unrelated group', '{"source_event_id": "unrelated-1", "contact_id": -20, "interest": "expressed"}'::jsonb),
+  ('unrelated independent', '{"source_event_id": "unrelated-2", "contact_id": -21, "interest": "expressed"}'),
+  ('other practice', '{"source_event_id": "unrelated-3", "contact_id": -21, "company_id": -4, "interest": "expressed"}'),
+  ('only other practice', '{"source_event_id": "unrelated-4", "contact_id": -22, "interest": "expressed"}')
+) as opened(label, event);
+create temporary table deals_before_unrelated as select * from public.deals;
+create temporary table events_before_unrelated as select * from public.crm_activity_events;
+select is(
+  pg_temp.as_member(pg_temp.link_sql('unrelated-link', pg_temp.deal('unrelated group'), -21, pg_temp.deal('other practice'))) ->> 'hint',
+  'crm_deal_move_required',
+  'naming a deal at another practice does not hide the open deal at this practice'
+);
+select set_eq('select * from public.deals', 'select * from deals_before_unrelated', 'a link refused for an unrelated source changes no deal');
+select set_eq(
+  'select * from public.crm_activity_events', 'select * from events_before_unrelated',
+  'a link refused for an unrelated source moves no evidence'
+);
+select is(
+  pg_temp.as_member(pg_temp.link_sql(
+    'practice-move', pg_temp.deal('unrelated group'), -22, pg_temp.deal('only other practice')
+  )) -> 'replayed',
+  'false', 'a doctor whose only open deal is at another practice can still move from it'
+);
+
+insert into public.deals (id, name, stage, company_id, contact_ids) values (-20, 'Test Unowned', 'initial', -3, '{-23,-24,-25}');
+update public.deals set sales_id = null where id = -20;
+create function pg_temp.split_owner(p_role text, p_request_key text, p_contact_id bigint)
+returns jsonb
+language sql
+as $$
+  select pg_temp.run_as(p_role, '00000000-0000-4000-8000-000000000191', format(
+    $sql$
+      with split as materialized (select * from public.split_deal_participant(%L, -20, %L))
+      select jsonb_build_object('deal_id', split.deal_id, 'uid_after', auth.uid()) from split
+    $sql$, p_request_key, p_contact_id
+  ));
+$$;
+create temporary table unowned_splits as
+select role_name, pg_temp.split_owner(role_name, 'unowned-' || role_name, contact_id) as split
+from (values ('service_role', -23), ('authenticated', -24)) as caller(role_name, contact_id);
+select results_eq(
+  format(
+    $sql$
+      select sales.email::text from public.deals as deal left join public.sales on sales.id = deal.sales_id
+      where deal.id = %L
+    $sql$, split ->> 'deal_id'
+  ),
+  array[owner], label
+)
+from unowned_splits
+join (values
+  ('service_role', null::text, 'a service split with no owner stays unassigned despite a member in its claims'),
+  ('authenticated', 'member@example.invalid', 'a member''s split with no owner is theirs')
+) as expected(role_name, owner, label) using (role_name);
+select is(
+  split ->> 'uid_after', '00000000-0000-4000-8000-000000000191', 'the service call keeps its claims after the split'
+)
+from unowned_splits where role_name = 'service_role';
 
 -- Runs p_first and p_second in two sessions that overlap, on committed rows it then removes.
 create function pg_temp.race(p_first text, p_second text)
