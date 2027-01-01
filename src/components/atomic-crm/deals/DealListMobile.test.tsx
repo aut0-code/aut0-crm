@@ -29,6 +29,8 @@ vi.hoisted(() => {
 const OTHER_OWNER_ID = 1;
 // React Query retries a failed request three times before it reports the error.
 const RETRIES_TIMEOUT_MS = 12_000;
+const TOUCH_HEIGHT_PX = 44;
+const ROUNDING_TOLERANCE_PX = 0.01;
 
 type ParityDeal = Partial<Deal> & {
   company: string;
@@ -575,9 +577,9 @@ describe("DealListMobile", () => {
       ];
       for (const action of actions) {
         await expect.element(action).toBeVisible();
-        expect(
-          action.element().getBoundingClientRect().height,
-        ).toBeGreaterThanOrEqual(44);
+        expect(action.element().getBoundingClientRect().height).toBeGreaterThan(
+          TOUCH_HEIGHT_PX - ROUNDING_TOLERANCE_PX,
+        );
       }
     });
 

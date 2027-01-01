@@ -14,7 +14,10 @@ export type VisibleSale = {
   disabled: boolean;
 };
 
-export type RosterAuthUser = AuthUser & { last_sign_in_at?: string | null };
+export type RosterAuthUser = Omit<AuthUser, "app_metadata"> & {
+  app_metadata: AuthUser["app_metadata"] | null;
+  last_sign_in_at?: string | null;
+};
 
 type WorkspaceMember = {
   saleId: number;
@@ -41,7 +44,7 @@ export class HumanRequiredError extends Error {
 }
 
 export const isAgentAccount = (
-  metadata: Record<string, unknown> | undefined,
+  metadata: Record<string, unknown> | null | undefined,
 ): boolean =>
   metadata?.crm_role === "agent" || metadata?.actor_type === "agent";
 
@@ -75,7 +78,7 @@ export const loadWorkspaceRoster = async (
       lastName: sale.last_name,
       email: sale.email,
       administrator: sale.administrator,
-      isApprover: authUser?.app_metadata.crm_role === "approver",
+      isApprover: authUser?.app_metadata?.crm_role === "approver",
       status: toStatus(sale, authUser),
     }));
 };

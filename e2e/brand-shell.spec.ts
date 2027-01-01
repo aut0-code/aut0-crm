@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test as base } from "./fixtures";
+import { personCard } from "./personCard";
 
 const BRAND = "aut0 CRM";
 const OPERATOR = {
@@ -52,7 +53,7 @@ const signIn = async (page: Page, email = OPERATOR.email) => {
 };
 
 const openPersonCard = (page: Page) =>
-  page.getByRole("button", { name: "Riley Operator" }).click();
+  personCard(page, "Riley Operator").click();
 
 const logOut = async (page: Page, isMobile: boolean) => {
   if (isMobile) {
@@ -183,9 +184,9 @@ test("opens every section from the sidebar and the person card menu at 1280 by 8
   await links.getByRole("link", { name: "Today" }).click();
   await expect(page.getByText("Latest Activity")).toBeVisible();
 
-  await expect(
-    page.getByRole("button", { name: "Riley Operator Administrator" }),
-  ).toBeInViewport({ ratio: 1 });
+  await expect(personCard(page, "Riley Operator Administrator")).toBeInViewport(
+    { ratio: 1 },
+  );
   await openPersonCard(page);
   await expect(page.getByRole("menuitem")).toHaveText([
     "Profile",
@@ -203,7 +204,7 @@ test("opens every section from the sidebar and the person card menu at 1280 by 8
   await page.getByRole("menuitem", { name: "Log out" }).click();
 
   await signIn(page, MEMBER.email);
-  await page.getByRole("button", { name: "Morgan Member Member" }).click();
+  await personCard(page, "Morgan Member Member").click();
   await expect(page.getByRole("menuitem")).toHaveText([
     "Profile",
     "Import data",
@@ -432,7 +433,7 @@ test("reaches the shell by keyboard in reading order on a record page", async ({
     ...["Today", "Approvals", "Contacts", "Companies", "Deals"].map((name) =>
       links.getByRole("link", { name, exact: true }),
     ),
-    page.getByRole("button", { name: "Riley Operator" }),
+    personCard(page, "Riley Operator"),
     breadcrumb.getByRole("link", { name: "Companies" }),
     ...["Search", "Change theme", "Refresh"].map((name) =>
       topbar.getByRole("button", { name, exact: true }),

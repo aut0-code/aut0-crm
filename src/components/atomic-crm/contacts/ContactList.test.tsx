@@ -273,7 +273,21 @@ describe("ContactList", () => {
       ["Has open follow-ups", { "nb_tasks@gt": 0 }],
       ["Me", { sales_id: 0 }],
       ["Marie Curie", { sales_id: 1 }],
+      ["Unassigned", { "sales_id@is": "null" }],
     ]);
+  });
+
+  it("replaces the owner filter with Unassigned and back", async () => {
+    const screen = await render(<Prospects filter={{ sales_id: 1 }} />);
+    const sideMenu = screen.getByRole("region", { name: "Contacts tools" });
+
+    await sideMenu.getByRole("button", { name: "Unassigned" }).click();
+    await expect
+      .poll(() => readAddressFilter(screen))
+      .toEqual({ "sales_id@is": "null" });
+
+    await sideMenu.getByRole("button", { name: "Me", exact: true }).click();
+    await expect.poll(() => readAddressFilter(screen)).toEqual({ sales_id: 0 });
   });
 
   it("adds up the list parameters of practice, specialty and the search", async () => {
@@ -1250,6 +1264,26 @@ describe("ContactList", () => {
       await expect
         .element(screen.getByText("Ada Lovelace"))
         .not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("button", { name: "Marie Curie" }))
+        .toBeVisible();
+    });
+
+    it("lists only unowned contacts under Unassigned on a phone", async () => {
+      const screen = await render(<AdminAccountManagerFilterMobile />);
+      await expect.element(screen.getByText("Ada Lovelace")).toBeVisible();
+
+      await screen.getByRole("button", { name: "Add filter" }).click();
+      await screen.getByRole("button", { name: "Unassigned" }).click();
+      await screen.getByRole("button", { name: "Confirm" }).click();
+
+      await expect.element(screen.getByText("Una Owned")).toBeVisible();
+      await expect
+        .element(screen.getByText("Ada Lovelace"))
+        .not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("button", { name: "Unassigned" }))
+        .toBeVisible();
     });
   });
 });

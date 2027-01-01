@@ -211,6 +211,8 @@ When using a remote Supabase instance, you can configure the email templates as 
 3. Choose the template you want to change using the email template tabs.
 4. Paste the template source code in the editor and save.
 
+Keep `?link=recovery` at the end of the link in the recovery template. Supabase does not say which email an expired link came from, so without it an expired password reset link shows the text for invitations.
+
 If you want more information on how to customize email templates, check the [Customizing Email Templates](https://supabase.com/docs/guides/cli/customizing-email-templates) documentation.
 
 ## Frequently Asked Questions

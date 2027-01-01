@@ -158,8 +158,6 @@ export const englishCrmMessages = {
       background: {
         last_activity_on: "Last activity on %{date}",
         added_on: "Added on %{date}",
-        followed_by: "Followed by %{name}",
-        followed_by_you: "Followed by you",
         status_none: "None",
       },
       position_at: "%{title} at",
@@ -234,6 +232,7 @@ export const englishCrmMessages = {
         today: "Today",
         tags: "Tags",
         tasks: "Tasks",
+        unassigned: "Unassigned",
       },
       channels: {
         empty: "No email or phone number yet. You can save without one.",

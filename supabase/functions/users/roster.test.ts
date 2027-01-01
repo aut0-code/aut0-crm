@@ -135,6 +135,24 @@ describe("workspace roster", () => {
     },
   );
 
+  it("lists everyone when one account has null app_metadata", async () => {
+    const members = await loadWorkspaceRoster(HUMAN, {
+      listSalesReadableByCaller: async () => [
+        buildSale(),
+        buildSale({ id: 2, user_id: "user-without-metadata" }),
+      ],
+      loadAuthUser: async (userId) =>
+        userId === "user-without-metadata"
+          ? { ...SIGNED_IN, app_metadata: null }
+          : SIGNED_IN,
+    });
+
+    expect(members).toMatchObject([
+      { saleId: 1, isApprover: false, status: "active" },
+      { saleId: 2, isApprover: false, status: "active" },
+    ]);
+  });
+
   it("fails instead of guessing a status when an account cannot be read", async () => {
     const roster = loadWorkspaceRoster(HUMAN, {
       listSalesReadableByCaller: async () => [buildSale()],

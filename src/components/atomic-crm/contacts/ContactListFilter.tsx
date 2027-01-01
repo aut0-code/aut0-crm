@@ -33,6 +33,7 @@ import { defaultNoteStatuses } from "../root/defaultConfiguration";
 import { ResponsiveFilters } from "../misc/ResponsiveFilters";
 import { ActiveFilterButton } from "../misc/ActiveFilterButton";
 import { AccountManagerFilter } from "../sales/AccountManagerInput";
+import { ownedBy, UNASSIGNED } from "../sales/ownerFilters";
 import {
   getSaleName,
   useOtherAccountManagers,
@@ -148,15 +149,19 @@ export const ContactSideFilters = () => {
       >
         <SideFilterOption
           label={translate("crm.common.me")}
-          value={{ sales_id: identity?.id }}
+          value={ownedBy(identity?.id)}
         />
         {accountManagers.map((sale) => (
           <SideFilterOption
             key={sale.id}
             label={getSaleName(sale)}
-            value={{ sales_id: sale.id }}
+            value={ownedBy(sale.id)}
           />
         ))}
+        <SideFilterOption
+          label={translate("resources.contacts.filters.unassigned")}
+          value={UNASSIGNED}
+        />
       </SideFilterGroup>
     </SideSection>
   );
@@ -250,11 +255,17 @@ export const ContactListFilter = ({ summary }: { summary?: ReactNode }) => {
         <ToggleFilterButton
           className="w-auto max-w-full justify-between h-10"
           label="crm.common.me"
-          value={{ sales_id: identity?.id }}
+          value={ownedBy(identity?.id)}
           size="lg"
         />
         <AccountManagerFilter
           className="w-auto max-w-full justify-between h-10"
+          size="lg"
+        />
+        <ToggleFilterButton
+          className="w-auto max-w-full justify-between h-10"
+          label="resources.contacts.filters.unassigned"
+          value={UNASSIGNED}
           size="lg"
         />
       </FilterCategory>
@@ -270,6 +281,7 @@ export const ContactListFilterSummary = () => {
     sort: { field: "name", order: "ASC" },
   });
   const { filterValues } = useListContext();
+  const accountManagers = useOtherAccountManagers();
   const hasFilters = Object.keys(filterValues || {}).some(
     (key) => !FILTERS_OUTSIDE_SHEET.includes(key),
   );
@@ -321,7 +333,18 @@ export const ContactListFilterSummary = () => {
 
       <ActiveFilterButton
         label="resources.contacts.filters.managed_by_me"
-        value={{ sales_id: identity?.id }}
+        value={ownedBy(identity?.id)}
+      />
+      {accountManagers.map((sale) => (
+        <ActiveFilterButton
+          key={sale.id}
+          label={<span>{getSaleName(sale)}</span>}
+          value={ownedBy(sale.id)}
+        />
+      ))}
+      <ActiveFilterButton
+        label="resources.contacts.filters.unassigned"
+        value={UNASSIGNED}
       />
     </div>
   );
