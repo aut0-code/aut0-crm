@@ -24,7 +24,7 @@ const email = (id: string, from: string, messageId: string, at: string) => ({
         { name: "From", value: from },
         { name: "To", value: SALES },
         { name: "Message-ID", value: messageId },
-        { name: "Subject", value: MARKER },
+        { name: "Subject", value: `Patient name: ${MARKER}` },
       ],
     },
   },

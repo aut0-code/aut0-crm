@@ -124,7 +124,7 @@ export const holdParticipants = async (
 };
 
 export const logActivity = async (
-  { participant_ids, ...event }: EmailActivity,
+  { participant_ids, subject: _subject, ...event }: EmailActivity,
   query: Query,
 ) => {
   const { rows } = await query(
@@ -139,6 +139,43 @@ export const logActivity = async (
   );
   const [{ event_id }] = rows as { event_id: Id }[];
   await addParticipants(event_id, participant_ids, query);
+};
+
+/**
+ * Fills only missing subjects of activities and open review items. A subject that the
+ * database rules refuse is left out: a failed check would quote it in the error.
+ */
+export const fillSubjects = async (
+  activities: readonly Pick<EmailActivity, "source_event_id" | "subject">[],
+  query: Query,
+): Promise<void> => {
+  const subjects = activities.flatMap(({ source_event_id, subject }) =>
+    subject === null ? [] : [{ source_event_id, subject }],
+  );
+  if (subjects.length === 0) return;
+  await query(
+    `with captured as (
+       select source_event_id, subject
+       from jsonb_to_recordset($1::text::jsonb) as message(source_event_id text, subject text)
+       where crm_private.is_email_subject(subject)
+     ), filled_events as (
+       update public.crm_activity_events event
+       set subject = captured.subject
+       from captured
+       where event.source = $2 and event.channel = $3
+         and event.source_event_id = captured.source_event_id
+         and event.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+         and event.subject is null
+     )
+     update public.crm_match_queue item
+     set subject = captured.subject
+     from captured
+     where item.source = $2
+       and item.source_event_id = captured.source_event_id
+       and item.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+       and item.subject is null and item.resolved_at is null`,
+    [JSON.stringify(subjects), ACTIVITY_SOURCE, ACTIVITY_CHANNEL],
+  );
 };
 
 /** Returns the participants that the removed activity had. */

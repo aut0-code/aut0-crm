@@ -292,6 +292,17 @@ as $$
     );
 $$;
 
+create or replace function crm_private.is_email_subject(p_subject text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select length(p_subject) <= 200
+    and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
+    and crm_private.is_sales_summary(p_subject);
+$$;
+
 create table public.crm_activity_events (
   id bigint generated always as identity primary key,
   source text not null
@@ -338,6 +349,9 @@ create table public.crm_activity_events (
       or (channel = 'call' and outcome in ('spoke', 'left_message', 'no_answer', 'wrong_number'))
       or (channel = 'meeting' and outcome in ('went_well', 'no_decision', 'did_not_show'))
     ),
+  subject text
+    constraint crm_activity_events_email_subject_check
+    check (subject is null or (channel = 'email' and crm_private.is_email_subject(subject))),
   constraint crm_activity_events_interest_source_check
     check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),
@@ -737,6 +751,8 @@ create table public.crm_match_queue (
   resolved_by_user_id uuid,
   resolved_by_sales_id bigint,
   resolved_at timestamptz,
+  subject text
+    constraint crm_match_queue_subject_check check (subject is null or crm_private.is_email_subject(subject)),
   constraint crm_match_queue_source_event_key
     unique nulls not distinct (fixture_run_id, source, source_event_id),
   constraint crm_match_queue_resolution_check check (
