@@ -22,11 +22,13 @@ import {
   type GoogleConnectionRecord,
   type GoogleConsentDeps,
   type GoogleConsentStore,
+  type GoogleConsentTransaction,
   type GoogleOAuthProvider,
   type RestrictedKind,
 } from "../_shared/googleConsent.ts";
 import type { Principal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
+import { createLiveGoogleProvider, isLiveConfig } from "./liveProvider.ts";
 import {
   createTestGoogleProvider,
   isSimulationConfig,
@@ -49,12 +51,14 @@ const CONSENT_PAGE_HEADERS = {
 
 type GetEnv = (name: string) => string | undefined;
 
-type GoogleConnectMode = "disabled" | "test";
+type GoogleConnectMode = "disabled" | "test" | "live";
 
 const parseConnectMode = (getEnv: GetEnv): GoogleConnectMode => {
   const mode = getEnv("GOOGLE_CONNECT_MODE")?.trim();
   if (!mode) return "disabled";
-  if (mode !== "test") throw new GoogleConsentError("config_invalid");
+  if (mode !== "test" && mode !== "live") {
+    throw new GoogleConsentError("config_invalid");
+  }
   return mode;
 };
 
@@ -97,6 +101,10 @@ const loadGoogleReadConfig = (getEnv: GetEnv): GoogleConnectConfig => {
   if (mode === "test" && !isSimulationConfig(config)) {
     throw new GoogleConsentError("config_invalid");
   }
+  const hasClientSecret = Boolean(getEnv("GOOGLE_OAUTH_CLIENT_SECRET")?.trim());
+  if (mode === "live" && !(hasClientSecret && isLiveConfig(config))) {
+    throw new GoogleConsentError("config_invalid");
+  }
   return config;
 };
 
@@ -132,68 +140,96 @@ const recordAccount = (connection: GoogleConnectionRecord) => {
   `;
 };
 
+type Transaction = Parameters<
+  Parameters<ReturnType<typeof db.transaction>["execute"]>[0]
+>[0];
+
+const createConsentTransaction = (
+  trx: Transaction,
+): GoogleConsentTransaction => {
+  const remove = async (kind: RestrictedKind, key: string) => {
+    await sql`delete from vault.secrets where name = ${secretPrefix(kind) + key}`.execute(
+      trx,
+    );
+  };
+  return {
+    async get(kind, key) {
+      const { rows } = await sql<{ value: string }>`
+        select decrypted_secret as value from vault.decrypted_secrets
+        where name = ${secretPrefix(kind) + key}
+      `.execute(trx);
+      return rows[0] ? JSON.parse(rows[0].value) : null;
+    },
+    async list(kind) {
+      const prefix = secretPrefix(kind);
+      const { rows } = await sql<{ name: string; value: string }>`
+        select name, decrypted_secret as value from vault.decrypted_secrets
+        where starts_with(name, ${prefix})
+        order by name
+      `.execute(trx);
+      return rows.map(({ name, value }) => ({
+        key: name.slice(prefix.length),
+        value: JSON.parse(value),
+      }));
+    },
+    async put(kind, key, value) {
+      await remove(kind, key);
+      await sql`select vault.create_secret(${JSON.stringify(value)}, ${secretPrefix(kind) + key})`.execute(
+        trx,
+      );
+      if (kind !== "connection") return;
+      const connection = value as GoogleConnectionRecord;
+      if (connection.ownerSaleId !== undefined) {
+        await recordAccount(connection).execute(trx);
+      }
+    },
+    delete: remove,
+    async ownedAddresses(saleId) {
+      const { rows } = await sql<{ email: string }>`
+        select lower(btrim(address.email)) as email
+        from public.sales as sale
+        cross join lateral (
+          select sale.email::text
+          union all
+          select jsonb_array_elements_text(sale.secondary_emails)
+        ) as address(email)
+        where sale.id = ${saleId} and not sale.disabled
+      `.execute(trx);
+      return rows.map(({ email }) => email);
+    },
+    async ownerNames(saleIds) {
+      const { rows } = await sql<{ id: number | bigint; name: string }>`
+        select id, concat_ws(' ', first_name, last_name) as name
+        from public.sales where id = any(${saleIds}::bigint[])
+      `.execute(trx);
+      return new Map(rows.map(({ id, name }) => [Number(id), name]));
+    },
+  };
+};
+
+const acquireConsentLock = (trx: Transaction) =>
+  sql`select pg_advisory_xact_lock(hashtext('crm_google_consent'))`.execute(
+    trx,
+  );
+
+/** No holder of the consent lock waits for a refresh lock, so they cannot deadlock. */
 export const createVaultConsentStore = (): GoogleConsentStore => ({
   transact: (work) =>
     db.transaction().execute(async (trx) => {
-      await sql`select pg_advisory_xact_lock(hashtext('crm_google_consent'))`.execute(
+      await acquireConsentLock(trx);
+      return work(createConsentTransaction(trx));
+    }),
+  refreshUnderLock: (accountId, work) =>
+    db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtext(${`crm_google_refresh:${accountId}`}::text))`.execute(
         trx,
       );
-      const remove = async (kind: RestrictedKind, key: string) => {
-        await sql`delete from vault.secrets where name = ${secretPrefix(kind) + key}`.execute(
-          trx,
-        );
-      };
+      const tx = createConsentTransaction(trx);
       return work({
-        async get(kind, key) {
-          const { rows } = await sql<{ value: string }>`
-            select decrypted_secret as value from vault.decrypted_secrets
-            where name = ${secretPrefix(kind) + key}
-          `.execute(trx);
-          return rows[0] ? JSON.parse(rows[0].value) : null;
-        },
-        async list(kind) {
-          const prefix = secretPrefix(kind);
-          const { rows } = await sql<{ name: string; value: string }>`
-            select name, decrypted_secret as value from vault.decrypted_secrets
-            where starts_with(name, ${prefix})
-            order by name
-          `.execute(trx);
-          return rows.map(({ name, value }) => ({
-            key: name.slice(prefix.length),
-            value: JSON.parse(value),
-          }));
-        },
-        async put(kind, key, value) {
-          await remove(kind, key);
-          await sql`select vault.create_secret(${JSON.stringify(value)}, ${secretPrefix(kind) + key})`.execute(
-            trx,
-          );
-          if (kind !== "connection") return;
-          const connection = value as GoogleConnectionRecord;
-          if (connection.ownerSaleId !== undefined) {
-            await recordAccount(connection).execute(trx);
-          }
-        },
-        delete: remove,
-        async ownedAddresses(saleId) {
-          const { rows } = await sql<{ email: string }>`
-            select lower(btrim(address.email)) as email
-            from public.sales as sale
-            cross join lateral (
-              select sale.email::text
-              union all
-              select jsonb_array_elements_text(sale.secondary_emails)
-            ) as address(email)
-            where sale.id = ${saleId} and not sale.disabled
-          `.execute(trx);
-          return rows.map(({ email }) => email);
-        },
-        async ownerNames(saleIds) {
-          const { rows } = await sql<{ id: number | bigint; name: string }>`
-            select id, concat_ws(' ', first_name, last_name) as name
-            from public.sales where id = any(${saleIds}::bigint[])
-          `.execute(trx);
-          return new Map(rows.map(({ id, name }) => [Number(id), name]));
+        read: tx,
+        withConsentLock: async (locked) => {
+          await acquireConsentLock(trx);
+          return locked(tx);
         },
       });
     }),
@@ -203,6 +239,7 @@ const refuse = async () => ({ ok: false, reason: "provider_error" }) as const;
 
 const unavailableProvider: GoogleOAuthProvider = {
   exchangeCode: refuse,
+  refreshGrant: refuse,
   revokeGrant: refuse,
   readWithGrant: refuse,
 };
@@ -385,7 +422,7 @@ const respondToSimulatedConsent = async (
     occurredAt: now().toISOString(),
   };
   try {
-    if (parseConnectMode(getEnv) === "disabled") {
+    if (parseConnectMode(getEnv) !== "test") {
       return createErrorResponse(404, "Not Found");
     }
     if (req.method !== "GET") {
@@ -445,14 +482,16 @@ export const createGoogleConnectHandler =
     });
 
 const now = () => new Date();
+const getEnv: GetEnv = (name) => Deno.env.get(name);
 
 Deno.serve(
   createGoogleConnectHandler({
-    getEnv: (name) => Deno.env.get(name),
+    getEnv,
     store: createVaultConsentStore(),
     providers: {
       disabled: unavailableProvider,
       test: createTestGoogleProvider(now),
+      live: createLiveGoogleProvider({ getEnv, now }),
     },
     now,
   }),

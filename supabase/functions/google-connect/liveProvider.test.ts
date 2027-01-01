@@ -3,6 +3,37 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoogleConnectConfig } from "../_shared/googleConsent.ts";
 import { createLiveGoogleProvider, isLiveConfig } from "./liveProvider.ts";
 
+const { vault, readVault, reset, kyselyModule, dbModule } = await vi.hoisted(
+  async () => (await import("./fakeVault.ts")).createFakeVault(),
+);
+
+vi.mock("../_vendor/esm/kysely.js", () => kyselyModule);
+vi.mock("../_shared/db.ts", () => dbModule);
+vi.mock("../_shared/authentication.ts", async () => {
+  const { respondWithPrincipal } = await import("../_shared/principal.ts");
+  type Next = (req: Request, extra?: unknown) => Promise<Response>;
+  return {
+    AuthMiddleware: (req: Request, next: Next) => next(req),
+    UserMiddleware: (req: Request, next: Next) => next(req, { id: "approver" }),
+    PrincipalMiddleware:
+      (action: "read" | "edit") =>
+      (req: Request, user: { id: string }, next: Next) =>
+        respondWithPrincipal(
+          { userId: user.id, client: "web" },
+          async (userId) => ({
+            kind: "human",
+            userId,
+            saleId: 1,
+            status: "active",
+            isApprover: true,
+            administrator: false,
+          }),
+          action,
+          (principal) => next(req, principal),
+        ),
+  };
+});
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
@@ -109,10 +140,13 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  expect(logs).toEqual([]);
 });
 
 describe("live Google provider", () => {
+  afterEach(() => {
+    expect(logs).toEqual([]);
+  });
+
   it("exchanges a code and refreshes a grant over the fake HTTP layer", async () => {
     const exchange = await provider.exchangeCode(CONSENT);
 
@@ -397,5 +431,382 @@ describe("live config", () => {
       isLiveConfig({ ...config, allowedRedirectUris: [REDIRECT, url] }),
     ).toBe(false);
     expect(isLiveConfig({ ...config, authorizationEndpoint: url })).toBe(false);
+  });
+});
+
+describe("google-connect in live mode", () => {
+  const START_TIME = new Date("2026-12-28T10:00:00.000Z");
+  const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+  const FUNCTION_URL = "https://project.example.test/functions/v1";
+  const EXCHANGED = {
+    ...TOKENS,
+    access_token: "SYNTH-ACCESS-1",
+    refresh_token: "SYNTH-REFRESH-1",
+    scope: `openid ${GMAIL} ${CALENDAR}`,
+  };
+  const REFRESHED = {
+    access_token: "SYNTH-ACCESS-2",
+    expires_in: 3600,
+    scope: EXCHANGED.scope,
+  };
+  const INVALID_GRANT = {
+    error: "invalid_grant",
+    error_description: BODY_MARKER,
+  };
+
+  // Long enough for a second read to find the same expired token.
+  const SLOW_REPLY_MS = 50;
+
+  let deployed: (req: Request) => Promise<Response>;
+  let answers: string[];
+
+  const passMinutes = (minutes: number) =>
+    vi.setSystemTime(Date.now() + minutes * 60_000);
+
+  const send = async (body?: Record<string, unknown>) => {
+    const response = await deployed(
+      new Request(`${FUNCTION_URL}/google-connect`, {
+        method: body ? "POST" : "GET",
+        body: body && JSON.stringify(body),
+      }),
+    );
+    const answer = await response.text();
+    answers.push(answer);
+    return { status: response.status, body: JSON.parse(answer) };
+  };
+
+  const start = () =>
+    send({
+      action: "start",
+      accountEmail: HINTED_EMAIL,
+      redirectUri: REDIRECT,
+    });
+
+  const connect = async () => {
+    const { body } = await start();
+    const { searchParams } = new URL(body.data.authorizationUrl);
+    return send({
+      action: "callback",
+      state: searchParams.get("state"),
+      code: CONSENT.code,
+    });
+  };
+
+  const verifyRead = () =>
+    send({ action: "verify_read", accountEmail: HINTED_EMAIL });
+
+  const disconnect = () =>
+    send({ action: "disconnect", accountEmail: HINTED_EMAIL });
+
+  const openSimulatedConsent = () =>
+    deployed(new Request(`${FUNCTION_URL}/google-connect/simulated-consent`));
+
+  const readConnection = async () => {
+    const { body } = await send();
+    return body.data.connections.find(
+      ({ accountEmail }: { accountEmail: string }) =>
+        accountEmail === HINTED_EMAIL,
+    );
+  };
+
+  const sentForms = async (url: string) => {
+    const sent = requests.filter((request) => request.url === url);
+    const forms = await Promise.all(
+      sent.map((request) => sentForm(request.clone())),
+    );
+    return forms.map(({ form }) => form);
+  };
+
+  const refreshRequests = async () =>
+    (await sentForms(TOKEN_URL)).filter(
+      ({ grant_type }) => grant_type === "refresh_token",
+    );
+
+  beforeEach(async () => {
+    vi.resetModules();
+    reset();
+    vi.useFakeTimers({ toFake: ["Date"], now: START_TIME });
+    env = {
+      ...env,
+      GOOGLE_CONNECT_MODE: "live",
+      GOOGLE_DESIGNATED_ACCOUNTS: `${HINTED_EMAIL},${SIGNED_IN_EMAIL}`,
+      GOOGLE_ALLOWED_REDIRECT_URIS: REDIRECT,
+      GOOGLE_OAUTH_AUTH_URL: "https://accounts.example.test/authorize",
+    };
+    replies[TOKEN_URL] = json(EXCHANGED);
+    replies[USERINFO_URL] = json({ ...USERINFO, email: HINTED_EMAIL });
+    answers = [];
+    vi.stubGlobal("fetch", fakeFetch);
+    vi.stubGlobal("Deno", {
+      env: { get: (name: string) => env[name] },
+      serve: (handler: typeof deployed) => {
+        deployed = handler;
+      },
+    });
+    await import("./index.ts");
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    const verifiers = (await sentForms(TOKEN_URL)).flatMap(
+      ({ code_verifier }) => code_verifier ?? [],
+    );
+    const emitted = [...answers, JSON.stringify(logs)].join("\n");
+    for (const secret of ["SYNTH-", ...verifiers]) {
+      expect(emitted).not.toContain(secret);
+    }
+  });
+
+  it("connects, then refreshes once 61 minutes later and succeeds", async () => {
+    const connected = await connect();
+
+    expect(connected.status).toBe(200);
+    expect(readVault("credential")).toEqual([
+      {
+        accessToken: "SYNTH-ACCESS-1",
+        refreshToken: "SYNTH-REFRESH-1",
+        expiresAt: "2026-12-28T11:00:00.000Z",
+      },
+    ]);
+
+    passMinutes(61);
+    replies[TOKEN_URL] = json(REFRESHED);
+    const read = await verifyRead();
+    const secondRead = await verifyRead();
+
+    for (const { status, body } of [read, secondRead]) {
+      expect(status).toBe(200);
+      expect(body.data.connection.status).toBe("connected");
+    }
+    expect(await refreshRequests()).toEqual([
+      {
+        grant_type: "refresh_token",
+        refresh_token: "SYNTH-REFRESH-1",
+        client_id: "synthetic-client",
+        client_secret: "SYNTH-CLIENT-SECRET",
+      },
+    ]);
+    expect(
+      requests
+        .filter(({ url }) => url === PROFILE_URL)
+        .map(({ headers }) => headers.get("authorization")),
+    ).toEqual(["Bearer SYNTH-ACCESS-2", "Bearer SYNTH-ACCESS-2"]);
+    expect(readVault("credential")).toEqual([
+      {
+        accessToken: "SYNTH-ACCESS-2",
+        refreshToken: "SYNTH-REFRESH-1",
+        expiresAt: "2026-12-28T12:01:00.000Z",
+      },
+    ]);
+  });
+
+  it("two concurrent refreshes make one token request", async () => {
+    await connect();
+    passMinutes(61);
+    replies[TOKEN_URL] = async () => {
+      await new Promise((resolve) => setTimeout(resolve, SLOW_REPLY_MS));
+      return Response.json(REFRESHED);
+    };
+
+    const reads = await Promise.all([verifyRead(), verifyRead()]);
+
+    expect(reads.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await refreshRequests()).toHaveLength(1);
+    expect(readVault("credential")).toMatchObject([
+      { accessToken: "SYNTH-ACCESS-2" },
+    ]);
+  });
+
+  describe("a failed refresh", () => {
+    let whileRefreshing: () => void;
+
+    beforeEach(async () => {
+      whileRefreshing = () => {};
+      await connect();
+      passMinutes(61);
+      replies[TOKEN_URL] = async () => {
+        whileRefreshing();
+        await new Promise((resolve) => setTimeout(resolve, SLOW_REPLY_MS));
+        vi.advanceTimersByTime(SLOW_REPLY_MS);
+        return new Response(BODY_MARKER, { status: 503 });
+      };
+    });
+
+    const expectOneSharedFailure = async (
+      reads: Awaited<ReturnType<typeof verifyRead>>[],
+    ) => {
+      expect(reads.map(({ status, body }) => [status, body.code])).toEqual(
+        reads.map(() => [503, "provider_unavailable"]),
+      );
+      expect(await refreshRequests()).toHaveLength(1);
+      expect(await readConnection()).toMatchObject({ status: "connected" });
+    };
+
+    it("is shared by concurrent calls, and a later call tries again", async () => {
+      await expectOneSharedFailure(
+        await Promise.all([verifyRead(), verifyRead(), verifyRead()]),
+      );
+
+      replies[TOKEN_URL] = json(REFRESHED);
+      expect((await verifyRead()).status).toBe(200);
+      expect(await refreshRequests()).toHaveLength(2);
+    });
+
+    it("is shared by a call that waited for the only database connection", async () => {
+      vault.hasOneConnection = true;
+      let late: ReturnType<typeof verifyRead> | undefined;
+      whileRefreshing = () => {
+        late ??= verifyRead();
+      };
+
+      const first = await verifyRead();
+
+      await expectOneSharedFailure([first, await late!]);
+    });
+  });
+
+  it("invalid_grant marks reconnect_needed", async () => {
+    await connect();
+    passMinutes(61);
+    replies[TOKEN_URL] = json(INVALID_GRANT, 400);
+
+    const read = await verifyRead();
+
+    expect(read).toMatchObject({
+      status: 409,
+      body: { code: "reconnect_required" },
+    });
+    expect(await readConnection()).toMatchObject({
+      status: "reconnect_needed",
+      reconnectReason: "provider_revoked",
+    });
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a 503 keeps the account connected and reports a temporary failure",
+      text(BODY_MARKER, 503),
+    ],
+    [
+      "a network error keeps the account connected and reports a temporary failure",
+      unreachable,
+    ],
+  ])("%s", async (_name, reply) => {
+    await connect();
+    const before = readVault("credential");
+    passMinutes(61);
+    replies[TOKEN_URL] = reply;
+
+    const read = await verifyRead();
+
+    expect(read).toMatchObject({
+      status: 503,
+      body: { code: "provider_unavailable" },
+    });
+    expect(await readConnection()).toMatchObject({ status: "connected" });
+    expect(readVault("credential")).toEqual(before);
+
+    replies[TOKEN_URL] = json(REFRESHED);
+    expect((await verifyRead()).status).toBe(200);
+  });
+
+  it("consent from another Google account is refused and revoked", async () => {
+    replies[USERINFO_URL] = json(USERINFO);
+
+    const refused = await connect();
+
+    expect(refused).toMatchObject({
+      status: 403,
+      body: { code: "account_mismatch" },
+    });
+    expect(await sentForms(REVOKE_URL)).toEqual([{ token: "SYNTH-REFRESH-1" }]);
+    expect(readVault("connection")).toEqual([]);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it("consent without a refresh token is refused and stores nothing", async () => {
+    replies[TOKEN_URL] = json({ ...EXCHANGED, refresh_token: undefined });
+
+    const refused = await connect();
+
+    expect(refused).toMatchObject({
+      status: 403,
+      body: { code: "offline_access_missing" },
+    });
+    expect(readVault("connection")).toEqual([]);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it.each([
+    [
+      "disconnect revokes at Google and removes the secrets",
+      json({}),
+      "confirmed",
+    ],
+    [
+      "disconnect while Google is unreachable still removes the secrets",
+      unreachable,
+      "unconfirmed",
+    ],
+  ])("%s", async (_name, reply, providerRevocation) => {
+    await connect();
+    replies[REVOKE_URL] = reply;
+
+    const disconnected = await disconnect();
+
+    expect(disconnected).toMatchObject({
+      status: 200,
+      body: {
+        data: { connection: { status: "disconnected" }, providerRevocation },
+      },
+    });
+    expect(await sentForms(REVOKE_URL)).toEqual([{ token: "SYNTH-REFRESH-1" }]);
+    expect(readVault("credential")).toEqual([]);
+  });
+
+  it("with the mode unset no request leaves the function", async () => {
+    await connect();
+    passMinutes(61);
+    requests = [];
+    delete env.GOOGLE_CONNECT_MODE;
+
+    const listed = await send();
+    const refused = [await connect(), await verifyRead()];
+    const disconnected = await disconnect();
+    const simulated = await openSimulatedConsent();
+
+    expect(listed.status).toBe(200);
+    expect(refused.map(({ body }) => body.code)).toEqual([
+      "provider_error",
+      "provider_unavailable",
+    ]);
+    expect(disconnected.body.data.providerRevocation).toBe("unconfirmed");
+    expect(simulated.status).toBe(404);
+    expect(requests).toEqual([]);
+  });
+
+  it("has no simulated consent page", async () => {
+    expect((await openSimulatedConsent()).status).toBe(404);
+  });
+
+  it.each([
+    ["GOOGLE_OAUTH_CLIENT_SECRET", " "],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "http://crm.example.test/"],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", `${REDIRECT},https://localhost/`],
+    ["GOOGLE_ALLOWED_REDIRECT_URIS", "https://crm.example.test/#/settings"],
+    ["GOOGLE_OAUTH_AUTH_URL", "http://accounts.example.test/authorize"],
+  ])("is refused when %s is %j", async (name, value) => {
+    env[name] = value;
+
+    const replies = [await start(), await send()];
+
+    for (const reply of replies) {
+      expect(reply).toMatchObject({
+        status: 503,
+        body: { code: "config_invalid" },
+      });
+    }
+    expect(requests).toEqual([]);
   });
 });
