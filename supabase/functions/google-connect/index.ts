@@ -13,6 +13,7 @@ import {
   isGoogleCapability,
   listConnections,
   parseAccountEmail,
+  readGrantedScopes,
   startConnection,
   toAccountId,
   verifyRead,
@@ -366,7 +367,7 @@ const respond = async (
 
 const respondToSimulatedConsent = async (
   req: Request,
-  { getEnv, now }: GoogleConnectDeps,
+  { getEnv, store, now }: GoogleConnectDeps,
 ): Promise<Response> => {
   const event: Record<string, string> = {
     action: "simulated_consent",
@@ -379,10 +380,11 @@ const respondToSimulatedConsent = async (
     if (req.method !== "GET") {
       return createErrorResponse(405, "Method Not Allowed");
     }
-    const { accountEmail, location } = simulateConsent(
+    const { accountEmail, location } = await simulateConsent(
       new URL(req.url).searchParams,
       loadGoogleConsentConfig(getEnv),
       MAX_INPUT_LENGTH,
+      (email) => readGrantedScopes(store, email),
     );
     event.accountId = await toAccountId(accountEmail);
     console.warn("google-connect", JSON.stringify({ ...event, outcome: "ok" }));

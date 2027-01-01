@@ -339,6 +339,15 @@ const findConnected = async (
   };
 };
 
+export const readGrantedScopes = async (
+  store: GoogleConsentStore,
+  accountEmail: string,
+): Promise<readonly string[]> => {
+  const accountId = await toAccountId(accountEmail);
+  const connected = await store.transact((tx) => findConnected(tx, accountId));
+  return connected?.connection.scopes ?? [];
+};
+
 export const startConnection = async (
   principal: Principal,
   input: {

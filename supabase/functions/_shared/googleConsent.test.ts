@@ -1316,34 +1316,87 @@ describe("simulated Google identity in test mode", () => {
     },
   );
 
-  it("adds a capability through the simulated consent", async () => {
-    const grantThroughConsent = async (capabilities?: string[]) => {
-      const { body } = await sendDeployed({
-        action: "start",
-        accountEmail: TEST_SALES,
-        redirectUri: TEST_REDIRECT,
-        capabilities,
-      });
-      const { headers } = await openConsent(body.data.authorizationUrl);
-      const { searchParams } = new URL(headers.get("location")!);
-      return sendDeployed({
-        action: "callback",
-        state: searchParams.get("state"),
-        code: searchParams.get("code"),
-      });
-    };
-    await grantThroughConsent();
+  const grantThroughConsent = async (
+    capabilities?: string[],
+    editConsentUrl: (url: URL) => void = () => {},
+  ) => {
+    const { body } = await sendDeployed({
+      action: "start",
+      accountEmail: TEST_SALES,
+      redirectUri: TEST_REDIRECT,
+      capabilities,
+    });
+    const url = new URL(body.data.authorizationUrl);
+    editConsentUrl(url);
+    const { headers } = await openConsent(url);
+    const { searchParams } = new URL(headers.get("location")!);
+    return sendDeployed({
+      action: "callback",
+      state: searchParams.get("state"),
+      code: searchParams.get("code"),
+    });
+  };
 
-    const added = await grantThroughConsent([
-      "read_mail",
-      "read_calendar",
-      "send_mail",
-    ]);
+  it.each([
+    [
+      "adds a capability through the simulated consent",
+      undefined,
+      ["send_mail"],
+    ],
+    [
+      "adds a capability alongside the earlier ones through the simulated consent",
+      undefined,
+      ["read_mail", "read_calendar", "send_mail"],
+    ],
+    [
+      "keeps an added capability on a default reconnect through the simulated consent",
+      ["read_mail", "read_calendar", "send_mail"],
+      undefined,
+    ],
+  ])("%s", async (_case, earlier, requested) => {
+    await grantThroughConsent(earlier);
 
-    expect(added.body.data.connection).toMatchObject({
+    const { status, body } = await grantThroughConsent(requested);
+
+    expect({ status, code: body.code }).toEqual({ status: 200 });
+    expect(body.data.connection).toMatchObject({
       status: "connected",
       scopes: [GMAIL, CALENDAR, SEND],
     });
+    const read = await sendDeployed({
+      action: "verify_read",
+      accountEmail: TEST_SALES,
+    });
+    expect(read.status).toBe(200);
+  });
+
+  it("does not restore earlier access through a simulated consent after a disconnect", async () => {
+    await grantThroughConsent(["read_mail", "read_calendar", "send_mail"]);
+    await sendDeployed({ action: "disconnect", accountEmail: TEST_SALES });
+
+    const { body } = await grantThroughConsent();
+
+    expect(body.data.connection).toMatchObject({
+      status: "connected",
+      scopes: [GMAIL, CALENDAR],
+    });
+  });
+
+  it("refuses a simulated consent that leaves out the earlier access", async () => {
+    await grantThroughConsent();
+
+    const { status, body } = await grantThroughConsent(["send_mail"], (url) =>
+      url.searchParams.delete("include_granted_scopes"),
+    );
+
+    expect(status).toBe(403);
+    expect(body.code).toBe("scope_insufficient");
+    expect(readVault("connection")).toEqual([
+      expect.objectContaining({
+        status: "connected",
+        scopes: [GMAIL, CALENDAR],
+      }),
+    ]);
   });
 
   it("only answers a simulated consent page load", async () => {

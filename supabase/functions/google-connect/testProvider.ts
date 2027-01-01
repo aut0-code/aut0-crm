@@ -60,11 +60,12 @@ const parseCode = (code: string) => {
   return isSyntheticEmail(email) ? { email, scopes } : null;
 };
 
-export const simulateConsent = (
+export const simulateConsent = async (
   params: URLSearchParams,
   config: GoogleConnectConfig,
   maxStateLength: number,
-): { accountEmail: string; location: string } => {
+  readGrantedScopes: (accountEmail: string) => Promise<readonly string[]>,
+): Promise<{ accountEmail: string; location: string }> => {
   const redirectUri = params.get("redirect_uri") ?? "";
   if (!config.allowedRedirectUris.includes(redirectUri)) {
     throw new GoogleConsentError("redirect_uri_not_allowed");
@@ -91,8 +92,13 @@ export const simulateConsent = (
     throw new GoogleConsentError("account_not_designated");
   }
 
+  const earlier =
+    params.get("include_granted_scopes") === "true"
+      ? await readGrantedScopes(accountEmail)
+      : [];
+  const granted = [...new Set([...earlier, ...scopes])];
   const target = new URL(redirectUri);
-  target.searchParams.set("code", toCode(accountEmail, scopes));
+  target.searchParams.set("code", toCode(accountEmail, granted));
   target.searchParams.set("state", state);
   return { accountEmail, location: target.toString() };
 };
