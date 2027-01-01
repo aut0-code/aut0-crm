@@ -28,6 +28,7 @@ import { getContactTimelineFilter } from "../commons/contactTimeline";
 import { config } from "../../root/config";
 import { getIsInitialized } from "./authProvider";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
+import { rememberSender } from "./currentSession";
 import { applyDealSideFilter } from "./dealSideFilter";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
@@ -516,10 +517,12 @@ export const getDataProvider = () => {
       "Please set the VITE_SB_PUBLISHABLE_KEY environment variable (or supabasePublishableKey in config.js)",
     );
   }
-  return withLifecycleCallbacks(
-    getDataProviderWithCustomMethods(),
-    lifeCycleCallbacks,
-  ) as CrmDataProvider;
+  return rememberSender(
+    withLifecycleCallbacks(
+      getDataProviderWithCustomMethods(),
+      lifeCycleCallbacks,
+    ) as CrmDataProvider,
+  );
 };
 
 const applyFullTextSearch = (columns: string[]) => (params: GetListParams) => {

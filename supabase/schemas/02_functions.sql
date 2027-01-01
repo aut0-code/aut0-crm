@@ -33,6 +33,8 @@ begin
     join auth.users as account on account.id = member.user_id
     where member.user_id = new.user_id
       and not member.disabled
+      and account.deleted_at is null
+      and (account.banned_until is null or account.banned_until <= now())
       and 'agent' is distinct from account.raw_app_meta_data ->> 'crm_role'
       and 'agent' is distinct from account.raw_app_meta_data ->> 'actor_type'
       and lower(account.email) like '_%@aut0.io'
@@ -2027,7 +2029,7 @@ begin
       from jsonb_to_recordset(p_batch -> 'prospects') as prospect(
         source_id text, contact_id bigint, first_name text, last_name text, title text, npi text,
         practice_key text, role text, in_working_sheet boolean, do_not_contact boolean,
-        scores jsonb, sales_profile text, relationship_flags jsonb, channels jsonb, touches jsonb
+        scores jsonb, relationship_flags jsonb, channels jsonb, touches jsonb
       )
     loop
       v_position := v_position + 1;
@@ -2121,11 +2123,12 @@ begin
       )
       on conflict do nothing;
 
+      -- sales_profile is accepted but never stored, because no approval record exists to supply one.
       insert into public.contact_research_snapshots (
-        contact_source_id, snapshot_key, captured_at, scores, sales_profile, in_working_cohort, relationship_flags
+        contact_source_id, snapshot_key, captured_at, scores, in_working_cohort, relationship_flags
       ) values (
         v_contact_source_id, 'import:' || left(v_digest, 16), v_captured_at, coalesce(v_prospect.scores, '{}'),
-        v_prospect.sales_profile, v_prospect.in_working_sheet, coalesce(v_prospect.relationship_flags, '{}')
+        v_prospect.in_working_sheet, coalesce(v_prospect.relationship_flags, '{}')
       )
       on conflict do nothing;
 

@@ -50,7 +50,11 @@ export const replacePendingLink = (search: string): void => {
   const accessToken = params.get("access_token");
   const refreshToken = params.get("refresh_token");
   if (!accessToken || !refreshToken) {
-    clearPendingLink();
+    if (params.get("type") === "recovery") {
+      savePendingLink({ type: "recovery" });
+    } else {
+      clearPendingLink();
+    }
     return;
   }
   savePendingLink({

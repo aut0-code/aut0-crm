@@ -9,6 +9,7 @@ import {
 } from "@/test/fakeSupabaseServer";
 import { buildSale, createCrmDb } from "@/test/StoryWrapper";
 import callbackPage from "../../../../public/auth-callback.html?raw";
+import recoveryEmail from "../../../../supabase/templates/recovery.html?raw";
 import {
   i18nProvider,
   testI18nProvider,
@@ -47,12 +48,12 @@ const members = [invitee, outsider];
 
 let server: ReturnType<typeof createFakeSupabaseServer>;
 
-const followCallback = (fragment: string) => {
+const followCallback = (fragment: string, search = "") => {
   const script = callbackPage.match(/<script>([\s\S]*)<\/script>/)![1];
   let target = "";
   const location = {
     hash: `#${fragment}`,
-    search: "",
+    search,
     replace: (url: string) => {
       target = url;
     },
@@ -60,6 +61,15 @@ const followCallback = (fragment: string) => {
   new Function("window", script)({ location });
   return target.replace("./#", "");
 };
+
+/** Supabase Auth keeps the query of the address that the email asks for. */
+const followRecoveryEmail = (fragment: string) => {
+  const [, page] = recoveryEmail.match(/{{ \.ConfirmationURL }}([^"]*)"/)!;
+  return followCallback(fragment, new URL(page, window.origin).search);
+};
+
+const EXPIRED_LINK_ERROR =
+  "error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid&sb=";
 
 const toFragment = (link: string) => link.slice(link.indexOf("?") + 1);
 
@@ -169,10 +179,7 @@ describe("invitation and recovery links", () => {
   it.each([
     {
       reason: "Supabase Auth refuses it as expired or used",
-      getPath: () =>
-        followCallback(
-          "error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid",
-        ),
+      getPath: () => followCallback(EXPIRED_LINK_ERROR),
     },
     { reason: "it has no tokens", getPath: () => followCallback("") },
     {
@@ -304,9 +311,30 @@ describe("invitation and recovery links", () => {
     await expectToday(screen);
   });
 
+  it("offers a new reset link when Supabase Auth refuses an expired one", async () => {
+    const screen = await openApp(followRecoveryEmail(EXPIRED_LINK_ERROR));
+
+    await expectExpiredRecovery(screen);
+    expect(window.location.hash).toBe("#/set-password");
+    await screen.getByRole("link", { name: "Request a new link" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Reset Password" }))
+      .toBeVisible();
+  });
+
+  it("shows the invitation text when an expired invitation follows an expired reset", async () => {
+    const reset = await openApp(followRecoveryEmail(EXPIRED_LINK_ERROR));
+    await expectExpiredRecovery(reset);
+    await reset.unmount();
+
+    const invitation = await openApp(followCallback(EXPIRED_LINK_ERROR));
+
+    await expectExpired(invitation);
+  });
+
   it("recovers a password without a Google button or an invitation", async () => {
     const screen = await openApp(
-      followCallback(toFragment(server.createRecoveryLink(invitee))),
+      followRecoveryEmail(toFragment(server.createRecoveryLink(invitee))),
     );
     await expect
       .element(screen.getByRole("heading", { name: "Choose your password" }))

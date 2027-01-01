@@ -12,6 +12,7 @@ const adminSupabase = createClient(
 const PASSWORD = "synthetic-password";
 const ACCESS_DENIED =
   "This account can't sign in. Check your email and password, or ask an administrator for an invitation.";
+const ACCESS_REMOVED = "Your access to this CRM has been removed.";
 const CURRENT_SALE_KEY = "RaStore.auth.current_sale";
 const OFFLINE_CACHE_KEY = "REACT_QUERY_OFFLINE_CACHE";
 const API_DELAY = 500;
@@ -178,7 +179,7 @@ const findSavedPrivateTexts = (page: Page, { privateTexts }: Scenario) =>
   );
 
 const expectSignedOut = async (page: Page, scenario: Scenario) => {
-  await expect(page).toHaveURL(/\/#\/login$/);
+  await expect(page).toHaveURL(/\/#\/login(\?reason=access_removed)?$/);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
   for (const text of scenario.privateTexts) {
     await expect(page.getByText(text)).toHaveCount(0);
@@ -360,6 +361,8 @@ test("ends an open session once access is revoked", async ({
 
   await revokeAccess(scenario.invitedA);
   await expectSignedOutByReload(page, scenario, isMobile);
+  await expect(page.getByRole("alert")).toHaveText(ACCESS_REMOVED);
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
 
   await submitCredentials(page, scenario.invitedA.email);
   await expectAccessDenied(page, scenario);

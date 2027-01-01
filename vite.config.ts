@@ -36,6 +36,9 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MiB
         // config.js is rewritten at deploy time: a precached copy would go stale.
         globIgnores: ["**/node_modules/**/*", "config.js"],
+        // Links in mails add a query to this page. The precache only knows it
+        // without one, and the worker would answer with index.html instead.
+        navigateFallbackDenylist: [/\/auth-callback\.html/],
         // It blocks the app's startup: on a stalled network, fall back to the
         // cached copy instead of waiting for the request to fail.
         runtimeCaching: [

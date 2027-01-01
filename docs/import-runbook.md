@@ -42,6 +42,8 @@ A `delivery` mismatch without a position means that delivery is on. Follow the `
 
 A manual research edit counts as an override, not as a mismatch.
 
+The import never stores the workbook's Sales Profile, because [no summary is approved yet](provider-export-mapping.md#sales-summaries). So `profile` expects it to be blank, and the relationship flag to match the workbook.
+
 ## Exceptions
 
 A refusal throws an error with a `code`, and nothing from that run is stored. If the connection drops during the commit, the result is unknown: run again, and the outcome tells whether the batch was stored.
