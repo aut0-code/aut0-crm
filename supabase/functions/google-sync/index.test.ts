@@ -119,6 +119,7 @@ const PEOPLE: [string, object][] = [
 ];
 
 const TEAMMATE_EMAIL = "person-4262@example.test";
+const APPROVER_EMAIL = "person-4263@example.test";
 const FOUNDER = "founder@example.test";
 const OUTSIDER = "outsider@example.test";
 const COMPANY_ID = 301;
@@ -969,6 +970,156 @@ describe("a captured replay", () => {
     await call();
 
     expect(await readTimeline()).toHaveLength(2);
+  });
+
+  describe("teammates on a guest list", () => {
+    const listed = (...emails: string[]) =>
+      emails.map((email) => ({ email, responseStatus: "accepted" }));
+
+    const version = (
+      updatedDay: number,
+      emails: string[],
+      { isPartial = true, day = "2026-03-05" } = {},
+    ) =>
+      meeting({
+        attendees: listed(...emails),
+        attendeesOmitted: isPartial,
+        day,
+        updated: `2026-01-0${updatedDay}T10:00:00Z`,
+      });
+
+    const sync = async (...versions: ReturnType<typeof meeting>[]) => {
+      readCalendarPage(...versions);
+      expect(reportsOf(await call())).toMatchObject([
+        { source: "gmail" },
+        { source: "calendar", outcome: "completed" },
+      ]);
+    };
+
+    const readEntries = (contactId: number) =>
+      query<{ state: string; team: string | null; sales_ids: number[] }>(
+        `select split_part(entry.summary, ' (UTC)', 1) as state,
+           split_part(entry.summary, 'team member IDs ', 2) as team,
+           array(
+             select sales_id::int from public.crm_activity_participants
+             where event_id = entry.event_id and sales_id is not null order by 1
+           ) as sales_ids
+         from public.contact_timeline as entry
+         where entry.contact_id = $1 and entry.event_id is not null
+         order by entry.occurred_at, entry.event_id`,
+        [contactId],
+      );
+
+    const on = (day: string, ...ids: number[]) => ({
+      state: expect.stringContaining(`Meeting accepted: ${day}`),
+      team: ids.join(", "),
+      sales_ids: ids,
+    });
+    const MARCH_5 = "2026-03-05";
+    const MARCH_10 = "2026-03-10";
+
+    it.each([true, false])(
+      "records a newly listed teammate once when attendeesOmitted is %s",
+      async (isPartial) => {
+        await sync(version(5, [JANE], { isPartial: false }));
+
+        const added = version(6, [JANE, TEAMMATE_EMAIL], { isPartial });
+        await sync(added);
+        await sync(added);
+
+        expect(await readEntries(JANE_ID)).toEqual([
+          on(MARCH_5),
+          on(MARCH_5, 2),
+        ]);
+      },
+    );
+
+    it("keeps known teammates when a partial list names another one, moves the meeting or names none", async () => {
+      await sync(version(4, [JANE, TEAMMATE_EMAIL], { isPartial: false }));
+      await sync(version(5, [JANE, APPROVER_EMAIL]));
+      await sync(version(6, [JANE], { day: MARCH_10 }));
+      await sync(version(7, [JANE], { day: MARCH_10 }));
+
+      expect(await readEntries(JANE_ID)).toEqual([
+        on(MARCH_5, 2),
+        on(MARCH_5, 2, 3),
+        on(MARCH_10, 2, 3),
+      ]);
+    });
+
+    it("drops a teammate that a full list leaves out, also for later partial lists", async () => {
+      await sync(version(4, [JANE, TEAMMATE_EMAIL], { isPartial: false }));
+      await sync(version(5, [JANE], { isPartial: false }));
+      await sync(version(6, [JANE], { day: MARCH_10 }));
+
+      expect(await readEntries(JANE_ID)).toEqual([
+        on(MARCH_5, 2),
+        on(MARCH_5),
+        on(MARCH_10),
+      ]);
+    });
+
+    it.each([
+      ["a newer version", 6, MARCH_10],
+      ["the same version", 5, MARCH_5],
+    ])(
+      "records a new teammate for guests whom a partial list of %s leaves out",
+      async (_label, updatedDay, day) => {
+        await sync(version(5, [JANE, OFFICE], { isPartial: false }));
+
+        const added = version(updatedDay, [TEAMMATE_EMAIL], { day });
+        await sync(added);
+        await sync(added);
+        const [item] = await readQueue();
+        await resolveAsApprover(item.id, OMAR_ID);
+
+        const latest = (await readEntries(JANE_ID)).slice(1);
+        expect(latest).toEqual([on(day, 2)]);
+        expect(await readEntries(OMAR_ID)).toEqual([on(day, 2)]);
+      },
+    );
+
+    it("keeps known teammates when a cancelled meeting returns with a partial list", async () => {
+      await sync(version(4, [JANE, TEAMMATE_EMAIL], { isPartial: false }));
+      await sync(
+        meeting({ updated: "2026-01-05T10:00:00Z", status: "cancelled" }),
+      );
+      await sync(version(6, [JANE]));
+
+      expect((await readEntries(JANE_ID)).slice(1)).toEqual([
+        {
+          ...on(MARCH_5, 2),
+          state: expect.stringContaining("Meeting cancelled"),
+        },
+        on(MARCH_5, 2),
+      ]);
+    });
+
+    it("gives a contact whom a held meeting resolves to every known teammate", async () => {
+      await sync(version(4, [OFFICE, TEAMMATE_EMAIL], { isPartial: false }));
+      await sync(version(5, [OFFICE], { day: MARCH_10 }));
+      await sync(version(6, [APPROVER_EMAIL], { day: MARCH_10 }));
+      const [item] = await readQueue();
+
+      await resolveAsApprover(item.id, OMAR_ID);
+      await sync(version(7, [JANE], { day: MARCH_10 }));
+
+      expect(await readEntries(OMAR_ID)).toEqual([on(MARCH_10, 2, 3)]);
+      expect(await readEntries(JANE_ID)).toEqual([on(MARCH_10, 2, 3)]);
+    });
+
+    it("keeps known teammates for a contact who was resolved before a partial list moved the meeting", async () => {
+      await sync(version(4, [OFFICE, TEAMMATE_EMAIL], { isPartial: false }));
+      const [item] = await readQueue();
+      await resolveAsApprover(item.id, OMAR_ID);
+
+      await sync(version(5, [APPROVER_EMAIL], { day: MARCH_10 }));
+
+      expect(await readEntries(OMAR_ID)).toEqual([
+        on(MARCH_5, 2),
+        on(MARCH_10, 2, 3),
+      ]);
+    });
   });
 
   describe("after a shared guest is resolved", () => {

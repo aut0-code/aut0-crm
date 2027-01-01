@@ -1,14 +1,19 @@
 import { z } from "../_vendor/esm/zod.js";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
 import {
-  addTeammates,
   followDecision,
+  formatTeammates,
   listCarriedContacts,
   listContactResponses,
+  listContactsMissingTeammates,
+  listKnownTeammates,
   listResponses,
   mergeGuests,
   pickResponse,
+  readResponse,
+  readTeammates,
   RESPONSE_STATUSES,
+  STATUS_LABELS,
   toGuestAccount,
   type ContactResponse,
   type HeldMeeting,
@@ -38,12 +43,6 @@ const PRIVATE_VISIBILITIES = ["private", "confidential"];
 const KEY_LENGTH = 32;
 const MAX_LISTED_TEAMMATES = 20;
 
-const STATUS_LABELS: Record<ResponseStatus, string> = {
-  needsAction: "Meeting invitation pending",
-  tentative: "Meeting tentatively accepted",
-  accepted: "Meeting accepted",
-  declined: "Meeting declined",
-};
 const CANCELLED_LABEL = "Meeting cancelled";
 const WITHDRAWN_SUMMARY =
   "Meeting no longer tracked for this contact, because it became private or they left its guest list";
@@ -140,7 +139,11 @@ type MeetingState = Pick<
 type MeetingView = {
   keys: MeetingKeys;
   isOurs: boolean;
-  toState: (response: ResponseStatus, latest?: StoredState) => MeetingState;
+  toState: (
+    response: ResponseStatus,
+    teammates: readonly number[],
+    latest?: StoredState,
+  ) => MeetingState;
 };
 
 export type CalendarPage = {
@@ -350,15 +353,24 @@ const logState = async (
     source_event_id: await toSourceEventId(keys, contactId, state),
     contact_id: contactId,
   };
-  await query(
+  const { rows } = await query(
     isInterest
-      ? "select * from public.log_crm_interest($1::text::jsonb)"
-      : "select * from public.log_crm_activity($1::text::jsonb)",
+      ? "select event_id from public.log_crm_interest($1::text::jsonb)"
+      : "select event_id from public.log_crm_activity($1::text::jsonb)",
     [
       JSON.stringify(
         isInterest ? { ...event, interest: "meeting_accepted" } : event,
       ),
     ],
+  );
+  const [{ event_id }] = rows as { event_id: number | bigint }[];
+  await query(
+    `insert into public.crm_activity_participants (event_id, contact_id, sales_id)
+     select $1::bigint, $2::bigint, null
+     union all
+     select $1::bigint, null, id from public.sales where id = any($3::bigint[])
+     on conflict do nothing`,
+    [event_id, contactId, readTeammates(state.summary)],
   );
 };
 
@@ -399,11 +411,6 @@ const releaseReviewHeldBy = (
     async (current) =>
       current && accounts.includes(current.account_key) ? null : current,
     query,
-  );
-
-const readResponse = (summary: string): ResponseStatus | undefined =>
-  RESPONSE_STATUSES.find((status) =>
-    summary.startsWith(`${STATUS_LABELS[status]}: `),
   );
 
 const keyGuests = (
@@ -452,13 +459,15 @@ const groupByContact = (
 const listTeammates = (
   { organizer, attendees }: Meeting,
   { saleIds }: Directory,
+  known: readonly number[],
 ): number[] =>
   [
-    ...new Set(
-      [organizer, ...attendees].flatMap(
+    ...new Set([
+      ...known,
+      ...[organizer, ...attendees].flatMap(
         ({ email }) => saleIds.get(email) ?? [],
       ),
-    ),
+    ]),
   ]
     .sort((a, b) => a - b)
     .slice(0, MAX_LISTED_TEAMMATES);
@@ -471,6 +480,7 @@ const toRefs = (
 const logContactStates = async (
   contacts: readonly ContactResponse[],
   stored: StoredState[],
+  teammates: readonly number[],
   { keys, isOurs, toState }: MeetingView,
   query: Query,
 ): Promise<{ logged: number; interest: number }> => {
@@ -478,7 +488,7 @@ const logContactStates = async (
   let interest = 0;
   for (const { contactId, response, account } of contacts) {
     const latest = stored.find((entry) => entry.contactId === contactId);
-    const state = toState(response, latest);
+    const state = toState(response, teammates, latest);
     if (latest?.summary === state.summary) continue;
     const isInterest =
       isOurs &&
@@ -494,7 +504,8 @@ const logContactStates = async (
 const toHeldMeeting = async (
   { meeting, guests, view }: MeetingChange,
   unclear: readonly Guest[],
-  participants: ParticipantRef[],
+  contactIds: Iterable<number>,
+  teammates: readonly number[],
   current: HeldMeeting | null,
 ): Promise<HeldMeeting | null> => {
   const { keys, isOurs, toState } = view;
@@ -507,7 +518,7 @@ const toHeldMeeting = async (
   const response = pickResponse(listResponses(held));
   if (!response) return null;
   const account = toGuestAccount(held, guests, keys.account, current);
-  const state = toState(response);
+  const state = toState(response, teammates);
   return {
     ...state,
     meeting_key: keys.meeting,
@@ -515,14 +526,18 @@ const toHeldMeeting = async (
     source_event_id: await toSourceEventId({ ...keys, account }, null, state),
     interest: isOurs && response === "accepted" ? "meeting_accepted" : null,
     guest_responses: held,
-    participant_ids: participants,
+    participant_ids: [
+      ...toRefs("contact", contactIds),
+      ...toRefs("sale", teammates),
+    ],
   };
 };
 
 const updateHeld = async (
   change: MeetingChange,
   unclear: readonly Guest[],
-  participants: ParticipantRef[],
+  contactIds: Iterable<number>,
+  teammates: readonly number[],
   current: HeldMeeting | null,
 ): Promise<HeldMeeting | null> => {
   const { meeting, closableAccounts } = change;
@@ -531,9 +546,9 @@ const updateHeld = async (
     if (!meeting.attendeesOmitted) {
       return closableAccounts.includes(current.account_key) ? null : current;
     }
-    if (meeting.updated <= Date.parse(current.occurred_at)) return current;
+    if (meeting.updated < Date.parse(current.occurred_at)) return current;
   }
-  return toHeldMeeting(change, unclear, participants, current);
+  return toHeldMeeting(change, unclear, contactIds, teammates, current);
 };
 
 const captureGuests = async (
@@ -568,15 +583,34 @@ const captureGuests = async (
             isNewVersion && closableAccounts.includes(current.account_key),
         })
       : null;
-  const responses = listContactResponses(
+  const open = stored.filter(({ summary }) => OPEN_SUMMARY.test(summary));
+  const tracked = stored.filter(({ summary }) => summary !== WITHDRAWN_SUMMARY);
+  const teammates = listTeammates(
+    meeting,
+    directory,
+    meeting.attendeesOmitted ? listKnownTeammates(tracked, current) : [],
+  );
+  const listed = listContactResponses(
     contacts,
     keys.account,
     decidedId,
     followed,
   );
+  const responses = meeting.attendeesOmitted
+    ? [
+        ...listed,
+        ...listContactsMissingTeammates(
+          open,
+          listed,
+          teammates,
+          meeting.updated,
+        ),
+      ]
+    : listed;
   const { logged, interest } = await logContactStates(
     responses,
     stored,
+    teammates,
     view,
     query,
   );
@@ -595,17 +629,13 @@ const captureGuests = async (
     query,
   );
 
-  const isOpen = ({ summary }: StoredState) => OPEN_SUMMARY.test(summary);
   const carried = meeting.attendeesOmitted
-    ? listCarriedContacts(current, stored.filter(isOpen))
+    ? listCarriedContacts(current, open)
     : [];
-  const participants = [
-    ...toRefs("contact", new Set([...contacts.keys(), ...carried])),
-    ...toRefs("sale", listTeammates(meeting, directory)),
-  ];
+  const contactIds = new Set([...contacts.keys(), ...carried]);
   const item = current?.decision
     ? (followed?.item ?? current)
-    : await updateHeld(change, unclear, participants, current);
+    : await updateHeld(change, unclear, contactIds, teammates, current);
   const isHeld = !current?.decision && item !== null && item !== current;
   const unchanged = responses.length > 0 ? "unchanged" : "unrelated";
   const outcome = logged + closed > 0 ? "logged" : unchanged;
@@ -628,16 +658,11 @@ const captureMeeting = async (
     view: {
       keys,
       isOurs,
-      toState: (response, latest) => ({
+      toState: (response, teammates, latest) => ({
         direction: isOurs ? "outbound" : "inbound",
         occurred_at: toNonRegressingOccurredAt(updated, latest),
         source_url: meeting.htmlLink,
-        summary: addTeammates(
-          `${STATUS_LABELS[response]}: ${formatTimes(meeting)}`,
-          listTeammates(meeting, directory),
-          meeting.attendeesOmitted,
-          latest?.summary,
-        ),
+        summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${formatTeammates(teammates)}`,
       }),
     },
     closableAccounts,
