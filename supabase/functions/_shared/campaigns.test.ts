@@ -923,6 +923,8 @@ describe("campaign lifecycle", () => {
 
   const unset = (column: string) =>
     `update public.crm_campaigns set ${column} = null where id = ${CAMPAIGN}`;
+  const changeInbox = (change: string) =>
+    `update public.crm_google_accounts set ${change} where account_id = '${inboxId(INBOX)}'`;
 
   it.each([
     ...[
@@ -968,6 +970,40 @@ describe("campaign lifecycle", () => {
       });
     },
   );
+
+  it.each([
+    [
+      "disconnected",
+      changeInbox(
+        "status = 'disconnected', capabilities = '{}', disconnected_at = now()",
+      ),
+    ],
+    [
+      "waiting for a reconnect",
+      changeInbox("status = 'reconnect_needed', capabilities = '{}'"),
+    ],
+    [
+      "connected without permission to send",
+      changeInbox(
+        "capabilities = '{https://www.googleapis.com/auth/gmail.readonly}'",
+      ),
+    ],
+    ["in another fixture run", changeInbox(`fixture_run_id = '${RUN}'`)],
+    [
+      "unknown, next to a usable one",
+      `update public.crm_campaigns set sending_account_ids = sending_account_ids || '${HASH}'::text where id = ${CAMPAIGN}`,
+    ],
+  ])("submit refuses a sending inbox that is %s", async (_name, change) => {
+    await database.exec(`${READY} ${change}`);
+    await become("authenticated", MEMBER);
+
+    expect(await failureOf(submit)).toEqual({
+      code: "22023",
+      hint: "crm_campaign_incomplete",
+      detail: "sending_account_ids",
+    });
+    expect((await campaignState()).status).toBe("draft");
+  });
 
   it("submits a complete campaign once, for a new approval round, and records who submitted it", async () => {
     await database.exec(READY);

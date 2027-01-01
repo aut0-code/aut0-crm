@@ -757,7 +757,18 @@ begin
 
   select concat_ws(
     ', ',
-    case when cardinality(v_campaign.sending_account_ids) = 0 then 'sending_account_ids' end,
+    case when cardinality(v_campaign.sending_account_ids) = 0 or exists (
+      select 1
+      from unnest(v_campaign.sending_account_ids) as sending(account_id)
+      where not exists (
+        select 1
+        from public.crm_google_accounts as account
+        where account.account_id = sending.account_id
+          and account.status = 'connected'
+          and 'https://www.googleapis.com/auth/gmail.send' = any(account.capabilities)
+          and account.fixture_run_id is not distinct from v_campaign.fixture_run_id
+      )
+    ) then 'sending_account_ids' end,
     case when v_campaign.start_date is null then 'start_date' end,
     case when v_campaign.daily_new_people is null then 'daily_new_people' end,
     case when v_campaign.sending_start_hour is null then 'sending_start_hour' end,
