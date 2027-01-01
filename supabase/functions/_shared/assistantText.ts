@@ -20,7 +20,7 @@ const GAP_CHAR = String.raw`(?:${SPACES}|[./()+·•\p{Pd}])`;
 const LINE_OR_SENTENCE_END = String.raw`(?:${SPACE}*[\r\n]|\.[\s)])`;
 const BREAK = String.raw`(?=${GAP_CHAR}{0,7}${LINE_OR_SENTENCE_END})${GAP_CHAR}{1,8}`;
 const anyCase = (word: string): string =>
-  [word, word[0].toUpperCase() + word.slice(1)].join("|");
+  `[${word[0]}${word[0].toUpperCase()}]${word.slice(1)}`;
 // Words that can follow a phone number, so they do not make it a count.
 const AFTER_PHONE = `(?:${String.raw`
   a about after afternoons? ahead always and answers any anytime as asap ask
@@ -28,6 +28,7 @@ const AFTER_PHONE = `(?:${String.raw`
   daily days direct does during evenings? ext extension fax first for fridays?
   from gets goes handles has he helps her his home hours:?\s\d i if in is it
   its just later line main mobile mondays? mornings? my nights? no now
+  next\s(?:\p{Lu}|business|couple|few|month|three|time|two|week|year)\p{L}*
   number office on only or our picks please press questions\? re reaches
   regarding rings saturdays? she since so speaks sundays? takes thanks? that the
   then they this thursdays? to today tomorrow tonight tuesdays? until was we
@@ -41,42 +42,63 @@ const AFTER_PHONE = `(?:${String.raw`
 const NOT_AFTER_PHONE = String.raw`(?!${AFTER_PHONE})\p{L}`;
 const COUNTED = String.raw`(?:(?:${NOT_AFTER_PHONE}[\p{L}'’-]*,? (?:and )?){0,3}(?!${AFTER_PHONE}|\p{Lu}\p{Ll})(?:\p{L}+(?<=[^siu]s)|people|staff)|of|on staff|are|have|were|asked|joined|left|replied)(?!\p{L})`;
 // A number that says what it counts, so it does not continue a phone number.
-const COUNT = String.raw`[1-9]\d{0,5}(?:\.\d{1,2})?(?:[-–][1-9]\d{0,5})?(?:\+?\s+${COUNTED}|\+?-?(?<!\d{4}\+?-?)${NOT_AFTER_PHONE}|\+? ?%)|[1-9]\s+${NOT_AFTER_PHONE}`;
+const COUNT = String.raw`(?:[1-9]\d{0,5}(?:\.\d{1,2})?(?:[-–][1-9]\d{0,5})?(?:\+?\s+${COUNTED}|\+?-?(?<!\d{4}\+?-?)${NOT_AFTER_PHONE}|\+? ?%)|[1-9]\s+${NOT_AFTER_PHONE})`;
 const NEXT_FACT = String.raw`(?:${DATE}|\d{1,2}:\d\d|\d{1,3},\d{3}|${COUNT})`;
-// A bracket, a long dash or a spaced separator sets the next words apart.
-const ASIDE = String.raw`(?=${GAP_CHAR}{0,7}(?:[()—―]|${SPACE}[/+·•\p{Pd}]|[/+·•\p{Pd}]${SPACE}))${GAP_CHAR}{1,8}`;
-const GAP = String.raw`(?!${ASIDE}${DATE})(?:(?!${LINE_OR_SENTENCE_END}|\((?:${NEXT_FACT}|[1-9]\d{0,2} \p{L}))${GAP_CHAR}){1,4}(?!${FULL_DATE})`;
+const WIDE_SPACE = String.raw`(?!${SPACE}*[\r\n])${SPACE}{5}`;
+// A bracket, a long dash, a wide space or a spaced separator sets the next words
+// apart.
+const ASIDE = String.raw`(?=${GAP_CHAR}{0,7}(?:[()—―]|${WIDE_SPACE}|${SPACE}[/+·•\p{Pd}]|[/+·•\p{Pd}]${SPACE}))${GAP_CHAR}{1,8}`;
+// Only the last of these is written between the digits of a phone number, unless
+// a long dash already splits the digits before it.
+const APART = String.raw`(?<![—―]${SPACE}*\d{1,6})(?=${GAP_CHAR}{0,7}(?:[()—―]|${WIDE_SPACE}))${GAP_CHAR}{1,8}`;
+// The gap is part of most patterns below, so this is shorter than NEXT_FACT. Long
+// patterns are slow to compile.
+const BRACKET_FACT = String.raw`\((?:${DATE}|\d{1,2}:\d\d|\d{1,3},\d{3}|[1-9]\d{0,2} \p{L}|[1-9]\d{0,5}(?:[-–.]\d{1,6})?\+?(?: ?%|[\s-]*${NOT_AFTER_PHONE}))`;
+const GAP = String.raw`(?!${ASIDE}${DATE})(?:(?!${LINE_OR_SENTENCE_END}|${BRACKET_FACT})${GAP_CHAR}){1,4}(?!${FULL_DATE})`;
 const ANY_GAP = String.raw`(?:${GAP}|${BREAK}(?!${NEXT_FACT}))?`;
 const digits = (count: number): string =>
   String.raw`\p{Nd}(?:${ANY_GAP}\p{Nd}){${count - 1}}`;
 const YEAR_START = String.raw`${YEAR}\s+(?:had|has|is|was|will)(?!\p{L})`;
-// What ends a number that already has enough digits to be a phone number. A dash
-// that also splits the digits before it is part of the number.
-const NEW_FACT = String.raw`(?:(?<!(?:${SPACE}[/+·•\p{Pd}]${SPACE}|[—―])\d{1,6})${ASIDE}(?:${NEXT_FACT}|${YEAR_START}|[1-9]\d{0,5}\s+(?!${AFTER_PHONE})\p{Ll})|${SPACES}${DATE})`;
-const MORE_DIGITS = String.raw`(?!${NEW_FACT})(?:${GAP})?\p{Nd}`;
+const FACT = String.raw`(?:${NEXT_FACT}|${YEAR_START})`;
+const UNIT = String.raw`\s+(?!${AFTER_PHONE})\p{Ll}`;
+// No phone number continues with one of these.
+const CLEAR_FACT = String.raw`(?:${DATE}|\d{1,2}:\d\d|\d{1,3},\d{3}|\d{1,3} ?%|[1-9]\d{5}\+?\s+${NOT_AFTER_PHONE})`;
+// What ends a number that is long enough to be a phone number. More digits can
+// follow an open one, so a dash before a short count may be part of it.
+const AFTER_OPEN = String.raw`(?:${APART}${FACT}|${ASIDE}${CLEAR_FACT}|${SPACES}${DATE})`;
+// A spaced dash that also splits the digits before it is part of the number.
+const SAME_DASH = String.raw`(?:${["-", "–", "/", "•", "·", "\\+"]
+  .map(
+    (dash) => `(?<=${SPACE}${dash}${SPACE}\\d{1,6})(?=${SPACE}${dash}${SPACE})`,
+  )
+  .join("|")})`;
+const AFTER_FULL = String.raw`(?:(?!${SAME_DASH})${ASIDE}(?:${FACT}|(?:${YEAR}|[1-9]\d{4,5})${UNIT})|${ASIDE}${CLEAR_FACT}|${APART}[1-9]\d{0,2}${UNIT}|${SPACES}${DATE}|(?<=\d{3}[-.]\d{4})${SPACES}(?!\d{4}(?!\d))${COUNT})`;
+// A dash at the end of a line, which the next line continues.
+const HANGING_DASH = String.raw`(?!${SPACE}*[\r\n])(?:${SPACES})?[/+·•\p{Pd}]${SPACES}(?!${FACT}|${YEAR}${UNIT})`;
+const MORE_OPEN = String.raw`(?!${AFTER_OPEN})(?:${GAP}|${HANGING_DASH})?\p{Nd}`;
+const MORE_FULL = String.raw`(?!${AFTER_FULL})(?:${GAP})?\p{Nd}`;
 // The CRM accepts any phone number of 7 to 20 digits. Longer runs go too.
 // A sentence or line end stops a number written in a complete shape. It does not
 // stop any other number, unless a date, time or count follows, so when it is
 // unclear, the digits are removed.
 const COUNTRY_PHONE = String.raw`\(?\+\(?(?!1)${digits(10)}`;
-const TRUNK_PHONE = String.raw`\(?(?=0)(?!\d{4}(?:${GAP})?\d{4}${BREAK}|0800(?:${GAP})?\d{4}${NEW_FACT})${digits(9)}`;
-const COMPLETE_PHONE = [
-  String.raw`(?:${COUNTRY_PHONE}|${TRUNK_PHONE})${MORE_DIGITS}`,
+const TRUNK_PHONE = String.raw`\(?(?=0)(?!\d{4}(?:${GAP})?\d{4}${BREAK})${digits(9)}`;
+// Three, four and four digits with spaces, as in Hong Kong.
+const SPACED_PHONE = String.raw`\(?[1-9]\d\d(?=${SPACE})${GAP}\d{4}(?!${APART}${FACT})(?:${GAP}|${HANGING_DASH})(?!${DATE}|${YEAR_START})\d{4}(?!\p{Nd})`;
+const FULL_PHONE = [
   String.raw`[+(]{0,2}1${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{4}(?!\p{Nd})`,
-  String.raw`\(?[1-9](?:(?:${GAP})?\p{Nd}){6}(?:${MORE_DIGITS}){2}`,
   String.raw`\(?[2-9]\d\d${ANY_GAP}(?:\d{3}${ANY_GAP})?\d{4}(?!\p{Nd})`,
-  String.raw`(?:0800|[1-9]\d{3})${ANY_GAP}\d{4}(?!\p{Nd})`,
+  String.raw`\(?[1-9](?:(?:${GAP})?\p{Nd}){6}(?:${MORE_OPEN}){2,4}`,
+  String.raw`0800${ANY_GAP}\d{4}(?!\p{Nd})`,
 ].join("|");
-const OPEN_PHONE = [
-  COUNTRY_PHONE,
-  TRUNK_PHONE,
-  String.raw`[+(]{0,2}${digits(7)}`,
-].join("|");
+const LOCAL_PHONE = String.raw`[1-9]\d{3}${ANY_GAP}\d{4}(?!\p{Nd})`;
+const ANY_PHONE = String.raw`[+(]{0,2}${digits(7)}`;
 const PHONE_CUE = String.raw`(?<![\p{L}\p{N}])(?:[Cc]alls?|[Cc]ell|[Cc]ontact|[Dd]ial|[Dd]irect|[Ff]ax|[Ll]ine|[Mm]obile|[Nn]umber|[Oo]ffice|[Pp]hone|[Rr]each|[Rr]ing|[Tt]el|[Tt]elephone|[Tt]ext|[Ww]hats[Aa]pp)(?!\p{L})(?:${SPACES}|[^\s\p{Cf}\d.!?]){0,40}`;
 // After such a word, a break inside a phone number is part of it, even when the
 // last digits read as a count.
 const SPLIT = String.raw`\)?(?:${GAP}|${BREAK})(?!${DATE})`;
-const CUED_PHONE = String.raw`(?<=${PHONE_CUE})(?:(?:(?:1${SPLIT})?[2-9]\d\d(?:${SPLIT}\d{3})?|0[1-9]\d{1,2}${SPLIT}\d{3,4}|1[3-9]\d${SPLIT}\d{4}|[1-9]\d{3})${SPLIT}\d{4}|[2-9]\d\d${SPLIT}\d\d${SPLIT}\d\d|[6-9]\d{4}${SPLIT}\d{5})(?!\d)`;
+const CUED_FULL = String.raw`(?<=${PHONE_CUE})(?:(?:(?:1${SPLIT})?[2-9]\d\d(?:${SPLIT}\d{3})?|(?!0800\D+\d{4}${APART}${FACT})0[1-9]\d{1,2}${SPLIT}\d{3,4}|1[3-9]\d${SPLIT}\d{4})${SPLIT}\d{4}|[6-9]\d{4}${SPLIT}\d{5})(?!\d)`;
+const CUED_OPEN = String.raw`(?<=${PHONE_CUE})(?:0[1-9]\d${SPLIT}\d{3}${SPLIT}\d{4}|[1-9]\d{3}${SPLIT}\d{4}|[2-9]\d\d${SPLIT}\d\d${SPLIT}\d\d)(?!\d)`;
 // Two years in a row have as many digits as a phone number.
 const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\d)|(?<=\b(?:[Ii]n|[Ss]ince) )${YEAR}(?=${BREAK})`;
 // No phone number is grouped as four to six digits, then up to three, so these
@@ -84,7 +106,13 @@ const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\
 // starts a sentence is its own number too.
 const LONE_NUMBER = String.raw`(?<!\d${GAP_CHAR}{0,8}|[+(]|${PHONE_CUE})[1-9]\d{3,5}(?=${BREAK}(?:[1-9]\d{0,2}(?!${ANY_GAP}\d)|${YEAR_START})|${ASIDE}(?!\d{4})${NEXT_FACT})`;
 const KEPT = `(?<kept>${DATE}|${AMOUNT}|${CLOSING_YEAR}|${LONE_NUMBER})`;
-const PHONE = String.raw`(?!\({1,2}(?:${DATE}|${CLOSING_YEAR}))(?:(?:${CUED_PHONE}|${COMPLETE_PHONE})(?:${MORE_DIGITS})*|(?:${OPEN_PHONE})(?:(?!${NEW_FACT})${ANY_GAP}\p{Nd})*)`;
+const MORE_ANY = String.raw`(?!${AFTER_OPEN})${ANY_GAP}\p{Nd}`;
+const PHONE = String.raw`(?!\({1,2}(?:${DATE}|${CLOSING_YEAR}))(?:${[
+  String.raw`(?:${SPACED_PHONE}|${CUED_FULL}|${FULL_PHONE})(?:${MORE_FULL})*`,
+  String.raw`(?:${CUED_OPEN}|${LOCAL_PHONE})(?:${MORE_OPEN})*`,
+  String.raw`(?:${COUNTRY_PHONE}|${TRUNK_PHONE})(?:(?:${MORE_OPEN}){1,2}(?:${MORE_FULL})*|(?:${MORE_ANY})*)`,
+  String.raw`${ANY_PHONE}(?:${MORE_ANY})*`,
+].join("|")})`;
 const LINK = String.raw`[a-zA-Z][a-zA-Z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;
 
 // Dates and amounts can have as many digits as a phone number, so each pattern

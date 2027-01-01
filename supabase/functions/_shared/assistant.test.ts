@@ -345,6 +345,33 @@ describe("assistant", () => {
     expect(content).toContain(`"${text.replace("555-0100", "[removed]")}"`);
   });
 
+  it.each([
+    ["Call +49 1512 3456 - 789 next week.", "Call [removed] next week."],
+    [
+      `Call +49 1512 3456 -\n${" ".repeat(8)}789 next week.`,
+      "Call [removed] next week.",
+    ],
+    [
+      `Call 555-0100${" ".repeat(10)}123456 records pending.`,
+      `Call [removed]${" ".repeat(10)}123456 records pending.`,
+    ],
+    [
+      "Call 555 – 0100 — 123456 records pending.",
+      "Call [removed] — 123456 records pending.",
+    ],
+  ])(
+    "core: removes only the phone number from every request in %j",
+    (text, sent) => {
+      const facts = { ...FACTS, research_summary: text };
+
+      for (const [name, input] of REVIEWED_REQUESTS) {
+        const [{ content }] = buildRequest({ ...input, facts }, MODEL).messages;
+
+        expect(content, name).toContain(`"research_summary":"${sent}"`);
+      }
+    },
+  );
+
   it("core: removes email addresses and phone numbers from CRM text", () => {
     const text =
       "Write to jane.doe+work@example.test, or call (512) 555-0100, 512.555.0101, +1 512 555 0102 or +44 20 7946 0958 after 2026-12-01.";
@@ -397,6 +424,17 @@ describe("assistant", () => {
     `555.${INDENT}0100`,
     `512\n${INDENT}555\n${INDENT}0100`,
     `+49 1512 3456\n${INDENT}789`,
+    "+49 1512 3456 - 789",
+    "+49 1512 3456 – 789",
+    "+49 1512 3456 / 789",
+    "+49 1512 3456 • 789",
+    "+49 1512 3456 — 789",
+    `+49 1512 3456 -\n${INDENT}789`,
+    `+49 1512 34567 -\n${INDENT}89`,
+    "01512 3456 - 789",
+    "49 1512 3456 - 789",
+    "852 9123 - 4567",
+    `852 9123 -\n${INDENT}4567`,
   ])("core: sends no part of a phone number split as %j", (phone) => {
     for (const rest of [
       " after lunch.",
@@ -411,6 +449,9 @@ describe("assistant", () => {
       " works best.",
       " is best.",
       " Amy Jones.",
+      " next week.",
+      " next two weeks.",
+      " around noon.",
       ".",
       "",
     ]) {
@@ -451,6 +492,15 @@ describe("assistant", () => {
     "Call +49 1512 – 345 – 678 details are on file.",
     "Call +49 1512 34567 – 89 after lunch.",
     "Call +49 – 1512 – 3456 – 789 details are on file.",
+    "Call +49 — 1512 — 3456 — 789 details are on file.",
+    "Call +49 1512 3456 - 789 details are on file.",
+    "Call +49 1512 34567 / 89 details are on file.",
+    "Call 01512 3456 • 789 details are on file.",
+    "Call 49 1512 3456 - 789 details are on file.",
+    "Call 1512 3456 - 789 details are on file.",
+    "Call 852 9123 – 4567 details are on file.",
+    "Call 852 9123 4567 details are on file.",
+    "Call 234 - 803 - 1234 - 567 details are on file.",
   ])(
     "core: sends no split phone number that reads as a count in %j",
     (text) => {
@@ -482,6 +532,7 @@ describe("assistant", () => {
     "Up (2024. 2025 was better).",
     "Grew to 12 — 2024-2025 was flat.",
     "Reached 1500 — 120 providers joined.",
+    `Reached 1500${INDENT}120 providers joined.`,
   ])("core: keeps dates, amounts and short numbers in CRM text %j", (text) => {
     expect(removeContactDetails(text)).toBe(text);
   });
@@ -552,6 +603,22 @@ describe("assistant", () => {
     ["Call 0800 0100 — 120 on staff.", "120 on staff."],
     ["Call 138 0100 — 120 on staff.", "120 on staff."],
     ["Call 612 345 100 — 120 on staff.", "120 on staff."],
+    [`Call 555-0100${INDENT}120 on staff.`, "120 on staff."],
+    [`Call 555-0100${INDENT}123456 pending.`, "123456 pending."],
+    [`Call (512) 555-0100${INDENT}1200 on staff.`, "1200 on staff."],
+    [`Call +44 20 7946 0100${INDENT}120 on staff.`, "120 on staff."],
+    [`Call +65 6123 0100${INDENT}120 on staff.`, "120 on staff."],
+    [`Call 0800 0100${INDENT}1200 on staff.`, "1200 on staff."],
+    ["Call 555-0100 12 providers asked.", "12 providers asked."],
+    ["Call (512) 555-0100 123456 records pending.", "123456 records pending."],
+    ["Call 555 / 0100 — 12 providers asked.", "12 providers asked."],
+    ["Call 512 – 555 – 0100 — 120 on staff.", "120 on staff."],
+    ["Call 555 – 0100 – 123456 records pending.", "123456 records"],
+    ["Call +44 20 7946 0100 - 120 on staff.", "120 on staff."],
+    ["Call +65 6123 0100 - 123456 records pending.", "123456 records pending."],
+    ["Call +65 6123 0100 - 15:00 is free.", "15:00 is free."],
+    ["Call 555-0100 — 2026 budget is set.", "2026 budget is set."],
+    ["Call 555-0100 — 12 next steps.", "12 next steps."],
   ])("core: keeps the facts beside a phone number in %j", (text, kept) => {
     const sent = removeContactDetails(text);
 
