@@ -19,7 +19,7 @@ The command converts the exports, then runs the result through the import's real
 - `exceptions` counts what the converter flagged in each source file.
 - `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
 
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a [private reference](#sales-summaries) to every summary that waits for review.
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a private reference to every [summary](#sales-summaries) and [source](#sources-that-wait-for-review) that waits for review.
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
@@ -38,7 +38,7 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
-| | `research_source` | Research Source | Only a [reviewed source](#research-sources). |
+| | `research_source` | Research Source | Only a [reviewed source](#research-sources), without the query and fragment of its links. Any other is left blank and flagged. |
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
@@ -90,7 +90,6 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
 | `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
-| `unreviewed_source` | The `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
 | `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. |
@@ -101,6 +100,7 @@ The other codes only count. They hold nothing:
 | Code | Meaning |
 | --- | --- |
 | `summary_pending_review` | The resolver accepts the prospect with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
+| `source_pending_review` | The resolver accepts the prospect with a blank Research Source, because its `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). Counted once for each ID and value, under `prospects`. |
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
@@ -140,7 +140,7 @@ The screen reads every cell that would be written, in all five files, before and
 
 - `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
 - A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too. The colon in `https://` does not make a label of the text before it. Inside a link, the label includes the path, so `/idr/report?page=2` is held.
-- A link fails the link check of a sales summary, for example because it has an access token. There are two exceptions to that check. An `http:` link is checked as if it were `https:`, and any website is allowed, not only the approved hosts. So a link that passes here can still be rejected as the `source_url` of a sales summary. The output keeps the link as it is in the export.
+- A link fails the link check of a sales summary, for example because it has an access token. There are two exceptions to that check. An `http:` link is checked as if it were `https:`, and any website is allowed, not only the approved hosts. So a link that passes here can still be rejected as the `source_url` of a sales summary. A link in a `research_source` must also be on a [reviewed host](#research-sources), and the output drops its query and fragment.
 - A link has an encoded character that cannot be read, such as `%E9`, a broken code beside a good one, or an HTML code such as `&#32;`. Links are decoded until no code is left, up to 10 times.
 - The cell mentions a patient and, anywhere else in it, a name, initials, alias, identity or birth date. Word order and prepositions make no difference.
 - The cell mentions a patient and has a phrase that introduces an alias, such as `known as`, `goes by`, `referred to as` or `call her`. The verb can have any form, and other words can stand between its parts, as in `known to us as`, but both parts must be in one sentence.
@@ -151,19 +151,41 @@ Names of a business, such as `brand name`, do not count as a patient's name, unl
 
 ### Research sources
 
-A `research_source` is a link, a short name or both. The name can have at most 80 characters. Links are taken out before the count, so a long report link is fine. A link cannot have encoded spaces or invisible characters. A plus counts as an encoded space after `?` or `#`, but not in the path, so `/report/A+B` is fine. The name is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+A `research_source` is a link, a short name or both. `readSourceReference` in `scripts/import/providerExportText.ts` checks the cell as it is in the export, in this order:
 
-- a date, a website such as `directory.example.com`, or one or more sources in `KNOWN_SOURCES`, such as NPPES.
+1. Spaces at the ends are ignored. A value with a line break, tab, control or invisible character, any other space than the plain one, or two spaces in a row fails before anything in it is read. Its parts are never joined.
+2. The value gets Unicode NFKC form, so full-width characters count as the plain ones.
+3. Each link is decoded until no code is left, up to 10 times. It fails if a code cannot be read, if the decoded link has a space or invisible character, or if the [screen](#sensitive-text) finds the link or its decoded form sensitive. A plus counts as a space after `?` or `#`, but not in the path. The query and fragment are checked too, although they are never written.
+4. The link's host and decoded path must match an entry in `SOURCE_LINKS`. A port, a user name or an encoded `?` in the path does not match.
+5. The rest of the value is the name, which must pass the rules below.
+
+The output has each link as its scheme, host and decoded path. `/report/7?page=2` becomes `/report/7`, and `/report/A%2BB` becomes `/report/A+B`.
+
+`SOURCE_LINKS` has only the fictional host of the fixtures, so **every link in a real export is left blank and flagged** until a reviewed change adds its host. To add one, give the exact host and a path pattern that matches the whole path and only report IDs. Do not allow hyphens, or pluses between longer words, unless the publisher needs them, because they can join a note. Put a space after a link, because punctuation there counts as part of it.
+
+The name can have at most 80 characters, without its links. It is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
+
+- a date, a website in `SOURCE_WEBSITES`, such as `directory.example.com`, or one or more sources in `KNOWN_SOURCES`, such as NPPES.
 - `Google` or `Google Maps`, alone or with one word in `LAST_RECORDS`, such as `Google Maps listing`.
 - a name that starts with an entry in `ORIGINS`, a known source or a state board or department, and ends with a word in `LAST_RECORDS` or `BODIES` or an agency such as Board of Medicine. Between them it has only entries in `DESCRIPTIONS`, joined by nothing, `of`, `and` or `&`.
 
-A word that can also be a verb, such as open, use, report or license, counts only in a phrase that `DESCRIPTIONS` lists, such as `public use`, or, for a few such as license, right before the last word, as in `license lookup`. `State` counts only after a place or before a board or department. So `State license listing` is held, and `Fixture state license lookup` is not.
+A word that can also be a verb, such as open, use, report or license, counts only in a phrase that `DESCRIPTIONS` lists, such as `public use`, or, for a few such as license, right before the last word, as in `license lookup`. `State` counts only after a place or before a board or department. So `State license listing` fails, and `Fixture state license lookup` does not.
 
-One word that is not on the lists holds the prospect, whatever it means. So a real publisher that nobody has reviewed is held too, such as `Acme provider directory`. Use its link, or add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can be a verb on its own. Add the phrase it belongs to. `synthetic` and `fixture` are there for the fictional exports.
+One word that is not on the lists fails the source, whatever it means. So a real publisher that nobody has reviewed fails too, such as `Acme provider directory`. Add its words to the lists in `scripts/import/providerExportText.ts`. Never add a word that can be a verb on its own. Add the phrase it belongs to. `synthetic` and `fixture` are there for the fictional exports.
+
+#### Sources that wait for review
+
+A prospect whose source fails keeps its other fields and gets a blank Research Source, also if only one part of the source fails. It counts as `source_pending_review` if the resolver accepts it. A prospect that is held for any reason, such as `sensitive_text` in this or another cell, stays held with its working rows and gets no reference.
+
+`convertProviderExports` returns one entry in `sourcePendingReview` for each accepted ID and failed value. It is private, so the command does not print it. It has only:
+
+- `prospectId`: the `prospect_id` to look up in the private `prospects.csv`.
+- `field`: always `research_source`.
+- `digest`: the SHA-256 of the cell exactly as it is in the export, spaces and line breaks included, with every line break as LF.
 
 ## Limits
 
-- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the sources in a preview before an import. Such a sentence in a `profile_summary` is not written, but it does not hold the prospect.
+- The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. A report ID that is itself one word of a note, such as a name in `/report/Alder`, passes as a source. Read the sources in a preview before an import. Such a sentence in a `profile_summary` is not written, but it does not hold the prospect.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
 - `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import.

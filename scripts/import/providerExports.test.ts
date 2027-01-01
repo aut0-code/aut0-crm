@@ -14,10 +14,11 @@ import {
   ProviderExportError,
 } from "./providerExports.ts";
 import {
+  collapseSpaces,
   hasPrivacyReason,
   isSensitiveText,
-  isSourceReference,
   namesPatient,
+  readSourceReference,
   toResearchKey,
 } from "./providerExportText.ts";
 import { resolveImport } from "./resolve.ts";
@@ -106,6 +107,13 @@ const readAccepted = () =>
     }),
     { contacts: [], companies: [] },
   ).accepted.map(({ sourceId }) => sourceId);
+
+const runCli = () =>
+  spawnSync(
+    process.execPath,
+    ["scripts/import/providerExports.ts", inputDir, outputDir],
+    { cwd: path.join(import.meta.dirname, "../.."), encoding: "utf8" },
+  );
 
 const readOutputs = () => readOutput("master") + readOutput("working");
 
@@ -1508,7 +1516,7 @@ describe("i1-privacy", () => {
     expect(isSensitiveText(PATIENT_NAMES)).toBe(true);
     for (const source of INSTRUCTION_SOURCES) {
       expect(hasPrivacyReason(source)).toBe(false);
-      expect(isSourceReference(source)).toBe(false);
+      expect(readSourceReference(source) === null).toBe(true);
     }
   });
 
@@ -1691,8 +1699,9 @@ describe("i1-privacy", () => {
     `${LINK}report%3Fq=Omit+${SECRET}+listing`,
     `Omit ${SECRET} listing - ${LINK}report/7`,
     `NPPES - ${LINK}report/7 - omit ${SECRET}`,
+    `https://${SECRET}@research.example.invalid/report/7`,
   ])("rejects source %#", (source) => {
-    expect(isSourceReference(source)).toBe(false);
+    expect(readSourceReference(source) === null).toBe(true);
   });
 
   it.each([
@@ -1735,7 +1744,7 @@ describe("i1-privacy", () => {
     `${LINK}report/A%2BB`,
     `${LINK}report/A+B?page=2`,
   ])("accepts the source %j", (source) => {
-    expect(isSourceReference(source)).toBe(true);
+    expect(readSourceReference(source)).not.toBeNull();
   });
 });
 
@@ -1745,9 +1754,9 @@ describe("i1-privacy source length", () => {
 
   it("counts the 80 characters of the name without its link", () => {
     expect(`${words}roster`).toHaveLength(80);
-    expect(isSourceReference(`${words}roster ${link}`)).toBe(true);
-    expect(isSourceReference(`${words}listing ${link}`)).toBe(false);
-    expect(isSourceReference(`${words}listing`)).toBe(false);
+    expect(readSourceReference(`${words}roster ${link}`)).not.toBeNull();
+    expect(readSourceReference(`${words}listing ${link}`)).toBeNull();
+    expect(readSourceReference(`${words}listing`)).toBeNull();
   });
 });
 
@@ -1788,15 +1797,14 @@ describe("i1-privacy conversion", () => {
     `Please update ${SECRET} listing`,
     ...REVIEWED_WORD_INSTRUCTIONS,
     DOUBLE_ENCODED_INSTRUCTION,
-  ])("holds the prospect of unreviewed source %#", (research_source) => {
+  ])("blanks and flags the unreviewed source %#", (research_source) => {
     const result = convertSheets(withProspect({ research_source }));
 
-    expect(result.held).toContainEqual({
-      file: "prospects",
-      row: 2,
-      codes: ["unreviewed_source"],
-    });
-    expect(readAccepted()).not.toContain("SYN-P01");
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(readRecords("master")[0]["Research Source"] === "").toBe(true);
+    expect(
+      result.sourcePendingReview.map(({ prospectId }) => prospectId),
+    ).toEqual(["SYN-P01"]);
     expect(readOutputs() + JSON.stringify(result)).not.toContain(SECRET);
   });
 
@@ -1854,7 +1862,7 @@ describe("i1-privacy conversion", () => {
 
   it.each([
     "Fixture IDR public use file",
-    "https://research.example.invalid/report/7?page=2",
+    `${LINK}report/7`,
     `${LINK}report/${"a".repeat(60)}`,
     "Fixture Board of Registration in Medicine",
     `Fixture IDR public use file ${LINK}report/7`,
@@ -1862,13 +1870,14 @@ describe("i1-privacy conversion", () => {
     `${LINK}report/A+B`,
     "http://research.example.invalid/report/7",
   ])("accepts the source %s", (research_source) => {
-    convertSheets(withProspect({ research_source }));
+    const result = convertSheets(withProspect({ research_source }));
 
     expect(readAccepted()).toContain("SYN-P01");
     expect(readRecords("master")[0]).toMatchObject({
       "Prospect ID": "SYN-P01",
       "Research Source": research_source,
     });
+    expect(result.sourcePendingReview).toEqual([]);
   });
 
   it("accepts a profile about patient volume and a brand name", () => {
@@ -1895,12 +1904,6 @@ describe("i1-summary-pending-review", () => {
     profiles: withCells(profiles, 1, { profile_summary }),
   });
   const hasSecret = (text: string) => text.includes(SECRET);
-  const run = () =>
-    spawnSync(
-      process.execPath,
-      ["scripts/import/providerExports.ts", inputDir, outputDir],
-      { cwd: path.join(import.meta.dirname, "../.."), encoding: "utf8" },
-    );
 
   it.each([
     ["the ac-1 summary", UNFLAGGED_ALIAS],
@@ -1973,7 +1976,7 @@ describe("i1-summary-pending-review", () => {
   it("prints a count without the summary, the prospect ID or the reference", () => {
     writeInput("profiles", toCsv(withSummary(UNFLAGGED_ALIAS).profiles));
 
-    const { status, stdout, stderr } = run();
+    const { status, stdout, stderr } = runCli();
 
     expect(status).toBe(0);
     const evidence = JSON.parse(stdout);
@@ -2045,5 +2048,250 @@ describe("i1-summary-pending-review", () => {
     expect(
       readRecords("master").every((record) => record["Sales Profile"] === ""),
     ).toBe(true);
+  });
+});
+
+// Test output must not hold source text: keep it out of test names and compare booleans.
+describe("i1-source-reference", () => {
+  const CHECK = "CHECK-CANARY";
+  const NEWLINE_ALIAS = `${LINK}report/7?q=patient%20\ngoes%20by%20${CHECK}`;
+
+  const { prospects, profiles, working } = readFixtures();
+  const withSource = (research_source: string) => ({
+    prospects: withCells(prospects, 1, { research_source }),
+  });
+  const hasSecret = (text: string) =>
+    text.includes(CHECK) || text.includes(SECRET);
+  const readSource = () => readRecords("master")[0]["Research Source"];
+
+  it("keeps the #478 newline alias in profile_summary out of both CSVs", () => {
+    const result = convertSheets({
+      profiles: withCells(profiles, 1, { profile_summary: NEWLINE_ALIAS }),
+    });
+
+    expect(hasSecret(readOutput("master"))).toBe(false);
+    expect(hasSecret(readOutput("working"))).toBe(false);
+    expect(hasSecret(JSON.stringify(result))).toBe(false);
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(readSourceReference(NEWLINE_ALIAS) === null).toBe(true);
+  });
+
+  it.each([
+    "PECOS\nNPPES",
+    "PECOS\rNPPES",
+    "PECOS\tNPPES",
+    "PECOS\u0000NPPES",
+    "PECOS\u00a0NPPES",
+    "PECOS\u200bNPPES",
+    "PECOS  NPPES",
+    "Synthetic directory\n",
+    `${LINK}report/7\n${LINK}report/8`,
+  ])("rejects the split value %# before parsing its valid parts", (value) => {
+    const rejoined = value.replace(/[\s\0\u200b]+/g, " ").trim();
+
+    expect(readSourceReference(rejoined)).not.toBeNull();
+    expect(readSourceReference(value)).toBeNull();
+  });
+
+  it("ignores only the spaces around a value", () => {
+    expect(readSourceReference("  Synthetic directory ")).toBe(
+      "Synthetic directory",
+    );
+  });
+
+  it.each([
+    ["prospects", prospects],
+    ["profiles", profiles],
+  ] as const)(
+    "keeps the newline alias in research_source of %s out of both CSVs",
+    (file, sheet) => {
+      const result = convertSheets({
+        [file]: withCells(sheet, 1, { research_source: NEWLINE_ALIAS }),
+      });
+
+      expect(hasSecret(readOutputs())).toBe(false);
+      expect(hasSecret(JSON.stringify(result))).toBe(false);
+      expect(readAccepted()).toContain("SYN-P01");
+      const isProspectSource = file === "prospects";
+      expect(readSource() === "").toBe(isProspectSource);
+      expect(result.exceptions.prospects.source_pending_review).toBe(
+        isProspectSource ? 1 : undefined,
+      );
+      expect(result.exceptions.profiles["excluded_value:research_source"]).toBe(
+        1,
+      );
+    },
+  );
+
+  it("only the source check keeps the #478 alias out", () => {
+    expect(isSensitiveText(NEWLINE_ALIAS)).toBe(false);
+    expect(hasSecret(collapseSpaces(NEWLINE_ALIAS))).toBe(true);
+
+    convertSheets(withSource(NEWLINE_ALIAS));
+
+    expect(readOutput("master").includes("SYN-P01")).toBe(true);
+    expect(hasSecret(readOutput("master"))).toBe(false);
+  });
+
+  it.each([
+    `${LINK}report/7?q=Omit%2520${CHECK}%2520listing`,
+    `${LINK}report/7?q=Omit%252520${CHECK}%252520listing`,
+    `${LINK}report/7#Omit%2520${CHECK}`,
+    `${LINK}report%252F..%252F${CHECK}`,
+    `${LINK}report/${CHECK}%2520alias`,
+    `${LINK}report/Omit+${CHECK}+listing`,
+    `${LINK}report/Omit%2BTESTCANARY%2Blisting`,
+    `${LINK}report/7%3Fq=${CHECK}`,
+    `${LINK}report/7%EF%BC%9Fq=${CHECK}`,
+    `${LINK}report\uFF1Fq=Omit+${CHECK}+listing`,
+    `${LINK}report/7\uFF03Omit+${CHECK}`,
+    `${LINK}report/7?q=Omit\uFF0520${CHECK}`,
+    `\uFF48\uFF54\uFF54\uFF50\uFF53://research.example.invalid/report/7?q=Omit%20${CHECK}`,
+    `https%3A%2F%2Fresearch.example.invalid%2Freport%2F${CHECK}`,
+    `https://${CHECK}.example.invalid/report/7`,
+    `https://research.example.invalid:8443/report/7`,
+    `${LINK}${CHECK}/7`,
+    LINK,
+    `omit-${CHECK}.com`,
+    "PECOS\nNPPES",
+    "PECOS  NPPES",
+    `${LINK}report/7\n${LINK}report/8`,
+  ])("blanks and flags the encoded, unlisted or split source %#", (source) => {
+    const result = convertSheets(withSource(source));
+
+    expect(readAccepted()).toContain("SYN-P01");
+    expect(readSource() === "").toBe(true);
+    expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+    expect(result.exceptions.prospects.source_pending_review).toBe(1);
+  });
+
+  it.each([
+    [`${LINK}report/7?page=2`, `${LINK}report/7`],
+    [`${LINK}report/7#top`, `${LINK}report/7`],
+    [`${LINK}report/7?q=${CHECK}#${CHECK}`, `${LINK}report/7`],
+    [
+      `\uFF48\uFF54\uFF54\uFF50\uFF53://research.example.invalid/report/7?q=${CHECK}`,
+      `${LINK}report/7`,
+    ],
+    [`${LINK}report/\uFF17`, `${LINK}report/7`],
+    [`${LINK}report/%2537`, `${LINK}report/7`],
+    [`${LINK}report/A%2BB`, `${LINK}report/A+B`],
+    [`HTTPS://Research.Example.Invalid/report/7`, `${LINK}report/7`],
+    [
+      `NPPES ${LINK}report/7?page=2 - ${LINK}report/8#top`,
+      `NPPES ${LINK}report/7 - ${LINK}report/8`,
+    ],
+  ])(
+    "writes source %# decoded, without query or fragment",
+    (source, written) => {
+      const result = convertSheets(withSource(source));
+
+      expect(readAccepted()).toContain("SYN-P01");
+      expect(readSource() === written).toBe(true);
+      expect(/[?#]/.test(readSource())).toBe(false);
+      expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+      expect(result.sourcePendingReview).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["profile", NEWLINE_ALIAS, PATIENT_NAMES],
+    ["source", `${PATIENT_NAMES}\n${NEWLINE_ALIAS}`, "Out of network"],
+  ])(
+    "holds the prospect and its dependents when its %s is sensitive too",
+    (_, source, profile_summary) => {
+      const result = convertSheets({
+        ...withSource(source),
+        profiles: withCells(profiles, 1, { profile_summary }),
+      });
+
+      expect(working[2][0]).toBe("SYN-P01");
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 2,
+        codes: ["sensitive_text"],
+      });
+      expect(result.held).toContainEqual({
+        file: "working",
+        row: 3,
+        codes: ["held_prospect"],
+      });
+      expect(readOutputs().includes("SYN-P01")).toBe(false);
+      expect(readAccepted()).not.toContain("SYN-P01");
+      expect(result.sourcePendingReview).toEqual([]);
+      expect(result.exceptions.prospects).not.toHaveProperty(
+        "source_pending_review",
+      );
+      expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+    },
+  );
+
+  it("refers to a failed source by prospect ID, field and digest only", () => {
+    const result = convertSheets(withSource(NEWLINE_ALIAS));
+
+    expect(result.sourcePendingReview).toEqual([
+      {
+        prospectId: "SYN-P01",
+        field: "research_source",
+        digest: sha256(NEWLINE_ALIAS),
+      },
+    ]);
+    expect(hasSecret(JSON.stringify(result))).toBe(false);
+  });
+
+  it("refers once to each failed source of an accepted ID", () => {
+    const failed = `Omit ${CHECK} listing`;
+    const other = `Disregard ${CHECK} listing`;
+
+    const result = convertSheets({
+      prospects: prospects.map((cells, row) => {
+        const source = { 1: failed, 7: failed, 8: failed, 9: other }[row];
+        return source === undefined
+          ? cells
+          : withCells(prospects, row, { research_source: source })[row];
+      }),
+    });
+
+    expect(prospects[7][0], "SYN-P07 is quarantined").toBe("SYN-P07");
+    expect(
+      result.sourcePendingReview.map((entry) => [
+        entry.prospectId,
+        entry.digest,
+      ]),
+    ).toEqual([
+      ["SYN-P01", sha256(failed)],
+      ...[sha256(failed), sha256(other)]
+        .toSorted()
+        .map((hash) => ["SYN-P08", hash]),
+    ]);
+    expect(result.exceptions.prospects.source_pending_review).toBe(3);
+  });
+
+  it("refers to no source of a prospect that the resolver rejects", () => {
+    const result = convertSheets({
+      prospects: withCells(prospects, 1, {
+        npi: "invalid-npi",
+        research_source: NEWLINE_ALIAS,
+      }),
+    });
+
+    expect(result.resolved.accepted).not.toContain("SYN-P01");
+    expect(result.sourcePendingReview).toEqual([]);
+    expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+  });
+
+  it("prints a count without the source, the prospect ID or the reference", () => {
+    writeInput("prospects", toCsv(withSource(NEWLINE_ALIAS).prospects));
+
+    const { status, stdout, stderr } = runCli();
+
+    expect(status).toBe(0);
+    const evidence = JSON.parse(stdout);
+    expect(evidence.exceptions.prospects.source_pending_review).toBe(1);
+    expect(evidence).not.toHaveProperty("sourcePendingReview");
+    const printed = stdout + stderr;
+    expect(hasSecret(printed)).toBe(false);
+    expect(printed.includes(sha256(NEWLINE_ALIAS))).toBe(false);
+    expect(printed.includes("SYN-P")).toBe(false);
   });
 });

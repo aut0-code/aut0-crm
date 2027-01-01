@@ -327,7 +327,7 @@ const SOURCE_PART_BREAK =
   /[,;()]|(?<=\s)[/+\p{Pd}]+(?=\s)|(?<=\p{L}{2})\.(?:\s|$)/u;
 const SOURCE_DATE =
   /(?:^|\s)(?:(?:q[1-4]|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec|january|february|march|april|august|september|october|november|december)\s)?(?:19|20)\d{2}(?:-\d{2}){0,2}$/;
-const SOURCE_HOST = /^(?:[a-z\d-]+\.)+(?:com|org|net|gov|edu|us)$/;
+const SOURCE_WEBSITES = new Set(["directory.example.com"]);
 const anyOf = (...groups: string[]) =>
   `(?:${groups.flatMap((group) => group.split("|")).join("|")})`;
 const KNOWN_SOURCES = anyOf(
@@ -393,26 +393,49 @@ const SOURCE_NAME = new RegExp(
 
 const isSourceName = (part: string) => {
   const name = part.replace(SOURCE_DATE, "").trim();
-  return name === "" || SOURCE_HOST.test(name) || SOURCE_NAME.test(name);
+  return name === "" || SOURCE_WEBSITES.has(name) || SOURCE_NAME.test(name);
 };
 
 const HIDDEN_BREAK = /[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
-const isPlainLink = (url: string) => {
-  const text = decodeUrl(url);
-  return text !== null && !HIDDEN_BREAK.test(text);
+const SPLIT_VALUE =
+  /[^\S ]| {2}|[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+const SOURCE_LINKS: readonly { host: string; path: RegExp }[] = [
+  {
+    host: "research.example.invalid",
+    path: /^\/report\/(?:[a-z\d]{1,80}|[a-z\d](?:\+[a-z\d]){1,9})$/i,
+  },
+];
+const LINK_PARTS = /^(https?:\/\/)([^/?#]*)([^?#]*)/i;
+
+const readSourceLink = (url: string): string | null => {
+  const decoded = decodeUrl(url);
+  const [, scheme, host, encodedPath] = LINK_PARTS.exec(url)!;
+  const path = decodeUrl(encodedPath);
+  if (decoded === null || path === null) return null;
+  if (HIDDEN_BREAK.test(decoded)) return null;
+  if ([url, decoded].some(isSensitiveText)) return null;
+  const isReviewed = SOURCE_LINKS.some(
+    (link) => link.host === host.toLowerCase() && link.path.test(path),
+  );
+  return isReviewed ? `${scheme}${host}`.toLowerCase() + path : null;
 };
 
 /**
- * A source is a short name, a link or both. English has no closed list of verbs, so
- * a name has only reviewed words, and a word that can be a verb only in a phrase.
+ * The value to write for a source, or null if it needs review. A source is a short
+ * name, a link or both. English has no closed list of verbs, so a name has only
+ * reviewed words, and a word that can be a verb only in a phrase.
  */
-export const isSourceReference = (text: string) => {
-  const urls = text.match(URL_IN_TEXT) ?? [];
+export const readSourceReference = (raw: string): string | null => {
+  const value = raw.replace(/^ +| +$/g, "");
+  if (SPLIT_VALUE.test(value)) return null;
+  const text = value.normalize("NFKC");
+  const links = (text.match(URL_IN_TEXT) ?? []).map(readSourceLink);
   const name = normalize(text.replace(URL_IN_TEXT, ""));
-  return (
+  const isReviewed =
     collapseSpaces(name).length <= MAX_SOURCE_NAME_LENGTH &&
-    urls.every(isPlainLink) &&
-    name.split(SOURCE_PART_BREAK).map(collapseSpaces).every(isSourceName)
-  );
+    name.split(SOURCE_PART_BREAK).map(collapseSpaces).every(isSourceName);
+  if (!isReviewed || links.includes(null)) return null;
+  return text.replace(URL_IN_TEXT, (url) => readSourceLink(url) ?? "");
 };
