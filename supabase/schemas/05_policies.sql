@@ -41,6 +41,7 @@ alter table public.crm_audit_events enable row level security;
 alter table crm_private.pending_audit_histories enable row level security;
 alter table crm_private.gmail_message_copies enable row level security;
 alter table crm_private.gmail_held_participants enable row level security;
+alter table crm_private.calendar_held_meetings enable row level security;
 alter table crm_private.aut0_app_simulator enable row level security;
 alter table crm_private.contact_merges enable row level security;
 
