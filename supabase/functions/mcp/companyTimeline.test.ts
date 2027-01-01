@@ -6,8 +6,8 @@ import { applyMigrations, createTestDatabase, poolOf } from "./testDatabase.ts";
 
 const MIGRATION = "20261231020000_company_timeline.sql";
 const AFTER_MIGRATION = "20261231020001";
-const SUBJECT_MIGRATION = "20270101140000_crm_timeline_email_subject.sql";
-const AFTER_SUBJECT_MIGRATION = "20270101140001";
+const SUBJECT_MIGRATION = "20270101170000_crm_timeline_email_subject.sql";
+const AFTER_SUBJECT_MIGRATION = "20270101170001";
 const PARITY_DATA = path.resolve(
   import.meta.dirname,
   "../../../docs/design/crm-redesign/parity-data.json",

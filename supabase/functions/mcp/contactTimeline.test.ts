@@ -9,8 +9,8 @@ const AFTER_MIGRATION = "20261231000001";
 const ATTRIBUTION_MIGRATION =
   "20261231000100_contact_timeline_draft_attribution.sql";
 const AFTER_ATTRIBUTION_MIGRATION = "20261231000101";
-const SUBJECT_MIGRATION = "20270101140000_crm_timeline_email_subject.sql";
-const AFTER_SUBJECT_MIGRATION = "20270101140001";
+const SUBJECT_MIGRATION = "20270101170000_crm_timeline_email_subject.sql";
+const AFTER_SUBJECT_MIGRATION = "20270101170001";
 const PARITY_DATA = path.resolve(
   import.meta.dirname,
   "../../../docs/design/crm-redesign/parity-data.json",
