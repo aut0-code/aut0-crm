@@ -7,7 +7,7 @@ This journey replays synthetic Gmail and Calendar items through the real `google
 ## Source paths
 
 - `supabase/functions/google-sync/index.ts`
-- `supabase/functions/_shared/googleSync.ts`, `gmailCapture.ts`, `gmailCaptureStore.ts`, `calendarCapture.ts`, `calendarCopies.ts`, `matchActivity.ts`
+- `supabase/functions/_shared/googleSync.ts`, `gmailCapture.ts`, `gmailCaptureStore.ts`, `calendarCapture.ts`, `calendarCopies.ts`, `calendarGuestList.ts`, `matchActivity.ts`
 - `public.contact_timeline` in `supabase/schemas/03_views.sql`
 - `src/components/atomic-crm/dashboard/ReplyReview.tsx`, `InterestedReplies.tsx`
 - `src/components/atomic-crm/settings/GoogleConnections.tsx`
@@ -117,7 +117,7 @@ Run every step of this section and the next at 1280×800, then clean up, seed ag
 5. Open `http://127.0.0.1:5175/#/replies`. **Replies** lists Jordan's reply once. **Needs a match** lists `Received a sales email` once, with a **Match** button. Do not match it. Nothing on the page names the unknown sender or the private meeting.
 6. Open `http://127.0.0.1:5175/#/`. Today reads `2 replies to review`. At 1280×800, **Interested replies** also lists Jordan's accepted meeting once. It shows the first meeting date, because the acceptance belongs to the first version. The phone version of Today has no such card.
 
-Capture logs one entry for each change of a meeting, so two versions give two entries. A shared address is only on an email here: a meeting with a shared guest address makes its whole calendar page fail today, as `supabase/functions/google-sync/index.test.ts` expects.
+Capture logs one entry for each change of a meeting, so two versions give two entries. A shared address is only on an email here: a meeting with a shared guest address waits in the match queue as one item, while the rest of its page is captured and the calendar moves to its next checkpoint, as `supabase/functions/google-sync/index.test.ts` expects.
 
 ### Disconnect
 
@@ -177,6 +177,7 @@ delete from public.deals;
 delete from crm_private.gmail_message_copies;
 delete from crm_private.gmail_held_participants;
 delete from public.crm_calendar_copies;
+delete from crm_private.calendar_guest_lists;
 delete from public.crm_google_sync_cursors;
 delete from vault.secrets where name like 'crm\_google\_%';
 CLEAN

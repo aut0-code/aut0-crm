@@ -8,6 +8,9 @@ import {
   collapseSpaces,
   isKnownSpecialty,
   isMissingValueLabel,
+  isOrganizationName,
+  isPlaceName,
+  isPlainStateCode,
   isSensitiveText,
   isStateCode,
   normalize,
@@ -130,6 +133,15 @@ const BLANK_UNLESS: Partial<
 const isWritable = (header: CanonicalHeader, value: string) =>
   BLANK_UNLESS[header]?.(value) ?? true;
 
+/** Other holds compare these values, so blanking one could lose a Do Not Contact. */
+const HOLD_UNLESS: Record<string, (value: string) => boolean> = {
+  facility_name: isOrganizationName,
+  group_name: isOrganizationName,
+  firm_name: isOrganizationName,
+  city: isPlaceName,
+  state: isPlainStateCode,
+};
+
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
 
 const FILE_KEYS = Object.keys(PROVIDER_EXPORT_MAPPING.files) as FileKey[];
@@ -175,6 +187,7 @@ type HoldCode =
   | "quarantined"
   | "shared_npi"
   | "sensitive_text"
+  | "unreviewed_text"
   | "unverifiable_channel"
   | "held_namesake"
   | "held_suppression"
@@ -559,8 +572,8 @@ const ACCEPTABLE_REASONS: readonly Reason[] = [
   "ambiguous_rcm_firm",
 ];
 
-/** The suppressed IDs that the resolver accepts in an empty CRM or could in another. */
-const listReadableSuppressions = (prospects: readonly Prospect[]) => {
+/** The IDs that the resolver accepts in an empty CRM or could in another. */
+const listReadableIds = (prospects: readonly Prospect[]) => {
   const kept = prospects.filter(isKept);
   const unreadable = new Set(
     resolveInEmptyCrm(kept)
@@ -569,34 +582,47 @@ const listReadableSuppressions = (prospects: readonly Prospect[]) => {
       )
       .map(({ sourceId }) => sourceId),
   );
-  return kept
-    .filter(mayBeSuppressed)
-    .flatMap(({ source: { id } }) =>
-      id !== null && !unreadable.has(id) ? [id] : [],
-    );
+  return kept.flatMap(({ source: { id } }) =>
+    id !== null && !unreadable.has(id) ? [id] : [],
+  );
+};
+
+const hasUnreviewedText = ({ cells }: SourceRow) =>
+  Object.entries(HOLD_UNLESS).some(
+    ([header, isReviewed]) => cells[header] && !isReviewed(cells[header]),
+  );
+
+const findValidationCodes = (
+  { source, related, codes }: Prospect,
+  copies: readonly Prospect[],
+): HoldCode[] => {
+  if (codes.has("sensitive_text")) return [];
+  const links = related.filter(
+    (row) => row.file === "firmLinks" && isRepresentableLink(row),
+  );
+  return [
+    ...(hidesSpecialtyConflict(copies) ? ["multiple_facts" as const] : []),
+    ...([source, ...links].some(hasUnreviewedText)
+      ? ["unreviewed_text" as const]
+      : []),
+  ];
 };
 
 /**
- * The resolver rejects these IDs anyway, but a hold also holds their namesakes. If
- * that can cost an import a Yes, everybody is held, so none can go without it.
+ * A validation hold removes a prospect and also holds its namesakes. Its channels can
+ * be the ones that a Yes closes, and the CRM can restrict a contact that the export
+ * does not. So if the import could read one of them, everybody is held.
  */
-const holdSpecialtyConflicts = (settled: readonly Prospect[]): Prospect[] => {
+const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
-  const next = holdDependents(
-    settled.map((prospect) => {
-      const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
-      const isConflict =
-        !prospect.codes.has("sensitive_text") && hidesSpecialtyConflict(copies);
-      return isConflict
-        ? {
-            ...prospect,
-            codes: new Set([...prospect.codes, "multiple_facts" as const]),
-          }
-        : prospect;
-    }),
-  );
-  const readable = new Set(listReadableSuppressions(next));
-  if (listReadableSuppressions(settled).every((id) => readable.has(id))) {
+  const validated = settled.map((prospect) => {
+    const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
+    const codes = findValidationCodes(prospect, copies);
+    return { ...prospect, codes: new Set([...prospect.codes, ...codes]) };
+  });
+  const next = holdDependents(shareCodes(validated));
+  const readable = new Set(listReadableIds(next));
+  if (listReadableIds(settled).every((id) => readable.has(id))) {
     return next;
   }
   return next.map((prospect) =>
@@ -688,7 +714,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     return { ...carrier, codes };
   });
 
-  return holdSpecialtyConflicts(holdDependents(shareCodes(decided)));
+  return holdUnvalidated(holdDependents(shareCodes(decided)));
 };
 
 const toCanonicalCsv = (
