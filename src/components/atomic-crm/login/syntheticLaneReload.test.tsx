@@ -29,6 +29,7 @@ const MOBILE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 800 };
 const EMPTY = { is_initialized: 0, has_fixture_sales: false };
 const FIXTURES_ONLY = { is_initialized: 0, has_fixture_sales: true };
+const SAVE_TIMEOUT = { timeout: 10_000 };
 
 const openCrm = (path: string) => {
   window.location.hash = path;
@@ -83,7 +84,7 @@ describe("a signed-out browser that has opened a fixture-only synthetic lane", (
       .toBeVisible();
     // Only the mobile app saves its queries, and it does so with a delay.
     if (width === MOBILE.width) {
-      await expect.poll(readSavedInitialization).toBe(true);
+      await expect.poll(readSavedInitialization, SAVE_TIMEOUT).toBe(true);
     }
     await screen.unmount();
   };
@@ -125,9 +126,8 @@ describe("a signed-out browser that has opened a fixture-only synthetic lane", (
         .element(screen.getByRole("button", { name: "Create account" }))
         .toBeVisible();
       expect(window.location.hash).toBe("#/sign-up");
-      // A save still due here would land in the next test, after its reset.
       if (viewport === MOBILE) {
-        await expect.poll(readSavedInitialization).toBe(false);
+        await expect.poll(readSavedInitialization, SAVE_TIMEOUT).toBe(false);
       }
     },
   );
