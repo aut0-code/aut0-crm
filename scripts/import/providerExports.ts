@@ -6,6 +6,7 @@ import { type Sheet, SOURCE_MAPPING } from "./columns.ts";
 import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
 import {
   collapseSpaces,
+  isKnownSpecialty,
   isMissingValueLabel,
   isSensitiveText,
   isSourceReference,
@@ -119,7 +120,15 @@ const RESEARCH_HEADERS: readonly CanonicalHeader[] = [
   "Research Source",
 ];
 
-const DEFAULT_DENY_HEADERS: readonly CanonicalHeader[] = ["Sales Profile"];
+const BLANK_UNLESS: Partial<
+  Record<CanonicalHeader, (value: string) => boolean>
+> = {
+  "Sales Profile": () => false,
+  Specialty: isKnownSpecialty,
+};
+
+const isWritable = (header: CanonicalHeader, value: string) =>
+  BLANK_UNLESS[header]?.(value) ?? true;
 
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
 
@@ -185,9 +194,9 @@ type Fact = { to: CanonicalHeader; value: string };
 type RowEvent = { file: FileKey; code: string };
 type Held = { file: FileKey; row: number; codes: HoldCode[] };
 
-type SummaryPendingReview = {
+type PendingReview<Field extends string> = {
   prospectId: string;
-  field: "profile_summary";
+  field: Field;
   digest: string;
 };
 
@@ -426,7 +435,10 @@ const createNamesakeCheck = (prospects: readonly Prospect[]) => {
     ].some((name) => unsettled.has(name));
 };
 
-/** The resolver's practice for each ID that it accepts, in an empty CRM. */
+/**
+ * The resolver's practice for each ID that it accepts, in an empty CRM. It reads the
+ * unreviewed values too, because the rows of one ID can differ only in those.
+ */
 const resolvePractices = (prospects: readonly Prospect[]) => {
   const staged = parseExportBytes({
     master: Buffer.from(
@@ -504,6 +516,52 @@ const holdDependents = (prospects: readonly Prospect[]): Prospect[] => {
     (prospect, index) => prospect === prospects[index],
   );
   return isSettled ? next : holdDependents(shareCodes(next));
+};
+
+/** Blanking could make these rows equal, and the resolver would then accept one. */
+const hidesSpecialtyConflict = (copies: readonly Prospect[]) => {
+  const values = new Set(copies.map(({ source }) => source.cells.specialty));
+  return (
+    values.size > 1 &&
+    [...values].some((value) => value && !isWritable("Specialty", value))
+  );
+};
+
+const listReadSuppressions = (prospects: readonly Prospect[]) => {
+  const practices = resolvePractices(prospects.filter(isKept));
+  return prospects
+    .filter(mayBeSuppressed)
+    .flatMap(({ source: { id } }) =>
+      id !== null && practices.has(id) ? [id] : [],
+    );
+};
+
+/**
+ * The resolver rejects these IDs anyway, but a hold also holds their namesakes. If
+ * that costs the import a Yes, everybody is held, so no import can go without it.
+ */
+const holdSpecialtyConflicts = (settled: readonly Prospect[]): Prospect[] => {
+  const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
+  const next = holdDependents(
+    settled.map((prospect) => {
+      const copies = byOwner.get(ownerOf(prospect.source)) ?? [];
+      const isConflict =
+        !prospect.codes.has("sensitive_text") && hidesSpecialtyConflict(copies);
+      return isConflict
+        ? {
+            ...prospect,
+            codes: new Set([...prospect.codes, "multiple_facts" as const]),
+          }
+        : prospect;
+    }),
+  );
+  const read = new Set(listReadSuppressions(next));
+  if (listReadSuppressions(settled).every((id) => read.has(id))) return next;
+  return next.map((prospect) =>
+    isKept(prospect)
+      ? { ...prospect, codes: new Set(["held_suppression" as const]) }
+      : prospect,
+  );
 };
 
 const toPhone = (text: string) =>
@@ -588,7 +646,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     return { ...carrier, codes };
   });
 
-  return holdDependents(shareCodes(decided));
+  return holdSpecialtyConflicts(holdDependents(shareCodes(decided)));
 };
 
 const toCanonicalCsv = (
@@ -597,13 +655,7 @@ const toCanonicalCsv = (
 ) => {
   const headers = SOURCE_MAPPING[sheet].map(({ header }) => header);
   const rows = records
-    .map((facts) =>
-      headers.map((header) =>
-        DEFAULT_DENY_HEADERS.includes(header)
-          ? ""
-          : (readValues(facts, header)[0] ?? ""),
-      ),
-    )
+    .map((facts) => headers.map((header) => readValues(facts, header)[0] ?? ""))
     .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
   return `${Papa.unparse([headers, ...rows], { newline: "\n" })}\n`;
 };
@@ -651,19 +703,25 @@ const countEvents = (events: readonly RowEvent[]) =>
     );
   });
 
-const listSummaries = (kept: readonly Prospect[]): SummaryPendingReview[] => {
+const listPendingReview = <Field extends string>(
+  kept: readonly Prospect[],
+  header: CanonicalHeader,
+  field: Field,
+): PendingReview<Field>[] => {
   const digests = new Map(
     kept.flatMap(({ source: { id }, facts }) => {
-      const [summary] = readValues(facts, "Sales Profile");
-      return id !== null && summary ? [[id, digest(summary)] as const] : [];
+      const [value] = readValues(facts, header);
+      return id !== null && value && !isWritable(header, value)
+        ? [[id, digest(value)] as const]
+        : [];
     }),
   );
   return [...digests]
     .toSorted(([a], [b]) => compareText(a, b))
-    .map(([prospectId, summaryDigest]) => ({
+    .map(([prospectId, valueDigest]) => ({
       prospectId,
-      field: "profile_summary",
-      digest: summaryDigest,
+      field,
+      digest: valueDigest,
     }));
 };
 
@@ -689,7 +747,12 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
 
   return {
     held,
-    summaries: listSummaries(keptProspects),
+    summaries: listPendingReview(
+      keptProspects,
+      "Sales Profile",
+      "profile_summary",
+    ),
+    specialties: listPendingReview(keptProspects, "Specialty", "specialty"),
     events: [
       ...findRowEvents(rows),
       ...held.flatMap(({ file, codes }) =>
@@ -699,7 +762,9 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     outputs: {
       master: toCanonicalCsv(
         "master",
-        keptProspects.map(({ facts }) => facts),
+        keptProspects.map(({ facts }) =>
+          facts.filter(({ to, value }) => isWritable(to, value)),
+        ),
       ),
       working: toCanonicalCsv(
         "working",
@@ -747,7 +812,7 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, events, held, summaries } = convertRows(
+  const { outputs, events, held, summaries, specialties } = convertRows(
     mapFiles((file) => readRows(file, inputs[file])),
   );
   for (const file of FILE_KEYS) {
@@ -763,9 +828,10 @@ export const convertProviderExports = ({
   writeFileSync(paths.working, outputs.working, privateNewFile);
 
   const resolved = resolveOutputs(paths);
-  const summaryPendingReview = summaries.filter(({ prospectId }) =>
-    resolved.accepted.includes(prospectId),
-  );
+  const isAccepted = ({ prospectId }: PendingReview<string>) =>
+    resolved.accepted.includes(prospectId);
+  const summaryPendingReview = summaries.filter(isAccepted);
+  const specialtyPendingReview = specialties.filter(isAccepted);
 
   return {
     mappingVersion: PROVIDER_EXPORT_MAPPING.version,
@@ -783,9 +849,14 @@ export const convertProviderExports = ({
         file: "prospects",
         code: "summary_pending_review",
       })),
+      ...specialtyPendingReview.map((): RowEvent => ({
+        file: "prospects",
+        code: "specialty_pending_review",
+      })),
     ]),
     held,
     summaryPendingReview,
+    specialtyPendingReview,
     resolved,
   };
 };
@@ -799,6 +870,7 @@ const runCommand = ([inputDir, outputDir]: readonly string[]) => {
   const {
     held: _held,
     summaryPendingReview: _summaryPendingReview,
+    specialtyPendingReview: _specialtyPendingReview,
     resolved,
     ...evidence
   } = convertProviderExports({

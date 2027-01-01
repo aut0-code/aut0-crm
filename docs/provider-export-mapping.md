@@ -19,7 +19,7 @@ The command converts the exports, then runs the result through the import's real
 - `exceptions` counts what the converter flagged in each source file.
 - `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
 
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a [private reference](#sales-summaries) to every summary that waits for review.
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a private reference to every [summary](#sales-summaries) and [specialty](#specialties) that waits for review.
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
@@ -34,7 +34,7 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `provider_name` | First Name, Last Name | Only a plain given name and family name, in that order. A [placeholder or an organization](#names) is not a person. |
 | | `facility_name`, `group_name` | Practice Name | Either one, or both if they agree. A [missing-value label](#missing-value-labels) counts as blank. |
 | | `city`, `state` | Practice City, Practice State | A [missing-value label](#missing-value-labels) counts as blank. |
-| | `specialty` | Specialty | |
+| | `specialty` | Specialty | Only a [known specialty](#specialties). Any other is left blank and waits for review. |
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
@@ -85,7 +85,7 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | --- | --- |
 | `ambiguous_name` | The name is not two plain words, or one is a [title, credential, placeholder or organization word](#names). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
-| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`. Profiles that differ only in upper and lower case are the same, except in a word with a digit, `/`, `_` or `=`, because the case of a link or document ID can matter. |
+| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`, or its rows have different specialties and one of them is not [known](#specialties). Profiles that differ only in upper and lower case are the same, except in a word with a digit, `/`, `_` or `=`, because the case of a link or document ID can matter. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
@@ -93,7 +93,7 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `unreviewed_source` | The `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
-| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. |
+| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, and a blank city or state as possibly the same place. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Neither exception applies if two [specialties](#specialties) of one ID stop the import. |
 | `held_prospect` | A working row of a held prospect. |
 
 The other codes only count. They hold nothing:
@@ -101,6 +101,7 @@ The other codes only count. They hold nothing:
 | Code | Meaning |
 | --- | --- |
 | `summary_pending_review` | The resolver accepts the prospect with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
+| `specialty_pending_review` | The resolver accepts the prospect with a blank Specialty, because its `specialty` is not [known](#specialties). Counted once per ID, under `prospects`. |
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
@@ -119,6 +120,16 @@ No `profile_summary` is copied to the output, whatever it says. The [screen](#se
 - `digest`: the SHA-256 of the value, with each run of spaces and line breaks as one space and none at the ends. If the summaries of one ID differ only in case, it covers the first in code unit order.
 
 The import does not trust a workbook either. `applyImport` and the database function `apply_import_batch` store a blank Sales Profile even if they are given one. The comparison after the import reports a stored profile as a mismatch, unless a [manual research edit](import-runbook.md#outcomes) of the profile overrides it. Only an approval record may supply a summary, and there is none yet.
+
+### Specialties
+
+A `specialty` is written only if it is in `KNOWN_SPECIALTIES` in `scripts/import/providerExportText.ts`. Upper and lower case, extra spaces and Unicode compatibility forms, such as full-width letters, make no difference, and the output keeps the spelling of the export.
+
+Any other value is left blank. If the resolver accepts the prospect, it keeps its other fields and counts as `specialty_pending_review`. `convertProviderExports` returns a private reference to it in `specialtyPendingReview`, with the same three parts as a [summary's](#sales-summaries). Its `field` is always `specialty`, and its `prospectId` is in the private `prospects.csv`. The command does not print it. A specialty that the screen finds sensitive holds the prospect as `sensitive_text` instead, and gets no reference.
+
+If the rows of one ID have different specialties and one is not known, blanking it could make the rows equal, so the ID is held as `multiple_facts`. That hold can also hold a prospect with `Yes` in `do_not_contact`, as `held_namesake`. The import would then miss a `Yes`, so every other prospect is held as `held_suppression`, and an import stops with `no_accepted_rows`. Correct the specialties and convert again.
+
+The list holds the specialties of the fixtures and the app, so a real one such as Neurology is flagged until somebody adds it.
 
 ### Names
 

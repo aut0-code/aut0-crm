@@ -138,6 +138,30 @@ export const toMailboxKey = (email: string) => {
   return normalize(user) + ascii.replace(/\.$/, "");
 };
 
+const KNOWN_SPECIALTIES: ReadonlySet<string> = new Set([
+  "anesthesia",
+  "anesthesiology",
+  "cardiology",
+  "dermatology",
+  "emergency medicine",
+  "general surgery",
+  "hand surgery",
+  "neurosurgery",
+  "ophthalmology",
+  "orthopedic surgery",
+  "orthopedics",
+  "otolaryngology",
+  "pain medicine",
+  "podiatry",
+  "radiology",
+  "spine",
+  "surgery",
+  "urology",
+]);
+
+export const isKnownSpecialty = (text: string) =>
+  KNOWN_SPECIALTIES.has(collapseSpaces(normalize(text)));
+
 const URL_IN_TEXT = /https?:\/\/\S+/gi;
 // The colon of a link's scheme does not make the text before it a label.
 const LABEL = /([^.,;:=#|\n]+)(?!(?<=https?):\/\/)[:=#]/gi;
