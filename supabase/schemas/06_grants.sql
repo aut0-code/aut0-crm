@@ -78,6 +78,9 @@ revoke all on function
   crm_private.call_aut0_app(text, uuid, text)
 from public, anon, authenticated, service_role;
 
+revoke all on function public.record_aut0_app_response(jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.record_aut0_app_response(jsonb) to service_role;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
@@ -376,6 +379,10 @@ revoke all on table public.crm_customer_setups from public, anon, authenticated,
 revoke all on sequence public.crm_customer_setups_id_seq from public, anon, authenticated, service_role;
 grant select on table public.crm_customer_setups to authenticated;
 grant all on table public.crm_customer_setups to service_role;
+
+revoke all on table public.crm_customer_setup_requests from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_customer_setup_requests_id_seq from public, anon, authenticated, service_role;
+grant select on table public.crm_customer_setup_requests to authenticated, service_role;
 
 grant all on table public.deal_notes to authenticated;
 grant all on table public.deal_notes to service_role;
