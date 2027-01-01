@@ -64,8 +64,9 @@ const OPEN_PHONE = [
 ].join("|");
 const PHONE_CUE = String.raw`(?<![\p{L}\p{N}])(?:[Cc]alls?|[Cc]ell|[Cc]ontact|[Dd]ial|[Dd]irect|[Ff]ax|[Ll]ine|[Mm]obile|[Nn]umber|[Oo]ffice|[Pp]hone|[Rr]each|[Rr]ing|[Tt]el|[Tt]elephone|[Tt]ext|[Ww]hats[Aa]pp)(?!\p{L})[^\d.!?]{0,40}`;
 // After such a word, a break inside a phone number is part of it, even when the
-// last four digits read as a count.
-const CUED_PHONE = String.raw`(?<=${PHONE_CUE})(?:[2-9]\d\d(?:\)?(?:${GAP}|${BREAK})\d{3})?|[1-9]\d{3})(?:${GAP}|${BREAK})(?!${DATE})\d{4}(?!\d)`;
+// last digits read as a count.
+const SPLIT = String.raw`\)?(?:${GAP}|${BREAK})(?!${DATE})`;
+const CUED_PHONE = String.raw`(?<=${PHONE_CUE})(?:(?:(?:1${SPLIT})?[2-9]\d\d(?:${SPLIT}\d{3})?|0[1-9]\d{1,2}${SPLIT}\d{3,4}|[1-9]\d{3})${SPLIT}\d{4}|[6-9]\d{4}${SPLIT}\d{5})(?!\d)`;
 const PHONE = String.raw`(?:(?:${CUED_PHONE}|${COMPLETE_PHONE})(?:(?:${GAP})?\p{Nd})*|(?:${OPEN_PHONE})(?:${ANY_GAP}\p{Nd})*)`;
 // Two years in a row have as many digits as a phone number.
 const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\d)|(?<=\b(?:[Ii]n|[Ss]ince) )${YEAR}(?=${BREAK})`;

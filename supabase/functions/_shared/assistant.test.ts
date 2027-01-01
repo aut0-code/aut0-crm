@@ -101,6 +101,9 @@ describe("assistant", () => {
     "Call 9123. 4567 days.",
     "Call 555\n0100 details are on file.",
     "Her cell is (512). 555. 0100 evenings or days.",
+    "Call 1 512 555. 1234 days.",
+    "Call 020. 7946. 1234 days.",
+    "Call 98765\n43210 days.",
   ])(
     "core: sends no split phone number that reads as a count in %j",
     (text) => {
