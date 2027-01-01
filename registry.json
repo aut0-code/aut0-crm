@@ -183,6 +183,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/GoogleConnectionsPage.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/settings/GoogleConnections.tsx",
           "type": "registry:component"
         },
@@ -544,6 +548,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/messages/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/messages/googleConnections.ts",
           "type": "registry:component"
         },
         {

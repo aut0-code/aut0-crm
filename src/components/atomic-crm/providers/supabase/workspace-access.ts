@@ -374,6 +374,13 @@ export const disconnectGoogleConnection = async (
   };
 };
 
+export const fetchOwnGoogleAddress = async (): Promise<string> => {
+  const { data, error } = await getSupabaseClient().auth.getUser();
+  if (error) throw error;
+  if (!data.user.email) throw new Error("The account has no email address");
+  return data.user.email.toLowerCase();
+};
+
 /** Asks the server, because the stored session keeps the role from sign-in. */
 export const fetchIsApprover = async (): Promise<boolean> => {
   const { data, error } = await getSupabaseClient().auth.getUser();

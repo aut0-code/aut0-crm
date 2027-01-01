@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
+- `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `GoogleConnectionsPage.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
 - `src/components/atomic-crm/login/googleConsentReturn.ts`
 - `src/components/atomic-crm/providers/supabase/workspace-access.ts`
 - `supabase/functions/users/index.ts`, `roster.ts`
@@ -16,10 +16,10 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
 
 `supabase/functions/.env` sets `CRM_INVITE_DELIVERY=none`, so the lane accepts only `example.invalid` invitations and sends no mail. Check that line before inviting anyone. If it is missing, report BLOCKED.
 
-The Google steps use simulated consent and need slot 0, because the committed redirect and consent addresses name ports 5175 and 54341. This must print `4`. If it does not, or the lane has another slot, report the Google steps BLOCKED.
+The Google steps use simulated consent and need slot 0, because the committed redirect and consent addresses name ports 5175 and 54341. This must print `5`. If it does not, or the lane has another slot, report the Google steps BLOCKED.
 
 ```sh
-grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
+grep -cE '^(GOOGLE_CONNECT_MODE=test|GOOGLE_DESIGNATED_ACCOUNTS=sales@example\.invalid,events@example\.invalid|GOOGLE_ALLOWED_DOMAINS=example\.invalid|GOOGLE_ALLOWED_REDIRECT_URIS=http://127\.0\.0\.1:5175/,.*|GOOGLE_OAUTH_AUTH_URL=http://127\.0\.0\.1:54341/.*)$' supabase/functions/.env
 ```
 
 Run the seed from the checkout before each screen size. It adds an admin, an approver and an ordinary member, and replaces the lane's saved configuration with one whose task types include a custom `Site visit`.
@@ -93,7 +93,7 @@ if (signIn.error) throw signIn.error;
 const { data, error } = await db.functions.invoke("google-connect", { method: "GET" });
 if (error) throw error;
 if (/credential|token|SYNTH-TEST/i.test(JSON.stringify(data).replaceAll("credential_missing", ""))) throw new Error("The reply names a credential");
-for (const { accountEmail, status, scopes, isDesignated } of data.data.connections) console.log({ accountEmail, status, scopes, isDesignated });
+for (const { accountEmail, status, scopes, isDesignated, isOwn } of data.data.connections) console.log({ accountEmail, status, scopes, isDesignated, isOwn });
 GOOGLE
 ```
 
@@ -166,10 +166,15 @@ Run the steps at 1280×800, then clear the connections, seed again and repeat th
     );
     ```
 
-17. List the recorded requests. The only host is 127.0.0.1, and no path starts with `/functions/v1/google-delivery`.
+17. Log out and sign in as the ordinary member. Open **Google connections** from the person menu on desktop, and from the More page on mobile. The address is `/#/settings/google`. The page says `Choose what the CRM can use from your Google account.` and has a Gmail, a Google Calendar and a Google Drive card. Each reads `Not connected` and has **Connect**. There is no Google Meet card, and nothing scrolls sideways.
+18. Using only the keyboard, press **Connect** on Gmail. Focus stays visible. The **Simulated Google consent** page names the member's own address and lists only `Read email` and `Send email`. Press **Cancel**: the browser returns to `/#/settings/google`, which says `Google access was not granted. Nothing was connected.` All three cards still read `Not connected`, the address holds no `error` or `state`, and the member is still signed in.
+19. Press **Connect** on Gmail again, then **Allow**. The browser returns to `/#/settings/google`, and the message is gone. Gmail reads `Connected`, shows the member's address and has **Disconnect**. Google Calendar and Google Drive still read `Not connected`. The address holds no `code` or `state`. Reload: Gmail is still `Connected`. The `google-connect` read shows the member's address with `isOwn: true`, `connected` and the two Gmail scopes.
+20. Press **Connect** on Google Calendar, then **Allow**. Gmail and Google Calendar both read `Connected`. Press **Disconnect** on Gmail. A dialog names the account and says that Gmail, Google Calendar and Google Drive all stop working. Press **Cancel**: nothing changes. Press **Disconnect** again and confirm: all three cards read `Not connected`, also after a reload.
+21. Block requests to `/functions/v1/google-connect` in the browser and reload. The page says `Google connections could not be loaded.` with **Retry**. Unblock them and press **Retry**: the three cards come back. Switch to the dark theme: every text and icon stays readable.
+22. List the recorded requests. The only host is 127.0.0.1, and no path starts with `/functions/v1/google-delivery`.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, the ordinary member's read-only view, the connected and the disconnected Google account after reloading, and the ordinary member's Google connections, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, including `google-connect`, the direct-request output from step 13, the request list with `code` and `state` values removed, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
+Keep sanitized desktop and mobile screenshots of the admin roster, the invited member, the revoked member after reloading, the ordinary member's read-only view, the connected and the disconnected Google account after reloading, the ordinary member's Google connections in settings, and their own Google connections page after the cancel and after connecting, plus the desktop **Tasks** section after step 6. Capture the viewport only. Also keep the mail catcher output, the independent reads, including `google-connect`, the direct-request output from step 13, the request list with `code` and `state` values removed, the fixture marker and the tested commit. Delete `test-results/workspace-access-seed.json` and discard the lane.
 
 `e2e/workspace-access.spec.ts` is the automated regression for this journey. It deletes the lane's accounts, configuration and Google connections before each test, so run it on another lane, never on the one you are observing.
