@@ -92,6 +92,8 @@ const readConnection = () => ({
   disconnectedAt: null,
   reconnectReason: null,
   isDesignated: true,
+  isOwn: false,
+  ownerName: null,
 });
 
 const fakeGoogleConnect = async (init?: RequestInit) => {

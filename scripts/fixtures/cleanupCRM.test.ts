@@ -26,6 +26,8 @@ const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "public.crm_meeting_guests": 0,
+  "public.crm_meetings": 0,
   "public.crm_campaign_messages": 0,
   "public.crm_campaign_people": 0,
   "public.crm_campaign_steps": 0,
@@ -202,6 +204,17 @@ const CAMPAIGN_COUNTS = {
   "public.crm_campaigns": 1,
 };
 
+const ADD_MEETING = `
+  insert into public.crm_meetings (meeting_key, kind, title, starts_at, ends_at, time_zone, status, owner_sales_id, organizer_side, fixture_run_id)
+  values ('${"a".repeat(32)}', 'prospect', 'Intro call', now(), now(), 'UTC', 'confirmed', ${memberOf(RUN)}, 'ours', '${RUN}');
+  insert into public.crm_meeting_guests (meeting_id, contact_id, response, fixture_run_id)
+  select id, ${contactOf(RUN)}, 'accepted', '${RUN}' from public.crm_meetings where fixture_run_id = '${RUN}';
+`;
+const MEETING_COUNTS = {
+  "public.crm_meeting_guests": 1,
+  "public.crm_meetings": 1,
+};
+
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
   insert into public.sales (email, administrator, user_id, fixture_run_id)
@@ -351,6 +364,7 @@ describe("previewCleanup", () => {
       insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
+      ${ADD_MEETING}
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -365,6 +379,7 @@ describe("previewCleanup", () => {
     expect(counts).toEqual({
       ...EXPECTED_PREVIEW,
       ...CAMPAIGN_COUNTS,
+      ...MEETING_COUNTS,
       "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
@@ -768,7 +783,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision, a delivery attempt, a second revision and a campaign", async () => {
+  it("clears a run after a decision, a delivery attempt, a second revision, a campaign and a meeting", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -780,6 +795,7 @@ describe("clearRun", () => {
       ${ADD_DELIVERY_ATTEMPT}
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
+      ${ADD_MEETING}
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
       )
@@ -796,6 +812,7 @@ describe("clearRun", () => {
         expect(status).toBe("cleared");
         expect(deleted).toMatchObject({
           ...CAMPAIGN_COUNTS,
+          ...MEETING_COUNTS,
           "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
           "public.crm_outreach_draft_revisions": 2,

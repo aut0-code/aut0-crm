@@ -169,6 +169,7 @@ const salesAccount = (page: Page) =>
 
 const connectGoogle = async (page: Page) => {
   await page.getByRole("button", { name: `Connect ${SALES_ACCOUNT}` }).click();
+  await page.getByRole("link", { name: "Allow" }).click();
   await expect(
     salesAccount(page).getByText("Connected", { exact: true }),
   ).toBeVisible();
