@@ -1,6 +1,6 @@
--- Anyone can write a subject, so any mention of a patient, and any dispute word with a digit, is
--- refused. Inpatient or outpatient before a business term, and "PT" as a time zone, are let through.
--- Keep in sync with supabase/functions/_shared/gmailCapture.ts.
+-- Keep in sync with PATIENT_MENTIONS in supabase/functions/_shared/gmailCapture.ts.
+-- A pattern cannot tell a name from other words, so only the words below may follow an inpatient or
+-- outpatient business term or a "PT" time zone. April and May are also names, so a month needs a number.
 create or replace function crm_private.is_email_subject(p_subject text)
 returns boolean
 language sql
@@ -12,13 +12,18 @@ as $$
     and crm_private.is_sales_summary(p_subject)
     and not exists (
       select 1
-      from unnest(array[
+      from (values (
+        '[\s().,;!?/|&+-]',
+        'billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?',
+        'and|or|on|at|in|for|of|the|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]?t|utc|gmt|demo|call|meeting|webinar|review|update|(in|out)patients?'
+      )) as safe(separator, term, word)
+      cross join lateral unnest(array[
         '(?<!(^|[^a-z])(in|out))patient',
-        'patient(?!s?\s+((and|or)\s+(in|out)patient|(billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?)([^a-z]|$)))',
-        'patient.{0,200}(name|[:#=](?!\d))|name.{0,200}patient',
+        'patient(?!s?\s+((and|or)\s+(in|out)patients?|' || safe.term || ')(' || safe.separator || '+(' || safe.term || '|' || safe.word || '))*' || safe.separator || '*$)',
+        'patient.{0,200}(name|[:#=](?!\d))|name.{0,200}(patient|(?<![a-z])pts?(?![a-z]))|name\s*[:#=]',
         '(?<![a-z])((in|out)?pts?names?|(in|out)pts?|pts)(?![a-z])',
         '(?<![a-z])(?<!(^|\D)(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])',
-        '(?<![a-z])pt(?![a-z])(?![\s).,;!?/|-]*($|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|(on|today|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|demo|call|meeting)([^a-z]|$)))'
+        '(?<![a-z])pt(?![a-z])(?!(' || safe.separator || '+(' || safe.term || '|' || safe.word || '))*' || safe.separator || '*$)'
       ]) as patient_mention(pattern)
       where p_subject ~* patient_mention.pattern
     )

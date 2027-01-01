@@ -16,6 +16,16 @@ const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
 const RECEIVED_AT = "2026-01-05T10:00:00.000Z";
 const SUBJECT = "Pricing call";
 const REASON = "Omar confirmed by phone that he wrote it";
+const PATIENT_SUBJECTS = [
+  "Room 12 Pt Synthetic Person",
+  "01/02/2027 Pt Synthetic Person",
+  "Inpatient name: Synthetic Person",
+  "Outpatient name: Synthetic Person",
+  "3pm Pt on file, full name: Synthetic Person",
+  "3pm Pt on file: Synthetic Person",
+  "Inpatient services rendered to Synthetic Person",
+  "Outpatient billing for Synthetic Person",
+];
 
 type Fields = {
   id?: string;
@@ -195,10 +205,7 @@ describe("an email that names no single person", () => {
     "Patient name: Synthetic Person",
     "Patient full name: Synthetic Person",
     "The claim number is 998877",
-    "Room 12 Pt Synthetic Person",
-    "01/02/2027 Pt Synthetic Person",
-    "Inpatient name: Synthetic Person",
-    "Outpatient name: Synthetic Person",
+    ...PATIENT_SUBJECTS,
   ])("holds and resolves an email without its subject %j", async (subject) => {
     const first = await capture({ subject });
     const second = await capture({ subject });
@@ -217,19 +224,21 @@ describe("an email that names no single person", () => {
     );
   });
 
-  it.each([
-    "Room 12 Pt Synthetic Person",
-    "01/02/2027 Pt Synthetic Person",
-    "Inpatient name: Synthetic Person",
-    "Outpatient name: Synthetic Person",
-  ])("logs a direct reply without its subject %j", async (subject) => {
-    const report = await capture({ from: JANE, subject });
+  it.each(PATIENT_SUBJECTS)(
+    "logs a direct reply once without its subject %j",
+    async (subject) => {
+      const first = await capture({ from: JANE, subject });
+      const second = await capture({ from: JANE, subject });
 
-    expect(report).toMatchObject({ logged: 1, held: 0 });
-    expect(await events()).toMatchObject([
-      { subject: null, contact_id: JANE_ID },
-    ]);
-  });
+      const logged = await events();
+      expect([first, second]).toMatchObject([
+        { logged: 1, already_logged: 0, held: 0 },
+        { logged: 0, already_logged: 1, held: 0 },
+      ]);
+      expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
+      expect(JSON.stringify(logged)).not.toContain("Synthetic Person");
+    },
+  );
 
   it("fills the subject of an open item when the email is captured again", async () => {
     await capture();

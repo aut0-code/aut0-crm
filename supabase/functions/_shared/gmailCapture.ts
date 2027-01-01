@@ -41,18 +41,23 @@ const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 
 const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
-// Anyone can write a subject, so these are wider than the summary rules, which need a label next
-// to the value. Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
-// A pattern cannot tell a name from other words, so only two uses are let through: inpatient or
-// outpatient before a business term, and "PT" as a time zone, which needs a clock time before it
-// and no free text after it.
+// Keep in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// A pattern cannot tell a name from other words, so only the words below may follow an inpatient or
+// outpatient business term or a "PT" time zone. April and May are also names, so a month needs a number.
+const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
+const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
+const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]?t|utc|gmt|demo|call|meeting|webinar|review|update|(in|out)patients?`;
+const SAFE_TAIL = `(${SAFE_SEPARATOR}+(${BUSINESS_TERM}|${SAFE_WORD}))*${SAFE_SEPARATOR}*$`;
 const PATIENT_MENTIONS = [
   /(?<!(?:^|[^a-z])(?:in|out))patient/i,
-  /patient(?!s?\s+(?:(?:and|or)\s+(?:in|out)patient|(?:billing|coding|services?|clinics?|facilit(?:y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?)(?:[^a-z]|$)))/i,
-  /patient.{0,200}(?:name|[:#=](?!\d))|name.{0,200}patient/is,
+  new RegExp(
+    String.raw`patient(?!s?\s+((and|or)\s+(in|out)patients?|${BUSINESS_TERM})${SAFE_TAIL})`,
+    "i",
+  ),
+  /patient.{0,200}(?:name|[:#=](?!\d))|name.{0,200}(?:patient|(?<![a-z])pts?(?![a-z]))|name\s*[:#=]/is,
   /(?<![a-z])(?:(?:in|out)?pts?names?|(?:in|out)pts?|pts)(?![a-z])/i,
   /(?<![a-z])(?<!(?:^|\D)(?:\d{1,2}(?::[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])/i,
-  /(?<![a-z])pt(?![a-z])(?![\s).,;!?/|-]*(?:$|\d{1,2}(?::[0-5]\d)?\s?[ap]\.?m|(?:on|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|demo|call|meeting)(?:[^a-z]|$)))/i,
+  new RegExp(`(?<![a-z])pt(?![a-z])(?!${SAFE_TAIL})`, "i"),
 ];
 const DISPUTE_MENTION =
   /(?<![a-z])(?:claim|clm|dispute|appeal|idr|arbitration|eob|denial)/i;

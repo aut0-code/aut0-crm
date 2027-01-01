@@ -864,7 +864,6 @@ describe("captureGmailPage", () => {
   });
 });
 
-// The summary rules accept each of these: no label stands right before the value.
 const UNLABELLED_DETAILS = [
   "Patient full name: Synthetic Person",
   "Patient Synthetic Person",
@@ -886,6 +885,15 @@ const UNLABELLED_DETAILS = [
   "Outpatient billing, name: Synthetic Person",
   "Outpt name: Synthetic Person",
   "PtName: Synthetic Person",
+  "3pm Pt on file, full name: Synthetic Person",
+  "3pm Pt on file: Synthetic Person",
+  "Visit 3:30 p.m. Pt today Synthetic Person",
+  "Full name: Synthetic Person",
+  "Full name: Synthetic Person, demo 3pm PT",
+  "Inpatient services rendered to Synthetic Person",
+  "Inpatient and outpatient billing for Synthetic Person",
+  "Outpatient billing for Synthetic Person",
+  "Outpatient billing Synthetic Person",
   "The claim number is 998877",
   "Claims 998877 and 998878",
   "998877 is the disputed claim",
@@ -903,6 +911,7 @@ const SALES_SUBJECTS = [
   "Demo 15:30 PT on Tuesday",
   "3pm PT demo",
   "Call 3pm PT / 6pm ET",
+  "Outpatient billing demo on 01/12/2027 at 3 p.m. PT",
 ];
 
 describe("email subject", () => {
@@ -963,6 +972,15 @@ describe("email subject", () => {
       expect(logged).toEqual([]);
     },
   );
+
+  it("screens a long subject of safe words without delay", async () => {
+    const subject = `3pm PT ${"1/2 3 p.m. ".repeat(2_000)}Synthetic Person`;
+
+    const { report } = await capture([message({ subject })]);
+
+    expect(report.logged).toBe(1);
+    expect(await storedActivities()).toMatchObject([{ subject: null }]);
+  });
 
   it("fills the subject of an event captured before subjects were stored", async () => {
     const email = message({ subject: "Pricing call" });
