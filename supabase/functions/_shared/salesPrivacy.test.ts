@@ -64,6 +64,12 @@ const rejections: [
   ["occurred_at", "free text", "invalid", "SYNTH-BAD-yesterday"],
   ["occurred_at", "no offset", "invalid", "2026-01-01T10:00:00"],
   ["occurred_at", "impossible date", "invalid", "2025-02-30T10:00:00Z"],
+  [
+    "occurred_at",
+    "finer than microseconds",
+    "invalid",
+    "2026-01-01T10:00:00.1234567Z",
+  ],
   ["occurred_at", "far future", "invalid", "2026-01-04T00:00:00Z"],
   ["participant_ids", "undefined", "missing", undefined],
   ["participant_ids", "empty list", "missing", []],
@@ -606,6 +612,17 @@ describe("validateSalesSummary", () => {
       summary: "SYNTH-SUMMARY-0001",
     });
     expect(Object.keys(result.record).sort()).toEqual(RECORD_FIELDS);
+  });
+
+  it.each([
+    ["2026-01-01T08:00:00.000900Z", "2026-01-01T08:00:00.000900Z"],
+    ["2026-01-01T10:00:00.1234+02:00", "2026-01-01T08:00:00.123400Z"],
+    ["2026-01-01T08:00:00.123Z", "2026-01-01T08:00:00.123Z"],
+    ["2026-01-01T08:00:00.123000Z", "2026-01-01T08:00:00.123Z"],
+  ])("returns %s as the canonical UTC time %s", (occurred_at, expected) => {
+    const { record } = validateAccepted(buildInput({ occurred_at }));
+
+    expect(record.occurred_at).toBe(expected);
   });
 
   it("drops unknown fields from the record and the log event", () => {

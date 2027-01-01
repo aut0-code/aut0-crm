@@ -229,6 +229,12 @@ create or replace trigger refuse_relogged_match
   when (new.source = 'gmail')
   execute function crm_private.refuse_relogged_match();
 
+create or replace trigger advance_contact_last_seen
+  after insert on public.crm_activity_events
+  for each row
+  when (new.source in ('manual', 'mcp') and new.contact_id is not null)
+  execute function crm_private.advance_contact_last_seen();
+
 create or replace trigger zz_enforce_activity_scope
   before insert or update on public.crm_activity_events
   for each row execute function crm_private.enforce_activity_scope();

@@ -59,6 +59,20 @@ export const activitySchema = z
       "Unique key you choose for this activity. Send the same key and the same input to retry it safely",
     ),
     channel: z.enum(["call", "text", "note", "email", "meeting"]),
+    outcome: z
+      .enum([
+        "spoke",
+        "left_message",
+        "no_answer",
+        "wrong_number",
+        "went_well",
+        "no_decision",
+        "did_not_show",
+      ])
+      .optional()
+      .describe(
+        "How it went. For a call: spoke, left_message, no_answer or wrong_number. For a meeting: went_well, no_decision or did_not_show. Other channels take none",
+      ),
     direction: z
       .enum(["inbound", "outbound"])
       .describe("inbound when they reached out, outbound when sales did"),
@@ -110,7 +124,7 @@ type ActivityTargets = Pick<
 
 const FIELD_RULES: Partial<Record<FieldError["field"], string>> = {
   occurred_at:
-    "occurred_at must be a real ISO 8601 time with an offset, at most 24 hours ahead",
+    "occurred_at must be a real ISO 8601 time with an offset, to the microsecond at most, and at most 24 hours ahead",
   source_url:
     "source_url must be a private Google Mail or Calendar link, without a sharing token",
   summary: `summary must have 1 to ${MAX_SUMMARY_LENGTH} characters`,
@@ -279,6 +293,7 @@ async function logOnce(
   const { request_key } = input;
   const facts = {
     channel: input.channel,
+    outcome: input.outcome,
     direction,
     occurred_at,
     contact_id: input.provider_id,

@@ -355,7 +355,8 @@ select
   entry.note_id,
   entry.draft_id,
   entry.deal_id,
-  entry.event_id
+  entry.event_id,
+  entry.outcome
 from (
   select
     'contact_note.' || note.id || '.' || note.contact_id as id,
@@ -376,7 +377,8 @@ from (
     note.id as note_id,
     null::bigint as draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.contact_notes as note
   left join lateral (
     select audit.occurred_at, audit.actor_type
@@ -401,7 +403,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     event.deal_id,
-    event.id as event_id
+    event.id as event_id,
+    event.outcome
   from (
     select id as event_id, contact_id from public.crm_activity_events where contact_id is not null
     union
@@ -424,7 +427,8 @@ from (
     null::bigint as note_id,
     addressed.draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from (
     select distinct on (recipient.contact_id, revision.draft_id)
       recipient.contact_id, revision.draft_id, recipient.subject,
@@ -449,7 +453,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     deal.id as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.deals as deal
   cross join lateral (
     select distinct listed.contact_id
@@ -479,7 +484,8 @@ from (
     null::bigint as note_id,
     null::bigint as draft_id,
     null::bigint as deal_id,
-    null::bigint as event_id
+    null::bigint as event_id,
+    null::text as outcome
   from public.contacts as contact
   left join lateral (
     select audit.occurred_at, audit.actor_type, audit.actor_sales_id

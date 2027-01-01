@@ -331,6 +331,13 @@ create table public.crm_activity_events (
   interest text
     constraint crm_activity_events_interest_check
     check (interest in ('expressed', 'meeting_accepted')),
+  outcome text
+    constraint crm_activity_events_outcome_check
+    check (
+      outcome is null
+      or (channel = 'call' and outcome in ('spoke', 'left_message', 'no_answer', 'wrong_number'))
+      or (channel = 'meeting' and outcome in ('went_well', 'no_decision', 'did_not_show'))
+    ),
   constraint crm_activity_events_interest_source_check
     check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),

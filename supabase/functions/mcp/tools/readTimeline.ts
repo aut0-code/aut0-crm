@@ -1,7 +1,8 @@
 import type { McpServer } from "npm:@modelcontextprotocol/server@2.3.1";
 import { z } from "npm:zod@^4.3.6";
+import { RefusedRequest } from "../crmCommands.ts";
 import type { CrmTool } from "../registry.ts";
-import type { RlsPostgres } from "../rlsPostgres.ts";
+import type { RlsPostgres, SqlQuery } from "../rlsPostgres.ts";
 import { logToolError, toolAnswer, toolError } from "../toolErrors.ts";
 import { recordId } from "./findProspects.ts";
 
@@ -19,6 +20,7 @@ export interface TimelineEntry {
   provider_id: number | null;
   organization_id: number | null;
   deal_id: number | null;
+  outcome: string | null;
 }
 
 export interface Timeline {
@@ -31,7 +33,7 @@ const TIMELINE_SQL = `
     id, actor_type, actor_id, actor_sales_id, source, channel, direction,
     to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as occurred_at,
     summary, source_url,
-    contact_id as provider_id, company_id as organization_id, deal_id
+    contact_id as provider_id, company_id as organization_id, deal_id, outcome
   from public.crm_activity_events as event
   where ($1::bigint is null or contact_id = $1)
     and ($2::bigint is null or company_id = $2)
@@ -42,6 +44,18 @@ const TIMELINE_SQL = `
     ))
   order by event.occurred_at desc, id desc
   limit $5::int + 1`;
+
+async function assertCursorExists(query: SqlQuery, id: number) {
+  const rows = await query(
+    "select id from public.crm_activity_events where id = $1",
+    [id],
+  );
+  if (rows.length === 0) {
+    throw new RefusedRequest(
+      `before_id ${id} was deleted, or you cannot access it. Read again without before_id to restart paging.`,
+    );
+  }
+}
 
 const timelineSchema = z
   .strictObject({
@@ -89,23 +103,31 @@ export const readTimeline: CrmTool<
         // eslint-disable-next-line no-console
         console.log(`[MCP read_timeline] user=${userId} limit=${limit}`);
         try {
-          const latest = (await postgres.query(
-            TIMELINE_SQL,
-            [
-              provider_id ?? null,
-              organization_id ?? null,
-              deal_id ?? null,
-              before_id ?? null,
-              limit,
-            ],
+          const latest = await postgres.transaction(
+            async (query) => {
+              const page = (await query(TIMELINE_SQL, [
+                provider_id ?? null,
+                organization_id ?? null,
+                deal_id ?? null,
+                before_id ?? null,
+                limit,
+              ])) as TimelineEntry[];
+              if (before_id !== undefined && page.length === 0) {
+                await assertCursorExists(query, before_id);
+              }
+              return page;
+            },
             { readOnly: true },
-          )) as TimelineEntry[];
+          );
           const timeline: Timeline = {
             entries: latest.slice(0, limit).reverse(),
             has_more: latest.length > limit,
           };
           return toolAnswer(timeline);
         } catch (error) {
+          if (error instanceof RefusedRequest) {
+            return toolError(`Error: ${error.message}`);
+          }
           logToolError("read_timeline", userId, error);
           return toolError("Error: could not read the timeline. Try again.");
         }

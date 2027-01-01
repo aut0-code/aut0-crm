@@ -159,6 +159,13 @@ async function rowsOf<Row>(sql: string, params: unknown[] = []) {
   return (await database.query<Row>(sql, params)).rows;
 }
 
+const storedOutcomes = () =>
+  rowsOf<{ outcome: string | null }>(
+    "select outcome from public.crm_activity_events order by id",
+  );
+
+const storedKeys = () => rowsOf("select * from public.crm_request_keys");
+
 const storedEvents = () =>
   rowsOf<Record<string, unknown>>(
     `select id, channel, direction, summary, contact_id, company_id, deal_id,
@@ -285,6 +292,58 @@ describe("log_activity", () => {
     expect(await storedEvents()).toMatchObject([{ channel, direction }]);
   });
 
+  it("logs a call's outcome and reads it back", async () => {
+    await log(touch({ outcome: "left_message" }));
+
+    const { entries } = await timeline({ provider_id: PROVIDER });
+
+    expect(entries).toMatchObject([
+      { channel: "call", outcome: "left_message" },
+    ]);
+    expect(await storedOutcomes()).toEqual([{ outcome: "left_message" }]);
+  });
+
+  it.each([
+    ["text", "spoke"],
+    ["call", "went_well"],
+    ["meeting", "no_answer"],
+  ])(
+    "refuses an outcome that does not fit the channel and writes nothing: %s, %s",
+    async (channel, outcome) => {
+      const message = await refuseLog(
+        touch({ channel, outcome, follow_up: FOLLOW_UP }),
+      );
+
+      expect(message).toMatch(
+        /^Error: nothing was written\. .*call.*left_message.*meeting.*did_not_show/,
+      );
+      expect(await counts()).toEqual({ events: 0, tasks: 0 });
+      expect(await storedKeys()).toEqual([]);
+    },
+  );
+
+  it("moves the provider's last_seen forward, never back", async () => {
+    const provider_id = await addProvider("Synthetic regular");
+    const lastSeenAfter = async (occurred_at: string) => {
+      await log(touch({ provider_id, occurred_at }));
+      const [{ last_seen }] = await rowsOf<{ last_seen: Date }>(
+        "select last_seen from public.contacts where id = $1",
+        [provider_id],
+      );
+      return last_seen.toISOString();
+    };
+
+    expect(await lastSeenAfter("2026-01-02T09:00:00Z")).toBe(
+      "2026-01-02T09:00:00.000Z",
+    );
+    expect(await lastSeenAfter("2026-01-03T09:00:00Z")).toBe(
+      "2026-01-03T09:00:00.000Z",
+    );
+    expect(await lastSeenAfter("2026-01-01T09:00:00Z")).toBe(
+      "2026-01-03T09:00:00.000Z",
+    );
+  });
+
   it("attributes an agent's event and task to the agent, whatever the token says", async () => {
     const claims = claimsForPrincipal(
       { app_metadata: { actor_type: "human" } },
@@ -331,6 +390,8 @@ describe("log_activity", () => {
     ["names another provider", {}, { provider_id: OTHER_PROVIDER }],
     ["adds an organization", {}, { organization_id: PRACTICE }],
     ["changes the direction", {}, { direction: "inbound" }],
+    ["adds an outcome", {}, { outcome: "spoke" }],
+    ["changes the outcome", { outcome: "spoke" }, { outcome: "no_answer" }],
   ])("refuses a replay that %s", async (_label, original, change) => {
     const input = touch(original);
     await log(input);
@@ -755,6 +816,7 @@ describe("read_timeline", () => {
       provider_id: PROVIDER,
       organization_id: null,
       deal_id: null,
+      outcome: null,
     });
     expect(entries[3].actor_id).toBe(COLLEAGUE);
     expect(has_more).toBe(false);
@@ -775,6 +837,59 @@ describe("read_timeline", () => {
     expect(latest.has_more).toBe(true);
     expect(earlier.entries.map(({ id }) => id)).toEqual(ids.slice(0, 1));
     expect(earlier.has_more).toBe(false);
+  });
+
+  it("signals a stale before_id instead of an empty page", async () => {
+    const contact = await addProvider("Synthetic short-lived");
+    const organizationOnly = {
+      provider_id: undefined,
+      organization_id: PRACTICE,
+    };
+    const earlier = await at("2026-01-02T12:00:00Z", organizationOnly);
+    await at("2026-01-02T13:00:00Z", {
+      provider_id: contact,
+      organization_id: PRACTICE,
+    });
+    const latest = await timeline({ organization_id: PRACTICE, limit: 1 });
+    const before_id = latest.entries[0].id;
+    await database.query("delete from public.contacts where id = $1", [
+      contact,
+    ]);
+
+    const message = await refusal(readTimeline, {
+      organization_id: PRACTICE,
+      limit: 1,
+      before_id,
+    });
+    const restarted = await timeline({ organization_id: PRACTICE, limit: 1 });
+
+    expect(latest.has_more).toBe(true);
+    expect(message).toContain(`before_id ${before_id}`);
+    expect(message).toContain("without before_id");
+    expect(restarted.entries.map(({ id }) => id)).toEqual([earlier]);
+  });
+
+  it("answers an empty page when nothing precedes before_id", async () => {
+    const before_id = await at("2026-01-02T12:00:00Z");
+
+    expect(await timeline({ provider_id: PROVIDER, before_id })).toEqual({
+      entries: [],
+      has_more: false,
+    });
+  });
+
+  it("keeps the microseconds of two touches and orders them", async () => {
+    const later = await at("2026-01-01T00:00:00.000900Z");
+    const earlier = await at("2026-01-01T00:00:00.000200Z");
+
+    const { entries } = await timeline({ provider_id: PROVIDER });
+
+    expect(entries.map(({ id, occurred_at }) => ({ id, occurred_at }))).toEqual(
+      [
+        { id: earlier, occurred_at: "2026-01-01T00:00:00.000200Z" },
+        { id: later, occurred_at: "2026-01-01T00:00:00.000900Z" },
+      ],
+    );
   });
 
   it("returns only entries that match every id", async () => {
