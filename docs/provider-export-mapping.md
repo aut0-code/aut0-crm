@@ -61,7 +61,7 @@ A value is a label only if both of these are true, by the word lists in `scripts
 - Every word is in `LABEL_WORDS`, so `Unknown Creek Clinic` is kept.
 - It says that the value is missing. It is a single word, holds one of `MISSING_WORDS`, ends in one of `MISSING_LAST_WORDS`, or names only an arrangement, such as `Private Practice`. So `N/A (Not Provided)` is a label, and `First State Clinic` is kept.
 
-The lists are not complete, so check the practices in a preview for others. A US state or territory code in `state` is never a label, so `ID` stays Idaho.
+The lists are not complete, so check the practices in a preview for others. A US state or territory code in `state` is never a label, so `ID` stays Idaho. Neither is a code in another Unicode form. One with circled letters is not read as blank, so the [form check](#practices-firms-and-places) holds it.
 
 ## Refusals
 

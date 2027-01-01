@@ -2762,6 +2762,8 @@ describe("i1-free-text", () => {
     ["state", "Massachusetts"],
     ["state", "\u3383"],
     ["state", "\ufb02"],
+    ["state", "\u24be\u24b9"],
+    ["state", "\u2160D"],
   ])("holds a %s without the form of a name: %s", (header, text) => {
     const result = convertSheets(withProspect(1, { [header]: text }));
 

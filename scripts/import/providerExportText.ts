@@ -69,8 +69,11 @@ const STATE_CODES = toWordSet(
 );
 
 // ID is Idaho here, although "id" is also a missing-value word.
-export const isStateCode = (text: string) =>
-  /^\p{L}{2}$/u.test(text) && STATE_CODES.has(normalize(text));
+export const isStateCode = (text: string) => STATE_CODES.has(normalize(text));
+
+/** The output keeps the text as it is written, so symbols that only normalize to a code fail. */
+export const isPlainStateCode = (text: string) =>
+  /^\p{L}{2}$/u.test(text) && isStateCode(text);
 
 const NAME_PART = /^\p{L}[\p{L}\p{M}'’-]*$/u;
 const NAME_AFFIXES = toWordSet(

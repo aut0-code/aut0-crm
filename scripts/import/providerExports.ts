@@ -10,6 +10,7 @@ import {
   isMissingValueLabel,
   isOrganizationName,
   isPlaceName,
+  isPlainStateCode,
   isSensitiveText,
   isStateCode,
   normalize,
@@ -138,7 +139,7 @@ const HOLD_UNLESS: Record<string, (value: string) => boolean> = {
   group_name: isOrganizationName,
   firm_name: isOrganizationName,
   city: isPlaceName,
-  state: isStateCode,
+  state: isPlainStateCode,
 };
 
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;

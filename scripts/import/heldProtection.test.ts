@@ -241,4 +241,38 @@ describe("an import without a prospect that validation holds", () => {
       });
     },
   );
+
+  const [, , { seed: massachusettsSeed }] = CASES;
+  const idahoSeed = massachusettsSeed.replaceAll("'MA'", "'ID'");
+  const CIRCLED_ID = "\u24be\u24b9";
+
+  it("writes nothing if the state that links a restricted contact has circled letters", async () => {
+    await database.exec(idahoSeed);
+    const before = await countRows();
+
+    const { held } = convertRecords({
+      prospects: [ALDER, { ...DOGWOOD, state: CIRCLED_ID }],
+    });
+
+    expect(held).toEqual([
+      { file: "prospects", row: 2, codes: ["held_suppression"] },
+      { file: "prospects", row: 3, codes: ["unreviewed_text"] },
+    ]);
+    await expect(applyOutputs(0)).rejects.toMatchObject({
+      code: "no_accepted_rows",
+    });
+    expect(await countRows()).toEqual(before);
+  });
+
+  it("closes both channels if that state is plain ID", async () => {
+    await database.exec(idahoSeed);
+
+    const { held } = convertRecords({
+      prospects: [ALDER, { ...DOGWOOD, state: "ID" }],
+    });
+    await applyOutputs(0);
+
+    expect(held).toEqual([]);
+    expect(await countRows()).toEqual({ batches: 1, channels: 2, eligible: 0 });
+  });
 });
