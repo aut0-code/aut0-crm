@@ -1,8 +1,8 @@
 // Titles, initials and "e.g." can lead into a name, so their period ends nothing.
-export const NAME_LEAD = String.raw`(?<![\p{L}\p{N}.])(?:[Dd]rs?|[Mm]rs?|[Mm]s|[Mm]x|[Pp]rof|[Rr]ev|[Hh]on|St|\p{Lu}|[Ee]\.g|[Ii]\.e)`;
+export const NAME_LEAD = String.raw`(?<![\p{L}\p{N}.])(?:[Dd]rs?|DRS?|[Mm]rs?|MRS?|[Mm]s|[Mm]x|[Pp]rof|[Rr]ev|[Hh]on|St|\p{Lu}|[Ee]\.g|[Ii]\.e)`;
 const ABBREVIATION = String.raw`(?:${NAME_LEAD}|(?<![\p{L}\p{N}])(?:Assn|Co|Corp|Dept|Inc|Jr|Ltd|Sr|[Aa]pprox|[Ee]st|[Ee]tc|[Vv]s)|\.\p{Lu})`;
 const SENTENCE_END = new RegExp(
-  String.raw`[!?]|(?:\.(?!\S)(?<!${ABBREVIATION}\.)|\n)(?!\s*\p{Ll})`,
+  String.raw`[!?]|(?:\.(?!\S)(?<!${ABBREVIATION}\.)|\n(?<!${NAME_LEAD}\.\s*))(?!\s*\p{Ll})`,
   "u",
 );
 const HYPHENATED = /^(?:-\p{L}+)+/u;
@@ -18,11 +18,13 @@ const CONDITION =
   /^(?:assuming|if|long|once|only|provided|providing|that|unless|until|when|whenever|where|which|while|who|whom|whose)$/;
 const REPORTING = /^(?:that|which)$/;
 const RATE_TIMING = /^(?:after|before|during|plus|starting)$/;
-const RATE_TERMS = /^(?:under|with)$/;
+const RATE_TERMS = /^(?:occasionally|often|sometimes|under|usually|with)$/;
+const LIMIT_BEFORE =
+  /\b(?:above|at least|at most|below|(?:fewer|less|more) than|over|up to)\s*$/i;
 const ENDS_UNIT =
   /^(?:except|excluding|if|never|no|not|once|unless|until|when|whenever|while|who|without)$/;
 const NEGATION =
-  /^(?:cannot|except|excluding|instead|neither|never|no|nobody|none|nor|not|nothing|rather|without|\p{L}+n['’]t)$/u;
+  /^(?:barely|cannot|except|excluding|hardly|instead|neither|never|no|nobody|none|nor|not|nothing|rarely|rather|seldom|stop|stopped|without|\p{L}+n['’]t)$/u;
 const NEW_CLAUSE = /[;:–—]|\bbut\b/iu;
 const SUBJECT = /^(?:he|i|she|they|we|you)$/;
 const OWNER = /^(?:her|his|my|our|their|your)$/;
@@ -152,6 +154,7 @@ const readTermsBefore = (textBefore: string, isRate: boolean): string[] => {
     ),
     toThirdPerson(toTokens(qualifier)),
     toThirdPerson(toTokens(rateQualifier)),
+    toThirdPerson(toTokens(LIMIT_BEFORE.exec(before)?.[0] ?? "")),
   ];
 };
 

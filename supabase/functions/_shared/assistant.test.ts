@@ -104,6 +104,14 @@ describe("assistant", () => {
     "Call 1 512 555. 1234 days.",
     "Call 020. 7946. 1234 days.",
     "Call 98765\n43210 days.",
+    "98765. 43210 days.",
+    "Call 138 1234. 5678 days.",
+    "Call 138 1234\n5678 speaks Spanish.",
+    "Call 138 1234. 5678 details are on file.",
+    "Call 555-01. 23 days.",
+    "Call 555\n01\n23 details are on file.",
+    "Call +49 1512 3456. 789 days.",
+    "Call 01 23 45 67. 89 speaks Spanish.",
   ])(
     "core: sends no split phone number that reads as a count in %j",
     (text) => {
@@ -181,6 +189,7 @@ describe("assistant", () => {
     ["Call 138 0100. 120 providers asked.", "120 providers asked."],
     ["Call +65 6123 0100. 120 providers asked.", "120 providers asked."],
     ["Call +65 6123 0100. 1 provider asked.", "1 provider asked."],
+    ["Call 555-0100. 30 days are left.", "30 days are left."],
   ])("core: keeps the facts beside a phone number in %j", (text, kept) => {
     const sent = removeContactDetails(text);
 
@@ -236,7 +245,10 @@ describe("assistant", () => {
     ["Please ask Mrs. Jones.", ["Mrs", "Jones"]],
     ["J. Jones may help.", ["Jones"]],
     ["It works, e.g. Jones uses it.", ["Jones"]],
+    ["DR. Jones may help.", ["DR", "Jones"]],
+    ["Please ask Dr.\nJones.", ["Dr", "Jones"]],
     ["It ended. Thanks for asking.", []],
+    ["It ended.\nThanks for asking.", []],
     ["Book at https://example.invalid/demo.", ["https://example.invalid/demo"]],
     ["Book at example.invalid/demo.", ["example.invalid/demo"]],
   ])("core: finds what the facts do not hold in %j", (text, unverified) => {
@@ -527,6 +539,30 @@ describe("assistant", () => {
       "You skip some fees, e.g. $500 a month, if you renew.",
       ["$500"],
     ],
+    [
+      "Dr. Smith gets $500 a month.",
+      "You don't pay Dr.\nSmith $500 a month.",
+      ["$500"],
+    ],
+    ...[
+      "You rarely pay $500 a month.",
+      "You stopped paying $500 a month.",
+      "Sometimes you pay $500 a month.",
+      "You pay up to $500 a month.",
+      "You pay at least $500 a month.",
+      "You pay more than $500 a month.",
+    ].map((body): [string, string, string[]] => [
+      "They pay $500 a month.",
+      body,
+      ["$500"],
+    ]),
+    ["They pay up to $500 a month.", "You pay up to $500 a month.", []],
+    [
+      "They pay $500 a month.",
+      "I am following up because you pay $500 a month.",
+      [],
+    ],
+    ["They have 30 providers.", "You hardly have 30 providers.", ["30"]],
     [
       "They pay Acme Inc. $500 a month.",
       "You don't pay Acme Inc. $500 a month.",
