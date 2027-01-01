@@ -182,6 +182,8 @@ create or replace trigger disconnect_disabled_owner_google_accounts
   execute function crm_private.disconnect_disabled_owner_google_accounts();
 
 revoke all on table public.crm_google_accounts from public, anon, authenticated, service_role;
+-- The import cutover check counts marked rows as service_role, so it reads the run marker only.
+grant select (fixture_run_id) on table public.crm_google_accounts to service_role;
 revoke all on function
   crm_private.is_google_capabilities(text[]),
   crm_private.record_google_account(text, text, bigint, text[], text, timestamptz, timestamptz),

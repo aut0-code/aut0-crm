@@ -281,6 +281,21 @@ describe("crm_google_accounts", () => {
     },
   );
 
+  it("lets only the service role read the run marker and no other column", async () => {
+    const readable = await query(
+      `select role, attribute.attname as name
+       from unnest(array['anon', 'authenticated', 'service_role']) as role
+       cross join pg_catalog.pg_attribute as attribute
+       where attribute.attrelid = 'public.crm_google_accounts'::regclass
+         and attribute.attnum > 0
+         and has_column_privilege(role, attribute.attrelid, attribute.attnum, 'select')`,
+    );
+
+    expect(readable).toEqual([
+      { role: "service_role", name: "fixture_run_id" },
+    ]);
+  });
+
   it("goes away with its owner's sales row", async () => {
     await record();
 
