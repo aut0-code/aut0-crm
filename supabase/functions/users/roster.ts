@@ -1,4 +1,5 @@
 import {
+  isAgentAccount,
   isAuthAccessRevoked,
   type AuthUser,
   type Principal,
@@ -42,11 +43,6 @@ export class HumanRequiredError extends Error {
     super("Only people can manage or view workspace members");
   }
 }
-
-export const isAgentAccount = (
-  metadata: Record<string, unknown> | null | undefined,
-): boolean =>
-  metadata?.crm_role === "agent" || metadata?.actor_type === "agent";
 
 const toStatus = (
   sale: VisibleSale,
