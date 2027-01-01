@@ -17,6 +17,17 @@ const en = {
     description: "Remove a filter to see more people.",
     clear: "Clear filters",
   },
+  assign: {
+    action: "Assign",
+    assign_to_me: "Assign to me",
+    nobody: "Nobody",
+    change: "Change account manager: %{name}",
+    success:
+      "Account manager updated for %{smart_count} contact |||| Account manager updated for %{smart_count} contacts",
+    partial: "%{assigned} assigned, %{smart_count} could not be assigned.",
+    retry: "Try again",
+    error: "The account manager could not be changed. Try again.",
+  },
   selection: {
     label:
       "Actions for %{smart_count} selected contact |||| Actions for %{smart_count} selected contacts",
@@ -195,6 +206,17 @@ const fr = {
     title: "Aucun contact ne correspond à ces filtres",
     description: "Retirez un filtre pour voir plus de personnes.",
     clear: "Effacer les filtres",
+  },
+  assign: {
+    action: "Attribuer",
+    assign_to_me: "M'attribuer",
+    nobody: "Personne",
+    change: "Changer le responsable de compte : %{name}",
+    success:
+      "Responsable de compte mis à jour pour %{smart_count} contact |||| Responsable de compte mis à jour pour %{smart_count} contacts",
+    partial: "Attributions réussies : %{assigned}, échouées : %{smart_count}.",
+    retry: "Réessayer",
+    error: "Le responsable de compte n'a pas pu être changé. Réessayez.",
   },
   selection: {
     label:

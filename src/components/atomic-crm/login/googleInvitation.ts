@@ -1,10 +1,6 @@
-import {
-  createClient,
-  type Session,
-  type SupabaseClient,
-} from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 
-import { config } from "../root/config";
+import { createGoogleClient, forgetGoogleAttempt } from "./googleClient";
 import {
   clearPendingLink,
   loadLink,
@@ -13,7 +9,7 @@ import {
   type GoogleReturn,
   type LinkContent,
 } from "./invitation";
-import { removeOAuthReturn } from "./oauthReturn";
+import { isSignInReturn, removeOAuthReturn } from "./oauthReturn";
 
 const GOOGLE_ATTEMPT_KEY = "aut0.crm.google_invitation";
 const INVITATION_HASH = "#/set-password";
@@ -25,30 +21,10 @@ export type OpenedLink =
     })
   | { status: "joined" };
 
-/**
- * Keeps whoever Google signs in out of the shared client, and so out of the app
- * and its other tabs, until they are known to be the invited person.
- */
-const createGoogleClient = (): SupabaseClient =>
-  createClient(config.supabaseUrl!, config.supabasePublishableKey!, {
-    auth: {
-      flowType: "pkce",
-      storage: sessionStorage,
-      storageKey: GOOGLE_ATTEMPT_KEY,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-  });
-
-const forgetGoogleAttempt = (): void =>
-  Object.keys(sessionStorage)
-    .filter((key) => key.startsWith(GOOGLE_ATTEMPT_KEY))
-    .forEach((key) => sessionStorage.removeItem(key));
-
 export const startGoogleInvitation = (): SupabaseClient => {
-  forgetGoogleAttempt();
+  forgetGoogleAttempt(GOOGLE_ATTEMPT_KEY);
   savePendingLink({ ...readPendingLink(), google: "started" });
-  return createGoogleClient();
+  return createGoogleClient(GOOGLE_ATTEMPT_KEY);
 };
 
 const forgetGoogleReturn = (): void =>
@@ -56,7 +32,7 @@ const forgetGoogleReturn = (): void =>
 
 /** Another sign-in must not have its response taken for the invitation's. */
 export const abandonGoogleInvitation = (): void => {
-  forgetGoogleAttempt();
+  forgetGoogleAttempt(GOOGLE_ATTEMPT_KEY);
   if (readPendingLink().google) forgetGoogleReturn();
 };
 
@@ -89,7 +65,9 @@ export const catchGoogleReturn = (): void => {
   const pendingLink = readPendingLink();
   if (pendingLink.google !== "started") return;
 
-  const google = parseGoogleReturn(window.location.search);
+  const google = isSignInReturn()
+    ? parseGoogleReturn(window.location.search)
+    : undefined;
   savePendingLink({ ...pendingLink, google });
   if (!google) return;
   openedReturn = undefined;
@@ -112,7 +90,7 @@ const joinWithGoogle = async (
   userId: string,
   signIn: (session: Session) => Promise<unknown>,
 ): Promise<"joined" | "mismatch" | "failed" | undefined> => {
-  const { auth } = createGoogleClient();
+  const { auth } = createGoogleClient(GOOGLE_ATTEMPT_KEY);
   try {
     const { data, error } = await auth.exchangeCodeForSession(code);
     if (error) return "failed";
@@ -128,7 +106,7 @@ const joinWithGoogle = async (
   } catch {
     return "failed";
   } finally {
-    forgetGoogleAttempt();
+    forgetGoogleAttempt(GOOGLE_ATTEMPT_KEY);
   }
 };
 

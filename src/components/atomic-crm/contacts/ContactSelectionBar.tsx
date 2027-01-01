@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { Contact } from "../types";
+import { BulkAssignButton, BulkAssignFailure } from "./BulkAssignButton";
 import { BulkTagButton } from "./BulkTagButton";
+import { type BulkAssign, useBulkAssign } from "./useBulkAssign";
 
 const SELECTION_BUTTON =
   "h-9 gap-[7px] border-white/35 bg-transparent px-3.5 text-white hover:bg-white/10 focus-visible:outline-white aria-expanded:bg-white/10";
@@ -38,11 +40,18 @@ const useCanSelectMore = () => {
 };
 
 export const ContactSelectionBar = () => {
+  const { selectedIds } = useListContext<Contact>();
+  // Kept here because the bar unmounts when the selection is cleared during an assignment.
+  const bulkAssign = useBulkAssign();
+  return selectedIds.length ? (
+    <SelectedContactsBar bulkAssign={bulkAssign} />
+  ) : null;
+};
+
+const SelectedContactsBar = ({ bulkAssign }: { bulkAssign: BulkAssign }) => {
   const translate = useTranslate();
   const { onUnselectItems, selectedIds } = useListContext<Contact>();
   const canSelectMore = useCanSelectMore();
-
-  if (!selectedIds.length) return null;
 
   return (
     <div
@@ -60,6 +69,11 @@ export const ContactSelectionBar = () => {
       </span>
       {canSelectMore && <SelectAllButton className={SELECTION_BUTTON} />}
       <BulkTagButton className={SELECTION_BUTTON} />
+      <BulkAssignButton
+        className={SELECTION_BUTTON}
+        assignSelection={bulkAssign.assignSelection}
+        isAssigning={bulkAssign.isAssigning}
+      />
       <BulkExportButton className={SELECTION_BUTTON} />
       <BulkDeleteButton className={SELECTION_BUTTON} icon={<Trash2 />} />
       <Button
@@ -71,6 +85,12 @@ export const ContactSelectionBar = () => {
       >
         <X />
       </Button>
+      <BulkAssignFailure
+        className={SELECTION_BUTTON}
+        retryFailed={bulkAssign.retryFailed}
+        failure={bulkAssign.failure}
+        isAssigning={bulkAssign.isAssigning}
+      />
     </div>
   );
 };

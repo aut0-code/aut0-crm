@@ -115,7 +115,7 @@ export type Contact = {
   has_newsletter: boolean;
   tags: number[];
   gender: string;
-  sales_id?: Identifier;
+  sales_id?: Identifier | null;
   status: string;
   background: string;
   phone_jsonb: PhoneNumberAndType[];
@@ -208,7 +208,7 @@ export type ActivityCompanyCreated = {
 export type ActivityContactCreated = {
   type: typeof CONTACT_CREATED;
   company_id: Identifier;
-  sales_id?: Identifier;
+  sales_id?: Identifier | null;
   contact: Contact;
   date: string;
 } & Pick<RaRecord, "id">;

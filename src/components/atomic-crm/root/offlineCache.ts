@@ -12,6 +12,14 @@ export interface OfflineCache {
 // Change it to discard the caches that earlier versions of the app saved.
 const CACHE_VERSION = "2";
 
+const CACHE_OWNER_KEY = "aut0.crm.offline_owner";
+
+const claimCache = (): string => {
+  const owner = crypto.randomUUID();
+  localStorage.setItem(CACHE_OWNER_KEY, owner);
+  return owner;
+};
+
 // A restored auth check would show the saved records before the server answers.
 const isAuthCheck = ({ queryKey }: Pick<Query, "queryKey">) =>
   queryKey[0] === "auth" && queryKey[1] === "checkAuth";
@@ -34,13 +42,16 @@ export const createOfflineCache = (): OfflineCache => {
     },
   });
 
-  let isSavingAllowed = true;
+  let owner = localStorage.getItem(CACHE_OWNER_KEY) ?? claimCache();
   const persister = createAsyncStoragePersister({
     storage: {
       getItem: (key) => localStorage.getItem(key),
-      // Saves are throttled, so one can be due after the session has ended.
+      // Saves are throttled, so one can be due after the session has ended, here or
+      // in another tab.
       setItem: (key, value) => {
-        if (isSavingAllowed) localStorage.setItem(key, value);
+        if (localStorage.getItem(CACHE_OWNER_KEY) === owner) {
+          localStorage.setItem(key, value);
+        }
       },
       removeItem: (key) => localStorage.removeItem(key),
     },
@@ -72,10 +83,10 @@ export const createOfflineCache = (): OfflineCache => {
     },
     startSession: () => {
       forgetRecords();
-      isSavingAllowed = true;
+      owner = claimCache();
     },
     endSession: () => {
-      isSavingAllowed = false;
+      localStorage.removeItem(CACHE_OWNER_KEY);
       forgetRecords();
     },
   };

@@ -228,6 +228,65 @@ describe("provider edit", () => {
   });
 });
 
+describe("contact owner", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    rpc.mockReset().mockResolvedValue({
+      data: [{ id: 1, revision: "revision-2" }],
+      error: null,
+      status: 200,
+    });
+    fetchMock.mockReset().mockImplementation(async () =>
+      Response.json([{ id: 1 }], {
+        headers: { "content-range": "0-0/1" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => vi.unstubAllGlobals();
+  });
+
+  it.each([2, null])(
+    "sends only sales_id %s in the assignment PATCH",
+    async (salesId) => {
+      await getDataProvider().update("contacts", {
+        id: 1,
+        data: { sales_id: salesId },
+        previousData: { id: 1 },
+      });
+
+      const [url, { method, body }] = fetchMock.mock.calls[0];
+      expect(String(url)).toContain("/rest/v1/contacts?id=eq.1");
+      expect(method).toBe("PATCH");
+      expect(JSON.parse(body)).toEqual({ sales_id: salesId });
+    },
+  );
+
+  it("asks for contacts whose owner is null", async () => {
+    await getDataProvider().getList("contacts", {
+      filter: { "sales_id@is": "null" },
+      pagination: { page: 1, perPage: 25 },
+      sort: { field: "last_seen", order: "DESC" },
+    });
+
+    const { searchParams } = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(searchParams.get("sales_id")).toBe("is.null");
+  });
+
+  it("sends a null owner to save_provider_edit once it is cleared", async () => {
+    await getDataProvider().update("contacts", {
+      id: 1,
+      data: { id: 1, sales_id: null, provider_revision: "revision-1" },
+      previousData: { id: 1, sales_id: 2 },
+      meta: { providerEdit: true },
+    });
+
+    expect(rpc).toHaveBeenCalledWith("save_provider_edit", {
+      p_payload: expect.objectContaining({ id: 1, sales_id: null }),
+    });
+  });
+});
+
 describe("activity log", () => {
   it("asks for the newest first, undated entries last, with the id as tie-break", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>

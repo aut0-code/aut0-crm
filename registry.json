@@ -215,6 +215,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/sales/ownerFilters.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/sales/index.ts",
           "type": "registry:component"
         },
@@ -320,6 +324,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/supabase/dataProvider.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/currentSession.ts",
           "type": "registry:component"
         },
         {
@@ -799,6 +807,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/signInNotice.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/oauthReturn.ts",
           "type": "registry:component"
         },
@@ -807,7 +819,15 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/login/googleSignIn.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/login/googleInvitation.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/login/googleClient.ts",
           "type": "registry:component"
         },
         {
@@ -1287,6 +1307,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/useBulkAssign.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useAssignContacts.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/outreachDraftContext.ts",
           "type": "registry:component"
         },
@@ -1455,6 +1483,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactAccountManager.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ChannelScopeBadge.tsx",
           "type": "registry:component"
         },
@@ -1463,11 +1495,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/BulkAssignButton.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/Avatar.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/contacts/AutocompleteContactInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/AssignMenuItems.tsx",
           "type": "registry:component"
         },
         {

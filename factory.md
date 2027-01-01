@@ -28,7 +28,6 @@ hold:
     - CLAUDE.md
     - skills/verify-aut0-crm/SKILL.md
     - scripts/factory-*
-    - supabase/**
     - docs/product.md
     - docs/factory/**
     - vercel.json
