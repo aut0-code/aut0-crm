@@ -31,7 +31,7 @@ import { MobileLayout } from "../layout/MobileLayout";
 import { MorePage } from "../layout/MorePage";
 import { catchGoogleConsentReturn } from "../login/googleConsentReturn";
 import { catchGoogleReturn } from "../login/googleInvitation";
-import { finishGoogleSignIn } from "../login/googleSignIn";
+import { abandonGoogleSignIn, finishGoogleSignIn } from "../login/googleSignIn";
 import { SignupPage } from "../login/SignupPage";
 import { ConfirmationRequired } from "../login/ConfirmationRequired";
 import { ImportPage } from "../misc/ImportPage";
@@ -226,7 +226,9 @@ export const CRM = ({
       login,
       checkAuth: async (params: any) => {
         await finishGoogleSignIn((session) => login({ session }));
-        return authProvider.checkAuth(params);
+        const result = await authProvider.checkAuth(params);
+        abandonGoogleSignIn();
+        return result;
       },
       handleCallback: async (params: any) => {
         if (!authProvider.handleCallback) {

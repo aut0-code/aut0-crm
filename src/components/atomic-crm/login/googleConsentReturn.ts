@@ -6,7 +6,7 @@ import {
   stripGoogleConsentParams,
   type GoogleConsentReturn,
 } from "../providers/supabase/workspace-access";
-import { hasGoogleSignInAttempt } from "./googleSignIn";
+import { abandonGoogleSignIn, hasGoogleSignInAttempt } from "./googleSignIn";
 import { isSignInReturn, removeOAuthReturn } from "./oauthReturn";
 
 const PENDING_CONSENT_KEY = "aut0.crm.google_consent";
@@ -35,6 +35,7 @@ export const catchGoogleConsentReturn = (): void => {
   const { pathname, search, hash } = window.location;
   const params = new URLSearchParams(search);
   if (!params.has("state")) {
+    if (params.has("error") && isSignInReturn()) abandonGoogleSignIn();
     const isSignInCode = isSignInReturn() && hasGoogleSignInAttempt();
     if (params.has("code") && !isSignInCode) removeOAuthReturn();
     return;
@@ -58,23 +59,33 @@ export const catchGoogleConsentReturn = (): void => {
   );
 };
 
-let unreportedConsent:
-  { consentReturn: GoogleConsentReturn; outcome: Promise<string> } | undefined;
+let settledConsent:
+  | {
+      consentReturn: GoogleConsentReturn;
+      outcome: Promise<string | null>;
+      isReported: boolean;
+    }
+  | undefined;
 
 export const readCapturedConsent = (): GoogleConsentReturn | null => {
-  if (unreportedConsent) return unreportedConsent.consentReturn;
+  if (settledConsent && !settledConsent.isReported) {
+    return settledConsent.consentReturn;
+  }
   const pending = readPendingConsent();
   return pending?.status === "captured" ? pending.consentReturn : null;
 };
 
 /**
  * A consent code works once. It leaves the storage before it is sent, so a reload
- * cannot send it again, and every page of this load shares one request.
+ * cannot send it again, and every page of this load shares one request. A page that
+ * read the return before another one reported it gets null: nothing is left to say.
  */
 export const settleConsentReturn = (
   consentReturn: GoogleConsentReturn,
-): Promise<string> => {
-  if (unreportedConsent) return unreportedConsent.outcome;
+): Promise<string | null> => {
+  if (settledConsent?.consentReturn.state === consentReturn.state) {
+    return settledConsent.outcome;
+  }
 
   sessionStorage.removeItem(PENDING_CONSENT_KEY);
   const outcome =
@@ -85,10 +96,15 @@ export const settleConsentReturn = (
             code: consentReturn.error,
           }),
         );
-  unreportedConsent = { consentReturn, outcome };
+  settledConsent = { consentReturn, outcome, isReported: false };
   return outcome;
 };
 
 export const markConsentReported = (): void => {
-  unreportedConsent = undefined;
+  if (!settledConsent) return;
+  settledConsent = {
+    ...settledConsent,
+    outcome: Promise.resolve(null),
+    isReported: true,
+  };
 };

@@ -72,7 +72,7 @@ const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
       .then(
         (account) => {
           markConsentReported();
-          if (!isCurrent) return;
+          if (!isCurrent || account === null) return;
           notify("crm.settings.google.connect_success", {
             messageArgs: { account },
           });

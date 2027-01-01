@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { memoryStore } from "ra-core";
 import { toast } from "sonner";
+import { page } from "vitest/browser";
 import { cleanup, render, type RenderResult } from "vitest-browser-react";
 
 import {
@@ -23,6 +24,7 @@ const pageLoad = vi.hoisted(() => ({
   supabase: undefined as unknown as SupabaseModule,
   consent: undefined as unknown as ConsentModule,
   clientAddress: undefined as string | undefined,
+  onConsentRead: undefined as (() => void) | undefined,
 }));
 
 vi.hoisted(() => {
@@ -44,7 +46,11 @@ vi.mock("./googleConsentReturn", () => ({
   catchGoogleConsentReturn: () => pageLoad.consent.catchGoogleConsentReturn(),
   rememberGoogleConsent: (state: string, returnHash: string) =>
     pageLoad.consent.rememberGoogleConsent(state, returnHash),
-  readCapturedConsent: () => pageLoad.consent.readCapturedConsent(),
+  readCapturedConsent: () => {
+    const consentReturn = pageLoad.consent.readCapturedConsent();
+    pageLoad.onConsentRead?.();
+    return consentReturn;
+  },
   settleConsentReturn: (
     consentReturn: Parameters<ConsentModule["settleConsentReturn"]>[0],
   ) => pageLoad.consent.settleConsentReturn(consentReturn),
@@ -69,9 +75,11 @@ let server: ReturnType<typeof createFakeSupabaseServer>;
 let status: "connected" | "not_connected";
 let callbacks: { code: string; state: string }[];
 let callbackGate: Promise<void>;
+let signInExchanges: number;
 
-const reply = (body: unknown) =>
+const reply = (body: unknown, httpStatus = 200) =>
   new Response(JSON.stringify(body), {
+    status: httpStatus,
     headers: { "Content-Type": "application/json", "Content-Range": "0-0/0" },
   });
 
@@ -96,6 +104,10 @@ const fakeGoogleConnect = async (init?: RequestInit) => {
         },
       });
     case "callback":
+      if (callbacks.some(({ state }) => state === body.state)) {
+        callbacks.push({ code: body.code, state: body.state });
+        return reply({ code: "state_replayed", message: "Replayed" }, 409);
+      }
       callbacks.push({ code: body.code, state: body.state });
       await callbackGate;
       status = "connected";
@@ -117,6 +129,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
   if (url.pathname === "/functions/v1/users") {
     return reply({ data: { members: [] } });
   }
+  if (url.searchParams.get("grant_type") === "pkce") signInExchanges += 1;
   const response = await server.fetch(input, init);
   if (url.pathname === "/auth/v1/user") {
     const user = await response.json();
@@ -136,6 +149,7 @@ const startPageLoad = async () => {
     "/src/components/atomic-crm/login/googleConsentReturn.ts",
   );
   pageLoad.clientAddress = undefined;
+  pageLoad.onConsentRead = undefined;
 };
 
 const loadPage = async () => {
@@ -174,6 +188,20 @@ const readUserId = async () => {
   return data.session?.user.id;
 };
 
+const leaveForSignIn = async () => {
+  window.location.hash = "#/login";
+  const login = await loadPage();
+  await leaveForGoogle(login, SIGN_IN);
+  await login.unmount();
+};
+
+const leaveForInvitation = async () => {
+  window.location.hash = server.createInvitationLink(member);
+  const invitation = await loadPage();
+  await leaveForGoogle(invitation, "Continue with Google");
+  await invitation.unmount();
+};
+
 const leaveForConsent = async () => {
   await signIn();
   window.location.hash = "#/settings";
@@ -209,6 +237,7 @@ beforeEach(async () => {
   status = "not_connected";
   callbacks = [];
   callbackGate = Promise.resolve();
+  signInExchanges = 0;
   vi.stubGlobal("fetch", fakeFetch);
   await startPageLoad();
 });
@@ -221,13 +250,11 @@ afterEach(async () => {
   sessionStorage.clear();
   window.history.replaceState(null, "", `${vitestSearch || "?"}#`);
   toast.dismiss();
+  await page.viewport(1280, 800);
 });
 
 it("handles an invitation return at the app root without triggering sign-in or consent", async () => {
-  window.location.hash = server.createInvitationLink(member);
-  const invitation = await loadPage();
-  await leaveForGoogle(invitation, "Continue with Google");
-  await invitation.unmount();
+  await leaveForInvitation();
 
   const screen = await returnToRoot({ error: "access_denied" });
 
@@ -239,10 +266,7 @@ it("handles an invitation return at the app root without triggering sign-in or c
 });
 
 it("handles a normal sign-in return at the app root without triggering invitation or consent", async () => {
-  window.location.hash = "#/login";
-  const login = await loadPage();
-  await leaveForGoogle(login, SIGN_IN);
-  await login.unmount();
+  await leaveForSignIn();
   server.pickGoogleAccount(member);
   const invitation = JSON.stringify({ type: "invite" });
   sessionStorage.setItem(INVITATION_KEY, invitation);
@@ -311,6 +335,84 @@ it.each<{ kind: string; params: Record<string, string> }>([
   },
 );
 
+it.each([
+  { later: "a Settings consent", supersede: leaveForConsent },
+  {
+    later: "a password sign-in",
+    supersede: async () => {
+      await signIn();
+      const screen = await loadPage();
+      await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+      await screen.unmount();
+    },
+  },
+])(
+  "ignores a return with a missing state after $later replaced an abandoned Google sign-in",
+  async ({ supersede }) => {
+    await leaveForSignIn();
+    window.location.hash = "";
+    await supersede();
+
+    const screen = await returnToRoot({ code: "stray-code" });
+
+    await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+    expect(signInExchanges).toBe(0);
+    expect(await readUserId()).toBe(member.user_id);
+    expect(callbacks).toEqual([]);
+    expectNoReturnInHistory();
+  },
+);
+
+it.each([
+  {
+    ending: "Google refused the sign-in",
+    end: async () => {
+      const refused = await returnToRoot({ error: "access_denied" });
+      await expect.element(refused.getByRole("alert")).toBeVisible();
+      await refused.unmount();
+    },
+  },
+  {
+    ending: "the person moved on to a Google invitation",
+    end: async () => {
+      await leaveForInvitation();
+      const invitation = await returnToRoot({ error: "access_denied" });
+      await expect.element(invitation.getByText(member.email)).toBeVisible();
+      await invitation.unmount();
+    },
+  },
+])(
+  "does not exchange a code with a missing state once $ending",
+  async ({ end }) => {
+    await leaveForSignIn();
+    await end();
+
+    const screen = await returnToRoot({ code: "stray-code" });
+
+    await expect
+      .element(screen.getByRole("button", { name: SIGN_IN }))
+      .toBeVisible();
+    expect(signInExchanges).toBe(0);
+    expectNoReturnInHistory();
+  },
+);
+
+it("still signs in when the person reopens the login page before Google returns", async () => {
+  await leaveForSignIn();
+  const login = await loadPage();
+  await expect
+    .element(login.getByRole("button", { name: SIGN_IN }))
+    .toBeVisible();
+  await login.unmount();
+  server.pickGoogleAccount(member);
+
+  const screen = await returnToRoot({ code: "sign-in-code" });
+
+  await expect.element(screen.getByText("Dashboard page")).toBeVisible();
+  expect(signInExchanges).toBe(1);
+  expect(await readUserId()).toBe(member.user_id);
+});
+
 it("uses the consent code once when the page reloads during the return", async () => {
   const state = await leaveForConsent();
   let releaseCallback = () => {};
@@ -357,5 +459,33 @@ it("uses the consent code once when the browser Back button returns to the page"
   const resent = await returnToRoot({ code: "consent-code", state });
   await expect.element(resent.getByText("Dashboard page")).toBeVisible();
   expect(callbacks).toHaveLength(1);
+  expectNoReturnInHistory();
+});
+
+it("uses the consent code once when it is accepted while Settings is opening again", async () => {
+  await page.viewport(390, 844);
+  const state = await leaveForConsent();
+  let releaseCallback = () => {};
+  callbackGate = new Promise((resolve) => {
+    releaseCallback = resolve;
+  });
+  const screen = await returnToRoot({ code: "consent-code", state });
+  await expect.poll(() => callbacks).toHaveLength(1);
+  await screen.getByRole("link", { name: "More" }).click();
+  const settingsLink = screen.getByRole("link", { name: /^Settings/ });
+  await expect.element(settingsLink).toBeVisible();
+  pageLoad.onConsentRead = () => {
+    pageLoad.onConsentRead = undefined;
+    releaseCallback();
+    // React yields after a slow render, so the reply arrives before the effects.
+    const end = performance.now() + 20;
+    while (performance.now() < end);
+  };
+
+  await settingsLink.click();
+
+  await expectConnected(screen);
+  expect(screen.getByRole("alert").all()).toHaveLength(0);
+  expect(callbacks).toEqual([{ code: "consent-code", state }]);
   expectNoReturnInHistory();
 });
