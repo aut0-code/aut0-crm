@@ -1120,6 +1120,112 @@ describe("a captured replay", () => {
         on(MARCH_10, 2, 3),
       ]);
     });
+
+    describe("when the meeting resolves to a contact who already accepted it", () => {
+      const JANES_ACCEPTANCE = { ...on(MARCH_5, 2), team: "" };
+
+      const resolveToJane = async ({ isPartial = false } = {}) => {
+        await sync(version(5, [JANE], { isPartial: false }));
+        await sync(version(6, [OFFICE, TEAMMATE_EMAIL], { isPartial }));
+        const [item] = await readQueue();
+        await resolveAsApprover(item.id, JANE_ID);
+      };
+
+      it.each([
+        ["full", false, [JANES_ACCEPTANCE]],
+        ["partial", true, [on(MARCH_5), on(MARCH_5, 2)]],
+      ])(
+        "keeps the teammate of a %s list when a partial list moves the meeting",
+        async (_label, isPartial, acceptances) => {
+          await resolveToJane({ isPartial });
+          expect(await readEntries(JANE_ID)).toEqual(acceptances);
+
+          const movedMeeting = version(7, [OFFICE], { day: MARCH_10 });
+          await sync(movedMeeting);
+          await sync(movedMeeting);
+
+          expect(await readEntries(JANE_ID)).toEqual([
+            ...acceptances,
+            on(MARCH_10, 2),
+          ]);
+          expect(
+            await query(
+              "select contact_id from public.crm_activity_events where interest is not null",
+            ),
+          ).toEqual([{ contact_id: JANE_ID }]);
+        },
+      );
+
+      it("adds no second acceptance when later lists change nothing", async () => {
+        await resolveToJane();
+
+        await sync(version(6, [OFFICE, TEAMMATE_EMAIL], { isPartial: false }));
+        await sync(version(7, [OFFICE]));
+
+        expect(await readEntries(JANE_ID)).toEqual([JANES_ACCEPTANCE]);
+      });
+
+      it("keeps the teammate when the meeting is cancelled and returns with a partial list", async () => {
+        await resolveToJane();
+
+        await sync(
+          meeting({ updated: "2026-01-07T10:00:00Z", status: "cancelled" }),
+        );
+        await sync(version(8, [OFFICE], { day: MARCH_10 }));
+
+        expect(await readEntries(JANE_ID)).toEqual([
+          JANES_ACCEPTANCE,
+          {
+            ...on(MARCH_5, 2),
+            state: expect.stringContaining("Meeting cancelled"),
+          },
+          on(MARCH_10, 2),
+        ]);
+      });
+
+      it("keeps the teammate when another contact's entry is newer than the acceptance", async () => {
+        await query(
+          `update public.contacts set email_jsonb = '[{"email": "omar@other.example.test", "type": "Work"}]' where id = $1`,
+          [OMAR_ID],
+        );
+        await sync(version(4, [JANE], { isPartial: false }));
+        await sync(
+          version(5, [JANE, "omar@other.example.test"], { isPartial: false }),
+        );
+        await sync(version(6, [OFFICE, TEAMMATE_EMAIL], { isPartial: false }));
+        const [item] = await readQueue();
+        await resolveAsApprover(item.id, JANE_ID);
+
+        await sync(version(7, [OFFICE], { day: MARCH_10 }));
+
+        expect(await readEntries(JANE_ID)).toEqual([
+          JANES_ACCEPTANCE,
+          on(MARCH_10, 2),
+        ]);
+      });
+
+      it("drops the teammate when a full list leaves them out, also for later partial lists", async () => {
+        await resolveToJane();
+
+        await sync(version(7, [OFFICE], { isPartial: false }));
+        await sync(version(8, [OFFICE], { day: MARCH_10 }));
+
+        expect(await readEntries(JANE_ID)).toEqual([
+          JANES_ACCEPTANCE,
+          on(MARCH_5),
+          on(MARCH_10),
+        ]);
+      });
+    });
+
+    it("keeps a teammate whom only the summary of an older entry names", async () => {
+      await sync(version(5, [JANE, TEAMMATE_EMAIL], { isPartial: false }));
+      await query("delete from public.crm_activity_participants");
+
+      await sync(version(6, [JANE], { day: MARCH_10 }));
+
+      expect((await readEntries(JANE_ID)).at(-1)).toEqual(on(MARCH_10, 2));
+    });
   });
 
   describe("after a shared guest is resolved", () => {

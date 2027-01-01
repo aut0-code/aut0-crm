@@ -9,10 +9,12 @@ import {
   listKnownTeammates,
   listResponses,
   mergeGuests,
+  nameRecordedTeammates,
   pickResponse,
   readResponse,
   readTeammates,
   RESPONSE_STATUSES,
+  sortUnique,
   STATUS_LABELS,
   toGuestAccount,
   type ContactResponse,
@@ -290,6 +292,10 @@ const loadStates = async (
   const { rows } = await query(
     `select distinct on (contact_id)
        contact_id, source_event_id, summary, source_url, direction,
+       array(
+         select sales_id::int from public.crm_activity_participants
+         where event_id = crm_activity_events.id and sales_id is not null
+       ) as teammate_ids,
        (extract(epoch from occurred_at) * 1000)::float8 as changed_at
      from public.crm_activity_events
      where source = $1 and split_part(source_event_id, '.', 1) = $2
@@ -302,13 +308,21 @@ const loadStates = async (
     rows as (MeetingState & {
       contact_id: number | bigint;
       source_event_id: string;
+      teammate_ids: number[];
       changed_at: number;
     })[]
   ).map(
-    ({ contact_id, source_event_id, changed_at, ...state }): StoredState => {
+    ({
+      contact_id,
+      source_event_id,
+      teammate_ids,
+      changed_at,
+      ...state
+    }): StoredState => {
       const [, series, account] = source_event_id.split(".");
       return {
         ...state,
+        summary: nameRecordedTeammates(state.summary, teammate_ids),
         contactId: Number(contact_id),
         series,
         account,
@@ -461,16 +475,12 @@ const listTeammates = (
   { saleIds }: Directory,
   known: readonly number[],
 ): number[] =>
-  [
-    ...new Set([
-      ...known,
-      ...[organizer, ...attendees].flatMap(
-        ({ email }) => saleIds.get(email) ?? [],
-      ),
-    ]),
-  ]
-    .sort((a, b) => a - b)
-    .slice(0, MAX_LISTED_TEAMMATES);
+  sortUnique([
+    ...known,
+    ...[organizer, ...attendees].flatMap(
+      ({ email }) => saleIds.get(email) ?? [],
+    ),
+  ]).slice(0, MAX_LISTED_TEAMMATES);
 
 const toRefs = (
   kind: ParticipantRef["kind"],

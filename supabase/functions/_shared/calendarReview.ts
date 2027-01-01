@@ -123,29 +123,51 @@ export const readTeammates = (summary: string): number[] =>
 export const formatTeammates = (ids: readonly number[]): string =>
   ids.length > 0 ? `; team member IDs ${ids.join(", ")}` : "";
 
-type LoggedState = { changedAt: number; summary: string };
+export const sortUnique = (ids: readonly number[]): number[] =>
+  [...new Set(ids)].sort((a, b) => a - b);
 
-type ContactState = LoggedState & { contactId: number; account: string };
+/**
+ * Resolving a held meeting can add teammates to an older activity as participants only, and
+ * activities from before participants were stored name theirs in the summary only.
+ */
+export const nameRecordedTeammates = (
+  summary: string,
+  participants: readonly number[],
+): string =>
+  summary.replace(TEAMMATES, "") +
+  formatTeammates(sortUnique([...readTeammates(summary), ...participants]));
 
-/** The teammates of the newest state, because a full list can have removed one from it. */
+type ContactState = {
+  contactId: number;
+  account: string;
+  changedAt: number;
+  summary: string;
+};
+
+/**
+ * The teammates of the newest state, because a full list can have removed one from it. The
+ * decided contact's activity can be older than the held version whose teammates it was given.
+ */
 export const listKnownTeammates = (
-  logged: readonly LoggedState[],
+  logged: readonly ContactState[],
   current: StoredMeeting | null,
 ): number[] => {
-  const held =
-    current && !current.decision
-      ? [
-          {
-            changedAt: Date.parse(current.occurred_at),
-            summary: current.summary,
-          },
-        ]
-      : [];
-  const states = [...logged, ...held];
+  const heldAt = current ? Date.parse(current.occurred_at) : 0;
+  const decidedId = current?.decision?.contact_id;
+  const states = [
+    ...logged.map(({ contactId, changedAt, summary }) => ({
+      changedAt:
+        contactId === decidedId ? Math.max(changedAt, heldAt) : changedAt,
+      summary,
+    })),
+    ...(current && !current.decision
+      ? [{ changedAt: heldAt, summary: current.summary }]
+      : []),
+  ];
   const newest = Math.max(...states.map(({ changedAt }) => changedAt));
-  return readTeammates(
-    states.find(({ changedAt }) => changedAt === newest)?.summary ?? "",
-  );
+  return states
+    .filter(({ changedAt }) => changedAt === newest)
+    .flatMap(({ summary }) => readTeammates(summary));
 };
 
 /** A partial list can name a new teammate and leave out a contact whose timeline shows the meeting. */
