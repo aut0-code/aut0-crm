@@ -104,6 +104,34 @@ export const mergeGuests = (
     .map(({ key, response }) => ({ key, response })),
 ];
 
+const TEAMMATES_LABEL = "; team member IDs ";
+
+/** A partial list can omit teammates, so on its own that does not change the summary that is already logged. */
+export const addTeammates = (
+  state: string,
+  teammates: readonly number[],
+  isPartialList: boolean,
+  logged: string | undefined,
+): string => {
+  if (isPartialList && logged?.split(TEAMMATES_LABEL)[0] === state) {
+    return logged;
+  }
+  return teammates.length > 0
+    ? `${state}${TEAMMATES_LABEL}${teammates.join(", ")}`
+    : state;
+};
+
+/** A partial list can omit a contact who is still a guest. `open` are the contacts whose timeline shows the meeting. */
+export const listCarriedContacts = (
+  current: HeldMeeting | null,
+  open: readonly { contactId: number }[],
+): number[] =>
+  current
+    ? current.participant_ids.flatMap(({ kind, id }) =>
+        kind === "contact" ? [id] : [],
+      )
+    : open.map(({ contactId }) => contactId);
+
 /** Only the account that saw an omitted guest can later show that the guest is gone. */
 export const toGuestAccount = (
   known: readonly GuestResponse[],

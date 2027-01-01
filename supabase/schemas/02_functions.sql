@@ -1439,8 +1439,9 @@ $$;
 
 -- Logs a held meeting on the person a reviewer chose, with its teammates that still exist. Capture logs
 -- every other known guest with their own response, so the activity does not name them. It reuses the
--- person's own activity for that version, unless only the held guest accepted. As in calendar capture,
--- an acceptance counts as interest once for each series.
+-- person's own activity if that still shows the held meeting, unless only the held guest accepted.
+-- Capture logs no unchanged state, so that activity can be older than the held version. As in calendar
+-- capture, an acceptance counts as interest once for each series.
 create or replace function crm_private.log_held_meeting(
   p_event jsonb,
   p_contact_id bigint,
@@ -1454,6 +1455,13 @@ set search_path = ''
 as $$
 declare
   v_logged public.crm_activity_events;
+  v_is_listed constant boolean := p_participant_ids @> jsonb_build_array(
+    jsonb_build_object('kind', 'contact', 'id', p_contact_id)
+  );
+  -- A partial guest list can leave out teammates, so they do not tell two states apart.
+  v_teammates constant text := '; team member IDs .*$';
+  v_held_state constant text := regexp_replace(p_event ->> 'summary', v_teammates, '');
+  v_logged_state text;
   v_event jsonb := p_event || jsonb_build_object(
     'source', 'google_calendar', 'channel', 'meeting', 'contact_id', p_contact_id
   );
@@ -1466,11 +1474,21 @@ begin
     and stored.contact_id = p_contact_id
   order by stored.occurred_at desc, stored.id desc
   limit 1;
-  if v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
-    and v_logged.summary ~ (case
-      when p_event ->> 'summary' like 'Meeting accepted: %' then '^Meeting accepted: '
-      else '^Meeting (accepted|tentatively accepted|declined|invitation pending): '
-    end)
+  v_logged_state := regexp_replace(v_logged.summary, v_teammates, '');
+  if v_logged_state = v_held_state
+    or (
+      v_logged_state ~ (case
+        when v_held_state like 'Meeting accepted: %' then '^Meeting accepted: '
+        else '^Meeting (accepted|tentatively accepted|declined|invitation pending): '
+      end)
+      and (
+        v_logged.occurred_at >= (p_event ->> 'occurred_at')::timestamptz
+        or (
+          v_is_listed
+          and split_part(v_logged_state, ': ', 2) = split_part(v_held_state, ': ', 2)
+        )
+      )
+    )
   then
     v_event := v_event || jsonb_build_object(
       'source_event_id', v_logged.source_event_id,

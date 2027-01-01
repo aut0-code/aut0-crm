@@ -1,7 +1,9 @@
 import { z } from "../_vendor/esm/zod.js";
 import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
 import {
+  addTeammates,
   followDecision,
+  listCarriedContacts,
   listContactResponses,
   listResponses,
   mergeGuests,
@@ -593,8 +595,12 @@ const captureGuests = async (
     query,
   );
 
+  const isOpen = ({ summary }: StoredState) => OPEN_SUMMARY.test(summary);
+  const carried = meeting.attendeesOmitted
+    ? listCarriedContacts(current, stored.filter(isOpen))
+    : [];
   const participants = [
-    ...toRefs("contact", contacts.keys()),
+    ...toRefs("contact", new Set([...contacts.keys(), ...carried])),
     ...toRefs("sale", listTeammates(meeting, directory)),
   ];
   const item = current?.decision
@@ -616,9 +622,6 @@ const captureMeeting = async (
   const { directory, query, updateReview } = capture;
   const { organizer, updated } = meeting;
   const isOurs = organizer.self || directory.internal.has(organizer.email);
-  const teammates = listTeammates(meeting, directory);
-  const teamDetails =
-    teammates.length > 0 ? `; team member IDs ${teammates.join(", ")}` : "";
   const change: MeetingChange = {
     meeting,
     guests: await keyGuests(keys.meeting, listGuests(meeting, directory)),
@@ -629,7 +632,12 @@ const captureMeeting = async (
         direction: isOurs ? "outbound" : "inbound",
         occurred_at: toNonRegressingOccurredAt(updated, latest),
         source_url: meeting.htmlLink,
-        summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${teamDetails}`,
+        summary: addTeammates(
+          `${STATUS_LABELS[response]}: ${formatTimes(meeting)}`,
+          listTeammates(meeting, directory),
+          meeting.attendeesOmitted,
+          latest?.summary,
+        ),
       }),
     },
     closableAccounts,

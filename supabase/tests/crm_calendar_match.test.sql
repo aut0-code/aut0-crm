@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(25);
+select plan(27);
 
 create function pg_temp.as_member(p_sql text)
 returns jsonb
@@ -89,7 +89,7 @@ from (values
 insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary, source_url)
 select 'google_calendar', source_event_id, 'meeting', 'outbound', '2026-01-05T10:00:00Z',
   'Meeting accepted: 2026-03-05 (all day, last date excluded)', 'https://calendar.google.com/calendar/event?eid=c3lu'
-from unnest(array['first.series.account.a', 'second.series.account.a', 'own.other.account.a']) as source_event_id;
+from unnest(array['first.series.account.a', 'second.series.account.a', 'own.other.account.a', 'retitled.third.account.a']) as source_event_id;
 insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary)
 values ('gmail', 'calendar-match-email', 'email', 'inbound', '2026-01-05T10:00:00Z', 'Received a sales email');
 insert into crm_private.calendar_held_meetings
@@ -167,6 +167,20 @@ select is(
 select is(
   (select interest from public.crm_activity_events where source_event_id = 'own.other.account.b'), 'meeting_accepted',
   'and records the interest on it'
+);
+
+insert into public.crm_activity_events
+  (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id)
+values ('google_calendar', 'retitled.third.account.b', 'meeting', 'outbound', '2026-01-04T10:00:00Z',
+  'Meeting accepted: 2026-03-05 (all day, last date excluded)', -9051, 'system', 'test');
+select is(
+  pg_temp.resolve('retitled.third.account.a', -9051, null) -> 'event_id',
+  (select to_jsonb(id) from public.crm_activity_events where source_event_id = 'retitled.third.account.b'),
+  'a newer version with the same state resolves to the older activity'
+);
+select is(
+  (select count(*) from public.crm_activity_events where source_event_id like 'retitled.%'), 1::bigint,
+  'and logs no second one either'
 );
 
 select is(
