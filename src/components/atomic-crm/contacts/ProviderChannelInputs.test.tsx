@@ -353,6 +353,54 @@ describe.each(VIEWPORTS)("provider channels in the $surface", (viewport) => {
     });
   });
 
+  it.each([
+    {
+      change: "removes and then adds back a tag",
+      first: [],
+      second: [1],
+      firstReport: "Tags removed by someone else: Owner operator",
+      secondReport: "Tags added by someone else: Owner operator",
+      saved: [1, 2],
+    },
+    {
+      change: "adds and then removes a tag",
+      first: [1, 3],
+      second: [1],
+      firstReport: "Tags added by someone else: Second site",
+      secondReport: "Tags removed by someone else: Second site",
+      saved: [1, 2],
+    },
+  ])(
+    "reports each conflict's own tag changes when someone else $change",
+    async ({ first, second, firstReport, secondReport, saved }) => {
+      const { saves, saveElsewhere } = startServer();
+      const screen = await renderCrm(viewport, "/contacts/1/show");
+      const alert = screen.getByRole("alert");
+      await openEdit(screen);
+      await screen.getByLabelText("Title or specialty").fill("My title");
+      await toggleTag(screen, "Colorado");
+      await saveElsewhere(screen, { tags: first });
+      await save(screen);
+      await expect.element(alert).toMatchTextContent(firstReport);
+
+      await saveElsewhere(screen, { tags: second, background: "Second" });
+      await save(screen);
+
+      await expect
+        .element(screen.getByLabelText("Background"))
+        .toHaveValue("Second");
+      await expect.element(alert).toMatchTextContent(secondReport);
+      await expect.element(alert).not.toMatchTextContent(firstReport);
+      await save(screen);
+      await expect.poll(() => saves.length).toBe(1);
+      expect(saves[0]).toMatchObject({
+        expected_revision: "revision-0-2",
+        title: "My title",
+        tags: saved,
+      });
+    },
+  );
+
   it("sends no gender after the select is cleared", async () => {
     const { saves } = startServer();
     const screen = await renderCrm(viewport, "/contacts/1/show");

@@ -1,6 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
 import difference from "lodash/difference";
-import intersection from "lodash/intersection";
 import isEqual from "lodash/isEqual";
 import union from "lodash/union";
 import { RotateCcw } from "lucide-react";
@@ -45,24 +44,17 @@ const blankToNull = (value: unknown) => (value === "" ? null : (value ?? null));
 const isSame = (left: Values, right: Values, field: EditableField) =>
   isEqual(blankToNull(left[field]), blankToNull(right[field]));
 
-const mergeTags = (
-  opened: Values,
-  latest: ProviderRecord,
-  values: Values,
-  previous?: Merge,
-) => {
-  const openedTags = opened.tags ?? [];
+const mergeTags = (base: Values, latest: ProviderRecord, values: Values) => {
+  const baseTags = base.tags ?? [];
   const latestTags = latest.tags ?? [];
   const formTags = values.tags ?? [];
-  const baseTags = (previous?.latest ?? opened).tags ?? [];
-  const tags = union(
-    difference(latestTags, difference(baseTags, formTags)),
-    difference(formTags, baseTags),
-  );
   return {
-    tags,
-    tagsAddedElsewhere: intersection(difference(latestTags, openedTags), tags),
-    tagsRemovedElsewhere: difference(openedTags, latestTags, tags),
+    tags: union(
+      difference(latestTags, difference(baseTags, formTags)),
+      difference(formTags, baseTags),
+    ),
+    tagsAddedElsewhere: difference(latestTags, baseTags),
+    tagsRemovedElsewhere: difference(baseTags, latestTags),
   };
 };
 
@@ -72,14 +64,14 @@ const mergeLatest = (
   values: Values,
   previous?: Merge,
 ): Merge => {
+  const refused = previous?.latest ?? opened;
   const editedFields = EDITABLE_FIELDS.filter(
     (field) =>
-      previous?.editedFields.includes(field) ||
-      !isSame(values, previous?.latest ?? opened, field),
+      previous?.editedFields.includes(field) || !isSame(values, refused, field),
   );
   return {
     latest,
-    ...mergeTags(opened, latest, values, previous),
+    ...mergeTags(refused, latest, values),
     editedFields,
     conflictingFields: editedFields.filter(
       (field) =>
