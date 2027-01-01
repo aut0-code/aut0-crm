@@ -2840,9 +2840,10 @@ begin
   then
     raise exception using errcode = '22023', message = 'deal is closed or archived', hint = 'crm_deal_not_open';
   end if;
-  if v_from.id is null and exists (
+  if (v_from.id is null or v_from.company_id <> v_deal.company_id) and exists (
     select 1 from public.deals as other
     where other.contact_ids @> array[p_contact_id]
+      and other.id <> v_deal.id
       and (other.company_id = v_deal.company_id) is not false
       and other.archived_at is null
       and other.stage not in ('won', 'lost')
@@ -2944,6 +2945,8 @@ declare
   v_contact public.contacts;
   v_from public.deals;
   v_new_deal_id bigint;
+  v_prior_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_prior_sub text := coalesce(current_setting('request.jwt.claim.sub', true), '');
 begin
   select * into v_claim from crm_private.claim_request_key(v_operation, p_request_key, v_request_hash);
   if v_claim.replayed then
@@ -2971,6 +2974,11 @@ begin
       errcode = '22023', message = 'contact is the only participant on this deal', hint = 'crm_deal_split_needs_others';
   end if;
 
+  if not v_is_member then
+    -- The sales_id default reads auth.uid() for every role, so a stale JWT would own the new deal.
+    perform set_config('request.jwt.claims', '', true);
+    perform set_config('request.jwt.claim.sub', '', true);
+  end if;
   insert into public.deals (name, stage, company_id, contact_ids, sales_id, index, fixture_run_id)
   values (
     concat_ws(' - ', v_from.name, nullif(btrim(concat_ws(' ', v_contact.first_name, v_contact.last_name)), '')),
@@ -2978,6 +2986,10 @@ begin
     coalesce(v_contact.sales_id, v_from.sales_id), 0, v_from.fixture_run_id
   )
   returning id into v_new_deal_id;
+  if not v_is_member then
+    perform set_config('request.jwt.claims', v_prior_claims, true);
+    perform set_config('request.jwt.claim.sub', v_prior_sub, true);
+  end if;
 
   perform crm_private.move_deal_activity(v_from.id, v_new_deal_id, v_contact.id);
   update public.deals as deal
