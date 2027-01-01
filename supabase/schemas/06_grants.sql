@@ -99,6 +99,12 @@ revoke all on function crm_private.advance_contact_last_seen() from public, anon
 revoke all on function public.log_crm_activity(jsonb) from public, anon;
 grant execute on function public.log_crm_activity(jsonb) to authenticated, service_role;
 
+revoke all on function crm_private.assert_contact_activity(jsonb, jsonb) from public, anon, authenticated, service_role;
+grant execute on function crm_private.assert_contact_activity(jsonb, jsonb) to authenticated;
+
+revoke all on function public.log_contact_activity(text, jsonb, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.log_contact_activity(text, jsonb, jsonb) to authenticated;
+
 revoke all on function public.log_crm_interest(jsonb) from public, anon;
 grant execute on function public.log_crm_interest(jsonb) to authenticated, service_role;
 
