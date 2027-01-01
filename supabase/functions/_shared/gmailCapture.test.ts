@@ -6,6 +6,7 @@ import {
   type EmailActivity,
   type GmailPage,
 } from "./gmailCapture.ts";
+import { fillSubjects } from "./gmailCaptureStore.ts";
 import { toAccountId } from "./googleConsent.ts";
 import { createSqlSyncCursorStore, runGoogleSync } from "./googleSync.ts";
 import { validateSalesSummary } from "./salesPrivacy.ts";
@@ -34,6 +35,7 @@ type Fields = {
   messageId?: string | null;
   at?: string;
   labelIds?: string[];
+  subject?: string;
   headers?: { name: string; value: string }[];
 };
 
@@ -45,6 +47,7 @@ const message = ({
   messageId = `<${id}@mail.example.test>`,
   at = "2026-01-05T10:00:00.000Z",
   labelIds = ["INBOX", "Label_sales"],
+  subject = `${MARKER} claim #998877`,
   headers = [],
 }: Fields = {}) => ({
   id,
@@ -58,7 +61,7 @@ const message = ({
       { name: "To", value: to },
       ...(cc ? [{ name: "Cc", value: cc }] : []),
       ...(messageId ? [{ name: "Message-ID", value: messageId }] : []),
-      { name: "Subject", value: `${MARKER} claim #998877` },
+      { name: "Subject", value: subject },
       ...headers,
     ],
     body: { data: `${MARKER} body, patient: Synthetic Person` },
@@ -174,6 +177,18 @@ const OUTBOUND = message({
   labelIds: ["SENT", "Label_sales"],
   headers: [{ name: "In-Reply-To", value: "<18c1@mail.example.test>" }],
 });
+const withSubject = (
+  email: ReturnType<typeof message>,
+  subject: string,
+): ReturnType<typeof message> => ({
+  ...email,
+  payload: {
+    ...email.payload,
+    headers: email.payload.headers.map((header) =>
+      header.name === "Subject" ? { ...header, value: subject } : header,
+    ),
+  },
+});
 const UNRELATED = message({ id: "18c0000000000003", from: STRANGER });
 const THREAD = [INBOUND, OUTBOUND, INBOUND, UNRELATED];
 
@@ -204,8 +219,15 @@ const EXPECTED_TIMELINE = [
 
 describe("captureGmailPage", () => {
   it("keeps one activity per eligible message of a thread, also when it is replayed", async () => {
-    const first = await capture(THREAD);
-    const second = await capture(THREAD);
+    const withSubjects = (inbound: string, outbound: string) => [
+      withSubject(INBOUND, inbound),
+      withSubject(OUTBOUND, outbound),
+      withSubject(INBOUND, inbound),
+      UNRELATED,
+    ];
+
+    const first = await capture(withSubjects("Pricing", "Re: Pricing"));
+    const second = await capture(withSubjects("Changed", "Re: Changed"));
 
     expect(first.report).toEqual({
       logged: 2,
@@ -214,7 +236,10 @@ describe("captureGmailPage", () => {
       skipped: { duplicate: 1, unrelated: 1, invalid: 0 },
     });
     expect(second.report).toMatchObject({ logged: 0, already_logged: 2 });
-    expect(await storedActivities()).toMatchObject(EXPECTED_TIMELINE);
+    expect(await storedActivities()).toMatchObject([
+      { ...EXPECTED_TIMELINE[0], subject: "Pricing" },
+      { ...EXPECTED_TIMELINE[1], subject: "Re: Pricing" },
+    ]);
   });
 
   it("keeps one activity when two designated accounts hold the same message", async () => {
@@ -225,6 +250,7 @@ describe("captureGmailPage", () => {
       to: JANE,
       cc: FOUNDER,
       labelIds: ["SENT"],
+      subject: "Pricing",
       messageId,
     });
     const received = message({
@@ -233,6 +259,7 @@ describe("captureGmailPage", () => {
       to: JANE,
       cc: FOUNDER,
       at: "2026-01-05T10:00:07.000Z",
+      subject: "[External] Pricing",
       messageId,
     });
 
@@ -241,7 +268,7 @@ describe("captureGmailPage", () => {
 
     expect(report).toMatchObject({ logged: 0, already_logged: 1 });
     expect(await storedActivities()).toMatchObject([
-      { direction: "outbound", contact_id: JANE_ID },
+      { direction: "outbound", contact_id: JANE_ID, subject: "Pricing" },
     ]);
   });
 
@@ -462,7 +489,11 @@ describe("captureGmailPage", () => {
     });
 
     const reviewAs = (contactId: number, held: EmailActivity) => {
-      const { participant_ids: _participants, ...event } = held;
+      const {
+        participant_ids: _participants,
+        subject: _subject,
+        ...event
+      } = held;
       return query("select public.log_crm_activity($1::text::jsonb)", [
         JSON.stringify({
           ...event,
@@ -680,6 +711,7 @@ describe("captureGmailPage", () => {
     expect(held).toEqual([
       {
         source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+        subject: null,
         direction: "inbound",
         occurred_at: "2026-01-05T10:00:00.000Z",
         summary: "Received a sales email",
@@ -829,6 +861,110 @@ describe("captureGmailPage", () => {
     expect([first.outcome, second.outcome]).toEqual(["completed", "completed"]);
     expect(await storedActivities()).toMatchObject(EXPECTED_TIMELINE);
     expect(held.size).toBe(1);
+  });
+});
+
+describe("email subject", () => {
+  it("stores the Subject header of a captured email and none of its body", async () => {
+    const { report } = await capture([message({ subject: "Pricing call" })]);
+
+    const rows = await storedActivities();
+    expect(report.logged).toBe(1);
+    expect(rows).toMatchObject([
+      { subject: "Pricing call", summary: "Received a sales email" },
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/SYNTH-SENSITIVE|MRN|patient/i);
+  });
+
+  it.each<[string, string, string | null]>([
+    ["a patient name", "Patient name: Synthetic Person", null],
+    ["a claim number", "Claim #998877", null],
+    [
+      "a patient name past the cut",
+      `${"a".repeat(210)} Patient name: Synthetic Person`,
+      null,
+    ],
+    ["an injected header line", "Hello\r\nFrom: Synthetic Person", null],
+    ["a control character", "Synthetic\u0000Person", null],
+    ["half of a character pair", "Synthetic Person \ud83d", null],
+    ["a folded line", "Quarterly\r\n review", "Quarterly review"],
+    ["a line separator", "Quarterly\u2028review", "Quarterly review"],
+    ["more than 200 characters", "😀".repeat(250), "😀".repeat(200)],
+  ])(
+    "logs the email when its subject has %s",
+    async (_case, subject, stored) => {
+      const logs = (["debug", "error", "info", "log", "warn"] as const).map(
+        (method) => vi.spyOn(console, method).mockImplementation(() => {}),
+      );
+
+      const { report } = await capture([message({ subject })]);
+
+      const logged = logs.flatMap((log) => log.mock.calls);
+      vi.restoreAllMocks();
+      const rows = await storedActivities();
+      expect(report.logged).toBe(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].subject).toBe(stored);
+      expect(JSON.stringify([rows, report])).not.toMatch(
+        /Synthetic|Person|998877/,
+      );
+      expect(logged).toEqual([]);
+    },
+  );
+
+  it("fills the subject of an event captured before subjects were stored", async () => {
+    const email = message({ subject: "Pricing call" });
+    await capture([email]);
+    await database.exec("update public.crm_activity_events set subject = null");
+    const [before] = await storedActivities();
+
+    const { report } = await capture([email]);
+
+    expect(report).toMatchObject({ logged: 0, already_logged: 1 });
+    expect(before.subject).toBeNull();
+    expect(await storedActivities()).toEqual([
+      { ...before, subject: "Pricing call" },
+    ]);
+  });
+
+  it("leaves out a subject that only the database refuses", async () => {
+    await capture([message()]);
+    const [{ source_event_id }] = await storedActivities();
+
+    await fillSubjects(
+      [
+        {
+          source_event_id: String(source_event_id),
+          subject: "Patient name: Synthetic Person",
+        },
+      ],
+      query,
+    );
+
+    expect(await storedActivities()).toMatchObject([{ subject: null }]);
+  });
+
+  it.each([
+    ["a line feed", "email", "Pricing\ncall"],
+    ["a carriage return", "email", "Pricing\rcall"],
+    ["a next-line character", "email", "Pricing\u0085call"],
+    ["a paragraph separator", "email", "Pricing\u2029call"],
+    ["201 characters", "email", "a".repeat(201)],
+    ["a patient name", "email", "Patient name: x"],
+    ["no visible text", "email", " "],
+    ["a channel other than email", "note", "Pricing call"],
+  ])("refuses a stored subject with %s", async (_case, channel, subject) => {
+    await capture([message()]);
+
+    await expect(
+      database.query(
+        "update public.crm_activity_events set channel = $1, subject = $2",
+        [channel, subject],
+      ),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_activity_events_email_subject_check",
+    });
   });
 });
 

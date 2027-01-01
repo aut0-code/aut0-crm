@@ -14,6 +14,7 @@ const OMAR_ID = 102;
 const SALE_ID = 201;
 const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
 const RECEIVED_AT = "2026-01-05T10:00:00.000Z";
+const SUBJECT = "Pricing call";
 const REASON = "Omar confirmed by phone that he wrote it";
 
 type Fields = {
@@ -22,6 +23,7 @@ type Fields = {
   to?: string;
   cc?: string;
   at?: string;
+  subject?: string;
 };
 
 type Target = { contactId?: number; companyId?: number; reason?: string };
@@ -32,6 +34,7 @@ const message = ({
   to = SALES,
   cc,
   at = RECEIVED_AT,
+  subject = SUBJECT,
 }: Fields = {}) => ({
   id,
   labelIds: ["INBOX"],
@@ -42,6 +45,7 @@ const message = ({
       { name: "To", value: to },
       ...(cc ? [{ name: "Cc", value: cc }] : []),
       { name: "Message-ID", value: "<reply@mail.example.test>" },
+      { name: "Subject", value: subject },
     ],
   },
 });
@@ -176,6 +180,7 @@ describe("an email that names no single person", () => {
           direction,
           occurred_at: new Date(RECEIVED_AT),
           summary,
+          subject: SUBJECT,
           source_url: "https://mail.google.com/mail/u/0/#all/18c0000000000001",
           resolved_at: null,
           event_id: null,
@@ -185,6 +190,43 @@ describe("an email that names no single person", () => {
       expect(await deals()).toEqual([]);
     },
   );
+
+  it("holds an email whose subject names a patient without that subject", async () => {
+    const report = await capture({ subject: "Patient name: Synthetic Person" });
+
+    const items = await queueItems();
+    expect(report).toMatchObject({ logged: 0, held: 1 });
+    expect(items).toMatchObject([{ subject: null, resolved_at: null }]);
+    expect(JSON.stringify(items)).not.toContain("Synthetic Person");
+  });
+
+  it("fills the subject of an open item when the email is captured again", async () => {
+    await capture();
+    await database.exec("update public.crm_match_queue set subject = null");
+    const [before] = await queueItems();
+
+    await capture();
+
+    expect(before.subject).toBeNull();
+    expect(await queueItems()).toEqual([{ ...before, subject: SUBJECT }]);
+  });
+
+  it.each([
+    ["a line break", "Pricing\ncall"],
+    ["201 characters", "a".repeat(201)],
+    ["a patient name", "Patient name: x"],
+  ])("refuses a held subject with %s", async (_case, subject) => {
+    await capture();
+
+    await expect(
+      database.query("update public.crm_match_queue set subject = $1", [
+        subject,
+      ]),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_match_queue_subject_check",
+    });
+  });
 
   it("logs a direct unique reply for one person", async () => {
     const report = await capture({ from: JANE });
@@ -228,6 +270,44 @@ describe("an email that names no single person", () => {
   });
 });
 
+describe("a subject from a CRM member", () => {
+  it("is refused when logging an activity", async () => {
+    await capture({ from: JANE });
+    const [{ source_event_id }] = await events();
+    const activity = {
+      source: "gmail",
+      source_event_id: `${source_event_id}-2`,
+      channel: "email",
+      direction: "inbound",
+      occurred_at: RECEIVED_AT,
+      summary: "Received a sales email",
+      contact_id: OMAR_ID,
+    };
+    const logActivity = (fields: Record<string, unknown>) =>
+      asMember("select * from public.log_crm_activity($1::text::jsonb)", [
+        JSON.stringify({ ...activity, ...fields }),
+      ]);
+
+    await expect(logActivity({ subject: SUBJECT })).rejects.toMatchObject({
+      hint: "crm_activity_invalid",
+    });
+
+    expect(await logActivity({})).toMatchObject({ replayed: false });
+  });
+
+  it.each(["crm_activity_events", "crm_match_queue"])(
+    "is refused as a direct write to %s",
+    async (table) => {
+      await capture({ from: JANE });
+      await capture();
+
+      await expect(
+        asMember(`update public.${table} set subject = $1`, [SUBJECT]),
+      ).rejects.toMatchObject({ code: "42501" });
+    },
+  );
+});
+
 describe("resolving a held email", () => {
   it.each([
     [
@@ -251,6 +331,7 @@ describe("resolving a held email", () => {
     expect(otherEvents).toEqual([]);
     expect(event).toMatchObject({
       ...subject,
+      subject: SUBJECT,
       occurred_at: new Date(RECEIVED_AT),
       actor_type: "human",
       actor_sales_id: SALE_ID,
@@ -260,6 +341,7 @@ describe("resolving a held email", () => {
     expect(await queueItems()).toMatchObject([
       {
         event_id: event.id,
+        subject: SUBJECT,
         resolved_contact_id: subject.contact_id,
         resolved_company_id: subject.company_id,
         reason: REASON,
@@ -300,6 +382,17 @@ describe("resolving a held email", () => {
     expect(laterCopy).toMatchObject({ already_logged: 1, held: 0 });
     expect([await events(), await queueItems(), await deals()]).toEqual(before);
     expect(await participantIds()).toEqual([JANE_ID, OMAR_ID]);
+  });
+
+  it("keeps a resolved item as it was when the email is captured again", async () => {
+    await capture();
+    await resolve({ contactId: OMAR_ID });
+    await database.exec("update public.crm_match_queue set subject = null");
+    const before = await queueItems();
+
+    await capture();
+
+    expect(await queueItems()).toEqual(before);
   });
 
   it("opens one deal when interest is logged twice after resolution", async () => {

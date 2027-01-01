@@ -1,6 +1,7 @@
 import { z } from "../_vendor/esm/zod.js";
 import {
   addParticipants,
+  fillSubjects,
   holdParticipants,
   loadMessageStates,
   lockCapture,
@@ -12,6 +13,8 @@ import {
 } from "./gmailCaptureStore.ts";
 import { sha256Hex, type SyncEvent, type SyncStream } from "./googleSync.ts";
 import {
+  findTextReasons,
+  hasVisibleText,
   MAX_FUTURE_SKEW_MS,
   type Direction,
   type ParticipantRef,
@@ -35,6 +38,9 @@ const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\((?:[^()\\]|\\.)*\)/g;
 const GROUP_LABEL = /^[^@<>]*:/;
 const MAILBOX = /^(?:[^<>]*<([^<>]*)>|([^<>]*))$/;
 const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
+
+const MAX_SUBJECT_LENGTH = 200;
+const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
 
 const SUMMARIES = {
   inbound: {
@@ -64,6 +70,7 @@ type GmailMessage = z.infer<typeof gmailHeadersOnlySchema>;
 
 type Envelope = Pick<SalesSummaryRecord, "occurred_at" | "source_url"> & {
   source_event_id: string;
+  subject: string | null;
   copyKey: string;
   isSent: boolean;
   isReply: boolean;
@@ -94,6 +101,7 @@ export type GmailPage = {
  */
 export type EmailActivity = SalesSummaryRecord & {
   source_event_id: string;
+  subject: string | null;
   contact_id: number | null;
 };
 
@@ -101,7 +109,7 @@ export type EmailActivity = SalesSummaryRecord & {
  * Must store the activities through `query`, once per `source_event_id`: the
  * sync cursor moves past them. A held message is delivered again only when a new
  * copy of it arrives. It then lists every participant known so far, which must
- * replace those of the stored item.
+ * replace those of the stored item. Capture stores the subject of each item.
  */
 export type HoldForReview = (
   activities: readonly EmailActivity[],
@@ -143,6 +151,22 @@ const isExcluded = (message: GmailMessage): boolean =>
     BULK_PRECEDENCE.test(value),
   );
 
+const isSafeSubject = (text: string): boolean =>
+  hasVisibleText(text) && findTextReasons(text).length === 0;
+
+const readSubject = (message: GmailMessage): string | null => {
+  const [raw] = headerValues(message, "subject");
+  if (!raw || !isSafeSubject(raw)) return null;
+  // Code points, as PostgreSQL's length() counts them.
+  const subject = Array.from(raw.replace(/\s+/g, " "))
+    .slice(0, MAX_SUBJECT_LENGTH)
+    .join("")
+    .trim();
+  return isSafeSubject(subject) && !UNSTORABLE_CHAR.test(subject)
+    ? subject
+    : null;
+};
+
 const readEnvelope = async (
   { eventKey, payload }: SyncEvent,
   accountId: string,
@@ -157,6 +181,7 @@ const readEnvelope = async (
   const [messageId] = headerValues(message, "message-id");
   return {
     source_event_id: messageId ? await sha256Hex(messageId) : eventKey,
+    subject: readSubject(message),
     copyKey: await sha256Hex(`${accountId}:${message.id}`),
     occurred_at: new Date(message.internalDate).toISOString(),
     source_url: `${MESSAGE_URL_PREFIX}${message.id}`,
@@ -282,8 +307,9 @@ const mergeParticipants = (
 const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
   const [first, ...others] = copies.map(({ activity }) => activity);
   return others.reduce(
-    (merged, { contact_id, participant_ids }) => ({
+    (merged, { subject, contact_id, participant_ids }) => ({
       ...merged,
+      subject: merged.subject ?? subject,
       contact_id: merged.contact_id === contact_id ? contact_id : null,
       participant_ids: mergeParticipants(
         merged.participant_ids,
@@ -343,7 +369,7 @@ const readMessages = async (
   };
 };
 
-/** Turns each eligible message into one activity that holds none of its text or addresses. */
+/** Turns each eligible message into one activity that holds its screened subject but no other text or address. */
 export const translateGmailPage = async (
   page: GmailPage,
   query: Query,
@@ -415,6 +441,7 @@ const capturePage = async (
   }
   const unresolved = outcomes.filter((outcome) => typeof outcome !== "string");
   if (unresolved.length > 0) await holdForReview(unresolved, query);
+  await fillSubjects(messages.map(mergeCopies), query);
   const countOf = (name: "logged" | "already_logged" | "held") =>
     outcomes.filter((outcome) => outcome === name).length;
   return {

@@ -80,7 +80,7 @@ Each run sends the same items:
 - an email from the address that Blake and Casey share
 - an email from an unknown sender, and a private meeting with Jordan
 
-`--late` adds a new email from Jordan and a new meeting. Every subject, snippet, body, attachment, and meeting title, description and location holds a private detail that starts with `SENTINEL-<marker>`. So does the unknown sender's address, in lower case.
+`--late` adds a new email from Jordan and a new meeting. Every subject, snippet, body, attachment, and meeting title, description and location holds a private detail that starts with `SENTINEL-<marker>`. So does the unknown sender's address, in lower case. Each subject also names a patient, so the capture leaves it out.
 
 No CRM screen shows sent emails or a contact's whole timeline yet. This independent read therefore checks direction. It signs in as the ordinary member:
 
