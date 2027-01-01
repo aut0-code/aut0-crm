@@ -15,8 +15,11 @@ export type ReplySubject = {
   name: string | null;
 };
 
+export type ReplyChannel = "email" | "meeting";
+
 export type Reply = {
   id: Identifier;
+  channel: ReplyChannel;
   occurredAt: string;
   summary: string;
   sourceUrl: string | null;
@@ -34,7 +37,6 @@ export type InboundReply = Reply & {
   interest: ReplyInterest | null;
   source: string;
   sourceEventId: string;
-  channel: string;
   direction: string;
   companyId: Identifier | null;
   dealId: Identifier | null;
@@ -54,6 +56,7 @@ export type MatchRequest = {
 
 type ReplyRow = {
   id: Identifier;
+  channel: ReplyChannel;
   occurred_at: string;
   summary: string;
   source_url: string | null;
@@ -70,7 +73,6 @@ type EventRow = ReplyRow & {
   interest: InboundReply["interest"];
   source: string;
   source_event_id: string;
-  channel: string;
   direction: string;
   company_id: Identifier | null;
   deal_id: Identifier | null;
@@ -93,8 +95,8 @@ const ERROR_KEYS: Record<string, ReplyReviewErrorKey> = {
   crm_activity_conflict: "conflict",
 };
 
-const REPLY_COLUMNS = "id, occurred_at, summary, source_url";
-const EVENT_COLUMNS = `${REPLY_COLUMNS}, source, source_event_id, channel, direction, contact_id, company_id, deal_id, interest`;
+const REPLY_COLUMNS = "id, channel, occurred_at, summary, source_url";
+const EVENT_COLUMNS = `${REPLY_COLUMNS}, source, source_event_id, direction, contact_id, company_id, deal_id, interest`;
 
 const getOldestShown = () => subDays(new Date(), SHOWN_DAYS).toISOString();
 
@@ -108,11 +110,13 @@ const readCompanyNames = async (ids: Identifier[]) => {
 
 const toReply = ({
   id,
+  channel,
   occurred_at,
   summary,
   source_url,
 }: ReplyRow): Reply => ({
   id,
+  channel,
   occurredAt: occurred_at,
   summary,
   sourceUrl: source_url,
@@ -125,7 +129,7 @@ const selectHeld = (
   getSupabaseClient()
     .from("crm_match_queue")
     .select(columns, options)
-    .eq("direction", "inbound");
+    .or("direction.eq.inbound,channel.eq.meeting");
 
 const selectReplies = (
   columns: string,
@@ -196,7 +200,6 @@ export const fetchReplyReview = async (): Promise<ReplyReviewData> => {
       interest: row.interest,
       source: row.source,
       sourceEventId: row.source_event_id,
-      channel: row.channel,
       direction: row.direction,
       companyId: row.company_id,
       dealId: row.deal_id,
