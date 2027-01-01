@@ -12,7 +12,7 @@ import {
   type Opportunity,
 } from "./tools/manageOpportunity.ts";
 
-const MIGRATION = "20261231040000";
+const MIGRATION = "20270101011000";
 const MEMBER = "00000000-0000-4000-8000-000000000001";
 const ADA = 911;
 const BO = 912;
