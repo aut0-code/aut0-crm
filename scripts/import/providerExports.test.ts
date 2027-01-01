@@ -1184,17 +1184,30 @@ describe("i1-identity", () => {
       },
     );
 
-    it.each<[string, object]>([
-      ["no practice", { group_name: "", state: "Massachusetts" }],
-      ["another state", { city: "Testville 2", state: "NH" }],
-      ["another city", { city: "Elsewhere", state: "Massachusetts" }],
+    it.each<[string, object, string[]]>([
+      [
+        "no practice",
+        { group_name: "", state: "Massachusetts" },
+        ["SYN-P04", "SYN-P05"],
+      ],
+      [
+        "another state",
+        { city: "Testville 2", state: "NH" },
+        ["SYN-P04", "SYN-P05"],
+      ],
+      [
+        "another city",
+        { city: "Elsewhere", state: "Massachusetts" },
+        ["SYN-P04", "SYN-P05"],
+      ],
       [
         "an unreviewed name in another state",
         { group_name: "Synthetic Alder Birch", state: "NH" },
+        [],
       ],
     ])(
       "waits with every prospect without a Yes when the suppressed one is held for its text and has %s",
-      (_, cells) => {
+      (_, cells, accepted) => {
         const result = convertSheets({
           prospects: withCells(
             withCells(prospects, 4, { ...cells, phone: "", email: "" }),
@@ -1209,7 +1222,7 @@ describe("i1-identity", () => {
           codes: ["unreviewed_text"],
         });
         expect(result.held).toContainEqual(HELD_COLLEAGUE);
-        expect(result.resolved.accepted).toEqual(["SYN-P05"]);
+        expect(result.resolved.accepted).toEqual(accepted);
       },
     );
 

@@ -361,7 +361,8 @@ const readValues = (facts: readonly Fact[], header: CanonicalHeader) =>
   );
 
 type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
-type Prospect = Carrier & { codes: Set<HoldCode> };
+/** A held prospect with a `suppression` is still written, but only with those facts. */
+type Prospect = Carrier & { codes: Set<HoldCode>; suppression?: Fact[] };
 
 const findOwnCodes = (
   { cells }: SourceRow,
@@ -607,37 +608,99 @@ const addCodes = (
 const settle = (prospects: readonly Prospect[], isUnknown: CellCheck) =>
   holdDependents(shareCodes(prospects), isUnknown);
 
+const listWritten = (prospects: readonly Prospect[]): Prospect[] =>
+  prospects.flatMap((prospect) => {
+    if (isKept(prospect)) return [prospect];
+    const { suppression } = prospect;
+    return suppression ? [{ ...prospect, facts: suppression }] : [];
+  });
+
 const listReadSuppressions = (prospects: readonly Prospect[]) => {
-  const kept = prospects.filter(isKept);
-  const practices = resolvePractices(kept);
-  return kept
+  const written = listWritten(prospects);
+  const practices = resolvePractices(written);
+  return written
     .filter(mayBeSuppressed)
     .flatMap(({ source: { id } }) =>
       id !== null && practices.has(id) ? [id] : [],
     );
 };
 
+const PERSON_HEADERS: readonly CanonicalHeader[] = [
+  "Prospect ID",
+  "First Name",
+  "Last Name",
+  "NPI",
+  "Do Not Contact",
+];
+const PRACTICE_HEADERS: readonly CanonicalHeader[] = [
+  "Practice Name",
+  "Practice City",
+  "Practice State",
+  "Practice Phone",
+  "Practice Email",
+];
+
+/**
+ * The facts that carry a Yes without unreviewed text. None if the Yes may also be
+ * meant for a practice or channel that only the unreviewed text identifies.
+ */
+const findSuppression = ({ source, facts }: Prospect): Fact[] | undefined => {
+  const pick = (headers: readonly CanonicalHeader[]) =>
+    facts.filter(({ to }) => headers.includes(to));
+  const hasUnreviewed = (...headers: string[]) =>
+    headers.some((header) => isUnreviewed(source, header));
+
+  if (hasUnreviewed("facility_name", "group_name")) return undefined;
+  if (!hasUnreviewed("city", "state")) {
+    return pick([...PERSON_HEADERS, ...PRACTICE_HEADERS]);
+  }
+  return listChannels(source).length > 0 ? undefined : pick(PERSON_HEADERS);
+};
+
+const holdForSuppression = (
+  prospects: readonly Prospect[],
+  isWaiting: (prospect: Prospect) => boolean,
+) =>
+  addCodes(prospects, (prospect) =>
+    isKept(prospect) && isWaiting(prospect) ? ["held_suppression"] : [],
+  );
+
 /**
  * A Yes also closes the practices that only the CRM links its person to. So if the
- * validation costs the import a Yes, everybody without one waits for it.
+ * validation costs the import a Yes, everybody without one waits for it, and the Yes
+ * is written without its other facts. If that is not enough, nothing is written.
  */
 const holdForLostSuppressions = (
   validated: Prospect[],
   unvalidated: readonly Prospect[],
 ): Prospect[] => {
-  const read = listReadSuppressions(validated);
-  const isLost = listReadSuppressions(unvalidated).some(
-    (id) => !read.includes(id),
-  );
-  if (!isLost) return validated;
-  return settle(
-    addCodes(validated, (prospect) =>
-      isKept(prospect) && !mayBeSuppressed(prospect)
-        ? ["held_suppression"]
-        : [],
-    ),
+  const expected = listReadSuppressions(unvalidated);
+  const findLost = (prospects: readonly Prospect[]) => {
+    const read = new Set(listReadSuppressions(prospects));
+    return new Set(expected.filter((id) => !read.has(id)));
+  };
+  if (findLost(validated).size === 0) return validated;
+
+  const waiting = settle(
+    holdForSuppression(validated, (prospect) => !mayBeSuppressed(prospect)),
     isUnreviewed,
   );
+  // The resolver rejects an ID with two specialties, so its Yes was never read.
+  const isOwed =
+    (lost: ReadonlySet<string>) =>
+    ({ source: { id }, codes }: Prospect) =>
+      id !== null && lost.has(id) && !codes.has("multiple_facts");
+  const isLost = isOwed(findLost(waiting));
+  const carried = waiting.map((prospect) =>
+    isLost(prospect)
+      ? { ...prospect, suppression: findSuppression(prospect) }
+      : prospect,
+  );
+  const isIncomplete = carried.some(isOwed(findLost(carried)));
+  const hasOtherYes = listReadSuppressions(waiting).length > 0;
+  return hasOtherYes && !isIncomplete
+    ? carried
+    : holdForSuppression(waiting, () => true);
 };
 
 const toPhone = (text: string) =>
@@ -850,7 +913,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     outputs: {
       master: toCanonicalCsv(
         "master",
-        keptProspects.map(({ facts }) => facts),
+        listWritten(prospects).map(({ facts }) => facts),
       ),
       working: toCanonicalCsv(
         "working",

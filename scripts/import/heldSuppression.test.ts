@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   cpSync,
   mkdtempSync,
   readFileSync,
@@ -27,20 +28,35 @@ const FIXTURES = path.join(import.meta.dirname, "fixtures/provider-exports");
 const SCOPE = { source: "workbook", fixtureRunId: null };
 const EXPECTED = { prospects: 6, working: 4, suppressed: 2, missingNpi: 1 };
 
-// The CRM already links SYN-P04 to the practice of SYN-P03.
-const LINKED_MEMBER = `
-  with practice as (
-    insert into public.companies (name, city, state_abbr)
-    values ('Fixture Surgical Group', 'Testville', 'MA') returning id
-  ), member as (
+const PRACTICE = `
+  insert into public.companies (name, city, state_abbr)
+  values ('Fixture Surgical Group', 'Testville', 'MA')`;
+
+const linkMember = (lastName: string, npi: string) => `
+  with member as (
     insert into public.contacts (first_name, last_name, company_id)
-    select 'Synthetic', 'Dogwood', id from practice returning id, company_id
+    select 'Synthetic', '${lastName}', id from public.companies
+    where name = 'Fixture Surgical Group'
+    returning id, company_id
   ), identifier as (
     insert into public.contact_identifiers (contact_id, type, value)
-    select id, 'npi', '0000000204' from member
+    select id, 'npi', '${npi}' from member
   )
   insert into public.contact_company_memberships (contact_id, company_id, role)
   select id, company_id, 'provider' from member`;
+
+const SUPPRESSED_MEMBER = linkMember("Dogwood", "0000000204");
+
+// SYN-P03 as an earlier import of the fixtures stores it.
+const COLLEAGUE = `
+  ${linkMember("Cedar", "0000000203")};
+  insert into public.contact_sources (source, source_id, contact_id)
+  select 'workbook', 'SYN-P03', contact_id from public.contact_identifiers
+  where value = '0000000203';
+  insert into public.contact_channels (company_id, kind, value)
+  select id, kind, value from public.companies,
+    (values ('phone', '5550103'), ('email', 'group@example.com')) as channel(kind, value)
+  where name = 'Fixture Surgical Group'`;
 
 let template: PGliteInterface;
 let database: PGliteInterface;
@@ -48,7 +64,7 @@ let root: string;
 
 beforeAll(async () => {
   template = await createTestDatabase();
-  await template.exec(LINKED_MEMBER);
+  await template.exec(PRACTICE);
 }, 60_000);
 
 afterAll(() => template.close());
@@ -63,7 +79,16 @@ afterEach(async () => {
   await database.close();
 });
 
-const convertWithSuppressed = (cells: Record<string, string>) => {
+// A Yes that the import accepts, so that there is always something to apply.
+const OTHER_YES = { "SYN-P05": { do_not_contact: "Yes" } };
+
+const convertWithSuppressed = (
+  cells: Record<string, string>,
+  {
+    others = OTHER_YES,
+    firm,
+  }: { others?: Record<string, Record<string, string>>; firm?: string } = {},
+) => {
   const inputDir = path.join(root, "in");
   const outputDir = path.join(root, "out");
   cpSync(FIXTURES, inputDir, { recursive: true });
@@ -74,17 +99,20 @@ const convertWithSuppressed = (cells: Record<string, string>) => {
   );
   const changes: Record<string, Record<string, string>> = {
     "SYN-P04": cells,
-    // A Yes that the import accepts, so that there is always something to apply.
-    "SYN-P05": { do_not_contact: "Yes" },
+    ...others,
   };
   const rows = data.map((row) => ({ ...row, ...changes[row.prospect_id] }));
   writeFileSync(file, Papa.unparse(rows));
-  const { resolved } = convertProviderExports({ inputDir, outputDir });
+  if (firm) {
+    const links = path.join(inputDir, "prospect_firm_links.csv");
+    appendFileSync(links, `SYN-P04,${firm},RCM\n`);
+  }
+  const { resolved, held } = convertProviderExports({ inputDir, outputDir });
   const paths = {
     master: path.join(outputDir, "master.csv"),
     working: path.join(outputDir, "working.csv"),
   };
-  return { accepted: resolved.accepted, paths };
+  return { accepted: resolved.accepted, held, paths };
 };
 
 const apply = async (paths: { master: string; working: string }) => {
@@ -129,9 +157,16 @@ const countMemberRestrictions = async () => {
 };
 
 const WITHOUT_CHANNELS = { phone: "", email: "" };
+const UNREVIEWED_NAME = "Synthetic Alder Birch";
+const ROW_OF_P04 = 5;
 
-describe("a Do Not Contact of a person whom the CRM links to a colleague's practice", () => {
-  it.each<[string, Record<string, string>]>([
+const readRowOfP04 = ({ master }: { master: string }) =>
+  Papa.parse<Record<string, string>>(readFileSync(master, "utf8"), {
+    header: true,
+  }).data.find((row) => row["Prospect ID"] === "SYN-P04");
+
+describe("a Do Not Contact that is held for its text", () => {
+  const UNREVIEWED_PLACES: [string, Record<string, string>][] = [
     [
       "no practice and an unreviewed state",
       { group_name: "", state: "Massachusetts" },
@@ -149,26 +184,131 @@ describe("a Do Not Contact of a person whom the CRM links to a colleague's pract
       { city: "Elsewhere", state: "Massachusetts" },
     ],
     ["its practice and an unreviewed state", { state: "Massachusetts" }],
-  ])(
-    "leaves the colleague no eligible channel when its row is held with %s",
+  ];
+
+  it.each(UNREVIEWED_PLACES)(
+    "closes the channels that its CRM practice already has, with %s",
     async (_, cells) => {
-      const { accepted, paths } = convertWithSuppressed({
+      await database.exec(SUPPRESSED_MEMBER);
+      await database.exec(COLLEAGUE);
+      const { accepted, held, paths } = convertWithSuppressed({
         ...WITHOUT_CHANNELS,
         ...cells,
       });
 
       await apply(paths);
 
-      expect(await readColleagueChannels()).toEqual({ stored: 0, eligible: 0 });
-      expect(accepted).toEqual(["SYN-P05"]);
+      expect(await countMemberRestrictions()).toBe(1);
+      expect(await readColleagueChannels()).toEqual({ stored: 2, eligible: 0 });
+      expect(accepted).toEqual(["SYN-P04", "SYN-P05"]);
+      expect(held).toContainEqual({
+        file: "prospects",
+        row: ROW_OF_P04,
+        codes: ["unreviewed_text"],
+      });
     },
   );
 
+  it.each(UNREVIEWED_PLACES)(
+    "gives a colleague who is new to the CRM no channel, with %s",
+    async (_, cells) => {
+      await database.exec(SUPPRESSED_MEMBER);
+      const { paths } = convertWithSuppressed({
+        ...WITHOUT_CHANNELS,
+        ...cells,
+      });
+
+      await apply(paths);
+
+      expect(await countMemberRestrictions()).toBe(1);
+      expect(await readColleagueChannels()).toEqual({ stored: 0, eligible: 0 });
+    },
+  );
+
+  it("is written without its practice, place, score and specialty", () => {
+    const { paths } = convertWithSuppressed({
+      ...WITHOUT_CHANNELS,
+      city: "Testville 2",
+    });
+
+    const populated = Object.entries(readRowOfP04(paths) ?? {}).filter(
+      ([, value]) => value !== "",
+    );
+    expect(Object.fromEntries(populated)).toEqual({
+      "Prospect ID": "SYN-P04",
+      "First Name": "Synthetic",
+      "Last Name": "Dogwood",
+      NPI: "0000000204",
+      "Do Not Contact": "Yes",
+    });
+  });
+
+  it("closes the channels of a reviewed practice that the CRM does not link it to, if only its firm is unreviewed", async () => {
+    await database.exec(COLLEAGUE);
+    const { paths } = convertWithSuppressed({}, { firm: UNREVIEWED_NAME });
+
+    await apply(paths);
+
+    expect(await countMemberRestrictions()).toBe(1);
+    expect(await readColleagueChannels()).toEqual({ stored: 2, eligible: 0 });
+    expect(readFileSync(paths.master, "utf8")).not.toContain(UNREVIEWED_NAME);
+  });
+
+  it("does not cost the import another Yes whose firm has the name of a waiting practice", async () => {
+    await database.exec(SUPPRESSED_MEMBER);
+    await database.exec(COLLEAGUE);
+    const { accepted } = convertWithSuppressed(
+      { ...WITHOUT_CHANNELS, state: "Massachusetts" },
+      {
+        others: {
+          ...OTHER_YES,
+          "SYN-P02": { facility_name: "Fixture RCM Partners" },
+          "SYN-P08": { do_not_contact: "Yes" },
+        },
+      },
+    );
+
+    expect(accepted).toEqual(["SYN-P04", "SYN-P05", "SYN-P08"]);
+  });
+
+  it.each<[string, Record<string, string>, { others?: object }]>([
+    [
+      "its practice name is unreviewed",
+      { ...WITHOUT_CHANNELS, group_name: UNREVIEWED_NAME },
+      {},
+    ],
+    [
+      "its place is unreviewed and it has a phone",
+      { phone: "555-0199", email: "", state: "Massachusetts" },
+      {},
+    ],
+    [
+      "the import accepts no other Yes",
+      { ...WITHOUT_CHANNELS, group_name: "", state: "Massachusetts" },
+      { others: {} },
+    ],
+  ])("stops the import if %s", async (_, cells, options) => {
+    await database.exec(COLLEAGUE);
+    const { accepted, paths } = convertWithSuppressed(
+      cells,
+      options as Parameters<typeof convertWithSuppressed>[1],
+    );
+
+    await expect(apply(paths)).rejects.toMatchObject({
+      code: "no_accepted_rows",
+    });
+
+    expect(accepted).toEqual([]);
+  });
+});
+
+describe("a Do Not Contact that the import accepts", () => {
   it.each<[string, Record<string, string>]>([
     ["unchanged", {}],
     ["in a valid other state", { ...WITHOUT_CHANNELS, state: "NH" }],
     ["without a practice", { ...WITHOUT_CHANNELS, group_name: "" }],
   ])("closes the colleague's channels when its row is %s", async (_, cells) => {
+    await database.exec(SUPPRESSED_MEMBER);
     const { accepted, paths } = convertWithSuppressed(cells);
 
     await apply(paths);

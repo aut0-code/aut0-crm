@@ -79,7 +79,7 @@ A defective file stops the whole run with exit code 1, before anything is writte
 
 ## Exceptions
 
-A held prospect is in neither output file, and neither are its working rows. If an ID has several rows, a hold on one holds them all.
+A held prospect is in neither output file, except for a [`Yes` that a text check holds](#practices-firms-and-places), and neither are its working rows. If an ID has several rows, a hold on one holds them all.
 
 | Code | Meaning |
 | --- | --- |
@@ -94,7 +94,7 @@ A held prospect is in neither output file, and neither are its working rows. If 
 | `unreviewed_text` | The `facility_name`, `group_name`, `city`, `state` or `firm_name` does not have the [form of a name](#practices-firms-and-places). |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
-| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, a blank or unreviewed city or state as possibly the same place, and an unreviewed practice name as possibly any practice. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Neither exception applies, and every prospect without a `Yes` is held, if a [text check](#practices-firms-and-places) costs the import a `Yes`. |
+| `held_suppression` | Somebody else at the same practice has `Yes` in `do_not_contact`, but is held or is rejected by the resolver, for example for a malformed score. The import would not see that `Yes`, which closes every phone and email of the practice. An answer other than Yes, No or blank counts as a possible `Yes`, a blank or unreviewed city or state as possibly the same place, and an unreviewed practice name as possibly any practice. A prospect is not held for this if it has no phone and email, or if the import accepts another `Yes` at its practice. Neither exception applies, and every prospect without a `Yes` is held, if a [text check](#practices-firms-and-places) costs the import a `Yes`. Those with a `Yes` are held too if that [stops the import](#practices-firms-and-places). |
 | `held_prospect` | A working row of a held prospect. |
 
 The other codes only count. They hold nothing:
@@ -132,7 +132,14 @@ The list holds the specialties of the fixtures and the app, so a real one such a
 
 ### Practices, firms and places
 
-These values decide which practice the import finds, whose phone it is and which channels a `Yes` in `do_not_contact` closes. Blanking one could lose that `Yes`, so a value without the right form holds the prospect as `unreviewed_text`. It is in no output, and the private `held` list has its row. The CRM can link a person to another practice than the export does, and a `Yes` closes that one too. The converter cannot see the CRM, so if these checks or the [specialty](#specialties) check keep a `Yes` from the import, every prospect without a `Yes` is held as `held_suppression`. Correct the row with the `Yes` and convert again before an import. The checks are in `scripts/import/providerExportText.ts`:
+These values decide which practice the import finds, whose phone it is and which channels a `Yes` in `do_not_contact` closes. Blanking one could lose that `Yes`, so a value without the right form holds the prospect as `unreviewed_text`, and the private `held` list has its row.
+
+The CRM can link a person to another practice than the export does, and a `Yes` closes that one too. The converter cannot see the CRM. So if these checks or the [specialty](#specialties) check keep a `Yes` from the import, every prospect without a `Yes` is held as `held_suppression`, and the import still gets the `Yes`:
+
+- The held row is written to `master.csv` with only its ID, name, NPI and `Yes`, so the person is restricted and the channels of their CRM practices close. If its practice, city and state have the right form, they and its phone and email are written too. This is the one case in which a held prospect is in an output file.
+- Nothing is written, and the import stops with `no_accepted_rows`, if the practice name has the wrong form, if the city or state has and the row has a phone or email, or if the import accepts no other `Yes`. Without the unreviewed text, the first two could leave a practice or channel open that the `Yes` closes.
+
+Correct the row and convert again before an import, because a corrected export cannot be applied over an earlier batch. The checks are in `scripts/import/providerExportText.ts`:
 
 - `facility_name`, `group_name` and `firm_name` have at most 8 words and 80 characters, and only letters, digits, spaces and `& ' . , - / ( )`. One word is `firm` or in `ENTITY_WORDS`, such as Clinic or Partners.
 - `city` has at most 4 words and 40 characters, and only letters, spaces and `. ' -`.
@@ -190,7 +197,7 @@ One word that is not on the lists holds the prospect, whatever it means. So a re
 - The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. Read the sources in a preview before an import. Such a sentence in a `profile_summary` is not written, but it does not hold the prospect.
 
 - The resolver cannot see a held prospect. `held_namesake` and `held_suppression` hold what depends on one, so settle the held rows and convert again to release it.
-- `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import. Nor is a `Yes` that is held for another reason than a text check, of a person whom the CRM already links to a practice other than the one in the export.
+- `held_suppression` checks the resolver's result against an empty CRM. A `Yes` on a row that is rejected only because of records already in the CRM is not covered, so settle those rejections in the preview before an import. Nor is a `Yes` whose city or state does not have the right form, if the CRM has that practice under the same spelling but does not link the person to it. Nor is a `Yes` that is held for another reason than a text check, of a person whom the CRM already links to a practice other than the one in the export.
 - A row with the right number of cells in the wrong order cannot be detected.
 - `unverifiable_channel` also holds every prospect of a health system that lists one central number for several practices. Correct the export and convert again to release them.
 - A phone without an area code, or with an extension, does not match the same phone written without that difference.
