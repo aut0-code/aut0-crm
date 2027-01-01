@@ -36,6 +36,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_activity_participants": 0,
   "public.crm_match_queue": 0,
   "public.crm_activity_events": 1,
+  "public.crm_customer_setup_requests": 0,
   "public.crm_customer_setups": 1,
   "public.crm_customers": 0,
   "public.tasks": 2,
