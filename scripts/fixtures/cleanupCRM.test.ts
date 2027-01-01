@@ -26,6 +26,12 @@ const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "public.crm_campaign_messages": 0,
+  "public.crm_campaign_people": 0,
+  "public.crm_campaign_steps": 0,
+  "public.crm_campaign_decisions": 0,
+  "public.crm_campaign_preparers": 0,
+  "public.crm_campaigns": 0,
   "public.crm_delivery_attempts": 0,
   "public.crm_outreach_approval_decisions": 0,
   "public.crm_outreach_draft_recipients": 1,
@@ -55,6 +61,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.companies": 3,
   "public.tags": 0,
   "public.crm_import_batches": 0,
+  "public.crm_google_accounts": 0,
   "public.sales": 3,
   "public.user_invitations": 0,
   "auth.identities": 3,
@@ -159,6 +166,38 @@ const ADD_DELIVERY_ATTEMPT = `
   select draft_id, id, content_hash, 'claimed', '${RUN}'
   from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
 `;
+
+const addInbox = (salesId: string, runId: string | null) => `
+  insert into public.crm_google_accounts (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id)
+  select encode(sha256('member@example.invalid'), 'hex'), 'member@example.invalid', ${salesId}, '{}', 'reconnect_needed', now(), ${runId ? `'${runId}'` : "null"};
+`;
+
+const RUN_CAMPAIGN = `(select id from public.crm_campaigns where fixture_run_id = '${RUN}')`;
+const ADD_CAMPAIGN = `
+  insert into public.crm_campaigns (name, audience_filter, sending_account_ids, owner_sales_id, fixture_run_id)
+  select 'Run campaign', '{}', array_agg(account_id), ${memberOf(RUN)}, '${RUN}' from public.crm_google_accounts;
+  insert into public.crm_campaign_steps (campaign_id, step_order, day_offset, purpose, fixture_run_id)
+  values (${RUN_CAMPAIGN}, 1, 0, 'Introduce the service', '${RUN}');
+  insert into public.crm_campaign_people (campaign_id, contact_id, chosen_address, assigned_account_id, fixture_run_id)
+  select id, ${contactOf(RUN)}, 'provider@example.invalid', sending_account_ids[1], '${RUN}'
+  from public.crm_campaigns where fixture_run_id = '${RUN}';
+  insert into public.crm_campaign_messages (campaign_id, person_id, step_id, subject, body, fixture_run_id)
+  select person.campaign_id, person.id, step.id, 'Hello', 'Would a short call help?', '${RUN}'
+  from public.crm_campaign_people person join public.crm_campaign_steps step using (campaign_id);
+  insert into public.crm_campaign_decisions
+    (campaign_id, approval_round, content_hash, decision, decided_at, decider_user_id, decider_sales_id, fixture_run_id)
+  values (${RUN_CAMPAIGN}, 1, '${"a".repeat(64)}', 'approved', now(), '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
+  insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id, fixture_run_id)
+  values (${RUN_CAMPAIGN}, 'human', '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
+`;
+const CAMPAIGN_COUNTS = {
+  "public.crm_campaign_messages": 1,
+  "public.crm_campaign_people": 1,
+  "public.crm_campaign_steps": 1,
+  "public.crm_campaign_decisions": 1,
+  "public.crm_campaign_preparers": 1,
+  "public.crm_campaigns": 1,
+};
 
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
@@ -307,6 +346,8 @@ describe("previewCleanup", () => {
       insert into public.tags (name, color, fixture_run_id) values ('Run tag', 'red', '${RUN}');
       insert into public.deal_notes (deal_id, text, fixture_run_id) values (${dealOf(RUN)}, 'Run note', '${RUN}');
       insert into public.crm_customers (company_id, name, fixture_run_id) values (${companyOf(RUN)}, 'Run Practice', '${RUN}');
+      ${addInbox(memberOf(RUN), RUN)}
+      ${ADD_CAMPAIGN}
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -317,6 +358,7 @@ describe("previewCleanup", () => {
     expect(refusals).toEqual([]);
     expect(counts).toEqual({
       ...EXPECTED_PREVIEW,
+      ...CAMPAIGN_COUNTS,
       "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
@@ -326,6 +368,7 @@ describe("previewCleanup", () => {
       "crm_private.gmail_message_copies": 1,
       "crm_private.gmail_held_participants": 1,
       "public.crm_match_queue": 1,
+      "public.crm_google_accounts": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
       "public.crm_customers": 1,
@@ -618,6 +661,12 @@ describe("refusals", () => {
         (select id from public.contacts where fixture_run_id = '${RUN}')`,
       refusals: [crossRun("public.contact_restrictions")],
     },
+    {
+      name: "a run campaign that sends from an ordinary inbox",
+      plant: `${addInbox(ORDINARY_MEMBER, null)} ${ADD_CAMPAIGN}
+        update public.crm_campaign_people set assigned_account_id = null;`,
+      refusals: [crossRun("public.crm_campaigns")],
+    },
   ])("refuses $name", async ({ plant, refusals }) => {
     await withPlanted(plant, async () => {
       const preview = await previewUnchanged(RUN);
@@ -711,7 +760,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision, a delivery attempt and a second revision", async () => {
+  it("clears a run after a decision, a delivery attempt, a second revision and a campaign", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -721,6 +770,8 @@ describe("clearRun", () => {
       `
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
+      ${addInbox(memberOf(RUN), RUN)}
+      ${ADD_CAMPAIGN}
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
       )
@@ -736,6 +787,7 @@ describe("clearRun", () => {
 
         expect(status).toBe("cleared");
         expect(deleted).toMatchObject({
+          ...CAMPAIGN_COUNTS,
           "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
           "public.crm_outreach_draft_revisions": 2,
