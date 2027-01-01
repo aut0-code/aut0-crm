@@ -1,5 +1,6 @@
 -- Anyone can write a subject, so any mention of a patient, and any dispute word with a digit, is
--- refused. Keep in sync with supabase/functions/_shared/gmailCapture.ts.
+-- refused. Inpatient or outpatient before a business term, and "PT" as a time zone, are let through.
+-- Keep in sync with supabase/functions/_shared/gmailCapture.ts.
 create or replace function crm_private.is_email_subject(p_subject text)
 returns boolean
 language sql
@@ -9,7 +10,18 @@ as $$
   select length(p_subject) <= 200
     and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
     and crm_private.is_sales_summary(p_subject)
-    and p_subject !~* '(?<![a-z])(patients?|(?<!\d\s?([ap]\.?m\.?)?[\s(]{0,2})pts?)(?![a-z])'
+    and not exists (
+      select 1
+      from unnest(array[
+        '(?<!(^|[^a-z])(in|out))patient',
+        'patient(?!s?\s+((and|or)\s+(in|out)patient|(billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?)([^a-z]|$)))',
+        'patient.{0,200}(name|[:#=](?!\d))|name.{0,200}patient',
+        '(?<![a-z])((in|out)?pts?names?|(in|out)pts?|pts)(?![a-z])',
+        '(?<![a-z])(?<!(^|\D)(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2})pt(?![a-z])',
+        '(?<![a-z])pt(?![a-z])(?![\s).,;!?/|-]*($|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|(on|today|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|demo|call|meeting)([^a-z]|$)))'
+      ]) as patient_mention(pattern)
+      where p_subject ~* patient_mention.pattern
+    )
     and not (
       p_subject ~* '(?<![a-z])(claim|clm|dispute|appeal|idr|arbitration|eob|denial)'
       and p_subject ~ '\d'
