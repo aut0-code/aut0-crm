@@ -1678,6 +1678,12 @@ begin
     'company_id', p_company_id
   )) as logged;
 
+  update public.crm_activity_events as event
+  set subject = v_item.subject
+  where event.id = v_event_id
+    and event.subject is null
+    and v_item.subject is not null;
+
   if p_contact_id is not null then
     insert into public.crm_activity_participants (event_id, contact_id)
     values (v_event_id, p_contact_id)
