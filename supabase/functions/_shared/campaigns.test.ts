@@ -96,6 +96,17 @@ const addDeal = (id: number, stage: string, contactId: number) => `
   insert into public.deals (id, name, stage, contact_ids, signed_on, signature_evidence, lost_reason)
   values (${id}, 'Deal', '${stage}', '{${contactId}}',
     ${stage === "won" ? "current_date, 'Signed order form', null" : "null, null, 'No budget'"});`;
+const ONE_OF_EACH_EXCLUSION = `
+  ${addContact(201, "blocked@example.test")} ${restrict(201)}
+  ${addContact(202)}
+  ${addContact(203)} ${addCompany(301, "office@example.test", 203)}
+  ${addContact(204, "recent@example.test")} ${logActivity(204, 10)}
+  ${addContact(205, "busy@example.test")} ${addCampaign(401, "running", 205)}
+  ${addContact(206, "customer@example.test")} ${addDeal(501, "won", 206)}
+  ${addContact(207, "Same@Example.test")}
+  ${addContact(208, "same@example.test")}
+  ${addContact(209, "clean-one@example.test")}
+  ${addContact(210, "clean-two@example.test")}`;
 
 let database: PGlite;
 
@@ -330,16 +341,7 @@ describe("building the people list", () => {
       ${INBOXES.map(addInbox).join("")}
       update public.crm_campaigns
       set sending_account_ids = '{${INBOXES.map(inboxId)}}', daily_new_people = 20 where id = ${CAMPAIGN};
-      ${addContact(201, "blocked@example.test")} ${restrict(201)}
-      ${addContact(202)}
-      ${addContact(203)} ${addCompany(301, "office@example.test", 203)}
-      ${addContact(204, "recent@example.test")} ${logActivity(204, 10)}
-      ${addContact(205, "busy@example.test")} ${addCampaign(401, "running", 205)}
-      ${addContact(206, "customer@example.test")} ${addDeal(501, "won", 206)}
-      ${addContact(207, "Same@Example.test")}
-      ${addContact(208, "same@example.test")}
-      ${addContact(209, "clean-one@example.test")}
-      ${addContact(210, "clean-two@example.test")}
+      ${ONE_OF_EACH_EXCLUSION}
     `);
     const people = [
       person(207, "same@example.test", INBOXES[0]),
@@ -727,6 +729,337 @@ describe("building the people list", () => {
       await become("anon");
       expect(await move(RUN_CAMPAIGN, 201)).toBe("42501");
     });
+  });
+});
+
+describe("previewing the people list", () => {
+  const previewSql = (ids: string, campaign: number | null = null) =>
+    `select public.preview_campaign_people(${ids}, ${campaign}) as result`;
+  const preview = async (ids: number[], campaign: number | null = null) =>
+    (await rowsOf(previewSql(`'{${ids}}'`, campaign)))[0].result as {
+      included: Record<string, unknown>[];
+      excluded: Record<string, unknown>[];
+      excluded_counts: Record<string, number>;
+    };
+  const asReader = async (userId: string) => {
+    await become("authenticated", userId);
+    await database.exec("set transaction read only");
+  };
+  const EACH_ID = [201, 202, 203, 204, 205, 206, 207, 208, 209, 210];
+  const EACH_JUDGED = {
+    included: [
+      { contact_id: 207, chosen_address: "same@example.test" },
+      { contact_id: 209, chosen_address: "clean-one@example.test" },
+      { contact_id: 210, chosen_address: "clean-two@example.test" },
+    ],
+    excluded: [
+      { contact_id: 201, reason: "do_not_contact" },
+      { contact_id: 202, reason: "no_direct_address" },
+      { contact_id: 203, reason: "shared_address" },
+      { contact_id: 204, reason: "contacted_recently" },
+      { contact_id: 205, reason: "in_running_campaign" },
+      { contact_id: 206, reason: "closed_deal" },
+      { contact_id: 208, reason: "duplicate_address" },
+    ],
+    excluded_counts: {
+      do_not_contact: 1,
+      no_direct_address: 1,
+      shared_address: 1,
+      contacted_recently: 1,
+      in_running_campaign: 1,
+      closed_deal: 1,
+      duplicate_address: 1,
+    },
+  };
+
+  it("three synthetic contacts with one restricted give two included and name the restricted one, in a read-only transaction", async () => {
+    await database.exec(`
+      ${addContact(201, "blocked@example.test")} ${restrict(201)}
+      ${addContact(202, "one@example.test")}
+      ${addContact(203, "two@example.test")}`);
+    await asReader(MEMBER);
+
+    expect(await preview([201, 202, 203])).toEqual({
+      included: [
+        { contact_id: 202, chosen_address: "one@example.test" },
+        { contact_id: 203, chosen_address: "two@example.test" },
+      ],
+      excluded: [{ contact_id: 201, reason: "do_not_contact" }],
+      excluded_counts: {
+        do_not_contact: 1,
+        no_direct_address: 0,
+        shared_address: 0,
+        contacted_recently: 0,
+        in_running_campaign: 0,
+        closed_deal: 0,
+        duplicate_address: 0,
+      },
+    });
+  });
+
+  it("names the reason for each exclusion without a campaign, in the order asked and once per contact", async () => {
+    await database.exec(ONE_OF_EACH_EXCLUSION);
+    await asReader(MEMBER);
+
+    expect(await preview([...EACH_ID, 201, 209])).toEqual(EACH_JUDGED);
+    expect(
+      (await preview([208, 207])).included.map((row) => row.contact_id),
+    ).toEqual([208]);
+    expect(await preview([])).toMatchObject({ included: [], excluded: [] });
+  });
+
+  it("previews for a campaign what building its list then keeps and leaves out", async () => {
+    await database.exec(ONE_OF_EACH_EXCLUSION);
+    await become("authenticated", MEMBER);
+
+    const previewed = await preview(EACH_ID, CAMPAIGN);
+    const built = (
+      await rowsOf(
+        `select public.build_campaign_people(${CAMPAIGN}, '{${EACH_ID}}') as result`,
+      )
+    )[0].result;
+
+    expect(previewed).toEqual(EACH_JUDGED);
+    expect(built).toMatchObject({
+      included: previewed.included,
+      excluded: previewed.excluded_counts,
+    });
+  });
+
+  it("does not count a running campaign's own people against it", async () => {
+    await database.exec(
+      `${addContact(201, "busy@example.test")} ${addCampaign(401, "running", 201)}`,
+    );
+    await asReader(MEMBER);
+
+    expect((await preview([201], 401)).excluded).toEqual([]);
+    expect((await preview([201])).excluded).toEqual([
+      { contact_id: 201, reason: "in_running_campaign" },
+    ]);
+  });
+
+  it("judges a run member's contacts against their own run", async () => {
+    await database.exec(`
+      ${addContact(201, "run@example.test", RUN)}
+      ${addContact(202, "recent-run@example.test", RUN)}
+      insert into public.crm_activity_events
+        (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id, fixture_run_id)
+      values ('synthetic', 'run-event', 'email', 'outbound', now(), 'Sent an introduction', 202, 'human', 'synthetic', '${RUN}');`);
+    await asReader(RUN_MEMBER);
+
+    for (const campaign of [null, RUN_CAMPAIGN])
+      expect(await preview([201, 202], campaign)).toMatchObject({
+        included: [{ contact_id: 201, chosen_address: "run@example.test" }],
+        excluded: [{ contact_id: 202, reason: "contacted_recently" }],
+      });
+  });
+
+  it("refuses a bad list and anything outside the caller's scope", async () => {
+    await database.exec(`
+      ${addContact(201, "run@example.test", RUN)}
+      ${addContact(202, "new@example.test")}`);
+    await asReader(MEMBER);
+
+    const invalid = { code: "22023", hint: "crm_campaign_invalid" };
+    const notFound = { code: "P0002", hint: "crm_campaign_not_found" };
+    for (const [sql, failure] of [
+      [previewSql("null"), invalid],
+      [previewSql("'{202,null}'"), invalid],
+      [previewSql("'{{202},{202}}'"), invalid],
+      [previewSql("'{202}'", 999), notFound],
+      [previewSql("'{202}'", RUN_CAMPAIGN), notFound],
+      [previewSql("'{201,202}'"), { code: "42501" }],
+      [previewSql("'{202,999}'"), { code: "23503" }],
+    ] as const)
+      expect({ sql, failure: await failureOf(sql) }).toEqual({ sql, failure });
+
+    for (const [role, userId] of [["anon"], ["authenticated", NON_MEMBER]]) {
+      await become(role, userId);
+      expect({ role, code: await codeOf(previewSql("'{202}'")) }).toEqual({
+        role,
+        code: "42501",
+      });
+    }
+  });
+});
+
+describe("creating a campaign for an owner", () => {
+  const AGENT = "00000000-0000-4000-8000-000000000006";
+  const INBOX = "sales@example.test";
+  const LATER_INBOX = "later@example.test";
+  const addAgent = `
+    insert into auth.users (id, email, is_sso_user, raw_app_meta_data)
+    values ('${AGENT}', 'agent@example.test', true, '{"actor_type": "agent"}');`;
+  const changeInbox = (change: string, email = INBOX) =>
+    `update public.crm_google_accounts set ${change} where account_id = '${inboxId(email)}';`;
+  const create = (owner: number, rest = "'Spring practices'") =>
+    `select public.create_campaign_for_owner(${owner}, ${rest}) as id`;
+  const salesIdOf = async (userId: string) =>
+    Number((await rowsOf(`select ${memberId(userId)} as id`))[0].id);
+  const campaignCount = async () => {
+    await database.exec("reset role");
+    return (
+      await rowsOf("select count(*)::int as count from public.crm_campaigns")
+    )[0].count;
+  };
+
+  const callers: [string, () => Promise<void>, string][] = [
+    [
+      "an agent",
+      () => become("authenticated", AGENT, { actor_type: "agent" }),
+      AGENT,
+    ],
+    [
+      "a service caller acting for an agent",
+      async () => {
+        await become("service_role");
+        await database.exec("set local crm.audit_actor_type = 'agent'");
+      },
+      "system",
+    ],
+  ];
+  it.each(callers)(
+    "%s creates a draft owned by a connected teammate with that owner's inbox and is recorded as its preparer",
+    async (_caller, becomeCaller, actorId) => {
+      await database.exec(`
+        ${addAgent} ${addInbox(LATER_INBOX)} ${addInbox(INBOX)}
+        ${changeInbox("connected_at = now() - interval '1 day'")}`);
+      const owner = await salesIdOf(MEMBER);
+      await becomeCaller();
+
+      const [{ id }] = await rowsOf(
+        create(
+          owner,
+          `'Spring practices', '{"state": "TX"}', 'Book a short call'`,
+        ),
+      );
+
+      await database.exec("reset role");
+      expect(
+        await rowsOf(`
+          select name, audience_filter, goal, status, owner_sales_id, sending_account_ids, content_hash, fixture_run_id
+          from public.crm_campaigns where id = ${id}`),
+      ).toEqual([
+        {
+          name: "Spring practices",
+          audience_filter: { state: "TX" },
+          goal: "Book a short call",
+          status: "draft",
+          owner_sales_id: owner,
+          sending_account_ids: [inboxId(INBOX)],
+          content_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          fixture_run_id: null,
+        },
+      ]);
+      expect(
+        await rowsOf(
+          `select actor_type, actor_id from public.crm_campaign_preparers where campaign_id = ${id}`,
+        ),
+      ).toEqual([{ actor_type: "agent", actor_id: actorId }]);
+    },
+  );
+
+  const changeMember = (change: string) =>
+    `update auth.users set ${change} where id = '${MEMBER}';`;
+  it.each([
+    [
+      "is disabled",
+      `delete from public.crm_google_accounts where account_id = '${inboxId(INBOX)}';
+       update public.sales set disabled = true where user_id = '${MEMBER}';
+       ${addInbox(INBOX)}`,
+    ],
+    ["is banned", changeMember("banned_until = now() + interval '1 day'")],
+    ["is deleted", changeMember("deleted_at = now()")],
+    [
+      "is an agent",
+      changeMember(`raw_app_meta_data = '{"actor_type": "agent"}'`),
+    ],
+    [
+      "is an agent marked only by its CRM role",
+      changeMember(`raw_app_meta_data = '{"crm_role": "agent"}'`),
+    ],
+    [
+      "has no inbox",
+      `delete from public.crm_google_accounts where account_id = '${inboxId(INBOX)}';`,
+    ],
+    [
+      "must reconnect",
+      changeInbox("status = 'reconnect_needed', capabilities = '{}'"),
+    ],
+    [
+      "did not allow sending",
+      changeInbox(
+        "capabilities = '{https://www.googleapis.com/auth/gmail.readonly}'",
+      ),
+    ],
+    [
+      "belongs to another run",
+      `update public.sales set fixture_run_id = '${RUN}' where user_id = '${MEMBER}';`,
+    ],
+    [
+      "has an inbox only in another run",
+      changeInbox(`fixture_run_id = '${RUN}'`),
+    ],
+  ])("refuses an owner who %s", async (_name, change) => {
+    await database.exec(`${addAgent} ${addInbox(INBOX)}`);
+    const owner = await salesIdOf(MEMBER);
+    await become("authenticated", AGENT, { actor_type: "agent" });
+    expect(await failureOf(create(owner))).toBeNull();
+    await database.exec(`reset role; ${change}`);
+    await become("authenticated", AGENT, { actor_type: "agent" });
+
+    expect(await failureOf(create(owner))).toEqual({
+      code: "22023",
+      hint: "crm_campaign_owner_not_connected",
+    });
+  });
+
+  it("refuses an owner in another run exactly as it refuses an unknown one", async () => {
+    await database.exec(`
+      ${addInbox(INBOX)}
+      ${changeInbox(`owner_sales_id = ${memberId(RUN_MEMBER)}, fixture_run_id = '${RUN}'`)}`);
+    const runOwner = await salesIdOf(RUN_MEMBER);
+    await become("authenticated", RUN_MEMBER);
+    expect(await failureOf(create(runOwner))).toBeNull();
+
+    await become("authenticated", MEMBER);
+    const refusal = await errorOf(create(runOwner));
+    expect(refusal.code).toBe("22023");
+    expect(await errorOf(create(999_999))).toEqual(refusal);
+  });
+
+  it("refuses invalid settings without echoing them, and callers who are not members", async () => {
+    await database.exec(addInbox(INBOX));
+    const owner = await salesIdOf(MEMBER);
+    const before = await campaignCount();
+    await become("authenticated", MEMBER);
+
+    for (const rest of [
+      "null",
+      "''",
+      "' '",
+      `'${"n".repeat(121)}'`,
+      "'Spring', null",
+      "'Spring', '[]'",
+      "'Spring', '{}', 'Patient name: Jane Roe'",
+    ]) {
+      const sql = create(owner, rest);
+      expect({ sql, failure: await failureOf(sql) }).toEqual({
+        sql,
+        failure: { code: "22023", hint: "crm_campaign_invalid" },
+      });
+      expect((await errorOf(sql)).message).toBe("invalid campaign settings");
+    }
+
+    for (const [role, userId] of [["anon"], ["authenticated", NON_MEMBER]]) {
+      await become(role, userId);
+      for (const id of [owner, 999_999])
+        expect({ role, code: await codeOf(create(id)) }).toEqual({
+          role,
+          code: "42501",
+        });
+    }
+    expect(await campaignCount()).toBe(before);
   });
 });
 
