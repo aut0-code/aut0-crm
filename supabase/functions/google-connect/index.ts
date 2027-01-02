@@ -242,6 +242,7 @@ const unavailableProvider: GoogleOAuthProvider = {
   refreshGrant: refuse,
   revokeGrant: refuse,
   readWithGrant: refuse,
+  mintScopedAccessToken: refuse,
 };
 
 type ConsentCommand =

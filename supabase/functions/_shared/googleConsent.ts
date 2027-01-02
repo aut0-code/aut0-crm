@@ -99,6 +99,13 @@ type GoogleExchange = {
 
 type GoogleRefresh = { ok: true; grant: GoogleGrant };
 
+type ScopedToken = {
+  ok: true;
+  accessToken: string;
+  expiresAt: string;
+  scopes: readonly string[];
+};
+
 export type GoogleOAuthProvider = {
   exchangeCode(input: {
     code: string;
@@ -111,6 +118,11 @@ export type GoogleOAuthProvider = {
     accountEmail: string;
     grant: GoogleGrant;
   }): Promise<{ ok: true; data: unknown } | ProviderFailure>;
+  /** `scopes` is what Google granted, which can differ from `scope`. */
+  mintScopedAccessToken(
+    grant: GoogleGrant,
+    scope: string,
+  ): Promise<ScopedToken | ProviderFailure>;
 };
 
 type PendingConsentState = {
@@ -891,6 +903,49 @@ export const verifyRead = async (
     arrivedAt,
   );
   return connection;
+};
+
+export const getOwnDriveToken = async (
+  principal: Principal,
+  rawAccountEmail: string,
+  { config, provider, store }: GoogleConsentDeps,
+): Promise<{ accessToken: string; expiresAt: string }> => {
+  const person = requireHuman(principal);
+  const accountEmail = requireAccountEmail(rawAccountEmail);
+  const accountId = await toAccountId(accountEmail);
+  const openOwnGrant = async (revokedCredentialRef?: string) => {
+    const opened = await store.transact(async (tx) => {
+      await requireOwnAccount(tx, person, accountEmail, config);
+      const current = await openGrantInTx(
+        tx,
+        accountId,
+        "files",
+        config,
+        revokedCredentialRef,
+      );
+      if (current && current.connection.ownerSaleId !== person.saleId) {
+        throw new GoogleConsentError("account_owned_elsewhere");
+      }
+      return current;
+    });
+    if (!opened) throw new GoogleConsentError("reconnect_required");
+    return opened;
+  };
+
+  const { connection, grant } = await openOwnGrant();
+  const minted = await callProviderRedacted(() =>
+    provider.mintScopedAccessToken(grant, GOOGLE_CAPABILITIES.files),
+  );
+  const isRevoked = !minted.ok && minted.reason === "revoked";
+  // The account can be disconnected or change hands while Google answers.
+  await openOwnGrant(isRevoked ? connection.credentialRef : undefined);
+  if (!minted.ok) throw new GoogleConsentError("provider_error");
+
+  const { accessToken, expiresAt, scopes } = minted;
+  if (scopes.length !== 1 || scopes[0] !== GOOGLE_CAPABILITIES.files) {
+    throw new GoogleConsentError("scope_excessive");
+  }
+  return { accessToken, expiresAt };
 };
 
 export const disconnectConnection = async (

@@ -136,6 +136,7 @@ const provider = {
   refreshGrant: vi.fn(simulated.refreshGrant),
   revokeGrant: vi.fn(simulated.revokeGrant),
   readWithGrant: vi.fn(simulated.readWithGrant),
+  mintScopedAccessToken: vi.fn(simulated.mintScopedAccessToken),
 } satisfies GoogleOAuthProvider;
 
 let database: PGlite;
