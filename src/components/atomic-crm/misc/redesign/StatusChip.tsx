@@ -26,6 +26,7 @@ const CHIP_MEANINGS = {
   blocked: { tone: "red", marker: Ban },
   none: { tone: "grey", marker: CircleDashed },
   pending: { tone: "violet", marker: Clock },
+  "waiting-signature": { tone: "orange", marker: Clock },
   approved: { tone: "green", marker: Check },
   rejected: { tone: "grey", marker: X },
   draft: { tone: "grey", marker: Pencil },

@@ -335,6 +335,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/files.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/dealSideFilter.ts",
           "type": "registry:component"
         },
@@ -1599,6 +1603,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useCompanyFiles.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useCompanyDeals.ts",
           "type": "registry:component"
         },
@@ -1688,6 +1696,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/CompanyHeader.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/CompanyFiles.tsx",
           "type": "registry:component"
         },
         {

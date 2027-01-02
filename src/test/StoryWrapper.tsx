@@ -23,6 +23,7 @@ import type { Db } from "@/components/atomic-crm/providers/fakerest/dataGenerato
 import type {
   Company,
   Contact,
+  CrmFile,
   Deal,
   Sale,
 } from "@/components/atomic-crm/types";
@@ -64,6 +65,8 @@ export const createCrmDb = (overrides: Partial<Db> = {}): Db =>
     contact_notes: [],
     contacts: [],
     crm_activity_events: [],
+    crm_company_drive_folders: [],
+    crm_files: [],
     deal_notes: [],
     deals: [],
     sales: [baseSale],
@@ -138,6 +141,24 @@ export const buildDeal = (overrides: Partial<Deal> = {}): Deal => ({
   sales_id: 0,
   stage: "initial",
   updated_at: "2025-01-01T09:00:00.000Z",
+  ...overrides,
+});
+
+export const buildFile = (overrides: Partial<CrmFile> = {}): CrmFile => ({
+  agreement_set_at: null,
+  agreement_set_by_sales_id: null,
+  agreement_state: "none",
+  attached_at: "2025-01-01T09:00:00.000Z",
+  attached_by_sales_id: 0,
+  company_id: 1,
+  contact_id: null,
+  deal_id: null,
+  google_file_id: "synthetic-file-1",
+  id: 1,
+  mime_type: "application/vnd.google-apps.document",
+  name: "Acme agreement",
+  owner_account_id: "synthetic-account",
+  web_view_link: "https://docs.google.com/document/d/synthetic-file-1/edit",
   ...overrides,
 });
 

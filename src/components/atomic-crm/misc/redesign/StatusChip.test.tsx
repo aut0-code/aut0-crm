@@ -13,6 +13,12 @@ const CHIPS = [
   { meaning: "blocked", label: "Do not contact", tone: "red", icon: "ban" },
   { meaning: "none", label: "No channel", tone: "grey", icon: "circle-dashed" },
   { meaning: "pending", label: "Pending", tone: "violet", icon: "clock" },
+  {
+    meaning: "waiting-signature",
+    label: "Waiting for signature",
+    tone: "orange",
+    icon: "clock",
+  },
   { meaning: "approved", label: "Approved", tone: "green", icon: "check" },
   { meaning: "rejected", label: "Rejected", tone: "grey", icon: "x" },
   { meaning: "draft", label: "Draft", tone: "grey", icon: "pencil" },
