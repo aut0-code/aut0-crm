@@ -1,5 +1,6 @@
 // @vitest-environment node
 import type { PGlite } from "@electric-sql/pglite";
+import { createFakeDrive } from "../_shared/fakeDrive.ts";
 import {
   disconnectConnection,
   GOOGLE_CAPABILITIES,
@@ -31,11 +32,18 @@ vi.mock("../_vendor/esm/kysely.js", () => ({
   sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
     execute: (trx: Pick<PGlite, "query">) =>
       // The deployed Postgres driver decodes every bigint as a BigInt.
-      trx.query(
-        strings.reduce((text, part, index) => `${text}$${index}${part}`),
-        values,
-        { parsers: { [BIGINT_OID]: BigInt } },
-      ),
+      trx
+        .query(
+          strings.reduce((text, part, index) => `${text}$${index}${part}`),
+          values,
+          { parsers: { [BIGINT_OID]: BigInt } },
+        )
+        .catch(({ message, code, hint }) => {
+          // It also keeps the code and the hint of a Postgres error in `fields`.
+          throw Object.assign(new Error(message), {
+            fields: { message, code, hint },
+          });
+        }),
   }),
 }));
 vi.mock("../_shared/authentication.ts", async () => {
@@ -128,12 +136,14 @@ const MINTED = {
 
 const simulated = createTestGoogleProvider(() => NOW);
 const mintScopedAccessToken = vi.fn(simulated.mintScopedAccessToken);
+const refreshGrant = vi.fn(simulated.refreshGrant);
 
 let database: PGlite;
 let drive: typeof GoogleDrive;
 let store: GoogleConsentStore;
 let serve: (req: Request) => Promise<Response>;
 let logs: string[];
+let fakeDrive: ReturnType<typeof createFakeDrive>;
 
 const query = async (text: string, values: unknown[] = []) =>
   (await database.query<Record<string, unknown>>(text, values)).rows;
@@ -148,12 +158,13 @@ const connect = async (
   accountEmail: string,
   owner: string | null,
   scopes: readonly string[] = [...GOOGLE_READ_SCOPES, DRIVE],
+  grant = GRANT,
 ) => {
   const accountId = await toAccountId(accountEmail);
   const credentialRef = crypto.randomUUID();
   const ownerSaleId = owner ? await salesIdOf(owner) : undefined;
   await store.transact(async (tx) => {
-    await tx.put("credential", credentialRef, GRANT);
+    await tx.put("credential", credentialRef, grant);
     await tx.put("connection", accountId, {
       accountId,
       accountEmail,
@@ -200,7 +211,7 @@ const expectRefusal = async (
   expect(body).toEqual({ status, code, message: expect.any(String) });
   expect(response.status).toBe(status);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(JSON.stringify(body)).not.toContain("SYNTH-TEST");
+  expect(JSON.stringify(body)).not.toContain("SYNTH-");
 };
 
 beforeAll(async () => {
@@ -216,9 +227,10 @@ beforeAll(async () => {
     getConsentDeps: () => ({
       config: CONFIG,
       store,
-      provider: { ...simulated, mintScopedAccessToken },
+      provider: { ...simulated, mintScopedAccessToken, refreshGrant },
       now: () => NOW,
     }),
+    fetch: (...args) => fakeDrive.fetch(...args),
   });
   for (const { id, email, metadata = {}, secondary = [] } of MEMBERS) {
     await query(
@@ -244,6 +256,8 @@ beforeEach(async () => {
   mintScopedAccessToken
     .mockReset()
     .mockImplementation(simulated.mintScopedAccessToken);
+  refreshGrant.mockReset().mockImplementation(simulated.refreshGrant);
+  fakeDrive = createFakeDrive(GRANT.accessToken);
   logs = [];
   for (const level of ["debug", "error", "info", "log", "warn"] as const) {
     vi.spyOn(console, level).mockImplementation((...args) => {
@@ -256,7 +270,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  expect(logs.join("\n")).not.toContain("SYNTH-TEST");
+  expect(logs.join("\n")).not.toContain("SYNTH-");
   vi.restoreAllMocks();
 });
 
@@ -392,6 +406,367 @@ describe("picker_token", () => {
   });
 });
 
+describe("attach", () => {
+  const COMPANY = 401;
+  const OTHER_COMPANY = 402;
+  const RUN_COMPANY = 403;
+  const CONTACT = 411;
+  const OTHER_CONTACT = 412;
+  const DEAL = 421;
+  const OTHER_DEAL = 422;
+  const RUN = "run-attach";
+  const REFRESHED_TOKEN = "SYNTH-TEST-ACCESS-REFRESHED";
+  const FILE = {
+    id: "synthetic-file-1",
+    name: "Summit Ortho agreement",
+    mimeType: "application/vnd.google-apps.document",
+    webViewLink: "https://docs.google.com/document/d/synthetic-file-1/edit",
+    trashed: false,
+  };
+
+  const requestAttach = (input: object = {}, user = RILEY) =>
+    post(
+      user,
+      JSON.stringify({
+        action: "attach",
+        account_email: RILEY_EMAIL,
+        file_id: FILE.id,
+        company_id: COMPANY,
+        ...input,
+      }),
+    );
+
+  const storedFiles = () =>
+    query("select * from public.crm_files order by google_file_id");
+
+  const expectNothingStored = async () =>
+    expect(await storedFiles()).toEqual([]);
+
+  beforeAll(async () => {
+    await database.exec(`
+      insert into public.fixture_runs (run_id) values ('${RUN}');
+      insert into public.companies (id, name, fixture_run_id) values
+        (${COMPANY}, 'Summit Ortho', null), (${OTHER_COMPANY}, 'Lakeside Spine', null),
+        (${RUN_COMPANY}, 'Run Practice', '${RUN}');
+      insert into public.contacts (id, last_name, company_id) values
+        (${CONTACT}, 'Provider', ${COMPANY}), (${OTHER_CONTACT}, 'Other', ${OTHER_COMPANY});
+      insert into public.deals (id, name, company_id, stage) values
+        (${DEAL}, 'Pilot', ${COMPANY}, 'initial'), (${OTHER_DEAL}, 'Other pilot', ${OTHER_COMPANY}, 'initial');
+    `);
+  });
+
+  beforeEach(() => connect(RILEY_EMAIL, RILEY));
+
+  afterEach(() => database.exec("delete from public.crm_files"));
+
+  afterAll(() =>
+    database.exec(`
+      delete from public.deals where id in (${DEAL}, ${OTHER_DEAL});
+      delete from public.contacts where id in (${CONTACT}, ${OTHER_CONTACT});
+      delete from public.companies where id in (${COMPANY}, ${OTHER_COMPANY}, ${RUN_COMPANY});
+      delete from public.fixture_runs where run_id = '${RUN}';
+    `),
+  );
+
+  it("reads only the picked file", async () => {
+    fakeDrive.addFile(FILE);
+    fakeDrive.addFile({ ...FILE, id: "synthetic-file-2", name: "Not picked" });
+
+    const response = await requestAttach({
+      deal_id: DEAL,
+      contact_id: CONTACT,
+    });
+
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(
+      fakeDrive.requests.map(({ method, url, token }) => ({
+        method,
+        address: `${url.origin}${url.pathname}`,
+        params: Object.fromEntries(url.searchParams),
+        token,
+      })),
+    ).toEqual([
+      {
+        method: "GET",
+        address: `https://www.googleapis.com/drive/v3/files/${FILE.id}`,
+        params: {
+          fields: "id,name,mimeType,webViewLink,trashed",
+          supportsAllDrives: "true",
+        },
+        token: GRANT.accessToken,
+      },
+    ]);
+    const expected = {
+      google_file_id: FILE.id,
+      name: FILE.name,
+      mime_type: FILE.mimeType,
+      web_view_link: FILE.webViewLink,
+      owner_account_id: await toAccountId(RILEY_EMAIL),
+      company_id: COMPANY,
+      deal_id: DEAL,
+      contact_id: CONTACT,
+      agreement_state: "none",
+      attached_by_sales_id: await salesIdOf(RILEY),
+    };
+    const stored = await storedFiles();
+    expect(stored).toEqual([expect.objectContaining(expected)]);
+    const { data } = JSON.parse(text);
+    expect(data).toMatchObject({ ...expected, id: stored[0].id });
+    expect(data).not.toHaveProperty("fixture_run_id");
+    expect(text).not.toContain("SYNTH-");
+    expect(logs).toEqual(['google-drive {"outcome":"ok"}']);
+  });
+
+  it("refuses a typed file ID the person cannot open", async () => {
+    fakeDrive.addFile(FILE);
+
+    await expectRefusal(
+      await requestAttach({ file_id: "typed-by-hand-1" }),
+      404,
+      "file_unavailable",
+    );
+
+    expect(fakeDrive.requests).toHaveLength(1);
+    await expectNothingStored();
+    expect(logs).toEqual([
+      'google-drive {"outcome":"refused","code":"file_unavailable"}',
+    ]);
+  });
+
+  it("refuses a file Google forbids", async () => {
+    fakeDrive.addFile(FILE);
+    fakeDrive.failNext(403);
+
+    await expectRefusal(await requestAttach(), 404, "file_unavailable");
+    await expectNothingStored();
+  });
+
+  it.each([
+    ["a file in the trash", { trashed: true }, 404, "file_unavailable"],
+    ["another file", { id: "synthetic-file-2" }, 404, "file_unavailable"],
+    [
+      "a link to a lookalike host",
+      { webViewLink: "https://drive.google.com.evil.example/file/d/1" },
+      422,
+      "link_refused",
+    ],
+    [
+      "a link that hides its host",
+      { webViewLink: "https://docs.google.com@evil.example/file/d/1" },
+      422,
+      "link_refused",
+    ],
+    [
+      "a link without https",
+      { webViewLink: "http://docs.google.com/document/d/1" },
+      422,
+      "link_refused",
+    ],
+    ["no link", { webViewLink: undefined }, 422, "link_refused"],
+  ])(
+    "stores nothing when Google returns %s",
+    async (_name, change, status, code) => {
+      fakeDrive.addFile({ ...FILE, ...change }, FILE.id);
+
+      await expectRefusal(await requestAttach(), status, code);
+      await expectNothingStored();
+    },
+  );
+
+  it("refreshes once after Google refuses the token", async () => {
+    refreshGrant.mockResolvedValue({
+      ok: true,
+      grant: { ...GRANT, accessToken: REFRESHED_TOKEN },
+    });
+    fakeDrive.addFile(FILE);
+    fakeDrive.acceptToken(REFRESHED_TOKEN);
+
+    const response = await requestAttach();
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("SYNTH-");
+    expect(
+      fakeDrive.requests.map(({ url, token }) => [url.pathname, token]),
+    ).toEqual([
+      [`/drive/v3/files/${FILE.id}`, GRANT.accessToken],
+      [`/drive/v3/files/${FILE.id}`, REFRESHED_TOKEN],
+    ]);
+    expect(await storedFiles()).toHaveLength(1);
+  });
+
+  it("gives up when Google refuses the refreshed token too", async () => {
+    fakeDrive.addFile(FILE);
+    fakeDrive.acceptToken("no-token-is-accepted");
+
+    await expectRefusal(await requestAttach(), 502, "provider_error");
+    expect(fakeDrive.requests).toHaveLength(2);
+    await expectNothingStored();
+  });
+
+  it.each([429, 500])("hides Google's %i answer", async (status) => {
+    fakeDrive.addFile(FILE);
+    fakeDrive.failNext(status);
+
+    await expectRefusal(await requestAttach(), 502, "provider_error");
+    expect(fakeDrive.requests).toHaveLength(1);
+    await expectNothingStored();
+  });
+
+  it("hides the cause when the request to Google fails", async () => {
+    vi.spyOn(fakeDrive, "fetch").mockRejectedValue(
+      new Error(GRANT.accessToken),
+    );
+
+    await expectRefusal(await requestAttach(), 502, "provider_error");
+    await expectNothingStored();
+  });
+
+  it("checks the account before asking Google", async () => {
+    const expired = { ...GRANT, expiresAt: NOW.toISOString() };
+    await connect(SAM_EMAIL, SAM);
+    await connect(SHARED, SAM, undefined, expired);
+    await connect(DESIGNATED, null, undefined, expired);
+
+    await expectRefusal(
+      await requestAttach({ account_email: SAM_EMAIL }),
+      403,
+      "account_not_designated",
+    );
+    await expectRefusal(
+      await requestAttach({ account_email: SHARED }),
+      409,
+      "account_owned_elsewhere",
+    );
+    await expectRefusal(
+      await requestAttach({ account_email: DESIGNATED }, APPROVER),
+      409,
+      "account_owned_elsewhere",
+    );
+    expect(refreshGrant).not.toHaveBeenCalled();
+    expect(fakeDrive.requests).toEqual([]);
+    await expectNothingStored();
+  });
+
+  it("asks Google nothing when the account changes hands after the first check", async () => {
+    await connect(SHARED, RILEY);
+    const transact = store.transact;
+    vi.spyOn(store, "transact").mockImplementationOnce(async (work) => {
+      const result = await transact(work);
+      await query("delete from public.crm_google_accounts");
+      await connect(SHARED, SAM);
+      return result;
+    });
+
+    await expectRefusal(
+      await requestAttach({ account_email: SHARED }),
+      409,
+      "account_owned_elsewhere",
+    );
+    expect(fakeDrive.requests).toEqual([]);
+  });
+
+  it("refuses an account without Drive access before asking Google", async () => {
+    await connect(RILEY_EMAIL, RILEY, GOOGLE_READ_SCOPES);
+
+    await expectRefusal(await requestAttach(), 403, "capability_missing");
+    expect(fakeDrive.requests).toEqual([]);
+  });
+
+  it("stores nothing when the account is disconnected while Google answers", async () => {
+    fakeDrive.addFile(FILE);
+    const answer = fakeDrive.fetch;
+    vi.spyOn(fakeDrive, "fetch").mockImplementation(async (...args) => {
+      await query(
+        `update public.crm_google_accounts
+         set status = 'disconnected', capabilities = '{}', disconnected_at = now()`,
+      );
+      return answer(...args);
+    });
+
+    await expectRefusal(await requestAttach(), 403, "capability_missing");
+    await expectNothingStored();
+  });
+
+  it.each([
+    ["an empty file ID", { file_id: "" }],
+    ["a short file ID", { file_id: "short" }],
+    ["a path as file ID", { file_id: "../files/synthetic-file-1" }],
+    ["a query in the file ID", { file_id: "synthetic-file-1?q=1" }],
+    ["a line break in the file ID", { file_id: "synthetic-file-1\n" }],
+    ["a company that is not a number", { company_id: "401" }],
+    ["a fractional company", { company_id: 401.5 }],
+    ["a name from the browser", { name: "Chosen by the browser" }],
+  ])("refuses %s before asking Google", async (_name, input) => {
+    fakeDrive.addFile(FILE);
+
+    await expectRefusal(await requestAttach(input), 400, "invalid_input");
+    expect(fakeDrive.requests).toEqual([]);
+    await expectNothingStored();
+  });
+
+  it.each([
+    [
+      "Patient name: Synthetic Person",
+      "application/vnd.google-apps.document",
+      "Document",
+    ],
+    [
+      "Offer brief.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "Offer brief",
+    ],
+    [
+      "Comments: quarterly planning",
+      "application/vnd.google-apps.document",
+      "Document",
+    ],
+    ["Comments: quarterly planning.pdf", "application/pdf", "PDF"],
+    ["Sub\u200bject: quarterly planning", "application/x-synthetic", "File"],
+    ["\u200b", "application/vnd.google-apps.spreadsheet", "Spreadsheet"],
+    ["\u200b.pdf", "application/pdf", "PDF"],
+    ["Offer brief.docx", "application/vnd.google-apps.document", "Document"],
+    ["Team comments.PDF", "application/pdf", "Team comments"],
+  ])("stores %j (%s) as %s", async (name, mimeType, storedName) => {
+    fakeDrive.addFile({ ...FILE, name, mimeType });
+
+    const text = await (await requestAttach()).text();
+
+    expect(JSON.parse(text).data.name).toBe(storedName);
+    expect(text).not.toContain(name);
+    expect(logs.join("\n")).not.toContain(name);
+    expect(await storedFiles()).toMatchObject([{ name: storedName }]);
+  });
+
+  it.each([
+    ["an unknown company", { company_id: 499 }, 404, "company_not_found"],
+    [
+      "a company of a test run",
+      { company_id: RUN_COMPANY },
+      404,
+      "company_not_found",
+    ],
+    [
+      "a deal of another company",
+      { deal_id: OTHER_DEAL },
+      400,
+      "invalid_input",
+    ],
+    [
+      "a contact of another company",
+      { contact_id: OTHER_CONTACT },
+      400,
+      "invalid_input",
+    ],
+  ])("refuses %s", async (_name, input, status, code) => {
+    fakeDrive.addFile(FILE);
+
+    await expectRefusal(await requestAttach(input), status, code);
+    await expectNothingStored();
+  });
+});
+
 describe("google-drive requests", () => {
   it("refuses an agent session", async () => {
     await expectRefusal(
@@ -427,6 +802,7 @@ describe("google-drive requests", () => {
   it("answers 503 until the deployment provides Google access", async () => {
     const unconfigured = drive.createGoogleDriveHandler({
       getConsentDeps: drive.unavailableConsent,
+      fetch: fakeDrive.fetch,
     });
     const body = JSON.stringify({
       action: "picker_token",

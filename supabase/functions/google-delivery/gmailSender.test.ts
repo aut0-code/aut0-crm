@@ -26,6 +26,7 @@ const API_PATH = "/gmail/v1/users/me/";
 const REPLACED_MESSAGE_ID = "<CAReplaced+Id@mail.example.test>";
 const SENT_ID = "18c00000000000aa";
 const THREAD_ID = "18c00000000000bb";
+const DELIVERY_KEY = "a".repeat(64);
 const CONSOLE_METHODS = ["debug", "error", "info", "log", "warn"] as const;
 
 const EMAIL: RawPlainTextEmailInput = {
@@ -33,6 +34,7 @@ const EMAIL: RawPlainTextEmailInput = {
   to: JANE,
   subject: SUBJECT,
   body: `${MARKER} body`,
+  deliveryKey: DELIVERY_KEY,
 };
 
 type GmailHeader = { name: string; value: string };
@@ -254,6 +256,7 @@ describe("buildRawPlainTextEmail", () => {
       { name: "From", value: `Synthetic Sales <${SALES}>` },
       { name: "To", value: `Jane Doe <${JANE}>` },
       { name: "Subject", value: SUBJECT },
+      { name: "X-Aut0-Ref", value: DELIVERY_KEY },
       { name: "MIME-Version", value: "1.0" },
       { name: "Content-Type", value: 'text/plain; charset="UTF-8"' },
       { name: "Content-Transfer-Encoding", value: "base64" },
@@ -278,6 +281,7 @@ describe("buildRawPlainTextEmail", () => {
       "From",
       "To",
       "Subject",
+      "X-Aut0-Ref",
       "MIME-Version",
       "Content-Type",
       "Content-Transfer-Encoding",
@@ -647,6 +651,7 @@ describe("createGmailSender", () => {
         accountId: ACCOUNT_ID,
         to: JANE,
         subject: SUBJECT,
+        deliveryKey: DELIVERY_KEY,
         claimedAt: CLAIMED_AT,
         ...overrides,
       });
@@ -658,6 +663,7 @@ describe("createGmailSender", () => {
       at = SENT_AT,
       labelIds = ["SENT"],
       messageId = "<sent@mail.example.test>",
+      deliveryKey = DELIVERY_KEY,
       extraHeaders = [] as GmailHeader[],
     } = {}) =>
       mailbox.store({
@@ -670,6 +676,7 @@ describe("createGmailSender", () => {
             { name: "To", value: to },
             { name: "Subject", value: subject },
             { name: "Message-ID", value: messageId },
+            { name: "X-Aut0-Ref", value: deliveryKey },
             ...extraHeaders,
           ],
         },
@@ -790,6 +797,7 @@ describe("createGmailSender", () => {
         "Bcc",
         "Subject",
         "Message-ID",
+        "X-Aut0-Ref",
       ]);
     });
 
@@ -829,6 +837,8 @@ describe("createGmailSender", () => {
       ["with a longer subject", { subject: `Re: ${SUBJECT}` }],
       ["outside Sent", { labelIds: ["INBOX"] }],
       ["without a Message-ID", { messageId: "" }],
+      ["without a delivery key", { deliveryKey: "" }],
+      ["with the key of another attempt", { deliveryKey: "b".repeat(64) }],
     ])("does not match a message %s", async (_, message, overrides) => {
       storeSent(message);
 
