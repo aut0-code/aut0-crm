@@ -180,6 +180,7 @@ export const RUN_TABLES = [
   marked("public.tags"),
   marked("public.crm_import_batches"),
   marked("public.crm_google_accounts", "account_id"),
+  marked("public.crm_google_sync_schedule"),
   marked("crm_private.assistant_requests"),
   marked("public.sales"),
   accountRow("public.user_invitations", "user_id"),

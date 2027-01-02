@@ -75,6 +75,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.tags": 0,
   "public.crm_import_batches": 0,
   "public.crm_google_accounts": 0,
+  "public.crm_google_sync_schedule": 0,
   "crm_private.assistant_requests": 0,
   "public.sales": 3,
   "public.user_invitations": 0,
@@ -766,6 +767,11 @@ describe("refusals", () => {
         update public.crm_campaign_people set assigned_account_id = null;`,
       refusals: [crossRun("public.crm_campaigns")],
     },
+    {
+      name: "a workspace capture schedule switched by a run member",
+      plant: `update public.crm_google_sync_schedule set updated_by_sales_id = ${memberOf(RUN)} where fixture_run_id is null`,
+      refusals: [crossRun("public.crm_google_sync_schedule")],
+    },
   ])("refuses $name", async ({ plant, refusals }) => {
     await withPlanted(plant, async () => {
       const preview = await previewUnchanged(RUN);
@@ -924,6 +930,24 @@ describe("clearRun", () => {
         ]);
       },
     );
+  });
+
+  it("clears a run's capture schedule and keeps the one of another run and of the workspace", async () => {
+    const addSchedule = (runId: string) => `
+      insert into public.crm_google_sync_schedule (updated_by_sales_id, fixture_run_id)
+      values (${memberOf(runId)}, '${runId}');
+    `;
+    await withPlanted(addSchedule(RUN) + addSchedule(OTHER_RUN), async () => {
+      const { status, deleted } = await clear(RUN, autocommitting());
+
+      expect(status).toBe("cleared");
+      expect(deleted["public.crm_google_sync_schedule"]).toBe(1);
+      expect(
+        await rowsOf(
+          "select fixture_run_id from public.crm_google_sync_schedule order by 1",
+        ),
+      ).toEqual([{ fixture_run_id: OTHER_RUN }, { fixture_run_id: null }]);
+    });
   });
 
   const inboxLimits = () =>
