@@ -15,6 +15,9 @@ const MINUTE_MS = 60_000;
 const SUMMARY = "Confirmed the walkthrough for Wednesday";
 const PATIENT_TEXT = "Patient name Pat Sample, date of birth 01/02/1990";
 const REFUSAL = "Not saved: leave out patient, claim and account details.";
+const ALREADY_SAVED =
+  "This call is already in the timeline with its earlier details. Save again only to log another call.";
+const FAILURE = "The call could not be saved. Try again.";
 
 type LogContactActivity = ReturnType<
   typeof createDataProvider
@@ -142,7 +145,7 @@ describe("contact activity composer", () => {
       .poll(readTimeline)
       .toEqual([
         expect.stringContaining("Met at the fair"),
-        expect.stringContaining(SUMMARY),
+        expect.stringMatching(`^Jane Doe received a call.*${SUMMARY}`),
       ]);
     expect(await readCalls()).toMatchObject([
       {
@@ -154,19 +157,24 @@ describe("contact activity composer", () => {
     expect((await readContact()).last_seen).toBe(last_seen);
   });
 
-  it("refuses patient details, keeps the text and names what to leave out", async () => {
-    const { readCalls } = await renderContact();
+  it.each([PATIENT_TEXT, "Patient Pat Sample, born 01/02/1990"])(
+    "refuses patient details, keeps the text and names what to leave out: %s",
+    async (text) => {
+      const { readCalls } = await renderContact();
 
-    await tab("Log a call").click();
-    await whatHappened.fill(PATIENT_TEXT);
-    await saveCall.click();
+      await tab("Log a call").click();
+      await whatHappened.fill(text);
+      await saveCall.click();
 
-    await expect.element(page.getByRole("alert")).toHaveTextContent(REFUSAL);
-    await expect.element(whatHappened).toHaveValue(PATIENT_TEXT);
-    await expect.element(whatHappened).toHaveAttribute("aria-invalid", "true");
-    await expect.element(whatHappened).toHaveFocus();
-    expect(await readCalls()).toEqual([]);
-  });
+      await expect.element(page.getByRole("alert")).toHaveTextContent(REFUSAL);
+      await expect.element(whatHappened).toHaveValue(text);
+      await expect
+        .element(whatHappened)
+        .toHaveAttribute("aria-invalid", "true");
+      await expect.element(whatHappened).toHaveFocus();
+      expect(await readCalls()).toEqual([]);
+    },
+  );
 
   it.each([
     {
@@ -223,9 +231,7 @@ describe("contact activity composer", () => {
       await tab("Log a call").click();
       await whatHappened.fill(SUMMARY);
       await saveCall.click();
-      await expect
-        .element(page.getByRole("alert"))
-        .toHaveTextContent("The call could not be saved. Try again.");
+      await expect.element(page.getByRole("alert")).toHaveTextContent(FAILURE);
       await expect.element(whatHappened).toHaveValue(SUMMARY);
       return contact;
     };
@@ -240,6 +246,37 @@ describe("contact activity composer", () => {
       expect(await readCalls()).toHaveLength(1);
     });
 
+    it("keeps a text reworded before the retry, says the earlier one is saved, and lets the person log another", async () => {
+      const reworded = "Confirmed the walkthrough for Friday";
+      const { readCalls } = await logWithLostAnswer();
+
+      await whatHappened.fill(reworded);
+      await saveCall.click();
+
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent(ALREADY_SAVED);
+      await expect.element(whatHappened).toHaveValue(reworded);
+      await expect
+        .poll(readTimeline)
+        .toEqual([
+          expect.stringContaining(SUMMARY),
+          expect.stringContaining("Met at the fair"),
+        ]);
+      await expect
+        .element(page.getByText("Call saved"))
+        .not.toBeInTheDocument();
+      expect(await readCalls()).toHaveLength(1);
+
+      await saveCall.click();
+
+      await expect.element(page.getByText("Call saved")).toBeVisible();
+      expect((await readCalls()).map(({ summary }) => summary)).toEqual([
+        reworded,
+        SUMMARY,
+      ]);
+    });
+
     it("shows the saved call when the retry has other details, and lets the person log another", async () => {
       const { readCalls } = await logWithLostAnswer();
 
@@ -248,9 +285,7 @@ describe("contact activity composer", () => {
 
       await expect
         .element(page.getByRole("alert"))
-        .toHaveTextContent(
-          "This call is already in the timeline with its earlier details. Save again only to log another call.",
-        );
+        .toHaveTextContent(ALREADY_SAVED);
       await expect.poll(readTimeline).toHaveLength(2);
       expect(await readCalls()).toHaveLength(1);
 
@@ -262,6 +297,37 @@ describe("contact activity composer", () => {
         "spoke",
       ]);
     });
+  });
+
+  it("shows a failed save on the Note tab, and keeps the call for a retry", async () => {
+    let fail = () => {};
+    const isFailed = new Promise<void>((resolve) => (fail = resolve));
+    let isFirst = true;
+    const { readCalls } = await renderContact({
+      wrapLog: (log) => async (params) => {
+        if (!isFirst) return log(params);
+        isFirst = false;
+        await isFailed;
+        throw new Error("Failed to fetch");
+      },
+    });
+
+    await tab("Log a call").click();
+    await whatHappened.fill(SUMMARY);
+    await saveCall.click();
+    await tab("Note").click();
+    fail();
+
+    await expect.element(page.getByText(FAILURE).last()).toBeVisible();
+    expect(await readCalls()).toEqual([]);
+
+    await tab("Log a call").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(FAILURE);
+    await expect.element(whatHappened).toHaveValue(SUMMARY);
+    await saveCall.click();
+
+    await expect.element(page.getByText("Call saved")).toBeVisible();
+    expect(await readCalls()).toHaveLength(1);
   });
 
   it("keeps the note's text, status and attachment across tab switches", async () => {

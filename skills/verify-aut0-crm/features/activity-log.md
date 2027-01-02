@@ -58,7 +58,7 @@ Run every step at 1280×800.
 3. The call is there once: `Confirmed the walkthrough (<marker>)` and `Spoke with them` each appear once on the page. The note has no outcome chip.
 4. Switch to the dark theme. Step 2 still holds, and the chip's text is readable on its background.
 5. The card above the timeline has the tabs **Note** and **Log a call**, with **Note** open. Type `Half a note` in **Add a note**, then choose **Log a call**. The form shows **Direction**, **Outcome**, **When** with the current date and time, **What happened** and **Save call**.
-6. Type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save call**. The form says `Not saved: leave out patient, claim and account details.` The text is still there, and the timeline has no new entry.
+6. Type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save call**. The form says `Not saved: leave out patient, claim and account details.` The text is still there, and the timeline has no new entry. The same happens with `Patient Pat Sample, born 01/02/1990`.
 7. Set **Direction** to `I called` and **Outcome** to `Spoke with them`. Replace the text with `Agreed on the next step (<marker>)` and choose **Save call**. `Call saved` appears and **What happened** is empty. The top entry of **Timeline** reads `Olive Operator called`, then that text, then a `Spoke with them` chip. The text is there once.
 8. Choose **Note**. `Half a note` is still there. Clear it.
 9. Reload the page. The call of step 7 is still the top entry, once.
@@ -83,7 +83,7 @@ console.log(await run(db.from("contacts").select("last_seen").eq("id", CONTACT_I
 READ
 ```
 
-There are two events: the seeded call and the call of step 7. Each is `manual`, `call`, `outbound` and `spoke`, with `actor_type` `human` and the operator's id as `actor_sales_id`. No event has the text of step 6. The timeline lists the two `call` entries first with `outcome` `spoke`, the one of step 7 on top, then the `note` and `contact_added`, both with a null `outcome`. `last_seen` is the time of the call of step 7.
+There are two events: the seeded call and the call of step 7. Each is `manual`, `call`, `outbound` and `spoke`, with `actor_type` `human` and the operator's id as `actor_sales_id`. No event has a text of step 6. The timeline lists the two `call` entries first with `outcome` `spoke`, the one of step 7 on top, then the `note` and `contact_added`, both with a null `outcome`. `last_seen` is the time of the call of step 7.
 
 ## Teardown and evidence
 

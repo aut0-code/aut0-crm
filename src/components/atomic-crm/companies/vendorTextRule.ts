@@ -6,9 +6,11 @@ const OPAQUE_RUN =
 
 // Keep in sync with crm_private.is_sales_summary in supabase/schemas/01_tables.sql
 const FORBIDDEN = [
-  /(?<![a-z])(MRN|DOB|SSN|date of birth|medical record (number|no))(?![a-z])/i,
+  /(?<![a-z])(MRN|DOB|SSN|date of birth|birth[\s_-]?dates?|medical record (number|no))(?![a-z])/i,
   /(?<![a-z])patient('s)?[\s_-]*(id|name|mrn|dob|record|chart)(?![a-z])/i,
   /(?<![a-z])((patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])/i,
+  /(?<![a-z])(born|birth[\s_-]?day)[\s:#=,(-]*((on|is|was|the)\s+){0,2}(\d{1,4}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+\d{2,4}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{2,4})(?!\d)/i,
+  /(?<![a-z])(patient|pt)(?![a-z]).{0,80}((?<![a-z])born(?![a-z])|(?<!\d)(\d{1,2}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+19\d{2}|19\d{2}[./-]\d{1,2}[./-]\d{1,2}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+19\d{2})(?!\d))/is,
   /(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
   /(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d/i,
   /(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}/i,

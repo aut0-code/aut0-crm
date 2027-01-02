@@ -34,10 +34,11 @@ import { MAX_VENDOR_TEXT_LENGTH } from "../companies/vendorFacts";
 import { AlertBanner } from "../misc/redesign/AlertBanner";
 import {
   ACTIVITY_OUTCOMES,
+  ContactActivityError,
   MAX_ACTIVITY_MS_AHEAD,
 } from "../providers/commons/contactActivity";
 import type { CrmDataProvider } from "../providers/types";
-import type { LogContactActivityParams } from "../types";
+import type { CrmActivityEvent, LogContactActivityParams } from "../types";
 import {
   createRequest,
   EMPTY_DRAFT,
@@ -72,8 +73,23 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
   };
 
   const { mutate, isPending } = useMutation({
-    mutationFn: (params: LogContactActivityParams) =>
-      dataProvider.logContactActivity(params),
+    mutationFn: async (params: LogContactActivityParams) => {
+      const { event_id, replayed } =
+        await dataProvider.logContactActivity(params);
+      if (!replayed) return;
+      // The server answers a retry with the first call, even when the text has changed since.
+      const { data: saved } = await dataProvider.getOne<CrmActivityEvent>(
+        "crm_activity_events",
+        { id: event_id },
+      );
+      if (saved.summary.trim() !== params.activity.summary.trim()) {
+        throw new ContactActivityError(
+          "conflict",
+          "the call was saved with another text",
+          409,
+        );
+      }
+    },
     // Offline, a save must fail now: a paused one would keep the form locked.
     networkMode: "always",
     onSuccess: () => {
@@ -84,9 +100,9 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
     },
     onError: (error) => {
       const found = toProblem(error);
-      if (!formRef.current) {
+      const isFormVisible = formRef.current?.checkVisibility() ?? false;
+      if (!isFormVisible) {
         notify(`${COPY}.problems.${found}`, { type: "error" });
-        return;
       }
       if (found === "conflict") {
         setRequest(createRequest());

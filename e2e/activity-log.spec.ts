@@ -3,7 +3,10 @@ import { adminSupabase, expect, test } from "./fixtures";
 
 const OPERATOR = { email: "olive@example.invalid", password: "password" };
 const SUMMARY = "Confirmed the walkthrough for Wednesday";
-const PATIENT_TEXT = "Patient name Pat Sample, date of birth 01/02/1990";
+const PATIENT_TEXTS = [
+  "Patient name Pat Sample, date of birth 01/02/1990",
+  "Patient Pat Sample, born 01/02/1990",
+];
 
 const readEvents = async (contactId: number) => {
   const { data, error } = await adminSupabase
@@ -105,13 +108,16 @@ test.describe("logging a call from the contact page", () => {
     const composer = page.locator('[data-region="note-composer"]');
     const text = composer.getByRole("textbox", { name: "What happened" });
 
-    await text.fill(PATIENT_TEXT);
-    await composer.getByRole("button", { name: "Save call" }).click();
+    for (const patientText of PATIENT_TEXTS) {
+      await text.fill(patientText);
+      await expect(composer.getByRole("alert")).toBeHidden();
+      await composer.getByRole("button", { name: "Save call" }).click();
 
-    await expect(composer.getByRole("alert")).toHaveText(
-      "Not saved: leave out patient, claim and account details.",
-    );
-    await expect(text).toHaveValue(PATIENT_TEXT);
-    expect(await readEvents(contactId)).toEqual([]);
+      await expect(composer.getByRole("alert")).toHaveText(
+        "Not saved: leave out patient, claim and account details.",
+      );
+      await expect(text).toHaveValue(patientText);
+      expect(await readEvents(contactId)).toEqual([]);
+    }
   });
 });

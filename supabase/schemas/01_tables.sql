@@ -269,9 +269,11 @@ as $$
     and not exists (
       select 1
       from unnest(array[
-        '(?<![a-z])(MRN|DOB|SSN|date of birth|medical record (number|no))(?![a-z])',
+        '(?<![a-z])(MRN|DOB|SSN|date of birth|birth[\s_-]?dates?|medical record (number|no))(?![a-z])',
         '(?<![a-z])patient(''s)?[\s_-]*(id|name|mrn|dob|record|chart)(?![a-z])',
         '(?<![a-z])((patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])',
+        '(?<![a-z])(born|birth[\s_-]?day)[\s:#=,(-]*((on|is|was|the)\s+){0,2}(\d{1,4}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+\d{2,4}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{2,4})(?!\d)',
+        '(?<![a-z])(patient|pt)(?![a-z]).{0,80}((?<![a-z])born(?![a-z])|(?<!\d)(\d{1,2}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+19\d{2}|19\d{2}[./-]\d{1,2}[./-]\d{1,2}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+19\d{2})(?!\d))',
         '(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}',
@@ -392,8 +394,9 @@ create table public.crm_activity_events (
     unique nulls not distinct (fixture_run_id, source, source_event_id)
 );
 
--- The content rules of crm_private.is_sales_summary, without its length limit and unrelated-mail
--- rule: a draft runs longer than a summary and may offer to unsubscribe. It refuses more patient labels.
+-- The content rules of crm_private.is_sales_summary, without its length limit, its unrelated-mail rule and
+-- its birth dates without a label: a draft runs longer than a summary and may offer to unsubscribe. It
+-- refuses more patient labels.
 create or replace function crm_private.is_safe_outreach_text(p_text text)
 returns boolean
 language sql
