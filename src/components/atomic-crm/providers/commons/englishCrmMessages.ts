@@ -281,6 +281,8 @@ export const englishCrmMessages = {
           dispute: "Do not contact: there is a dispute with this person.",
           legal: "Do not contact: there is a legal restriction.",
           source_flag: "Do not contact: flagged in the imported source.",
+          unsubscribe:
+            "Do not contact: this person unsubscribed from a campaign.",
         },
         channel: {
           channel_restricted:

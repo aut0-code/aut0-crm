@@ -65,6 +65,7 @@ export const useConsentReturn = (
   headingRef: RefObject<HTMLHeadingElement | null>,
 ) => {
   const notify = useNotify();
+  const queryClient = useQueryClient();
   const [consentReturn, setConsentReturn] = useState(readCapturedConsent);
   const [error, setError] = useState<unknown>(null);
 
@@ -89,12 +90,13 @@ export const useConsentReturn = (
       .finally(() => {
         if (!isCurrent) return;
         setConsentReturn(null);
+        queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY });
         headingRef.current?.focus();
       });
     return () => {
       isCurrent = false;
     };
-  }, [consentReturn, headingRef, notify]);
+  }, [consentReturn, headingRef, notify, queryClient]);
 
   return { isCompleting: consentReturn !== null, error };
 };
