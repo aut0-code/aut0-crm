@@ -1,4 +1,4 @@
-import { PhoneCall, StickyNote } from "lucide-react";
+import { MessageSquare, PhoneCall, StickyNote } from "lucide-react";
 import { useGetIdentity, useTranslate } from "ra-core";
 import { useState } from "react";
 
@@ -6,10 +6,12 @@ import { LogActivityForm } from "../activity/LogActivityForm";
 import { UnderlineTabs } from "../misc/redesign/UnderlineTabs";
 import type { Contact } from "../types";
 import { ContactNoteComposer } from "./ContactNoteComposer";
+import { useContactLabel } from "./useContactLabel";
 
 const TABS = [
   { value: "note", Icon: StickyNote },
   { value: "call", Icon: PhoneCall },
+  { value: "text", Icon: MessageSquare },
 ] as const;
 
 type ComposerTab = (typeof TABS)[number]["value"];
@@ -17,6 +19,7 @@ type ComposerTab = (typeof TABS)[number]["value"];
 export const ContactActivityComposer = ({ record }: { record: Contact }) => {
   const translate = useTranslate();
   const { identity } = useGetIdentity();
+  const getContactLabel = useContactLabel();
   const [tab, setTab] = useState<ComposerTab>("note");
   if (!identity) return null;
 
@@ -39,14 +42,20 @@ export const ContactActivityComposer = ({ record }: { record: Contact }) => {
         value={tab}
         onChange={setTab}
       />
-      {/* Both stay mounted, so that a switch keeps what is typed. */}
+      {/* All stay mounted, so that a switch keeps what is typed. */}
       <div className="p-4">
         <div hidden={tab !== "note"}>
           <ContactNoteComposer record={record} />
         </div>
-        <div hidden={tab !== "call"}>
-          <LogActivityForm contactId={record.id} />
-        </div>
+        {(["call", "text"] as const).map((channel) => (
+          <div key={channel} hidden={tab !== channel}>
+            <LogActivityForm
+              channel={channel}
+              contactId={record.id}
+              contactName={getContactLabel(record)}
+            />
+          </div>
+        ))}
       </div>
     </div>
   );

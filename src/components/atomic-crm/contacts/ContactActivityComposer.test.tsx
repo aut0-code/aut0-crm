@@ -1,4 +1,4 @@
-import { format } from "date-fns";
+import { addDays, format } from "date-fns";
 import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
@@ -9,7 +9,7 @@ import {
   StoryWrapper,
 } from "@/test/StoryWrapper";
 import { createDataProvider } from "../providers/fakerest";
-import type { Contact, ContactNote, CrmActivityEvent } from "../types";
+import type { Contact, ContactNote, CrmActivityEvent, Task } from "../types";
 
 const MINUTE_MS = 60_000;
 const SUMMARY = "Confirmed the walkthrough for Wednesday";
@@ -18,6 +18,7 @@ const REFUSAL = "Not saved: leave out patient, claim and account details.";
 const ALREADY_SAVED =
   "This call is already in the timeline with its earlier details. Save again only to log another call.";
 const FAILURE = "The call could not be saved. Try again.";
+const SUGGESTED_FOLLOW_UP = "Follow up with Ada Lovelace";
 
 type LogContactActivity = ReturnType<
   typeof createDataProvider
@@ -66,23 +67,43 @@ const renderContact = async ({
       })
     ).data;
   return {
-    readCalls: () => readAll<CrmActivityEvent>("crm_activity_events"),
+    readEvents: () => readAll<CrmActivityEvent>("crm_activity_events"),
+    readTasks: () => readAll<Task>("tasks"),
     readNotes: () => readAll<ContactNote>("contact_notes"),
     readContact: async () =>
       (await dataProvider.getOne<Contact>("contacts", { id: 1 })).data,
   };
 };
 
-const readTimeline = () =>
+const readItems = (region: string) =>
   Array.from(
-    document.querySelectorAll('[data-region="timeline"] li'),
+    document.querySelectorAll(`[data-region="${region}"] li`),
     ({ textContent }) => textContent,
   );
+const readTimeline = () => readItems("timeline");
+const readFollowUps = () => readItems("follow-ups");
 
 const tab = (name: string) => page.getByRole("button", { name, exact: true });
 const saveCall = page.getByRole("button", { name: "Save call" });
-const when = page.getByLabelText("When");
+const saveText = page.getByRole("button", { name: "Save text" });
+// Every tab stays mounted, and a date field has no role that leaves out the hidden ones.
+const when = page.getByLabelText("When").first();
 const whatHappened = page.getByRole("textbox", { name: "What happened" });
+
+const addFollowUp = page.getByRole("checkbox", { name: "Add a follow-up" });
+const followUpText = page.getByRole("textbox", { name: "Follow-up" });
+const dueDate = page.getByLabelText("Due date");
+const toDay = (date: Date) => format(date, "yyyy-MM-dd");
+
+const loseFirstAnswer = (log: LogContactActivity): LogContactActivity => {
+  let isLost = false;
+  return async (params) => {
+    const result = await log(params);
+    if (isLost) return result;
+    isLost = true;
+    throw new Error("Failed to fetch");
+  };
+};
 
 const choose = async (field: string, option: string) => {
   await page.getByRole("combobox", { name: field }).click();
@@ -97,7 +118,7 @@ describe("contact activity composer", () => {
   it("logs a call once at the top of the timeline with the person's name and outcome", async () => {
     let answer = () => {};
     const isAnswered = new Promise<void>((resolve) => (answer = resolve));
-    const { readCalls, readContact } = await renderContact({
+    const { readEvents, readContact } = await renderContact({
       wrapLog: (log) => async (params) => {
         await isAnswered;
         return log(params);
@@ -121,7 +142,7 @@ describe("contact activity composer", () => {
         expect.stringContaining("Met at the fair"),
       ]);
     await expect.element(whatHappened).toHaveValue("");
-    const calls = await readCalls();
+    const calls = await readEvents();
     expect(calls).toMatchObject([
       { channel: "call", direction: "outbound", outcome: "spoke" },
     ]);
@@ -130,7 +151,7 @@ describe("contact activity composer", () => {
   });
 
   it("saves the chosen direction, outcome and time, and never moves the last contact back", async () => {
-    const { readCalls, readContact } = await renderContact();
+    const { readEvents, readContact } = await renderContact();
     const { last_seen } = await readContact();
     const time = "2024-12-30T09:15";
 
@@ -147,7 +168,7 @@ describe("contact activity composer", () => {
         expect.stringContaining("Met at the fair"),
         expect.stringMatching(`^Jane Doe received a call.*${SUMMARY}`),
       ]);
-    expect(await readCalls()).toMatchObject([
+    expect(await readEvents()).toMatchObject([
       {
         direction: "inbound",
         outcome: null,
@@ -169,7 +190,7 @@ describe("contact activity composer", () => {
   ])(
     "refuses patient details, keeps the text and names what to leave out: %s",
     async (text) => {
-      const { readCalls } = await renderContact();
+      const { readEvents } = await renderContact();
 
       await tab("Log a call").click();
       await whatHappened.fill(text);
@@ -181,20 +202,20 @@ describe("contact activity composer", () => {
         .element(whatHappened)
         .toHaveAttribute("aria-invalid", "true");
       await expect.element(whatHappened).toHaveFocus();
-      expect(await readCalls()).toEqual([]);
+      expect(await readEvents()).toEqual([]);
     },
   );
 
   it("saves a scheduling note with a date", async () => {
     const schedulingText = "Patient intake walkthrough moved to 01/12/2027";
-    const { readCalls } = await renderContact();
+    const { readEvents } = await renderContact();
 
     await tab("Log a call").click();
     await whatHappened.fill(schedulingText);
     await saveCall.click();
 
     await expect.element(page.getByText("Call saved")).toBeVisible();
-    expect((await readCalls()).map(({ summary }) => summary)).toEqual([
+    expect((await readEvents()).map(({ summary }) => summary)).toEqual([
       schedulingText,
     ]);
   });
@@ -212,7 +233,7 @@ describe("contact activity composer", () => {
       message: "Choose when the call was.",
     },
   ])("refuses $refused and keeps the text", async ({ time, message }) => {
-    const { readCalls } = await renderContact();
+    const { readEvents } = await renderContact();
 
     await tab("Log a call").click();
     await whatHappened.fill(SUMMARY);
@@ -222,11 +243,11 @@ describe("contact activity composer", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent(message);
     await expect.element(when).toHaveAttribute("aria-invalid", "true");
     await expect.element(whatHappened).toHaveValue(SUMMARY);
-    expect(await readCalls()).toEqual([]);
+    expect(await readEvents()).toEqual([]);
   });
 
   it("refuses a call without a text", async () => {
-    const { readCalls } = await renderContact();
+    const { readEvents } = await renderContact();
 
     await tab("Log a call").click();
     await whatHappened.fill("   ");
@@ -235,20 +256,156 @@ describe("contact activity composer", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("Write what happened.");
-    expect(await readCalls()).toEqual([]);
+    expect(await readEvents()).toEqual([]);
+  });
+
+  describe("Log a text", () => {
+    it("logs a text with a follow-up once", async () => {
+      const { readEvents, readTasks, readContact } = await renderContact();
+      const tomorrow = addDays(new Date(), 1);
+
+      await tab("Log a text").click();
+      await expect
+        .element(page.getByRole("combobox", { name: "Outcome" }))
+        .not.toBeInTheDocument();
+      await choose("Direction", "They texted");
+      await whatHappened.fill(SUMMARY);
+      await addFollowUp.click();
+      await expect.element(followUpText).toHaveValue(SUGGESTED_FOLLOW_UP);
+      await expect.element(dueDate).toHaveValue(toDay(tomorrow));
+      await dueDate.fill(toDay(tomorrow));
+      await saveText.click();
+
+      await expect.element(page.getByText("Text saved")).toBeVisible();
+      await expect
+        .poll(readTimeline)
+        .toEqual([
+          expect.stringMatching(`^Ada Lovelace texted.*${SUMMARY}$`),
+          expect.stringContaining("Met at the fair"),
+        ]);
+      await expect
+        .poll(readFollowUps)
+        .toEqual([expect.stringContaining(SUGGESTED_FOLLOW_UP)]);
+      await expect.element(whatHappened).toHaveValue("");
+      await expect.element(addFollowUp).not.toBeChecked();
+      const texts = await readEvents();
+      expect(texts).toMatchObject([
+        { channel: "text", direction: "inbound", outcome: null },
+      ]);
+      const tasks = await readTasks();
+      expect(tasks).toMatchObject([
+        { text: SUGGESTED_FOLLOW_UP, type: "none", sales_id: 0 },
+      ]);
+      expect(toDay(new Date(tasks[0].due_date))).toBe(toDay(tomorrow));
+      expect((await readContact()).last_seen).toBe(texts[0].occurred_at);
+    });
+
+    it("logs a text that the person sent without adding a follow-up", async () => {
+      const { readEvents, readTasks } = await renderContact();
+
+      await tab("Log a text").click();
+      await choose("Direction", "I texted");
+      await whatHappened.fill(SUMMARY);
+      await saveText.click();
+
+      await expect
+        .poll(readTimeline)
+        .toEqual([
+          expect.stringMatching(`^Jane Doe sent a text.*${SUMMARY}$`),
+          expect.stringContaining("Met at the fair"),
+        ]);
+      expect(await readEvents()).toMatchObject([
+        { channel: "text", direction: "outbound", outcome: null },
+      ]);
+      expect(await readTasks()).toEqual([]);
+    });
+
+    it("a retry after a lost answer creates one entry and one task", async () => {
+      const { readEvents, readTasks } = await renderContact({
+        wrapLog: loseFirstAnswer,
+      });
+      const inThreeDays = toDay(addDays(new Date(), 3));
+
+      await tab("Log a text").click();
+      await whatHappened.fill(SUMMARY);
+      await addFollowUp.click();
+      await followUpText.fill("Send the sample case");
+      await dueDate.fill(inThreeDays);
+      await saveText.click();
+
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent("The text could not be saved. Try again.");
+      await expect.element(whatHappened).toHaveValue(SUMMARY);
+      await expect.element(followUpText).toHaveValue("Send the sample case");
+      await expect.element(dueDate).toHaveValue(inThreeDays);
+
+      await saveText.click();
+
+      await expect.element(page.getByText("Text saved")).toBeVisible();
+      await expect.poll(readTimeline).toHaveLength(2);
+      await expect.poll(readFollowUps).toHaveLength(1);
+      expect(await readEvents()).toHaveLength(1);
+      expect(await readTasks()).toHaveLength(1);
+    });
+
+    it.each([
+      {
+        refused: "patient details in the follow-up",
+        field: followUpText,
+        value: PATIENT_TEXT,
+        message: REFUSAL,
+      },
+      {
+        refused: "a follow-up without a text",
+        field: followUpText,
+        value: " ",
+        message: "Write what to follow up on.",
+      },
+      {
+        refused: "a follow-up without a due date",
+        field: dueDate,
+        value: "",
+        message: "Choose when the follow-up is due.",
+      },
+    ])(
+      "refuses $refused, saves nothing and keeps the form",
+      async ({ field, value, message }) => {
+        const { readEvents, readTasks } = await renderContact();
+
+        await tab("Log a text").click();
+        await whatHappened.fill(SUMMARY);
+        await addFollowUp.click();
+        await field.fill(value);
+        await saveText.click();
+
+        await expect
+          .element(page.getByRole("alert"))
+          .toHaveTextContent(message);
+        await expect.element(field).toHaveAttribute("aria-invalid", "true");
+        await expect.element(field).toHaveFocus();
+        await expect.element(field).toHaveValue(value);
+        await expect.element(whatHappened).toHaveValue(SUMMARY);
+        expect(await readEvents()).toEqual([]);
+        expect(await readTasks()).toEqual([]);
+      },
+    );
+  });
+
+  it("logs a call with a follow-up", async () => {
+    const { readTasks } = await renderContact();
+
+    await tab("Log a call").click();
+    await whatHappened.fill(SUMMARY);
+    await addFollowUp.click();
+    await saveCall.click();
+
+    await expect.element(page.getByText("Call saved")).toBeVisible();
+    await expect.poll(readFollowUps).toHaveLength(1);
+    expect(await readTasks()).toHaveLength(1);
   });
 
   describe("after an answer was lost", () => {
-    const loseFirstAnswer = (log: LogContactActivity): LogContactActivity => {
-      let isLost = false;
-      return async (params) => {
-        const result = await log(params);
-        if (isLost) return result;
-        isLost = true;
-        throw new Error("Failed to fetch");
-      };
-    };
-
     const logWithLostAnswer = async () => {
       const contact = await renderContact({ wrapLog: loseFirstAnswer });
       await tab("Log a call").click();
@@ -260,18 +417,18 @@ describe("contact activity composer", () => {
     };
 
     it("keeps the form, and a retry logs the call only once", async () => {
-      const { readCalls } = await logWithLostAnswer();
+      const { readEvents } = await logWithLostAnswer();
 
       await saveCall.click();
 
       await expect.element(page.getByText("Call saved")).toBeVisible();
       await expect.poll(readTimeline).toHaveLength(2);
-      expect(await readCalls()).toHaveLength(1);
+      expect(await readEvents()).toHaveLength(1);
     });
 
     it("keeps a text reworded before the retry, says the earlier one is saved, and lets the person log another", async () => {
       const reworded = "Confirmed the walkthrough for Friday";
-      const { readCalls } = await logWithLostAnswer();
+      const { readEvents } = await logWithLostAnswer();
 
       await whatHappened.fill(reworded);
       await saveCall.click();
@@ -289,19 +446,19 @@ describe("contact activity composer", () => {
       await expect
         .element(page.getByText("Call saved"))
         .not.toBeInTheDocument();
-      expect(await readCalls()).toHaveLength(1);
+      expect(await readEvents()).toHaveLength(1);
 
       await saveCall.click();
 
       await expect.element(page.getByText("Call saved")).toBeVisible();
-      expect((await readCalls()).map(({ summary }) => summary)).toEqual([
+      expect((await readEvents()).map(({ summary }) => summary)).toEqual([
         reworded,
         SUMMARY,
       ]);
     });
 
     it("shows the saved call when the retry has other details, and lets the person log another", async () => {
-      const { readCalls } = await logWithLostAnswer();
+      const { readEvents } = await logWithLostAnswer();
 
       await choose("Outcome", "Left a message");
       await saveCall.click();
@@ -310,12 +467,12 @@ describe("contact activity composer", () => {
         .element(page.getByRole("alert"))
         .toHaveTextContent(ALREADY_SAVED);
       await expect.poll(readTimeline).toHaveLength(2);
-      expect(await readCalls()).toHaveLength(1);
+      expect(await readEvents()).toHaveLength(1);
 
       await saveCall.click();
 
       await expect.poll(readTimeline).toHaveLength(3);
-      expect((await readCalls()).map(({ outcome }) => outcome)).toEqual([
+      expect((await readEvents()).map(({ outcome }) => outcome)).toEqual([
         "left_message",
         "spoke",
       ]);
@@ -326,7 +483,7 @@ describe("contact activity composer", () => {
     let fail = () => {};
     const isFailed = new Promise<void>((resolve) => (fail = resolve));
     let isFirst = true;
-    const { readCalls } = await renderContact({
+    const { readEvents } = await renderContact({
       wrapLog: (log) => async (params) => {
         if (!isFirst) return log(params);
         isFirst = false;
@@ -342,7 +499,7 @@ describe("contact activity composer", () => {
     fail();
 
     await expect.element(page.getByText(FAILURE).last()).toBeVisible();
-    expect(await readCalls()).toEqual([]);
+    expect(await readEvents()).toEqual([]);
 
     await tab("Log a call").click();
     await expect.element(page.getByRole("alert")).toHaveTextContent(FAILURE);
@@ -350,7 +507,7 @@ describe("contact activity composer", () => {
     await saveCall.click();
 
     await expect.element(page.getByText("Call saved")).toBeVisible();
-    expect(await readCalls()).toHaveLength(1);
+    expect(await readEvents()).toHaveLength(1);
   });
 
   it("keeps the note's text, status and attachment across tab switches", async () => {
@@ -383,35 +540,49 @@ describe("contact activity composer", () => {
       status: "warm",
       attachments: [{ title: "agenda.txt" }],
     });
+    await tab("Log a text").click();
+    await expect.element(whatHappened).toHaveValue("");
+    await whatHappened.fill("Half a text");
     await tab("Log a call").click();
     await expect.element(whatHappened).toHaveValue(SUMMARY);
+    await tab("Log a text").click();
+    await expect.element(whatHappened).toHaveValue("Half a text");
   });
 
-  it("opens the call form from the keyboard with a visible focus outline", async () => {
+  it("opens both forms from the keyboard with a visible focus outline", async () => {
     await renderContact();
     (tab("Note").element() as HTMLElement).focus();
 
-    await userEvent.keyboard("{Tab}");
+    for (const name of ["Log a call", "Log a text"]) {
+      await userEvent.keyboard("{Tab}");
 
-    const call = tab("Log a call");
-    await expect.element(call).toHaveFocus();
-    const { outlineStyle, outlineWidth } = getComputedStyle(call.element());
-    expect([outlineStyle, outlineWidth]).toEqual(["solid", "2px"]);
+      const button = tab(name);
+      await expect.element(button).toHaveFocus();
+      const { outlineStyle, outlineWidth } = getComputedStyle(button.element());
+      expect([outlineStyle, outlineWidth]).toEqual(["solid", "2px"]);
 
-    await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{Enter}");
 
-    await expect.element(call).toHaveAttribute("aria-current", "true");
-    await expect.element(whatHappened).toBeVisible();
+      await expect.element(button).toHaveAttribute("aria-current", "true");
+      await expect.element(whatHappened).toBeVisible();
+    }
   });
 
-  it.each([768, 1280])(
-    "shows the call form %i px wide without scrolling sideways",
-    async (width) => {
+  it.each(
+    [768, 1280].flatMap((width) => [
+      { width, name: "Log a call", save: saveCall },
+      { width, name: "Log a text", save: saveText },
+    ]),
+  )(
+    "shows $name with a follow-up $width px wide without scrolling sideways",
+    async ({ width, name, save }) => {
       await page.viewport(width, 1000);
       await renderContact();
 
-      await tab("Log a call").click();
-      await expect.element(saveCall).toBeVisible();
+      await tab(name).click();
+      await addFollowUp.click();
+      await expect.element(dueDate).toBeVisible();
+      await expect.element(save).toBeVisible();
 
       const { scrollWidth, clientWidth } = document.documentElement;
       expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
