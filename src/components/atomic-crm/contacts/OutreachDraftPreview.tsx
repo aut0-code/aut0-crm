@@ -2,6 +2,7 @@ import isEqual from "lodash/isEqual";
 import { Ban } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { useState } from "react";
+import { Link } from "react-router";
 
 import { cn } from "@/lib/utils";
 
@@ -9,10 +10,15 @@ import {
   getRecipientRestrictions,
   type DraftApproval,
 } from "../providers/supabase/compose-draft";
+import { GOOGLE_SETTINGS_PATH } from "../settings/GoogleConnectionsPage";
 import type { useContactOutreach } from "./useContactOutreach";
-import type { DraftContent } from "./useOutreachDrafts";
+import type { DraftContent, useSendingInbox } from "./useOutreachDrafts";
 
 export type OutreachStatus = ReturnType<typeof useContactOutreach>;
+
+export type SendingInbox = ReturnType<typeof useSendingInbox> & {
+  hasDraftInbox: boolean;
+};
 
 export type DraftAddress = Pick<
   DraftContent,
@@ -86,15 +92,48 @@ const BlockList = ({ messages, className }: BlockListProps) =>
     </ul>
   );
 
+export const SendingInboxValue = ({
+  sendingInbox: { inbox, isError, isPending, hasDraftInbox },
+  status,
+}: {
+  sendingInbox: SendingInbox;
+  status: OutreachStatus;
+}) => {
+  const translate = useTranslate();
+  const translateDraft = (key: string) =>
+    translate(`resources.contacts.outreach.drafts.${key}`);
+  if (inbox) return inbox.accountEmail;
+  if (isPending) return translateDraft("from_loading");
+  return (
+    <span className="flex flex-wrap gap-x-2">
+      <span>{translateDraft(isError ? "from_error" : "no_inbox")}</span>
+      {!isError && status.outreach?.actor !== "agent" && (
+        <Link
+          to={GOOGLE_SETTINGS_PATH}
+          target="_blank"
+          className="font-medium text-link hover:underline"
+        >
+          {translateDraft("connect_google")}
+        </Link>
+      )}
+      {hasDraftInbox && (
+        <span className="basis-full">{translateDraft("inbox_kept")}</span>
+      )}
+    </span>
+  );
+};
+
 export const OutreachDraftPreview = ({
   content,
   approval,
   status,
+  sendingInbox,
   isInDialog = false,
 }: {
   content: DraftContent;
   approval: DraftApproval;
   status: OutreachStatus;
+  sendingInbox?: SendingInbox;
   isInDialog?: boolean;
 }) => {
   const translate = useTranslate();
@@ -106,6 +145,14 @@ export const OutreachDraftPreview = ({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <dl className="flex flex-col gap-2 [&_dd]:wrap-anywhere [&_dt]:text-xs [&_dt]:text-muted-foreground">
+        {sendingInbox && content.channel === "email" && (
+          <div>
+            <dt>{translateDraft("from")}</dt>
+            <dd>
+              <SendingInboxValue sendingInbox={sendingInbox} status={status} />
+            </dd>
+          </div>
+        )}
         <div>
           <dt>{translateDraft("to")}</dt>
           <dd>{content.recipient_address}</dd>

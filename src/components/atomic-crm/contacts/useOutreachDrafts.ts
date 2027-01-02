@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { startOfToday } from "date-fns/startOfToday";
 import { useNotify, type Identifier } from "ra-core";
 
 import { useRejectExpiredSession } from "../companies/useAccountLinks";
 import { APPROVAL_QUEUE_QUERY_KEY } from "../providers/supabase/approval-queue";
+import { fetchCampaignSending } from "../providers/supabase/campaign-sending";
 import {
   createOutreachDraft,
   fetchContactDrafts,
@@ -10,6 +12,10 @@ import {
   type DraftRecipient,
   type OutreachDraft,
 } from "../providers/supabase/compose-draft";
+import {
+  CONNECTIONS_QUERY_KEY,
+  PRIVATE_QUERY_OPTIONS,
+} from "../settings/GoogleConnections";
 
 export type DraftContent = Pick<OutreachDraft, "channel"> &
   Omit<DraftRecipient, "contact_id" | "deal_id">;
@@ -24,9 +30,23 @@ export const useOutreachDrafts = (contactId: Identifier) => {
   });
 };
 
+export const useSendingInbox = () => {
+  const rejectExpiredSession = useRejectExpiredSession();
+  const { data, isError, isPending } = useQuery({
+    ...PRIVATE_QUERY_OPTIONS,
+    queryKey: [...CONNECTIONS_QUERY_KEY, "campaign-sending"],
+    queryFn: () =>
+      fetchCampaignSending(startOfToday()).catch(rejectExpiredSession),
+  });
+  // After a failed read, the last result may be out of date.
+  const inbox = (!isError && data?.defaultInbox) || null;
+  return { inbox, isError, isPending };
+};
+
 export const useSaveDraft = (
   contactId: Identifier,
   draft: OutreachDraft | null,
+  senderAccountId: string | null,
 ) => {
   const queryClient = useQueryClient();
   const notify = useNotify();
@@ -42,8 +62,12 @@ export const useSaveDraft = (
       const recipient = { ...content, contact_id: contactId };
       return (
         draft
-          ? reviseOutreachDraft(draft, [recipient])
-          : createOutreachDraft(channel, [{ ...recipient, deal_id: null }])
+          ? reviseOutreachDraft(draft, [recipient], senderAccountId)
+          : createOutreachDraft(
+              channel,
+              [{ ...recipient, deal_id: null }],
+              senderAccountId,
+            )
       ).catch(rejectExpiredSession);
     },
     onSuccess: async ({ revision_number }) => {

@@ -28,10 +28,16 @@ import type { Contact } from "../types";
 import {
   DraftRestrictions,
   OutreachDraftPreview,
+  SendingInboxValue,
   type DraftAddress as Address,
   type OutreachStatus,
+  type SendingInbox,
 } from "./OutreachDraftPreview";
-import { useSaveDraft, type DraftContent } from "./useOutreachDrafts";
+import {
+  useSaveDraft,
+  useSendingInbox,
+  type DraftContent,
+} from "./useOutreachDrafts";
 import { useSteadyDialogHeight } from "./useSteadyDialogHeight";
 
 const MAX_SUBJECT_LENGTH = 200;
@@ -121,6 +127,10 @@ export const OutreachDraftEditor = ({
 }) => {
   const channels = status.outreach?.channels ?? [];
   const addresses = getAddresses(channels, saved);
+  const sendingInbox: SendingInbox = {
+    ...useSendingInbox(),
+    hasDraftInbox: draft?.sender_account_id != null,
+  };
   const [isReviewing, setIsReviewing] = useState(false);
   const [content, setContent] = useState<DraftContent>(
     () => saved ?? { ...getDefaultAddress(channels), subject: "", body: "" },
@@ -134,6 +144,7 @@ export const OutreachDraftEditor = ({
       status={status}
       draft={draft}
       content={content}
+      sendingInbox={sendingInbox}
       isAddressMissing={!findAddress(addresses, getAddressKey(content))}
       onBack={() => setIsReviewing(false)}
       onSaved={onSaved}
@@ -144,6 +155,7 @@ export const OutreachDraftEditor = ({
       draft={draft}
       addresses={addresses}
       content={content}
+      sendingInbox={sendingInbox}
       onReview={(next) => {
         setContent(next);
         setIsReviewing(true);
@@ -181,12 +193,14 @@ const EditStep = ({
   draft,
   addresses,
   content,
+  sendingInbox,
   onReview,
 }: {
   status: OutreachStatus;
   draft: OutreachDraft | null;
   addresses: Address[];
   content: DraftContent;
+  sendingInbox: SendingInbox;
   onReview: (content: DraftContent) => void;
 }) => {
   const translate = useTranslate();
@@ -225,7 +239,12 @@ const EditStep = ({
             })
           : translateDraft("compose_help")}
       </StepHeader>
-      <DraftFields status={status} addresses={addresses} content={content} />
+      <DraftFields
+        status={status}
+        addresses={addresses}
+        content={content}
+        sendingInbox={sendingInbox}
+      />
     </Form>
   );
 };
@@ -244,10 +263,12 @@ const DraftFields = ({
   status,
   addresses,
   content,
+  sendingInbox,
 }: {
   status: OutreachStatus;
   addresses: Address[];
   content: DraftContent;
+  sendingInbox: SendingInbox;
 }) => {
   const translate = useTranslate();
   const key: string = useWatch({ name: "address" });
@@ -266,6 +287,16 @@ const DraftFields = ({
 
   return (
     <>
+      {channel === "email" && (
+        <dl className="grid gap-1.5">
+          <dt className="text-sm leading-[1.45] font-medium">
+            {translate("resources.contacts.outreach.drafts.from")}
+          </dt>
+          <dd className="wrap-anywhere">
+            <SendingInboxValue sendingInbox={sendingInbox} status={status} />
+          </dd>
+        </dl>
+      )}
       <SelectInput
         source="address"
         label="resources.contacts.outreach.drafts.to"
@@ -311,6 +342,7 @@ const ReviewStep = ({
   status,
   draft,
   content,
+  sendingInbox,
   isAddressMissing,
   onBack,
   onSaved,
@@ -319,6 +351,7 @@ const ReviewStep = ({
   status: OutreachStatus;
   draft: OutreachDraft | null;
   content: DraftContent;
+  sendingInbox: SendingInbox;
   isAddressMissing: boolean;
   onBack: () => void;
   onSaved: () => void;
@@ -326,7 +359,12 @@ const ReviewStep = ({
   const translate = useTranslate();
   const translateDraft = (key: string, options?: Record<string, unknown>) =>
     translate(`resources.contacts.outreach.drafts.${key}`, options);
-  const { error, isPending, mutate } = useSaveDraft(contact.id, draft);
+  const isEmail = content.channel === "email";
+  const { error, isPending, mutate } = useSaveDraft(
+    contact.id,
+    draft,
+    (isEmail && sendingInbox.inbox?.accountId) || null,
+  );
   const isApproved = draft?.approval.state === "approved";
 
   return (
@@ -338,6 +376,7 @@ const ReviewStep = ({
         isInDialog
         content={content}
         status={status}
+        sendingInbox={sendingInbox}
         approval={{
           state: "pending",
           invalidatedRevisionNumber: isApproved
@@ -363,7 +402,9 @@ const ReviewStep = ({
         </Button>
         <Button
           type="button"
-          disabled={isPending || isAddressMissing}
+          disabled={
+            isPending || isAddressMissing || (isEmail && sendingInbox.isPending)
+          }
           focusableWhenDisabled
           // Skipped once this step is closed, so it cannot close a newer editor.
           onClick={() => mutate(content, { onSuccess: onSaved })}

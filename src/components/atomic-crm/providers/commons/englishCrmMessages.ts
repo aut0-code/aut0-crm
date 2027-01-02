@@ -311,6 +311,13 @@ export const englishCrmMessages = {
             approved: "Approved",
             rejected: "Rejected",
           },
+          from: "From",
+          from_loading: "Checking your inbox",
+          from_error:
+            "Your inbox could not be checked. You can still save this draft.",
+          no_inbox: "No inbox is connected.",
+          connect_google: "Connect Google",
+          inbox_kept: "This draft keeps the inbox of its last version.",
           to: "To",
           address_missing:
             "This address is no longer available. Your text is kept while this window is open. Choose another address, or add one to the contact in another tab.",

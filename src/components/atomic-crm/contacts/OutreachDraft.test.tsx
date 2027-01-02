@@ -48,6 +48,8 @@ const HARBOR = 10;
 const EMAIL = "avery@example.invalid";
 const PHONE = "+1 555 010 0100";
 const OFFICE = "office@example.invalid";
+const INBOX = { account_id: "a".repeat(64), account_email: "me@aut0.invalid" };
+const TEAMMATE_INBOX_ID = "b".repeat(64);
 const SUBJECT = "Hello Dr. Test";
 const BODY = "First line\n\nSecond line";
 
@@ -88,6 +90,8 @@ const buildRecipient = (
 
 let views: Record<string, Row[]>;
 let revisions: DraftRecipient[][];
+let senders: (string | null)[];
+let sendingInbox: typeof INBOX | null;
 let decisions: Pick<DraftDecision, "revision_id" | "decision">[];
 let writes: string[];
 let refusalHint: string | null;
@@ -102,10 +106,20 @@ const saveRevision = (path: string, body: string) => {
   }
   const args = JSON.parse(body);
   revisions = [...revisions, args.p_recipients ?? args.p_draft.recipients];
+  senders = [
+    ...senders,
+    args.p_sender_account_id ??
+      args.p_draft?.sender_account_id ??
+      senders.at(-1) ??
+      null,
+  ];
   return Response.json([{ revision_number: revisions.length }]);
 };
 
 const servePostgrest = async (path: string, body: string) => {
+  if (path === "rpc/get_campaign_sending") {
+    return Response.json({ default_inbox: sendingInbox });
+  }
   if (path.startsWith("rpc/")) return saveRevision(path, body);
   const current = revisions.at(-1) ?? [];
   const tables: Record<string, Row[]> = {
@@ -127,6 +141,7 @@ const servePostgrest = async (path: string, body: string) => {
     crm_outreach_draft_revisions: revisions.map((_, index) => ({
       id: index + 1,
       revision_number: index + 1,
+      sender_account_id: senders[index] ?? null,
     })),
     crm_outreach_approval_decisions: decisions,
   };
@@ -285,6 +300,8 @@ beforeEach(() => {
     ],
   };
   revisions = [];
+  senders = [];
+  sendingInbox = null;
   decisions = [];
   writes = [];
   refusalHint = null;
@@ -337,6 +354,68 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     await expect.element(card(1)).toMatchTextContent(/Pending approval: a/);
     await expect.element(card(1)).toMatchTextContent(/Delivery is off/);
     await expectNoSendOrApprove();
+  });
+
+  it("review names the sending inbox", async () => {
+    sendingInbox = INBOX;
+    const { screen, compose, dialog, review, save, card, openCard } =
+      await openContact(viewport);
+    await compose.click();
+    await expect.element(dialog.getByText(INBOX.account_email)).toBeVisible();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    await review.click();
+
+    await expect.element(save).toBeEnabled();
+    expect(readTerms(dialog.element())).toEqual([
+      "From",
+      "To",
+      "Subject",
+      "Message",
+    ]);
+    await expect
+      .element(dialog.getByRole("definition").first())
+      .toHaveTextContent(INBOX.account_email);
+    expectNoSidewaysScroll(dialog.element());
+
+    await save.click();
+    await openCard(1);
+    expect(senders).toEqual([INBOX.account_id]);
+
+    await screen.getByRole("button", { name: "Edit draft v1" }).click();
+    await dialog.getByLabelText(/Message/).fill("Edited text");
+    await review.click();
+    await save.click();
+    await expect.element(card(2)).toBeVisible();
+    expect(senders).toEqual([INBOX.account_id, INBOX.account_id]);
+  });
+
+  it("no inbox still saves and offers Connect Google", async () => {
+    const { compose, dialog, review, save, openCard } =
+      await openContact(viewport);
+    const expectOffer = async () => {
+      await expect
+        .element(dialog.getByText("No inbox is connected."))
+        .toBeVisible();
+      await expect
+        .element(dialog.getByRole("link", { name: "Connect Google" }))
+        .toHaveAttribute("href", "/settings/google");
+      expectNoSidewaysScroll(dialog.element());
+    };
+    await compose.click();
+    await expectOffer();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+
+    await review.click();
+    await expectOffer();
+    await save.click();
+
+    await expect
+      .element(await openCard(1))
+      .toMatchTextContent(/Pending approval: a/);
+    expect(senders).toEqual([null]);
   });
 
   it.each(["Spring visit", "Spring  visit"])(
@@ -458,8 +537,20 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
     await review.click();
     await expect.element(save).toBeVisible();
     await expectNoSendOrApprove();
+    await expect
+      .element(screen.getByText("No inbox is connected."))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Connect Google" }))
+      .not.toBeInTheDocument();
   });
 });
+
+const readTerms = (dialog: Element) =>
+  Array.from(dialog.querySelectorAll("dt"), (term) => term.textContent);
+
+const expectNoSidewaysScroll = (dialog: Element) =>
+  expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
 
 // The dialog records its own height in a resize observer, which runs after the
 // callbacks of a drawn frame. So one whole frame must pass before a comparison.
@@ -692,6 +783,84 @@ describe("OutreachDraft", () => {
     },
   );
 
+  it("picks up an inbox that was connected in another tab, and keeps the text", async () => {
+    const { compose, dialog } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await expect
+      .element(dialog.getByRole("link", { name: "Connect Google" }))
+      .toHaveAttribute("target", "_blank");
+
+    sendingInbox = INBOX;
+    refetchOnFocus();
+
+    await expect.element(dialog.getByText(INBOX.account_email)).toBeVisible();
+    await expect.element(dialog.getByLabelText(/Message/)).toHaveValue(BODY);
+  });
+
+  it("does not save before the sending inbox is known", async () => {
+    sendingInbox = INBOX;
+    const inbox = defer();
+    serve.mockImplementation(async (path, body) => {
+      if (path === "rpc/get_campaign_sending") await inbox.isReleased;
+      return servePostgrest(path, body);
+    });
+    const { compose, dialog, review, save, card } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await review.click();
+    await expect.element(save).toBeDisabled();
+
+    inbox.release();
+
+    await expect.element(save).toBeEnabled();
+    await save.click();
+    await expect.element(card(1)).toBeVisible();
+    expect(senders).toEqual([INBOX.account_id]);
+  });
+
+  it("still saves when the sending inbox could not be checked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    serve.mockImplementation(async (path, body) =>
+      path === "rpc/get_campaign_sending"
+        ? Response.json({ message: "synthetic failure" }, { status: 400 })
+        : servePostgrest(path, body),
+    );
+    const { compose, dialog, review, save, card } = await openContact(desktop);
+    await compose.click();
+    await dialog.getByLabelText(/Subject/).fill(SUBJECT);
+    await dialog.getByLabelText(/Message/).fill(BODY);
+    await review.click();
+
+    await expect
+      .element(dialog.getByText(/inbox could not be checked/))
+      .toBeVisible();
+    await save.click();
+
+    await expect.element(card(1)).toBeVisible();
+    expect(senders).toEqual([null]);
+  });
+
+  it("says that a teammate's draft keeps its inbox when the editor has none", async () => {
+    revisions = [[buildRecipient()]];
+    senders = [TEAMMATE_INBOX_ID];
+    const { screen, openCard, dialog, review, save, card } =
+      await openContact(desktop);
+    await openCard(1);
+    await screen.getByRole("button", { name: "Edit draft v1" }).click();
+    await dialog.getByLabelText(/Message/).fill("Edited text");
+    await review.click();
+
+    await expect
+      .element(dialog.getByText(/keeps the inbox of its last version/))
+      .toBeVisible();
+    await save.click();
+
+    await expect.element(card(2)).toBeVisible();
+    expect(senders).toEqual([TEAMMATE_INBOX_ID, TEAMMATE_INBOX_ID]);
+  });
+
   it("refuses to review a draft without text", async () => {
     const { compose, dialog, review } = await openContact(desktop);
     await compose.click();
@@ -707,6 +876,7 @@ describe("OutreachDraft", () => {
 
   it("composes a text message without a subject from the keyboard", async () => {
     views = { ...views, contact_outreach_eligibility: [directPhone] };
+    sendingInbox = INBOX;
     const { compose, dialog, review, save, openCard } =
       await openContact(desktop);
     await expect.element(compose).toBeEnabled();
@@ -717,9 +887,15 @@ describe("OutreachDraft", () => {
     await expect
       .element(dialog.getByLabelText(/Subject/))
       .not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByText("From", { exact: true }))
+      .not.toBeInTheDocument();
     (review.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(save).toBeVisible();
+    await expect
+      .element(dialog.getByText("From", { exact: true }))
+      .not.toBeInTheDocument();
     (save.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
 
@@ -737,6 +913,7 @@ describe("OutreachDraft", () => {
         }),
       ],
     ]);
+    expect(senders).toEqual([null]);
   });
 
   it("keeps the other people on a shared draft when one text is edited", async () => {

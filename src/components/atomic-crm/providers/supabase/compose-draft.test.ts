@@ -36,6 +36,8 @@ vi.mock("./supabase", async () => {
 const AVERY = 1;
 const BLAKE = 2;
 const HARBOR = 10;
+const INBOX = "a".repeat(64);
+const EARLIER_INBOX = "b".repeat(64);
 
 let tables: Record<string, Row[]> = {};
 let rpcCalls: { name: string; body: unknown }[] = [];
@@ -315,8 +317,18 @@ describe("fetchOutreachDraft", () => {
         { revision_id: 51, ...buildRecipient() },
       ],
       crm_outreach_draft_revisions: [
-        { id: 50, draft_id: 5, revision_number: 1 },
-        { id: 51, draft_id: 5, revision_number: 2 },
+        {
+          id: 50,
+          draft_id: 5,
+          revision_number: 1,
+          sender_account_id: EARLIER_INBOX,
+        },
+        {
+          id: 51,
+          draft_id: 5,
+          revision_number: 2,
+          sender_account_id: INBOX,
+        },
       ],
       crm_outreach_approval_decisions: decisions.map((decision) => ({
         draft_id: 5,
@@ -335,6 +347,12 @@ describe("fetchOutreachDraft", () => {
       state: "pending",
       invalidatedRevisionNumber: null,
     });
+  });
+
+  it("reads the sender inbox of the current revision", async () => {
+    serveDraft([]);
+
+    expect((await fetchOutreachDraft(5)).sender_account_id).toBe(INBOX);
   });
 
   it("reports the approval that a newer revision invalidated", async () => {
@@ -445,6 +463,37 @@ describe("saving a draft", () => {
           p_draft_id: 5,
           p_expected_revision_id: 51,
           p_recipients: [buildRecipient(), { ...blake, body: "Edited body" }],
+        },
+      },
+    ]);
+  });
+
+  it("create and revise send the sender inbox", async () => {
+    await createOutreachDraft("email", [buildRecipient()], INBOX);
+    await reviseOutreachDraft(
+      { id: 5, current_revision_id: 51, recipients: [buildRecipient()] },
+      [],
+      INBOX,
+    );
+
+    expect(rpcCalls).toEqual([
+      {
+        name: "create_outreach_draft",
+        body: {
+          p_draft: {
+            channel: "email",
+            recipients: [buildRecipient()],
+            sender_account_id: INBOX,
+          },
+        },
+      },
+      {
+        name: "revise_outreach_draft",
+        body: {
+          p_draft_id: 5,
+          p_expected_revision_id: 51,
+          p_recipients: [buildRecipient()],
+          p_sender_account_id: INBOX,
         },
       },
     ]);
