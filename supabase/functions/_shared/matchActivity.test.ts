@@ -48,6 +48,9 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Quick's MRI",
   "Follow-up: Sales, Synthetic",
   "Deck's MRI",
+  "Follow-up: Deck, April 12/31/1990",
+  "Follow-up: Sales, June 09:30",
+  "Sales June 09:30",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -272,7 +275,7 @@ describe("an email that names no single person", () => {
     expect(held).toMatchObject([{ subject: null, resolved_at: null }]);
     expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
     expect(JSON.stringify([held, logged, await queueItems()])).not.toMatch(
-      /Synthetic|Person|998877|MRI/,
+      /Synthetic|Person|998877|MRI|April|June/,
     );
   });
 
@@ -288,7 +291,9 @@ describe("an email that names no single person", () => {
         { logged: 0, already_logged: 1, held: 0 },
       ]);
       expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
-      expect(JSON.stringify(logged)).not.toMatch(/Synthetic|Person|998877|MRI/);
+      expect(JSON.stringify(logged)).not.toMatch(
+        /Synthetic|Person|998877|MRI|April|June/,
+      );
     },
   );
 

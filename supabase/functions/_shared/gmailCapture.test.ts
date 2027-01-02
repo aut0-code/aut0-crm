@@ -976,6 +976,23 @@ const UNLISTED_LABELS = [
   "Synthetic pricing for 2027",
   "Synthetic's onboarding plan and next steps",
   "Radiology group proposal for Synthetic",
+  "Follow-up: Deck, April 12/31/1990",
+  "Follow-up: Sales, June 09:30",
+  "Sales June 09:30",
+  "Sales June 0930",
+  "Deck April 12-31-1990",
+  "Deck April 12\u201331\u20131990",
+  "Deck April 12.31.1990",
+  "Deck April 12 / 31 / 1990",
+  "Deck April 1990-12-31",
+  "Follow-up: Deck, April 12",
+  "Follow-up: Deck, April 1990",
+  "Follow-up: Deck,June 12 at 3pm",
+  "Follow-up: Deck, (May 12)",
+  "Follow-up: Deck\uff0c May 12",
+  "Outpatient billing, April 12",
+  "Demo June 32",
+  "Demo June 0",
 ];
 
 const SALES_SUBJECTS = [
@@ -1000,6 +1017,10 @@ const SALES_SUBJECTS = [
   "Our PTO policy",
   "Description of our options",
   "Pricing review on 12 Sept",
+  "Demo on June 1",
+  "Demo June 31 at 3pm PT",
+  "Pricing review on April 12, 2027",
+  "Outpatient billing for May 2027.",
   "NeoBank pricing for 2027",
   "NeoBank's onboarding plan and next steps",
   "Radiology group proposal",
@@ -1158,6 +1179,31 @@ describe("translateGmailPage", () => {
     );
 
     expect(activities).toMatchObject([{ subject: null }]);
+  });
+
+  it("leaves out a month that may be a given name", async () => {
+    const months =
+      "January February March April May June July August September October November December".split(
+        " ",
+      );
+    const subjects = months.flatMap((month) => [
+      `Follow-up: Deck, ${month} 12/31/1990`,
+      `Follow-up: Sales, ${month} 09:30`,
+      `Follow-up: Sales, ${month} 12`,
+      `Sales ${month} 09:30`,
+    ]);
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toHaveLength(subjects.length);
+    expect(activities.filter(({ subject }) => subject !== null)).toEqual([]);
   });
 
   it("leaves out a name that is also a listed sales word", async () => {

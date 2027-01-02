@@ -43,18 +43,21 @@ const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 const MAX_SUBJECT_LENGTH = 200;
 const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
 // Keep the patterns below in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
-// Only this screen also limits the words outside SALES_WORD.
+// Only this screen also limits the words outside SALES_WORD and the form of MONTH_DATE.
 // A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
-// only the words below. April and May are also names, so a month needs a number.
+// only the words below.
 const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
-const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
+// April and June are also names, so a month needs its own day or year. It has none after a comma, as in
+// "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990" or "June 09:30".
+const MONTH_DATE = String.raw`(?<![,\uFF0C\u3001][^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\d|\s*[/:\p{Pd}]|[^\s\p{L}\p{N}]+\d)`;
+const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH_DATE}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
 const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
 const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;
 const SAFE_PHRASE = `(${INPATIENT_TERM}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD})`;
 const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
 const SAFE_SUBJECT = new RegExp(
   String.raw`^(\s*(re|fwd?)\s*:)*${SAFE_SEPARATOR}*${SAFE_PHRASE}(${SAFE_SEPARATOR}+${SAFE_PHRASE})*${SAFE_SEPARATOR}*$`,
-  "i",
+  "iu",
 );
 const WORD_ENDING_IN_PT = String.raw`accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt`;
 const WORD_STARTING_WITH_PT = "pt(o|a|an|p|sd|osis)";
