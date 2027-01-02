@@ -605,6 +605,9 @@ create table public.crm_outreach_approval_decisions (
   decider_user_id uuid not null,
   decider_sales_id bigint not null,
   fixture_run_id text references public.fixture_runs(run_id),
+  is_self_approval boolean not null default false,
+  constraint crm_outreach_approval_decisions_self_approval_check
+    check (not is_self_approval or decision = 'approved'),
   constraint crm_outreach_approval_decisions_revision_key unique (revision_id),
   constraint crm_outreach_approval_decisions_revision_fkey
     foreign key (revision_id, draft_id)

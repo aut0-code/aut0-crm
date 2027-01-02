@@ -445,28 +445,56 @@ describe("Google sign-in", () => {
         insert into public.contact_channels (contact_id, kind, value)
           values (901, 'email', 'ada@example.invalid');
       `);
-      const [draft] = await asMember(
-        MEMBER,
-        "select * from public.create_outreach_draft($1)",
-        [
-          {
-            channel: "email",
-            recipients: [
-              {
-                contact_id: 901,
-                channel_scope: "direct",
-                recipient_address: "ada@example.invalid",
-                subject: "Billing support",
-                body: "May we show you how we help practices?",
-              },
-            ],
-          },
-        ],
-      );
-      const decide = (userId: string) =>
+      const connectInbox = async (userId: string, email: string) => {
+        const [account] = await rowsOf(
+          `insert into public.crm_google_accounts
+             (account_id, account_email, owner_sales_id, capabilities, status, connected_at)
+           select encode(sha256(convert_to($2, 'UTF8')), 'hex'), $2, id,
+             '{https://www.googleapis.com/auth/gmail.send}', 'connected', now()
+           from public.sales where user_id = $1
+           returning account_id`,
+          [userId, email],
+        );
+        return account.account_id;
+      };
+      const draftFrom = async (userId: string, inbox: unknown) => {
+        const [draft] = await asMember(
+          userId,
+          "select * from public.create_outreach_draft($1)",
+          [
+            {
+              channel: "email",
+              sender_account_id: inbox,
+              recipients: [
+                {
+                  contact_id: 901,
+                  channel_scope: "direct",
+                  recipient_address: "ada@example.invalid",
+                  subject: "Billing support",
+                  body: "May we show you how we help practices?",
+                },
+              ],
+            },
+          ],
+        );
+        return draft;
+      };
+      const memberInbox = await connectInbox(MEMBER, MEMBER_EMAIL);
+      const approverInbox = await connectInbox(APPROVER, APPROVER_EMAIL);
+      const memberDraft = await draftFrom(MEMBER, memberInbox);
+      const ownDraft = await draftFrom(APPROVER, approverInbox);
+      const borrowedDraft = await draftFrom(APPROVER, memberInbox);
+      const accessTo = (userId: string, draft: Row) =>
         asMember(
           userId,
-          "select decision from public.decide_outreach_draft($1, $2, $3, 'approved')",
+          "select * from public.get_outreach_decision_access($1)",
+          [draft.draft_id],
+        );
+      const decide = (userId: string, draft: Row) =>
+        asMember(
+          userId,
+          `select decision, is_self_approval
+           from public.decide_outreach_draft($1, $2, $3, 'approved')`,
           [draft.draft_id, draft.revision_id, draft.content_hash],
         );
 
@@ -478,10 +506,25 @@ describe("Google sign-in", () => {
         { principal: { role: "teammate", permissions: { approve: false } } },
         { principal: { role: "approver", permissions: { approve: true } } },
       ]);
-      await expect(decide(MEMBER)).rejects.toThrow(
-        "only a designated human who did not prepare the draft can decide it",
-      );
-      expect(await decide(APPROVER)).toEqual([{ decision: "approved" }]);
+      const refusal =
+        "only a designated human who did not prepare the draft can decide it";
+      await expect(decide(MEMBER, memberDraft)).rejects.toThrow(refusal);
+      await expect(decide(APPROVER, borrowedDraft)).rejects.toThrow(refusal);
+      expect(await decide(APPROVER, memberDraft)).toEqual([
+        { decision: "approved", is_self_approval: false },
+      ]);
+      expect(await accessTo(APPROVER, ownDraft)).toEqual([
+        {
+          can_decide: true,
+          is_preparer: true,
+          is_self_approval: true,
+          denial_reason: null,
+          revision_id: ownDraft.revision_id,
+        },
+      ]);
+      expect(await decide(APPROVER, ownDraft)).toEqual([
+        { decision: "approved", is_self_approval: true },
+      ]);
     });
   });
 });
