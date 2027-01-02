@@ -14,6 +14,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FIRST_RUN_PAST_MS = 30 * DAY_MS;
 const FIRST_RUN_AHEAD_MS = 90 * DAY_MS;
 const MAX_AHEAD_MS = 400 * DAY_MS;
+const UTC_OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+// UTC+14, where a local time comes first. It stands in for a zone that is missing
+// or unknown, so that no meeting within the limit is dropped.
+const EARLIEST_TIME_ZONE = "Etc/GMT-14";
 const EVENT_FIELDS =
   "id,recurringEventId,status,visibility,updated,recurrence,htmlLink,start,end,organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted";
 const LIST_PARAMS = {
@@ -21,7 +25,7 @@ const LIST_PARAMS = {
   showDeleted: "true",
   maxAttendees: "100",
   maxResults: "250",
-  fields: `nextPageToken,nextSyncToken,items(${EVENT_FIELDS})`,
+  fields: `timeZone,nextPageToken,nextSyncToken,items(${EVENT_FIELDS})`,
 };
 const MAX_CURSOR_COLUMN_LENGTH = 1024;
 const SELECTION_KEY_PREFIX_LENGTH = 65;
@@ -73,6 +77,7 @@ const eventSchema = z.object({
   attendeesOmitted: z.boolean().optional(),
 });
 const eventListSchema = z.object({
+  timeZone: z.string().optional(),
   items: z.array(eventSchema).default([]),
   nextPageToken: z.string().optional(),
   nextSyncToken: z.string().optional(),
@@ -239,17 +244,58 @@ const toStorableToken = (token: string | undefined): string => {
   return token;
 };
 
+const buildOffsetFormat = (timeZone: string): Intl.DateTimeFormat => {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    });
+  } catch {
+    return buildOffsetFormat(EARLIEST_TIME_ZONE);
+  }
+};
+
+const toUtcMs = (localTime: string, timeZone: string): number => {
+  const localMs = Date.parse(`${localTime}Z`);
+  if (Number.isNaN(localMs)) return NaN;
+  const format = buildOffsetFormat(timeZone);
+  const atOffsetOf = (instantMs: number): number => {
+    const zoneName = format
+      .formatToParts(instantMs)
+      .find(({ type }) => type === "timeZoneName")?.value;
+    // "GMT-08:00", "GMT" at UTC, or "GMT-07:52:58" in the distant past.
+    return Date.parse(`${localTime}${zoneName?.slice(3, 9) || "Z"}`);
+  };
+  // The clocks can change near a local time. One that they repeat is its first
+  // instant, and one that they skip moves forward by the skipped time.
+  const before = atOffsetOf(localMs - DAY_MS);
+  const after = atOffsetOf(localMs + DAY_MS);
+  return [before, after].find((ms) => atOffsetOf(ms) === ms) ?? before;
+};
+
+const toStartMs = (
+  { dateTime, date, timeZone }: NonNullable<CalendarEvent["start"]>,
+  calendarTimeZone = EARLIEST_TIME_ZONE,
+): number => {
+  if (dateTime && UTC_OFFSET_SUFFIX.test(dateTime)) return Date.parse(dateTime);
+  if (dateTime) return toUtcMs(dateTime, timeZone ?? calendarTimeZone);
+  return date ? toUtcMs(`${date}T00:00:00`, calendarTimeZone) : NaN;
+};
+
 const isSyncable = (
   { recurrence, start }: CalendarEvent,
+  calendarTimeZone: string | undefined,
   now: Date,
 ): boolean => {
   if (recurrence) return false;
-  const startTime = start?.dateTime ?? start?.date;
-  return !(startTime && Date.parse(startTime) > now.getTime() + MAX_AHEAD_MS);
+  // A start that cannot be read is NaN, which keeps the event.
+  return !(
+    start && toStartMs(start, calendarTimeZone) > now.getTime() + MAX_AHEAD_MS
+  );
 };
 
 const toPage = (
-  { items, nextPageToken, nextSyncToken }: EventList,
+  { timeZone, items, nextPageToken, nextSyncToken }: EventList,
   toPageToken: (googlePageToken: string) => string,
   now: Date,
 ): ReadPageResult => {
@@ -262,7 +308,7 @@ const toPage = (
   return {
     ok: true,
     items: items
-      .filter((event) => isSyncable(event, now))
+      .filter((event) => isSyncable(event, timeZone, now))
       .map((event) => ({ providerItemId: event.id, payload: event })),
     ...position,
   };

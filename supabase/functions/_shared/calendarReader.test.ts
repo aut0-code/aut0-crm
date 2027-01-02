@@ -234,7 +234,7 @@ describe("first run", () => {
       "https://www.googleapis.com/calendar/v3/calendars/primary/events",
     );
     expect(params.fields).toBe(
-      "nextPageToken,nextSyncToken,items(id,recurringEventId,status,visibility,updated,recurrence,htmlLink,start,end,organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted)",
+      "timeZone,nextPageToken,nextSyncToken,items(id,recurringEventId,status,visibility,updated,recurrence,htmlLink,start,end,organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted)",
     );
     expect(authorization).toBe(`Bearer ${INITIAL_TOKEN}`);
     expect(redirect).toBe("error");
@@ -353,6 +353,129 @@ describe("later runs", () => {
       expect(params).not.toHaveProperty("timeMin");
       expect(params).not.toHaveProperty("timeMax");
     }
+  });
+
+  type LimitCase = {
+    name: string;
+    start: { dateTime?: string; date?: string; timeZone?: string };
+    startsAt: string;
+    calendarZone?: string;
+  };
+
+  it.each<LimitCase>([
+    {
+      name: "an all-day start in a calendar behind UTC",
+      start: { date: "2028-02-05" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-02-05T08:00:00Z",
+    },
+    {
+      name: "an all-day start in a calendar ahead of UTC",
+      start: { date: "2028-02-06" },
+      calendarZone: "Asia/Tokyo",
+      startsAt: "2028-02-05T15:00:00Z",
+    },
+    {
+      name: "an all-day start in daylight saving time",
+      start: { date: "2028-07-01" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-07-01T07:00:00Z",
+    },
+    {
+      name: "an all-day start whose midnight the clocks skip",
+      start: { date: "2028-09-03" },
+      calendarZone: "America/Santiago",
+      startsAt: "2028-09-03T04:00:00Z",
+    },
+    {
+      name: "a local time in the event's own zone",
+      start: { dateTime: "2028-02-05T00:00:00", timeZone: "Asia/Tokyo" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-02-04T15:00:00Z",
+    },
+    {
+      name: "a local time without a zone of its own",
+      start: { dateTime: "2028-02-05T00:00:00" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-02-05T08:00:00Z",
+    },
+    {
+      name: "a local time that the clocks repeat",
+      start: { dateTime: "2028-11-05T01:30:00" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-11-05T08:30:00Z",
+    },
+    {
+      name: "a time with its own offset",
+      start: {
+        dateTime: "2028-02-05T00:00:00-08:00",
+        timeZone: "America/Los_Angeles",
+      },
+      calendarZone: "Asia/Tokyo",
+      startsAt: "2028-02-05T08:00:00Z",
+    },
+    {
+      name: "an all-day start, at its earliest, when the calendar zone is missing",
+      start: { date: "2028-02-05" },
+      startsAt: "2028-02-04T10:00:00Z",
+    },
+    {
+      name: "a local time, at its earliest, when its zone is unknown",
+      start: { dateTime: "2028-02-05T00:00:00", timeZone: "Synthetic/Zone" },
+      calendarZone: "America/Los_Angeles",
+      startsAt: "2028-02-04T10:00:00Z",
+    },
+  ])(
+    "keeps $name at 400 days and drops it one millisecond beyond",
+    async ({ start, calendarZone, startsAt }) => {
+      const calendar = createFakeCalendar({
+        pagesByToken: {
+          "sync-1": {
+            timeZone: calendarZone,
+            items: [buildMeeting("edge", { start })],
+            nextSyncToken: "sync-2",
+          },
+        },
+      });
+      const readAt = async (now: Date) => {
+        const result = await buildReader(calendar, {
+          now: () => now,
+        }).readPage(buildRequest({ checkpoint: "sync-1" }));
+        return expectPage(result).items.map((item) => item.providerItemId);
+      };
+      const limitMs = Date.parse(startsAt) - 400 * DAY_MS;
+
+      const atLimit = await readAt(new Date(limitMs));
+      const beyondLimit = await readAt(new Date(limitMs - 1));
+
+      expect(atLimit).toEqual(["edge"]);
+      expect(beyondLimit).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["in the year 0", { date: "0000-12-30" }],
+    ["that is not a date", { date: "soon" }],
+    ["that is empty", {}],
+  ])("keeps a cancelled meeting with a start %s", async (_name, start) => {
+    const cancelled = { id: "cancelled", status: "cancelled", start };
+    const calendar = createFakeCalendar({
+      pagesByToken: {
+        "sync-1": {
+          timeZone: "America/Los_Angeles",
+          items: [cancelled],
+          nextSyncToken: "sync-2",
+        },
+      },
+    });
+
+    const result = await buildReader(calendar).readPage(
+      buildRequest({ checkpoint: "sync-1" }),
+    );
+
+    expect(expectPage(result).items).toEqual([
+      { providerItemId: "cancelled", payload: cancelled },
+    ]);
   });
 
   it("an expired sync token returns cursor_expired and the next read restarts the first-run window", async () => {
