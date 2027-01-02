@@ -183,6 +183,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/SendingSettings.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/settings/ProfilePage.tsx",
           "type": "registry:component"
         },
@@ -352,6 +356,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/supabase/companyVendorFilter.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/supabase/campaign-sending.ts",
           "type": "registry:component"
         },
         {
@@ -576,6 +584,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/messages/companies.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/messages/campaignSending.ts",
           "type": "registry:component"
         },
         {

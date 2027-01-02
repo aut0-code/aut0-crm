@@ -1,5 +1,6 @@
 const CALENDAR_WRITE_ERRORS = {
   invalid_request: [400, "Invalid calendar request"],
+  invalid_title: [400, "Enter a title of one line, up to 200 characters"],
   invalid_time_zone: [400, "Choose a valid time zone"],
   invalid_date_time: [400, "Enter a valid date and time"],
   invalid_local_time: [
@@ -23,6 +24,16 @@ const CALENDAR_WRITE_ERRORS = {
   ],
   guest_no_direct_email: [403, "A guest has no email address of their own"],
   guest_not_allowlisted: [403, "A guest is not on the test list"],
+  guest_address_changed: [
+    409,
+    "A guest's email address changed. Check the guests and confirm the meeting again",
+  ],
+  request_id_conflict: [409, "This request ID was used for another meeting"],
+  calendar_write_in_progress: [
+    409,
+    "This meeting is still being saved. Try again in a minute",
+  ],
+  calendar_write_rejected: [502, "Google Calendar refused the change"],
   calendar_access_revoked: [403, "Reconnect the Google account"],
   calendar_rate_limited: [429, "Google Calendar is busy. Try again later"],
   calendar_unavailable: [503, "Google Calendar could not be reached"],

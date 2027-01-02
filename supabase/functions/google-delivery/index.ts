@@ -27,14 +27,18 @@ import {
   releaseThroughOutbox,
   TransportRejectedError,
   type ClaimAttemptInput,
-  type LiveAttemptState,
-  type OutboxStore,
 } from "../_shared/outbox.ts";
 import type { HumanPrincipal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
 import { createLiveGoogleProvider } from "../google-connect/liveProvider.ts";
 import {
-  sendLive,
+  loadUnresolvedAttempts,
+  logSent,
+  outboxStore,
+  recordFound,
+} from "./deliveryStore.ts";
+import {
+  runLiveAction,
   type LiveDeliveryDeps,
   type LiveRecipientResult,
   type LiveSendState,
@@ -310,31 +314,6 @@ const readSendState = async (
   return rows[0];
 };
 
-type ClaimRow = {
-  attempt_id: number | bigint;
-  state: LiveAttemptState;
-  is_new: boolean;
-};
-
-const outboxStore: OutboxStore = {
-  async claim({ draftId, revisionId, contentHash, contactId = null }) {
-    const { rows } = await sql<ClaimRow>`
-      select attempt_id, state, is_new
-      from public.claim_delivery_attempt(${draftId}, ${revisionId}, ${contentHash}, ${contactId})
-    `.execute(db);
-    const [{ attempt_id, state, is_new }] = rows;
-    const attemptId = Number(attempt_id);
-    return is_new
-      ? { attemptId, state: "claimed", isNew: true }
-      : { attemptId, state, isNew: false };
-  },
-  async settle({ attemptId, state, failureCode }) {
-    await sql`
-      select id from public.settle_delivery_attempt(${attemptId}, ${state}, ${failureCode})
-    `.execute(db);
-  },
-};
-
 export type GoogleDeliveryProvider = {
   /**
    * Throws `TransportRejectedError` only when Google definitely did not accept
@@ -467,13 +446,17 @@ const deliverLive = (
 ) => {
   if (!live) throw new DeliveryPolicyError("config_invalid");
   const { fetch, store, provider } = live;
-  return sendLive(body, {
+  return runLiveAction(body, {
     getEnv,
     fetch,
     timeoutMs,
     consent: { store, provider, now },
     actor: { userId, saleId },
     store: outboxStore,
+    logSent,
+    loadUnresolvedAttempts: (draftId) =>
+      loadUnresolvedAttempts(draftId, userId),
+    recordFound,
     loadSnapshot: createSnapshotLoader(userId),
     async readSendState(request, sender) {
       const current = await readSendState(userId, request, sender.accountId);
@@ -499,6 +482,12 @@ const toDataResponse = (data: object) =>
       ...corsHeaders,
     },
   });
+
+const ACCEPTED_OUTCOMES: Partial<Record<string, LiveRecipientResult["state"]>> =
+  {
+    sent_not_recorded: "sent_unrecorded",
+    delivery_unknown: "reconciling",
+  };
 
 const respond = async (
   req: Request,
@@ -530,7 +519,10 @@ const respond = async (
     return toDataResponse(data);
   } catch (error) {
     const { status, message, code } = toRedactedError(error);
-    console.error("google-delivery", log({ outcome: "refused", code }));
+    console.error(
+      "google-delivery",
+      log({ outcome: ACCEPTED_OUTCOMES[code] ?? "refused", code }),
+    );
     return createErrorResponse(status, message, { code });
   }
 };

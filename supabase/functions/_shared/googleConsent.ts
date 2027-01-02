@@ -902,40 +902,90 @@ export const verifyRead = async (
   return connection;
 };
 
+const requireOwner = (
+  { ownerSaleId }: ConnectedRecord,
+  person: HumanPrincipal,
+) => {
+  if (ownerSaleId !== person.saleId) {
+    throw new GoogleConsentError("account_owned_elsewhere");
+  }
+};
+
+const openOwnGrant = async (
+  person: HumanPrincipal,
+  accountEmail: string,
+  capability: GoogleCapability,
+  { config, store }: GoogleConsentDeps,
+  revokedCredentialRef?: string,
+): Promise<OpenedGrant> => {
+  const accountId = await toAccountId(accountEmail);
+  const opened = await store.transact(async (tx) => {
+    await requireOwnAccount(tx, person, accountEmail, config);
+    const current = await openGrantInTx(
+      tx,
+      accountId,
+      capability,
+      config,
+      revokedCredentialRef,
+    );
+    if (current) requireOwner(current.connection, person);
+    return current;
+  });
+  if (!opened) throw new GoogleConsentError("reconnect_required");
+  return opened;
+};
+
+/** `accessToken` is for server-side Google calls only. */
+export const getOwnGoogleAccess = async (
+  principal: Principal,
+  rawAccountEmail: string,
+  capability: GoogleCapability,
+  deps: GoogleConsentDeps,
+  options?: AccessOptions,
+): Promise<{ accountId: string; accessToken: string }> => {
+  const arrivedAt = deps.now();
+  const person = requireHuman(principal);
+  const accountEmail = requireAccountEmail(rawAccountEmail);
+  const own = await openOwnGrant(person, accountEmail, capability, deps);
+  const { accountId } = own.connection;
+  const latest = await resolveGrant(
+    accountId,
+    capability,
+    deps,
+    arrivedAt,
+    options,
+  );
+  requireOwner(latest.connection, person);
+  return { accountId, accessToken: latest.grant.accessToken };
+};
+
 export const getOwnDriveToken = async (
   principal: Principal,
   rawAccountEmail: string,
-  { config, provider, store }: GoogleConsentDeps,
+  deps: GoogleConsentDeps,
 ): Promise<{ accessToken: string; expiresAt: string }> => {
+  const { provider } = deps;
   const person = requireHuman(principal);
   const accountEmail = requireAccountEmail(rawAccountEmail);
-  const accountId = await toAccountId(accountEmail);
-  const openOwnGrant = async (revokedCredentialRef?: string) => {
-    const opened = await store.transact(async (tx) => {
-      await requireOwnAccount(tx, person, accountEmail, config);
-      const current = await openGrantInTx(
-        tx,
-        accountId,
-        "files",
-        config,
-        revokedCredentialRef,
-      );
-      if (current && current.connection.ownerSaleId !== person.saleId) {
-        throw new GoogleConsentError("account_owned_elsewhere");
-      }
-      return current;
-    });
-    if (!opened) throw new GoogleConsentError("reconnect_required");
-    return opened;
-  };
 
-  const { connection, grant } = await openOwnGrant();
+  const { connection, grant } = await openOwnGrant(
+    person,
+    accountEmail,
+    "files",
+    deps,
+  );
   const minted = await callProviderRedacted(() =>
     provider.mintScopedAccessToken(grant, GOOGLE_CAPABILITIES.files),
   );
   const isRevoked = !minted.ok && minted.reason === "revoked";
   // The account can be disconnected or change hands while Google answers.
-  await openOwnGrant(isRevoked ? connection.credentialRef : undefined);
+  await openOwnGrant(
+    person,
+    accountEmail,
+    "files",
+    deps,
+    isRevoked ? connection.credentialRef : undefined,
+  );
   if (!minted.ok) throw new GoogleConsentError("provider_error");
 
   const { accessToken, expiresAt, scopes } = minted;

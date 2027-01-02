@@ -275,6 +275,9 @@ create table crm_private.calendar_write_requests (
     check (length(request_id) between 1 and 128 and request_id !~ '[\r\n]'),
   request_hash text not null
     constraint calendar_write_requests_request_hash_check check (request_hash ~ '^[0-9a-f]{64}$'),
+  -- The addresses that the person confirmed. A retry may not invite any others.
+  guest_emails_hash text
+    constraint calendar_write_requests_guest_emails_hash_check check (guest_emails_hash ~ '^[0-9a-f]{64}$'),
   google_event_id text
     constraint calendar_write_requests_google_event_id_check
     check (length(google_event_id) between 5 and 1024 and google_event_id ~ '^[A-Za-z0-9_-]+$'),
