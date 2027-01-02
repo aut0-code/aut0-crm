@@ -26,6 +26,7 @@ const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "public.crm_files": 0,
   "public.crm_meeting_guests": 0,
   "public.crm_meetings": 0,
   "public.crm_campaign_messages": 0,
@@ -216,6 +217,13 @@ const MEETING_COUNTS = {
   "public.crm_meetings": 1,
 };
 
+const addFile = (runId: string | null) => `
+  insert into public.crm_files (google_file_id, name, mime_type, web_view_link, owner_account_id, company_id, attached_by_sales_id, fixture_run_id)
+  select 'synthetic-file', 'Agreement', 'application/pdf', 'https://drive.google.com/file/d/synthetic-file/view',
+    account_id, ${companyOf(RUN)}, owner_sales_id, ${runId ? `'${runId}'` : "null"}
+  from public.crm_google_accounts;
+`;
+
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
   insert into public.sales (email, administrator, user_id, fixture_run_id)
@@ -366,6 +374,7 @@ describe("previewCleanup", () => {
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
+      ${addFile(RUN)}
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -382,6 +391,7 @@ describe("previewCleanup", () => {
       ...EXPECTED_PREVIEW,
       ...CAMPAIGN_COUNTS,
       ...MEETING_COUNTS,
+      "public.crm_files": 1,
       "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
@@ -446,6 +456,11 @@ describe("refusals", () => {
       name: "an unmarked contact on a run company",
       plant: `insert into public.contacts (last_name, company_id) values ('Unmarked', ${companyOf(RUN)})`,
       refusals: [missing("public.contacts")],
+    },
+    {
+      name: "an unmarked file link on a run company",
+      plant: `${addInbox(memberOf(RUN), RUN)} ${addFile(null)}`,
+      refusals: [crossRun("public.crm_files"), missing("public.crm_files")],
     },
     {
       name: "an ordinary task on a run contact",
@@ -786,7 +801,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision, a delivery attempt, a second revision, a campaign, a meeting and an assistant request", async () => {
+  it("clears a run after a decision, a delivery attempt, a second revision, a campaign, a meeting, a file link and an assistant request", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -799,6 +814,7 @@ describe("clearRun", () => {
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
+      ${addFile(RUN)}
       select crm_private.claim_assistant_request(${memberOf(RUN)}, 'email_draft', 1);
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
@@ -817,6 +833,7 @@ describe("clearRun", () => {
         expect(deleted).toMatchObject({
           ...CAMPAIGN_COUNTS,
           ...MEETING_COUNTS,
+          "public.crm_files": 1,
           "crm_private.assistant_requests": 1,
           "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
