@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
-select plan(41);
+select plan(75);
 
 create function pg_temp.message(p_contact_id bigint, p_body text)
 returns jsonb
@@ -402,6 +402,199 @@ select bag_eq(
   'select to_jsonb(recipient) from public.crm_outreach_draft_recipients as recipient',
   'select to_jsonb(recipient) from read_recipients as recipient', 'the refused attempts leave every message as it was'
 );
+
+insert into public.user_invitations (user_id) values ('00000000-0000-4000-8000-000000000012');
+insert into auth.users (id, email, is_sso_user, raw_app_meta_data)
+values ('00000000-0000-4000-8000-000000000012', 'approver@example.invalid', false, '{"crm_role": "approver"}');
+insert into people values ('approver', '00000000-0000-4000-8000-000000000012');
+
+create temporary table inboxes as
+select name, encode(sha256(convert_to(name || '@example.invalid', 'UTF8')), 'hex') as account_id, owner, run_id
+from (values
+  ('first-inbox', 'teammate', null), ('second-inbox', 'teammate', null), ('run-inbox', 'outsider', 'outreach-draft-test')
+) as listed(name, owner, run_id);
+insert into public.crm_google_accounts (
+  account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id
+)
+select account_id, inboxes.name || '@example.invalid', sales.id, '{https://www.googleapis.com/auth/gmail.send}',
+  'connected', now(), run_id
+from inboxes join people on people.name = owner join public.sales using (user_id);
+
+create function pg_temp.inbox(p_name text)
+returns text
+language sql
+as $$ select account_id from inboxes where name = p_name $$;
+
+create function pg_temp.draft(p_sender_account_id text, p_body text default 'First note for one')
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object(
+    'recipients', jsonb_build_array(pg_temp.message(-61, p_body)), 'sender_account_id', p_sender_account_id
+  );
+$$;
+
+-- These hashes were computed before a draft could name its inbox.
+select is(
+  (select content_hash from crm_private.parse_outreach_recipients(channel, jsonb_build_array(recipient))),
+  expected, format('a %s draft that names no inbox keeps the content hash it always had', channel)
+)
+from (values
+  ('email', pg_temp.message(-61, 'First note for one'), 'f1b12ff8b9d9484cd74dd85ceae009e54e186321251b9f17e184382b5a292a03'),
+  (
+    'text', '{"contact_id": -61, "recipient_address": "+1 555 010 0161", "body": "First note for one"}',
+    'b2d2820e397ded1bb3619ac3e5891581c791f2f8f32b56b07c45b9afa5403f69'
+  )
+) as drafts(channel, recipient, expected);
+
+create temporary table approvals (step integer, was_approved boolean, is_still_approved boolean);
+create temporary table inbox_steps (step integer, draft_id bigint, revision_id bigint, content_hash text);
+create function pg_temp.revise_inbox(p_step integer, p_body text, p_sender_account_id text)
+returns void
+language plpgsql
+as $$
+declare
+  v_previous constant inbox_steps := (select inbox_steps from inbox_steps order by step desc limit 1);
+  v_recipients constant jsonb := jsonb_build_array(pg_temp.message(-61, p_body));
+begin
+  perform pg_temp.sign_in('approver');
+  set local role authenticated;
+  perform public.decide_outreach_draft(
+    v_previous.draft_id, v_previous.revision_id, v_previous.content_hash, 'approved'
+  );
+  reset role;
+  perform pg_temp.sign_in('teammate');
+  if p_sender_account_id is null then
+    insert into inbox_steps
+    select p_step, draft_id, revision_id, content_hash
+    from public.revise_outreach_draft(v_previous.draft_id, v_previous.revision_id, v_recipients);
+  else
+    insert into inbox_steps
+    select p_step, draft_id, revision_id, content_hash
+    from public.revise_outreach_draft(v_previous.draft_id, v_previous.revision_id, v_recipients, p_sender_account_id);
+  end if;
+  insert into approvals
+  select p_step - 1, v_previous.revision_id = approved_revision.revision_id, state.is_approved
+  from public.crm_outreach_approval_state as state,
+    (select revision_id from public.crm_outreach_approval_decisions where decision = 'approved' order by id desc limit 1)
+      as approved_revision
+  where state.draft_id = v_previous.draft_id;
+end;
+$$;
+
+select pg_temp.sign_in('teammate');
+insert into inbox_steps
+select 1, draft_id, revision_id, content_hash from public.create_outreach_draft(pg_temp.draft(null));
+select pg_temp.revise_inbox(2, 'First note for one', pg_temp.inbox('first-inbox'));
+select pg_temp.revise_inbox(3, 'First note for one', pg_temp.inbox('second-inbox'));
+select pg_temp.revise_inbox(4, 'Edited note for one', null);
+
+select results_eq(
+  $$
+    select step, inboxes.name, revision.revision_number
+    from inbox_steps join public.crm_outreach_draft_revisions as revision on revision.id = revision_id
+    left join inboxes on inboxes.account_id = revision.sender_account_id order by step
+  $$,
+  $$ values (1, null::text, 1), (2, 'first-inbox', 2), (3, 'second-inbox', 3), (4, 'second-inbox', 4) $$,
+  'choosing or changing the inbox makes a new revision, and an edit that names no inbox keeps the chosen one'
+);
+select is(
+  (select count(distinct content_hash) from inbox_steps), 4::bigint,
+  'choosing an inbox, changing it and editing the text each change the content hash'
+);
+select results_eq(
+  'select * from approvals order by step', 'values (1, true, false), (2, true, false), (3, true, false)',
+  'choosing or changing the inbox of an approved draft takes its approval away'
+);
+select is(
+  (select content_hash from inbox_steps where step = 1),
+  'f1b12ff8b9d9484cd74dd85ceae009e54e186321251b9f17e184382b5a292a03',
+  'a draft created with a null inbox has the hash of one that names none'
+);
+select is(pg_temp.outcome_as('none', 'teammate', sql), expected, name)
+from inbox_steps, lateral (values
+  (
+    'repeating the chosen inbox with the same message changes nothing',
+    format('select public.revise_outreach_draft(%s, %s, %L, %L)', draft_id, revision_id,
+      pg_temp.draft(null, 'Edited note for one') -> 'recipients', pg_temp.inbox('second-inbox')),
+    '22023|outreach draft is unchanged|crm_draft_unchanged'
+  ),
+  (
+    'a draft cannot name an inbox that was never connected',
+    format('select public.create_outreach_draft(%L)', pg_temp.draft(repeat('0', 64))),
+    '23503|Missing parent reference to public.crm_google_accounts'
+  ),
+  (
+    'a draft cannot name an inbox of another fixture run',
+    format('select public.create_outreach_draft(%L)', pg_temp.draft(pg_temp.inbox('run-inbox'))),
+    '42501|Cross-scope reference to public.crm_google_accounts'
+  ),
+  (
+    'a draft cannot name an inbox by its address',
+    format('select public.create_outreach_draft(%L)', pg_temp.draft('first-inbox@example.invalid')),
+    '22023|invalid outreach draft|crm_draft_invalid'
+  ),
+  (
+    'a draft cannot name an inbox with a number',
+    format('select public.create_outreach_draft(%L)', pg_temp.draft(null) || '{"sender_account_id": 1}'),
+    '22023|invalid outreach draft|crm_draft_invalid'
+  ),
+  (
+    'a text draft cannot name an inbox',
+    format('select public.create_outreach_draft(%L)', jsonb_build_object(
+      'channel', 'text', 'sender_account_id', pg_temp.inbox('first-inbox'),
+      'recipients', '[{"contact_id": -61, "recipient_address": "+1 555 010 0161", "body": "Note"}]'::jsonb
+    )),
+    '22023|invalid outreach draft|crm_draft_invalid'
+  )
+) as refused(name, sql, expected)
+where step = 4;
+
+insert into public.crm_outreach_drafts (channel, created_by_actor_type, created_by_actor_id) values ('text', 'system', 'owner');
+select is(
+  pg_temp.outcome(format(
+    $$
+      insert into public.crm_outreach_draft_revisions (
+        draft_id, revision_number, content_hash, recipient_count, actor_type, actor_id, sender_account_id
+      )
+      select id, 1, repeat('0', 64), 1, 'system', 'owner', %L
+      from public.crm_outreach_drafts where channel = 'text'
+    $$, pg_temp.inbox('first-inbox')
+  )),
+  '22023|invalid outreach draft|crm_draft_invalid', 'the table owner cannot give a text draft an inbox either'
+);
+select is(
+  (select count(*) from pg_proc where oid::regproc::text in (
+    'crm_private.parse_outreach_recipients', 'crm_private.append_outreach_revision', 'revise_outreach_draft'
+  )),
+  3::bigint, 'each function that gained the inbox has one signature'
+);
+
+select is(
+  array[crm_private.is_sales_summary(content), crm_private.is_safe_outreach_text(content)],
+  array[not is_refused, not is_refused],
+  format('%s is %s', name, case when is_refused then 'refused' else 'accepted' end)
+)
+from (
+  select format('a reply line with %s', blank), format(E'On%sTue, Example%swrote:', blank_char, blank_char), true
+  from (values
+    ('U+0020', ' '), ('U+0085', E'\u0085'), ('U+00A0', E'\u00a0'), ('U+200B', E'\u200b'), ('U+202F', E'\u202f'),
+    ('U+2800', E'\u2800'), ('U+3000', E'\u3000')
+  ) as blanks(blank, blank_char)
+  union all
+  select format('a quote after %s', blank), format(E'Noted%s> Synthetic quote', blank_chars), true
+  from (values
+    ('a newline', E'\n'), ('a carriage return', E'\r'), ('U+2028', E'\u2028'), ('U+2029', E'\u2029'),
+    ('a newline and U+00A0', E'\n\u00a0'), ('a newline and U+200B', E'\n\u200b'),
+    ('a newline and U+200F', E'\n\u200f'), ('a newline and U+3000', E'\n\u3000')
+  ) as blanks(blank, blank_chars)
+  union all values
+    ('a reply line with U+00A0 after On only', E'On\u00a0Tue, Example wrote:', true),
+    ('a quote that starts with U+00A0', E'\u00a0> Synthetic quote', true),
+    ('a comparison', E'Costs\u00a0> 5% of awards', false),
+    ('prose about a call', E'On\u00a0call, they wrote back quickly', false),
+    ('a word that contains on', E'Common\u00a0ground, as Example wrote: agreed', false)
+) as texts(name, content, is_refused);
 
 select * from finish();
 
