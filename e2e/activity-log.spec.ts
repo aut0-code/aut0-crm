@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { addDays, format, isSameDay } from "date-fns";
 import { adminSupabase, expect, test } from "./fixtures";
 
 const OPERATOR = { email: "olive@example.invalid", password: "password" };
@@ -23,6 +24,15 @@ const readEvents = async (contactId: number) => {
   return data;
 };
 
+const readTasks = async (contactId: number) => {
+  const { data, error } = await adminSupabase
+    .from("tasks")
+    .select("text, type, due_date, sales_id")
+    .eq("contact_id", contactId);
+  if (error) throw error;
+  return data;
+};
+
 const readLastSeen = async (contactId: number) => {
   const { data, error } = await adminSupabase
     .from("contacts")
@@ -31,6 +41,15 @@ const readLastSeen = async (contactId: number) => {
     .single();
   if (error) throw error;
   return data.last_seen;
+};
+
+const signIn = async (page: Page) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(OPERATOR.email);
+  await page.getByLabel("Password").fill(OPERATOR.password);
+  const submit = page.getByRole("button", { name: "Sign in" });
+  await submit.click();
+  await expect(submit).toBeHidden();
 };
 
 const choose = async (
@@ -43,7 +62,7 @@ const choose = async (
   await page.getByRole("option", { name: option, exact: true }).click();
 };
 
-test.describe("logging a call from the contact page", () => {
+test.describe("logging activity from the contact page", () => {
   test.skip(
     ({ isMobile }) => isMobile,
     "the phone contact page has no composer",
@@ -51,6 +70,7 @@ test.describe("logging a call from the contact page", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
   let contactId: number;
+  let operatorId: number;
 
   test.beforeEach(async ({ page, createSales, createContact }) => {
     const { id: salesId } = await createSales({
@@ -65,13 +85,9 @@ test.describe("logging a call from the contact page", () => {
       notes: [{ text: "Synthetic note", date: new Date().toISOString() }],
     });
     contactId = contact.id;
+    operatorId = salesId;
 
-    await page.goto("/");
-    await page.getByLabel("Email").fill(OPERATOR.email);
-    await page.getByLabel("Password").fill(OPERATOR.password);
-    const signIn = page.getByRole("button", { name: "Sign in" });
-    await signIn.click();
-    await expect(signIn).toBeHidden();
+    await signIn(page);
     await page.goto(`/#/contacts/${contactId}/show`);
     await page.getByRole("button", { name: "Log a call" }).click();
   });
@@ -125,5 +141,66 @@ test.describe("logging a call from the contact page", () => {
       await expect(text).toHaveValue(patientText);
       expect(await readEvents(contactId)).toEqual([]);
     }
+  });
+
+  test("logs a text with a follow-up and finds both once after a reload", async ({
+    page,
+    browser,
+  }) => {
+    const composer = page.locator('[data-region="note-composer"]');
+    const tomorrow = addDays(new Date(), 1);
+    const followUp = "Follow up with Avery Activity";
+    const expectBothOnce = async (openPage: Page) => {
+      await expect(
+        openPage.locator('[data-region="timeline"]').getByRole("listitem"),
+      ).toHaveText([
+        new RegExp(`^Avery Activity texted.*${SUMMARY}$`),
+        /^Olive Operator added a note/,
+      ]);
+      await expect(
+        openPage.locator('[data-region="follow-ups"]').getByRole("listitem"),
+      ).toHaveText([new RegExp(`^${followUp}`)]);
+    };
+
+    await composer.getByRole("button", { name: "Log a text" }).click();
+    await choose(page, composer, "Direction", "They texted");
+    await composer
+      .getByRole("textbox", { name: "What happened" })
+      .fill(SUMMARY);
+    await composer.getByRole("checkbox", { name: "Add a follow-up" }).check();
+    await expect(
+      composer.getByRole("textbox", { name: "Follow-up" }),
+    ).toHaveValue(followUp);
+    await composer.getByLabel("Due date").fill(format(tomorrow, "yyyy-MM-dd"));
+    await composer.getByRole("button", { name: "Save text" }).click();
+
+    await expectBothOnce(page);
+    await page.reload();
+    await expectBothOnce(page);
+
+    const freshContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    const freshPage = await freshContext.newPage();
+    await signIn(freshPage);
+    await freshPage.goto(`/#/contacts/${contactId}/show`);
+    await expectBothOnce(freshPage);
+    await freshContext.close();
+
+    const events = await readEvents(contactId);
+    expect(events).toMatchObject([
+      {
+        channel: "text",
+        direction: "inbound",
+        outcome: null,
+        summary: SUMMARY,
+      },
+    ]);
+    expect(await readLastSeen(contactId)).toBe(events[0].occurred_at);
+    const tasks = await readTasks(contactId);
+    expect(tasks).toMatchObject([
+      { text: followUp, type: "none", sales_id: operatorId },
+    ]);
+    expect(isSameDay(tasks[0].due_date, tomorrow)).toBe(true);
   });
 });

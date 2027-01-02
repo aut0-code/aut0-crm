@@ -28,6 +28,7 @@ const CALENDAR_WRITE_ERRORS = {
     409,
     "A guest's email address changed. Check the guests and confirm the meeting again",
   ],
+  meeting_not_found: [404, "Meeting was not found"],
   request_id_conflict: [409, "This request ID was used for another meeting"],
   calendar_write_in_progress: [
     409,
