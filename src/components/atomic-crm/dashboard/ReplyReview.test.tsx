@@ -71,7 +71,11 @@ const VIEWPORTS = [
 
 const Today = () => (useIsMobile() ? <MobileDashboard /> : <Dashboard />);
 
-const open = (path = ReplyReview.path, identity = {}) =>
+const open = (
+  path = ReplyReview.path,
+  identity = {},
+  { hasNotes = true } = {},
+) =>
   render(
     <StoryWrapper
       initialEntries={[path]}
@@ -91,16 +95,18 @@ const open = (path = ReplyReview.path, identity = {}) =>
             last_name: "Prospect",
           }),
         ],
-        contact_notes: [
-          {
-            id: 1,
-            contact_id: JORDAN,
-            text: "Called",
-            date: "2026-01-05T09:00:00.000Z",
-            sales_id: 0,
-            status: "warm",
-          },
-        ],
+        contact_notes: hasNotes
+          ? [
+              {
+                id: 1,
+                contact_id: JORDAN,
+                text: "Called",
+                date: "2026-01-05T09:00:00.000Z",
+                sales_id: 0,
+                status: "warm",
+              },
+            ]
+          : [],
       }}
     >
       <Today />
@@ -236,7 +242,7 @@ describe.each(VIEWPORTS)("ReplyReview on $surface", ({ width, height }) => {
     ]);
     const [{ id }] = deals as { id: number }[];
     await expect
-      .element(reply.getByRole("link", { name: "Initial agreement" }))
+      .element(reply.getByRole("link", { name: "Agreement" }))
       .toHaveAttribute("href", `/deals/${id}/show`);
     await expect
       .element(reply.getByRole("link", { name: "Evidence" }))
@@ -360,7 +366,7 @@ describe("ReplyReview", () => {
       .element(reply.getByRole("button", { name: "Meeting accepted" }))
       .toBeVisible();
     expect(
-      reply.getByRole("link", { name: "Initial agreement" }).elements(),
+      reply.getByRole("link", { name: "Agreement" }).elements(),
     ).toHaveLength(0);
     expect(await readDeals()).toEqual([]);
     expect(page.getByText("Said hello last quarter").elements()).toHaveLength(
@@ -379,7 +385,7 @@ describe("ReplyReview", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect
-      .element(reply.getByRole("link", { name: "Initial agreement" }))
+      .element(reply.getByRole("link", { name: "Agreement" }))
       .toBeVisible();
     expect(reply.element().contains(document.activeElement)).toBe(true);
     expect(await readEvents()).toMatchObject([
@@ -407,9 +413,27 @@ describe("ReplyReview", () => {
       .element(reply.getByText("Interested", { exact: true }))
       .toBeVisible();
     expect(
-      reply.getByRole("link", { name: "Initial agreement" }).elements(),
+      reply.getByRole("link", { name: "Agreement" }).elements(),
     ).toHaveLength(0);
     expect(await readDeals()).toHaveLength(2);
+  });
+
+  it("names the agreement without a stage when the open deal is already past Initial", async () => {
+    await logReply("devon", ROUTINE_REPLY);
+    await commands.readSavedRows(
+      `insert into public.deals (name, stage, contact_ids, index)
+       values ('Open deal', 'in-discussion', array[${JORDAN}], 0)`,
+    );
+    const [{ id }] = (await readDeals()) as { id: number }[];
+    await open();
+    const reply = row("Replies", ROUTINE_REPLY);
+
+    await reply.getByRole("button", { name: "Mark interested" }).click();
+
+    await expect
+      .element(reply.getByRole("link", { name: "Agreement", exact: true }))
+      .toHaveAttribute("href", `/deals/${id}/show`);
+    expect(await readDeals()).toHaveLength(1);
   });
 
   it("gives an agent session a note instead of the match and interest actions", async () => {
@@ -467,6 +491,31 @@ describe.each(VIEWPORTS)("Today on $surface", ({ width, height }) => {
     await expect.element(page.getByText("3 replies to review")).toBeVisible();
     await page.getByRole("link", { name: "Review replies" }).click();
     await expect.element(region("Needs a match")).toBeVisible();
+  });
+
+  it("offers the held replies beside the setup steps before the first note", async () => {
+    await open("/", {}, { hasNotes: false });
+
+    await expect.element(page.getByText("2 replies to review")).toBeVisible();
+    await expect.element(page.getByText("What's next?")).toBeVisible();
+    await page.getByRole("link", { name: "Review replies" }).click();
+    await expect.element(region("Needs a match")).toBeVisible();
+  });
+
+  it("shows only the setup steps before the first note when no reply is held", async () => {
+    await commands.resetHeldReplies([]);
+
+    await open("/", {}, { hasNotes: false });
+
+    await expect
+      .poll(() => session.countsRead)
+      .toEqual(
+        expect.arrayContaining(["crm_match_queue", "crm_activity_events"]),
+      );
+    await expect.element(page.getByText("What's next?")).toBeVisible();
+    expect(
+      page.getByRole("link", { name: "Review replies" }).elements(),
+    ).toHaveLength(0);
   });
 
   it("has no reply card when there is nothing to review", async () => {

@@ -29,6 +29,7 @@ import { Spinner } from "@/components/admin/spinner";
 export const InfinitePagination = ({
   offline = null,
   options = defaultOptions,
+  loadNextPage,
 }: InfinitePaginationProps) => {
   const translate = useTranslate();
   const { isPaused, isPending } = useListContext();
@@ -49,7 +50,7 @@ export const InfinitePagination = ({
       const target = entries.at(-1);
       if (target?.isIntersecting && hasNextPage && !isFetchingNextPage) {
         setHasRequestedNextPage(true);
-        fetchNextPage();
+        (loadNextPage ?? fetchNextPage)();
       }
     },
   );
@@ -116,4 +117,5 @@ const defaultOptions = { threshold: 0 };
 export interface InfinitePaginationProps {
   offline?: React.ReactNode;
   options?: IntersectionObserverInit;
+  loadNextPage?: () => void;
 }

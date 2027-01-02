@@ -87,7 +87,7 @@ const en = {
     logged: "Logged as activity",
     mark_interested: "Mark interested",
     mark_meeting: "Meeting accepted",
-    agreement: "Initial agreement",
+    agreement: "Agreement",
     evidence: "Evidence",
     interest_problems: {
       conflict: "This reply was logged with other details. Reload the page.",
@@ -228,7 +228,7 @@ const fr = {
     logged: "Enregistrée comme activité",
     mark_interested: "Marquer comme intéressé",
     mark_meeting: "Rendez-vous accepté",
-    agreement: "Accord initial",
+    agreement: "Accord",
     evidence: "Preuve",
     interest_problems: {
       conflict:

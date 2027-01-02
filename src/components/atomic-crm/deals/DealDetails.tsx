@@ -3,6 +3,7 @@ import { useGetOne, useLocaleState, useTranslate } from "ra-core";
 import { Badge } from "@/components/ui/badge";
 
 import { useDateLabel } from "../misc/redesign";
+import { CardLoadFailure } from "../misc/redesign/CardLoadStates";
 import { DetailItem, DetailList } from "../misc/redesign/DetailList";
 import { StatusChip } from "../misc/redesign/StatusChip";
 import { useConfigurationContext } from "../root/ConfigurationContext";
@@ -94,23 +95,42 @@ const ExpectedClosing = ({ date }: { date?: string | null }) => {
 
 const UpAgainst = ({ companyId }: { companyId: Deal["company_id"] }) => {
   const translate = useTranslate();
-  const { data: company } = useGetOne<Company>(
+  const companyRead = useGetOne<Company>(
     "companies",
     { id: companyId! },
     { enabled: companyId != null },
   );
+  const company = companyRead.data;
   const linkedVendorId = company?.vendor_name
     ? null
     : company?.vendor_company_id;
-  const { data: linkedVendor } = useGetOne<Company>(
+  const linkedVendorRead = useGetOne<Company>(
     "companies",
     { id: linkedVendorId! },
     { enabled: linkedVendorId != null },
   );
+  const linkedVendor = linkedVendorRead.data;
+  const label = translate("crm.deals.sheet.details.up_against");
+  const failedRead = [companyRead, linkedVendorRead].find(
+    ({ isError, data }) => isError && !data,
+  );
   const isUnread =
     (companyId != null && !company) ||
     (linkedVendorId != null && !linkedVendor);
-  if (isUnread || company?.company_type === "rcm") return null;
+  if (company?.company_type === "rcm") return null;
+  if (failedRead) {
+    return (
+      <DetailItem label={label}>
+        <div className="text-left">
+          <CardLoadFailure
+            message={translate("crm.deals.sheet.details.up_against_error")}
+            onRetry={() => failedRead.refetch()}
+          />
+        </div>
+      </DetailItem>
+    );
+  }
+  if (isUnread) return null;
 
   const vendor =
     company?.vendor_name ||
@@ -121,7 +141,7 @@ const UpAgainst = ({ companyId }: { companyId: Deal["company_id"] }) => {
       }`,
     );
   return (
-    <DetailItem label={translate("crm.deals.sheet.details.up_against")}>
+    <DetailItem label={label}>
       {[vendor, company?.vendor_handles].filter(Boolean).join(", ")}
     </DetailItem>
   );

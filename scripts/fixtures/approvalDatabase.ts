@@ -14,9 +14,6 @@ const PREPARER = "00000000-0000-4000-8000-000000003821";
 const APPROVER = "00000000-0000-4000-8000-000000003822";
 
 const FIXTURES = `
-  alter table auth.users
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_user_meta_data, raw_app_meta_data) values
     ('${PREPARER}', 'taylor@example.invalid', true,
       '{"first_name":"Taylor","last_name":"Teammate"}', '{}'),

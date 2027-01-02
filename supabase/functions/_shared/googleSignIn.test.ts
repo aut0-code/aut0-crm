@@ -186,11 +186,6 @@ const principalOf = async (userId: string) => {
 
 beforeAll(async () => {
   database = await createTestDatabase();
-  await database.exec(`
-    alter table auth.users
-      add column banned_until timestamptz,
-      add column deleted_at timestamptz;
-  `);
 }, 120_000);
 
 afterAll(() => database?.close());

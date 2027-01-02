@@ -671,6 +671,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/useNextPage.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/useImportFromJson.ts",
           "type": "registry:component"
         },
@@ -1292,6 +1296,10 @@
         },
         {
           "path": "src/components/atomic-crm/dashboard/ApprovalDetail.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/contacts/useSteadyDialogHeight.ts",
           "type": "registry:component"
         },
         {

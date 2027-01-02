@@ -325,7 +325,8 @@ select
   customer.name as customer_name,
   customer.name_confirmed_at as customer_name_confirmed_at,
   candidates.contact_ids as candidate_contact_ids,
-  candidates.contacts as candidate_contacts
+  candidates.contacts as candidate_contacts,
+  invitations.entries as invitations
 from public.crm_customer_setups as setup
 join public.deals as deal on deal.id = setup.deal_id
 left join public.crm_customers as customer on customer.id = setup.customer_id
@@ -345,7 +346,36 @@ cross join lateral (
   join public.contacts as contact on contact.id = candidate.id
   cross join lateral (select array_position(deal.contact_ids, contact.id) as position) as listed
   where contact.fixture_run_id is not distinct from setup.fixture_run_id
-) as candidates;
+) as candidates
+cross join lateral (
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'contact_id', person.contact_id,
+    'state', coalesce(latest.state, 'not_sent'),
+    'attempt', latest.attempt,
+    'failure_code', latest.failure_code,
+    'settled_at', latest.settled_at
+  ) order by person.contact_id), '[]') as entries
+  from (
+    select case when selected.contact_id::text ~ '^-?[0-9]{1,18}$' then selected.contact_id::bigint end
+    from jsonb_array_elements(
+      case jsonb_typeof(setup.draft -> 'selected_contact_ids')
+        when 'array' then setup.draft -> 'selected_contact_ids' else '[]'
+      end
+    ) as selected(contact_id)
+    union
+    select contact_id from public.crm_customer_setup_requests
+    where setup_id = setup.id and customer_id = setup.customer_id and kind = 'invite'
+  ) as person(contact_id)
+  left join lateral (
+    select request.state, request.attempt, request.failure_code, request.settled_at
+    from public.crm_customer_setup_requests as request
+    where request.setup_id = setup.id and request.customer_id = setup.customer_id and request.kind = 'invite'
+      and request.contact_id = person.contact_id
+    order by request.attempt desc
+    limit 1
+  ) as latest on true
+  where person.contact_id is not null
+) as invitations;
 
 create or replace view public.contact_timeline with (security_invoker = on) as
 select

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GoogleConnect from "../google-connect/index.ts";
+import { createFakeGmail } from "./fakeGmail.ts";
 import type * as GoogleConsent from "./googleConsent.ts";
 import type { TrustedMembershipRecord } from "./principal.ts";
 
@@ -171,11 +172,13 @@ const readGoogle = (capability?: GoogleConsent.GoogleCapability) =>
 
 const getAccess = async (
   capability: GoogleConsent.GoogleCapability = "read_mail",
+  options?: Parameters<typeof consent.getGoogleAccess>[3],
 ) =>
   consent.getGoogleAccess(
     await consent.toAccountId(SALES),
     capability,
     buildConsentDeps(),
+    options,
   );
 
 const toChallenge = (verifier: string) =>
@@ -1095,6 +1098,112 @@ describe("access for server-side Google calls", () => {
       code: "capability_missing",
     });
     expect(provider.refreshGrant).not.toHaveBeenCalled();
+  });
+
+  describe("after Google rejects a token that has not expired", () => {
+    const rejected = { rejectedAccessToken: buildExchange().grant.accessToken };
+
+    it("refreshes it once and stores the new one", async () => {
+      await connect();
+
+      const refreshed = await getAccess("read_mail", rejected);
+
+      expect(refreshed.accessToken).toBe("SYNTH-ACCESS-REFRESHED");
+      expect(provider.refreshGrant.mock.calls).toEqual([
+        [buildExchange().grant],
+      ]);
+      expect(readVault("credential")).toEqual([REFRESHED_GRANT]);
+    });
+
+    it("refreshes once for a second caller that waits for the first one's refresh", async () => {
+      await connect();
+      const readRefreshLocks = () =>
+        vault.statements.filter(
+          (text) =>
+            text.includes("pg_advisory_xact_lock") &&
+            !text.includes("crm_google_consent"),
+        );
+      provider.refreshGrant.mockImplementation(async () => {
+        await vi.waitFor(() => expect(readRefreshLocks()).toHaveLength(2));
+        return { ok: true, grant: REFRESHED_GRANT };
+      });
+
+      const both = await Promise.all([
+        getAccess("read_mail", rejected),
+        getAccess("read_calendar", rejected),
+      ]);
+
+      expect(both.map(({ accessToken }) => accessToken)).toEqual([
+        "SYNTH-ACCESS-REFRESHED",
+        "SYNTH-ACCESS-REFRESHED",
+      ]);
+      expect(provider.refreshGrant).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns the stored token without a refresh when it was already replaced", async () => {
+      await connect();
+      await getAccess("read_mail", rejected);
+
+      const later = await getAccess("read_mail", rejected);
+
+      expect(later.accessToken).toBe("SYNTH-ACCESS-REFRESHED");
+      expect(provider.refreshGrant).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("through the Gmail reader", () => {
+    const readFirstPage = async () => {
+      const { createGmailReader, gmailAccess } =
+        await import("./gmailReader.ts");
+      const gmail = createFakeGmail();
+      gmail.acceptOnly("SYNTH-ACCESS-REFRESHED");
+      const accountId = await consent.toAccountId(SALES);
+      return createGmailReader({
+        getAccess: gmailAccess(buildConsentDeps()),
+        fetch: gmail.fetch,
+        now: () => now,
+      }).readPage({
+        stream: { accountEmail: SALES, accountId, source: "gmail" },
+        selection: {
+          gmail: { labelIds: ["INBOX"] },
+          calendar: { calendarId: "synthetic-calendar" },
+        },
+        checkpoint: null,
+        pageToken: null,
+      });
+    };
+
+    it("reads on after one refresh of a rejected token", async () => {
+      await connect();
+
+      const page = await readFirstPage();
+
+      expect(page).toMatchObject({ ok: true, items: [], nextPageToken: null });
+      expect(provider.refreshGrant).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports access_revoked when the grant is revoked", async () => {
+      await connect();
+      provider.refreshGrant.mockResolvedValue({ ok: false, reason: "revoked" });
+
+      const page = await readFirstPage();
+
+      expect(page).toEqual({ ok: false, reason: "access_revoked" });
+      expect(await readStatus()).toMatchObject({ status: "reconnect_needed" });
+    });
+
+    it("reports provider_unavailable when the refresh fails for now", async () => {
+      await connect();
+      provider.refreshGrant.mockResolvedValue({
+        ok: false,
+        reason: "provider_error",
+      });
+
+      const page = await readFirstPage();
+
+      expect(page).toEqual({ ok: false, reason: "provider_unavailable" });
+      expect(await readStatus()).toMatchObject({ status: "connected" });
+    });
   });
 
   const REFRESH_RESULTS = [

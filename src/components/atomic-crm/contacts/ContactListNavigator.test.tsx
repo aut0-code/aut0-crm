@@ -55,7 +55,15 @@ const openList = async ({
   window.location.hash = `#/contacts?filter=${encodeURIComponent(
     JSON.stringify(filter),
   )}${search}`;
-  await render(
+  const screen = await renderApp(dataProvider, store);
+  return { store, screen };
+};
+
+const renderApp = (
+  dataProvider: ReturnType<typeof createDataProvider>,
+  store = memoryStore(),
+) =>
+  render(
     <StoryWrapper
       routing="hash"
       layout={Layout}
@@ -65,8 +73,6 @@ const openList = async ({
       <h1>Today page</h1>
     </StoryWrapper>,
   );
-  return { store };
-};
 
 const main = () => page.getByRole("main");
 const section = () => page.getByRole("region", { name: "Contacts tools" });
@@ -363,6 +369,43 @@ describe("ContactListNavigator", () => {
 
     await expect.poll(rowIds).toEqual([1, 2, 3]);
     await expect.element(status).not.toBeInTheDocument();
+  });
+
+  it("offers no next contact until the open one has its place in the list", async () => {
+    const { screen } = await openList();
+    await openFromList("Person 03");
+    await expect.poll(currentIds).toEqual([3]);
+    await screen.unmount();
+    const base = createDataProvider({
+      db: createCrmDb({
+        contacts: threeHotOneCold.map((contact) =>
+          contact.id === 3 ? { ...contact, status: "cold" } : contact,
+        ),
+      }),
+      silent: true,
+    });
+    let load = () => {};
+    const isLoaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+
+    await renderApp({
+      ...base,
+      getOne: async (resource, params) => {
+        if (resource === "contacts") await isLoaded;
+        return base.getOne(resource, params);
+      },
+    });
+
+    await expect.poll(rowIds).toEqual([1, 2]);
+    await expectDisabled(next(), true);
+    await expectDisabled(previous(), true);
+
+    load();
+
+    await expect.poll(currentIds).toEqual([3]);
+    await expectDisabled(next(), true);
+    await expectDisabled(previous(), false);
   });
 
   it("keeps Back to the list when the list fails to load", async () => {

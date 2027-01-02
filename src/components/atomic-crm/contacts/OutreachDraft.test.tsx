@@ -153,6 +153,24 @@ const restrictAvery = () => {
   };
 };
 
+const addLegalRestriction = () => {
+  views = {
+    ...views,
+    contact_restrictions: [
+      ...views.contact_restrictions,
+      { contact_id: AVERY, reason_code: "legal" },
+    ],
+  };
+};
+
+const defer = () => {
+  let release = () => {};
+  const isReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { release: () => release(), isReleased };
+};
+
 const refetchOnFocus = () => {
   focusManager.setFocused(false);
   focusManager.setFocused(true);
@@ -192,9 +210,12 @@ const openUncheckedContact = async ({
   width,
   height,
   layout,
+  prospectRead,
 }: {
   width: number;
   height: number;
+  /** Holds the prospect status, the other half of the contact check. */
+  prospectRead?: Promise<void>;
   layout?: ComponentProps<typeof StoryWrapper>["layout"];
 }) => {
   await browserPage.viewport(width, height);
@@ -206,12 +227,17 @@ const openUncheckedContact = async ({
     email_jsonb: [],
     phone_jsonb: [],
   });
+  const dataProvider = createDataProvider({
+    db: createCrmDb({ contacts: [contact] }),
+    silent: true,
+  });
+  const getOne: typeof dataProvider.getOne = async (resource, params) => {
+    if (params.meta?.prospect) await prospectRead;
+    return dataProvider.getOne(resource, params);
+  };
   const screen = await render(
     <StoryWrapper
-      dataProvider={createDataProvider({
-        db: createCrmDb({ contacts: [contact] }),
-        silent: true,
-      })}
+      dataProvider={{ ...dataProvider, getOne }}
       initialEntries={["/?tab=details"]}
       layout={layout}
     >
@@ -528,6 +554,142 @@ describe("OutreachDraft", () => {
         .element(dialog.getByLabelText(/Message/))
         .toHaveValue("Refused text");
       expect(revisions).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    { step: "writing", width: 1280 },
+    { step: "writing", width: 390 },
+    { step: "review", width: 1280 },
+    { step: "review", width: 390 },
+  ])(
+    "keeps its buttons in place while the contact check finishes during $step at $width px",
+    async ({ step, width }) => {
+      revisions = [[buildRecipient()]];
+      let release = () => {};
+      const isReleased = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      serve.mockImplementation(async (path, body) => {
+        if (path === "contact_outreach_eligibility") await isReleased;
+        return servePostgrest(path, body);
+      });
+      const { screen, openCard, dialog, review, save } =
+        await openUncheckedContact({ width, height: 844 });
+      await openCard(1);
+      await screen.getByRole("button", { name: "Edit draft v1" }).click();
+      await dialog.getByLabelText(/Message/).fill("Edited text");
+      if (step === "review") await review.click();
+      const action = step === "review" ? save : review;
+      const warning = dialog.getByText(/restrictions are not confirmed/);
+      await expect.element(warning).toBeVisible();
+      await Promise.all(
+        dialog
+          .element()
+          .getAnimations()
+          .map(({ finished }) => finished),
+      );
+      const readBox = () => [
+        action.element().getBoundingClientRect().top,
+        dialog.element().getBoundingClientRect().height,
+      ];
+      const before = readBox();
+
+      release();
+
+      await expect.element(warning).not.toBeVisible();
+      const after = readBox();
+      expect(after[0]).toBeCloseTo(before[0], 0);
+      expect(after[1]).toBeCloseTo(before[1], 0);
+    },
+  );
+
+  describe.each([
+    { step: "writing", width: 1280 },
+    { step: "writing", width: 390 },
+    { step: "review", width: 1280 },
+    { step: "review", width: 390 },
+  ])(
+    "when the contact check finds two restrictions during $step at $width px",
+    ({ step, width }) => {
+      const openDraft = async (prospectRead?: Promise<void>) => {
+        restrictAvery();
+        addLegalRestriction();
+        revisions = [[buildRecipient()]];
+        const eligibility = defer();
+        serve.mockImplementation(async (path, body) => {
+          if (path === "contact_outreach_eligibility")
+            await eligibility.isReleased;
+          return servePostgrest(path, body);
+        });
+        const { screen, openCard, dialog, review, save } =
+          await openUncheckedContact({ width, height: 844, prospectRead });
+        await openCard(1);
+        await screen.getByRole("button", { name: "Edit draft v1" }).click();
+        await dialog.getByLabelText(/Message/).fill("Edited text");
+        if (step === "review") await review.click();
+        const action = step === "review" ? save : review;
+        await expect.element(action).toBeVisible();
+        await Promise.all(
+          dialog
+            .element()
+            .getAnimations()
+            .map(({ finished }) => finished),
+        );
+        const readBox = () => [
+          action.element().getBoundingClientRect().top,
+          dialog.element().getBoundingClientRect().height,
+        ];
+        return { dialog, action, readBox, eligibility };
+      };
+
+      it("keeps its height and buttons in place, and every line can be reached", async () => {
+        const { dialog, action, readBox, eligibility } = await openDraft();
+        const before = readBox();
+
+        eligibility.release();
+
+        const legal = dialog.getByText(/there is a legal restriction/);
+        await expect.element(legal).toBeVisible();
+        await expect
+          .element(dialog.getByText(/restrictions are not confirmed/))
+          .not.toBeVisible();
+        const after = readBox();
+        expect(after[0]).toBeCloseTo(before[0], 0);
+        expect(after[1]).toBeCloseTo(before[1], 0);
+        const lastLine =
+          step === "review"
+            ? dialog.getByText(/Delivery is off/)
+            : dialog.getByLabelText(/Message/);
+        dialog.element().scrollTop = dialog.element().scrollHeight;
+        expect(
+          lastLine.element().getBoundingClientRect().bottom,
+        ).toBeLessThanOrEqual(action.element().getBoundingClientRect().top);
+      });
+
+      it("keeps its height and buttons in place when the prospect status comes last", async () => {
+        const prospect = defer();
+        const { dialog, readBox, eligibility } = await openDraft(
+          prospect.isReleased,
+        );
+        const before = readBox();
+
+        eligibility.release();
+        await expect
+          .element(dialog.getByText(/there is a legal restriction/))
+          .toBeVisible();
+        const between = readBox();
+        prospect.release();
+
+        await expect
+          .element(dialog.getByText(/restrictions are not confirmed/))
+          .not.toBeVisible();
+        const after = readBox();
+        for (const box of [between, after]) {
+          expect(box[0]).toBeCloseTo(before[0], 0);
+          expect(box[1]).toBeCloseTo(before[1], 0);
+        }
+      });
     },
   );
 

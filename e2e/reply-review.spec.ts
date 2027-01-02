@@ -287,9 +287,10 @@ test("records interest once when the first response is lost", async ({
     { id: committed.deal_id, stage: "initial", contact_ids: [devonId] },
   ]);
   await expect(reply.getByText("Interested", { exact: true })).toBeVisible();
-  await expect(
-    reply.getByRole("link", { name: "Initial agreement" }),
-  ).toHaveAttribute("href", `#/deals/${committed.deal_id}/show`);
+  await expect(reply.getByRole("link", { name: "Agreement" })).toHaveAttribute(
+    "href",
+    `#/deals/${committed.deal_id}/show`,
+  );
   await expect(reply.getByRole("link", { name: "Evidence" })).toHaveAttribute(
     "href",
     `#/contacts/${devonId}/show`,
