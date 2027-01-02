@@ -14,7 +14,7 @@ const MESSAGE_LINK_PREFIX = "https://mail.google.com/mail/u/0/#all/";
 const SENT_LABEL = "SENT";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_CLOCK_SKEW_MS = 5_000;
-const DEFAULT_MAX_CANDIDATES = 20;
+const DEFAULT_MAX_CANDIDATES = 100;
 
 const MAX_ADDRESS_LENGTH = 254;
 const MAX_LINE_LENGTH = 76;
@@ -25,7 +25,9 @@ const ADDRESS = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i;
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 const NAME_SPECIALS = /[()<>@,;:\\".[\]]/;
 const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\((?:[^()\\]|\\.)*\)/g;
-const ADDRESS_IN_HEADER = /[^\s<>,;:@]+@[^\s<>,;:@]+/g;
+// A name that Gmail decoded can hold an unquoted comma or at sign, but only
+// another mailbox has an at sign with a separator after it.
+const MAILBOX_BEFORE_LAST = /@[^,;]*[,;]/;
 
 const REJECTION_CODES: ReadonlyMap<number, string> = new Map([
   [400, "gmail_bad_request"],
@@ -184,7 +186,7 @@ const toBase64 = (text: string): string => {
 };
 
 const fromBase64 = (encoded: string): string =>
-  new TextDecoder().decode(
+  new TextDecoder("utf-8", { ignoreBOM: true }).decode(
     Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)),
   );
 
@@ -409,56 +411,78 @@ const decodeEncodedWords = (text: string): string => {
   }
 };
 
-const toComparable = (text: string): string =>
-  sanitizeHeaderText(text).replace(/\s+/g, " ");
+const unfold = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
 
 const hasRawOrDecodedSubject = (
   message: GmailMessage,
   subject: string,
 ): boolean => {
-  const [value = ""] = headerValues(message, "subject");
-  return [value, decodeEncodedWords(value)].some(
-    (candidate) => toComparable(candidate) === toComparable(subject),
+  const value = unfold(headerValues(message, "subject")[0] ?? "");
+  return [value, decodeEncodedWords(value)].includes(
+    sanitizeHeaderText(subject),
   );
 };
 
 const isOnlyTo = (message: GmailMessage, address: string): boolean => {
-  const addresses = headerValues(message, "to").flatMap(
-    (value) =>
-      value.replace(QUOTED_OR_COMMENT, " ").match(ADDRESS_IN_HEADER) ?? [],
-  );
+  const [to, ...otherTo] = headerValues(message, "to");
+  const copied = ["cc", "bcc"].flatMap((name) => headerValues(message, name));
+  if (!to || otherTo.length > 0 || copied.length > 0) return false;
+  const mailbox = unfold(to).replace(QUOTED_OR_COMMENT, '""').toLowerCase();
+  if (mailbox === address) return true;
+  const bracketed = `<${address}>`;
   return (
-    addresses.length > 0 &&
-    addresses.every((entry) => entry.toLowerCase() === address)
+    mailbox.endsWith(bracketed) &&
+    !MAILBOX_BEFORE_LAST.test(mailbox.slice(0, -bracketed.length))
   );
 };
 
+/** Gmail lists the newest first, so a partial list can lack the earliest match. */
 const listSentTo = async (
   client: GmailClient,
   address: string,
   afterSeconds: number,
-  maxResults: number,
-): Promise<{ messages: GmailMessage[]; isComplete: boolean }> => {
-  const url = toUrl("", [
-    ["labelIds", SENT_LABEL],
-    ["q", `to:${address} after:${afterSeconds}`],
-    ["maxResults", String(maxResults)],
-    ["fields", "messages/id,nextPageToken"],
-  ]);
-  const listed = parseOk(messageListSchema, await client(url));
-  if (!listed) throw new Error("Unreadable list");
+  maxCandidates: number,
+): Promise<string[]> => {
+  let ids: string[] = [];
+  let pageToken: string | undefined;
+  do {
+    const url = toUrl("", [
+      ["labelIds", SENT_LABEL],
+      ["q", `to:${address} after:${afterSeconds}`],
+      ["maxResults", String(maxCandidates)],
+      ["fields", "messages/id,nextPageToken"],
+      ...(pageToken ? [["pageToken", pageToken] as [string, string]] : []),
+    ]);
+    const listed = parseOk(messageListSchema, await client(url));
+    if (!listed) throw new Error("Unreadable list");
+    ids = [...ids, ...listed.messages.map(({ id }) => id)];
+    pageToken = listed.nextPageToken;
+    const canContinue =
+      listed.messages.length > 0 && ids.length < maxCandidates;
+    if (pageToken && !canContinue) throw new Error("Incomplete search");
+  } while (pageToken);
+  return ids;
+};
 
+const readCandidates = async (
+  client: GmailClient,
+  ids: string[],
+): Promise<GmailMessage[]> => {
   const messages: GmailMessage[] = [];
-  for (const { id } of listed.messages) {
+  for (const id of ids) {
     const response = await client(
-      toMetadataUrl(id, ["To", "Subject", "Message-ID"], ["labelIds"]),
+      toMetadataUrl(
+        id,
+        ["To", "Cc", "Bcc", "Subject", "Message-ID"],
+        ["labelIds"],
+      ),
     );
     if (response.status === 404) continue;
     const message = parseOk(messageSchema, response);
     if (!message) throw new Error("Unreadable message");
     messages.push(message);
   }
-  return { messages, isComplete: !listed.nextPageToken };
+  return messages;
 };
 
 const findInSentMail = async (
@@ -477,13 +501,14 @@ const findInSentMail = async (
   const address = to.toLowerCase();
   const earliest = claimedAt.getTime() - clockSkewMs;
   const latest = (windowEnd ?? now).getTime() + clockSkewMs;
-  const { messages, isComplete } = await listSentTo(
+  const ids = await listSentTo(
     client,
     address,
     // Gmail compares whole seconds, so the query starts one second early.
     Math.floor(earliest / 1000) - 1,
     maxCandidates,
   );
+  const messages = await readCandidates(client, ids);
 
   const sentAt = ({ internalDate }: GmailMessage) => Number(internalDate);
   const matches = messages
@@ -497,7 +522,6 @@ const findInSentMail = async (
     const match = await toMatch(message, now);
     if (match) return match;
   }
-  if (!isComplete) throw new Error("Incomplete search");
   return null;
 };
 

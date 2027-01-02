@@ -147,10 +147,12 @@ const createFakeMailbox = () => {
         }),
       )
       .sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
-    const page = matches.slice(0, Number(searchParams.get("maxResults")));
+    const start = Number(searchParams.get("pageToken") ?? 0);
+    const end = start + Number(searchParams.get("maxResults"));
+    const page = matches.slice(start, end);
     return json({
       ...(page.length > 0 && { messages: page.map(({ id }) => ({ id })) }),
-      ...(page.length < matches.length && { nextPageToken: "next" }),
+      ...(end < matches.length && { nextPageToken: String(end) }),
     });
   };
 
@@ -656,6 +658,7 @@ describe("createGmailSender", () => {
       at = SENT_AT,
       labelIds = ["SENT"],
       messageId = "<sent@mail.example.test>",
+      extraHeaders = [] as GmailHeader[],
     } = {}) =>
       mailbox.store({
         id,
@@ -667,6 +670,7 @@ describe("createGmailSender", () => {
             { name: "To", value: to },
             { name: "Subject", value: subject },
             { name: "Message-ID", value: messageId },
+            ...extraHeaders,
           ],
         },
       });
@@ -682,6 +686,10 @@ describe("createGmailSender", () => {
         { subject: "Grüße 🩺 ".repeat(15), toName: "Jané, Dr" },
       ],
       ["a subject with a line break", { subject: "Visit\r\nplan", toName: "" }],
+      [
+        "a subject with a byte order mark between encoded-words",
+        { subject: `${"a".repeat(39)}\ufeff${"b".repeat(39)}`, toName: "" },
+      ],
       [
         "a subject that looks encoded",
         { subject: "=?UTF-8?B?QmNj?=", toName: 'Doe, "J" <x@example.test>' },
@@ -715,6 +723,55 @@ describe("createGmailSender", () => {
       });
     });
 
+    it.each([
+      ["plain", "Spring visit", "Spring  visit"],
+      ["encoded", "Visite d'été", "Visite  d'été"],
+      ["no-break", "Spring visit", "Spring\u00a0visit"],
+    ])(
+      "tells %s subjects apart by their inner spaces",
+      async (_, single, other) => {
+        const encode = (text: string) =>
+          parseRaw(
+            buildRawPlainTextEmail({ ...EMAIL, subject: text }),
+          ).headers.find(({ name }) => name === "Subject")?.value;
+        storeSent({ id: "aa01", subject: encode(single) });
+        storeSent({ id: "bb02", subject: encode(other), at: SENT_AT + 200 });
+
+        expect(await find({ subject: single })).toMatchObject({
+          messageId: "aa01",
+        });
+        expect(await find({ subject: other })).toMatchObject({
+          messageId: "bb02",
+        });
+      },
+    );
+
+    it.each([
+      ["folded plain text", "Spring\r\n  visit", "Spring  visit"],
+      [
+        "folded encoded-words",
+        "=?UTF-8?B?w4l0w6kg?=\r\n =?UTF-8?B?IHZpc2l0?=",
+        "Été  visit",
+      ],
+    ])("unfolds %s without changing its spaces", async (_, stored, subject) => {
+      storeSent({ subject: stored });
+
+      expect(await find({ subject })).toMatchObject({ messageId: SENT_ID });
+      expect(await find({ subject: subject.replace("  ", " ") })).toBeNull();
+    });
+
+    it.each([
+      ["a comma in a quoted name", `"Doe, Jane" <${JANE}>`],
+      ["a quoted address as the name", `"${OMAR}" <${JANE}>`],
+      ["a decoded name with a comma", `Jané, Dr <${JANE}>`],
+      ["a decoded name with an at sign", `Jané @ Clinic <${JANE}>`],
+      ["angle brackets only", `<${JANE}>`],
+    ])("matches one recipient written with %s", async (_, to) => {
+      storeSent({ to });
+
+      expect(await find()).toMatchObject({ messageId: SENT_ID });
+    });
+
     it("searches Sent mail by recipient and time and reads only headers", async () => {
       storeSent();
 
@@ -724,11 +781,13 @@ describe("createGmailSender", () => {
       expect(Object.fromEntries(list.url.searchParams)).toMatchObject({
         labelIds: "SENT",
         q: `to:${JANE} after:${CLAIMED_AT.getTime() / 1000 - 6}`,
-        maxResults: "20",
+        maxResults: "100",
       });
       expect(get.url.searchParams.get("format")).toBe("metadata");
       expect(get.url.searchParams.getAll("metadataHeaders")).toEqual([
         "To",
+        "Cc",
+        "Bcc",
         "Subject",
         "Message-ID",
       ]);
@@ -746,6 +805,27 @@ describe("createGmailSender", () => {
       ["sent after the window", { at: NOW.getTime() + 5_001 }],
       ["to a longer address", { to: `x${JANE}` }],
       ["to two people", { to: `${JANE}, ${OMAR}` }],
+      [
+        "to a second person with a quoted local part",
+        { to: `${JANE}, "west coast"@example.invalid` },
+      ],
+      [
+        "to a second person with a comment in the address",
+        { to: `${JANE}, omar(work)@clinic.example.test` },
+      ],
+      [
+        "to a second person with spaces in the address",
+        { to: `omar @ clinic.example.test, Jane <${JANE}>` },
+      ],
+      ["to a second person without a domain", { to: `${JANE}, postmaster` }],
+      ["to the same person twice", { to: `${JANE}, ${JANE}` }],
+      ["with a Cc", { extraHeaders: [{ name: "Cc", value: OMAR }] }],
+      ["with a Bcc", { extraHeaders: [{ name: "bcc", value: OMAR }] }],
+      ["with a second To", { extraHeaders: [{ name: "To", value: OMAR }] }],
+      [
+        "only copied to the recipient",
+        { to: "", extraHeaders: [{ name: "Cc", value: JANE }] },
+      ],
       ["with a longer subject", { subject: `Re: ${SUBJECT}` }],
       ["outside Sent", { labelIds: ["INBOX"] }],
       ["without a Message-ID", { messageId: "" }],
@@ -811,6 +891,45 @@ describe("createGmailSender", () => {
       storeSent({ id: "18c1", subject: "Other", at: SENT_AT + 1_000 });
 
       expectUnknown(await failureOf(() => find({ maxCandidates: 1 })));
+    });
+
+    it("finds the earliest match behind many later messages", async () => {
+      storeSent({ id: "aa01" });
+      Array.from({ length: 19 }, (_, index) =>
+        storeSent({
+          id: `cc${index}`,
+          subject: "Other",
+          at: SENT_AT + (index + 1) * 1_000,
+        }),
+      );
+      storeSent({ id: "bb02", at: SENT_AT + 20_000 });
+
+      expect(await find()).toMatchObject({ messageId: "aa01" });
+    });
+
+    it("reads every page before it picks a match", async () => {
+      storeSent({ id: "aa01" });
+      storeSent({ id: "bb02", at: SENT_AT + 1_000 });
+      mailbox.answerNext("list", () =>
+        json({ messages: [{ id: "bb02" }], nextPageToken: "1" }),
+      );
+
+      expect(await find()).toMatchObject({ messageId: "aa01" });
+      expect(mailbox.countOf("list")).toBe(2);
+    });
+
+    it("fails rather than return a later match from an incomplete list", async () => {
+      storeSent({ id: "aa01" });
+      storeSent({ id: "bb02", at: SENT_AT + 1_000 });
+
+      expectUnknown(await failureOf(() => find({ maxCandidates: 1 })));
+    });
+
+    it("fails on an empty page that promises more", async () => {
+      mailbox.answerNext("list", () => json({ nextPageToken: "0" }));
+
+      expectUnknown(await failureOf(find));
+      expect(mailbox.countOf("list")).toBe(1);
     });
 
     it("refuses an address that holds search syntax", async () => {
