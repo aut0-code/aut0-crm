@@ -7,13 +7,16 @@ import { createDataProvider } from "@/components/atomic-crm/providers/fakerest";
 import {
   buildCompany,
   buildContact,
+  buildSale,
   createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
 import { Topbar } from "../layout/Topbar";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
+import { updateTask } from "../providers/supabase/provider-profile";
 import { config } from "../root/config";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
+import type { Task } from "../types";
 import { ContactEditSheet } from "./ContactEditSheet";
 import { ContactShow } from "./ContactShow";
 import { MobileSuccess } from "./ContactShow.mobile.stories";
@@ -799,6 +802,184 @@ describe("contact header", () => {
       await expect
         .element(screen.getByRole("link", { name: "Call" }))
         .toHaveAttribute("href", "tel:2639636427");
+    });
+  });
+});
+
+describe("follow-ups saved by the server", () => {
+  let overdue: Task = {
+    id: 7,
+    contact_id: 1,
+    sales_id: 2,
+    type: "call",
+    text: "Call back",
+    due_date: "2025-01-06T15:00:00.000Z",
+    done_date: null,
+  };
+  let commands: Record<string, any>[];
+  let isClosedElsewhere: boolean;
+
+  beforeEach(async () => {
+    // A save still running when a test ends keeps its task pending in the next one.
+    overdue = { ...overdue, id: Number(overdue.id) + 1 };
+    commands = [];
+    isClosedElsewhere = false;
+    serve.mockImplementation((_path, body) => {
+      commands = [...commands, JSON.parse(body)];
+      return isClosedElsewhere
+        ? Response.json(
+            {
+              code: "22023",
+              message: "open follow-up not found",
+              hint: "crm_followup_not_open",
+            },
+            { status: 400 },
+          )
+        : Response.json([{ result_entity_id: overdue.id }]);
+    });
+    return () => page.viewport(1280, 800);
+  });
+
+  describe.each([
+    { layout: "desktop", isMobile: false, width: 1280, height: 800 },
+    { layout: "mobile", isMobile: true, width: 390, height: 844 },
+  ])("on $layout", ({ isMobile, width, height }) => {
+    const renderFollowUp = async () => {
+      mockIsMobile.mockReturnValue(isMobile);
+      await page.viewport(width, height);
+      const base = createDataProvider({
+        db: createCrmDb({
+          contacts: [buildContact({ id: 1 })],
+          sales: [
+            buildSale(),
+            buildSale({ id: 2, first_name: "Jordan", last_name: "Reyes" }),
+          ],
+          tasks: [overdue],
+        }),
+        silent: true,
+      });
+      const screen = await render(
+        <StoryWrapper
+          dataProvider={{
+            ...base,
+            update: (resource: string, params: any) =>
+              resource === "tasks"
+                ? updateTask(params, base.update)
+                : base.update(resource, params),
+          }}
+          initialEntries={["/?tab=tasks"]}
+        >
+          <ContactShow resource="contacts" id={1} />
+        </StoryWrapper>,
+      );
+      const checkbox = screen.getByRole("checkbox", {
+        name: "Mark done: Call back",
+      });
+      await expect.element(checkbox).toBeVisible();
+      const openActions = () =>
+        screen.getByRole("button", { name: "Call back" }).click();
+      return { screen, checkbox, openActions };
+    };
+
+    it("names the one person the follow-up is assigned to", async () => {
+      const { screen, openActions } = await renderFollowUp();
+
+      await openActions();
+
+      await expect
+        .element(screen.getByText("Assigned to Jordan Reyes"))
+        .toBeVisible();
+      expect(screen.getByText(/Assigned to/).all()).toHaveLength(1);
+    });
+
+    it("sends one complete command once the toast closes", async () => {
+      const { screen, checkbox } = await renderFollowUp();
+
+      await checkbox.click();
+      await screen.getByRole("button", { name: "Close toast" }).click();
+
+      await expect
+        .poll(() => commands)
+        .toEqual([
+          {
+            p_request_key: expect.any(String),
+            p_operation: "complete_task",
+            p_payload: { task_id: overdue.id },
+          },
+        ]);
+      await expect.element(checkbox).toBeChecked();
+      await expect.element(screen.getByText("Overdue")).not.toBeInTheDocument();
+    });
+
+    it("sends a reschedule command", async () => {
+      const { screen, openActions } = await renderFollowUp();
+
+      await openActions();
+      await screen
+        .getByRole("menuitem", { name: "Postpone to tomorrow" })
+        .click();
+
+      await expect
+        .poll(() => commands)
+        .toMatchObject([
+          {
+            p_operation: "reschedule_task",
+            p_payload: { task_id: overdue.id },
+          },
+        ]);
+    });
+
+    it("says so when a new due date from the edit form is refused", async () => {
+      isClosedElsewhere = true;
+      const { screen, openActions } = await renderFollowUp();
+
+      await openActions();
+      await screen.getByRole("menuitem", { name: "Edit" }).click();
+      const dialog = screen.getByRole("dialog");
+      await expect
+        .element(dialog.getByLabelText(/Description/))
+        .toHaveValue("Call back");
+      await dialog.getByLabelText(/Due date/).fill("2027-01-08T15:30");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      if (!isMobile) {
+        await screen.getByRole("button", { name: "Close toast" }).click();
+      }
+
+      await expect
+        .element(
+          screen.getByText(
+            "This follow-up is already completed, so nothing was saved.",
+          ),
+        )
+        .toBeVisible();
+      expect(commands).toMatchObject([
+        {
+          p_operation: "reschedule_task",
+          p_payload: {
+            task_id: overdue.id,
+            due_date: new Date("2027-01-08T15:30").toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it("says so when the follow-up was already completed elsewhere", async () => {
+      isClosedElsewhere = true;
+      const { screen, checkbox, openActions } = await renderFollowUp();
+
+      await openActions();
+      await screen
+        .getByRole("menuitem", { name: "Postpone to next week" })
+        .click();
+
+      await expect
+        .element(
+          screen.getByText(
+            "This follow-up is already completed, so nothing was saved.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(checkbox).not.toBeChecked();
     });
   });
 });
