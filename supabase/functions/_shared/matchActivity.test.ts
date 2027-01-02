@@ -40,6 +40,13 @@ const SENSITIVE_SUBJECTS = [
   "3pm ourptsynthetic Person",
   "3pm OurPtSynthetic Person",
 ];
+const LOOKALIKE_SUBJECTS = [
+  "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ",
+  "Sales ２０２７",
+  "Sales ②⓪②⑦",
+  "Demo 🎉",
+  "Demo 🎉 next week → pricing",
+];
 // Only the capture screen refuses these, not crm_private.is_email_subject.
 const UNLISTED_LABEL_SUBJECTS = [
   "3pm ESTPTSynthetic Person",
@@ -69,10 +76,10 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Sales June 09 37pm",
   "Demo June 1, 29:30",
   "Demo June 1, 15pm",
-  "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ",
   "Sales 🅢🅨🅝🅣🅗🅔🅣🅘🅒",
   "Sales 🇯 🇦 🇳 🇪",
   "Sales ⠚⠁⠝⠑",
+  ...LOOKALIKE_SUBJECTS,
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -105,7 +112,7 @@ const SALES_SUBJECTS = [
   "Subscription options for Q1",
   "Description of our options",
   "Herpetology clinic intro",
-  "Demo 🎉 next week → pricing",
+  "Demo \u2013 June 1",
   "a".repeat(200),
 ];
 
@@ -327,27 +334,29 @@ describe("an email that names no single person", () => {
     },
   );
 
-  it("keeps a name in circled letters off the timeline but not its emails", async () => {
-    const subject = "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ";
-    await capture({ subject });
-    await resolve({ contactId: JANE_ID });
-    await capture({
-      from: JANE,
-      subject,
-      id: "18c0000000000002",
-      messageId: "<direct@mail.example.test>",
-    });
+  it.each(LOOKALIKE_SUBJECTS)(
+    "keeps %j off the timeline but not its emails",
+    async (subject) => {
+      await capture({ subject });
+      await resolve({ contactId: JANE_ID });
+      await capture({
+        from: JANE,
+        subject,
+        id: "18c0000000000002",
+        messageId: "<direct@mail.example.test>",
+      });
 
-    const entries = await rowsOf(
-      `select contact_id, subject from public.contact_timeline
-       where event_id is not null`,
-    );
+      const entries = await rowsOf(
+        `select contact_id, subject from public.contact_timeline
+         where event_id is not null`,
+      );
 
-    expect(entries).toEqual([
-      { contact_id: JANE_ID, subject: null },
-      { contact_id: JANE_ID, subject: null },
-    ]);
-  });
+      expect(entries).toEqual([
+        { contact_id: JANE_ID, subject: null },
+        { contact_id: JANE_ID, subject: null },
+      ]);
+    },
+  );
 
   it.each(SALES_SUBJECTS)("keeps the sales subject %j", async (subject) => {
     await capture({ from: JANE, subject });

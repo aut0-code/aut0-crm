@@ -41,7 +41,9 @@ const MAILBOX = /^(?:[^<>]*<([^<>]*)>|([^<>]*))$/;
 const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 
 const MAX_SUBJECT_LENGTH = 200;
-const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
+// The only characters of a subject after NFKC normalization: ASCII, the en and em dash, the curly apostrophe
+// and the line breaks and tabs that are then cleaned to a space.
+const PLAIN_TEXT = /^[ -~\u2013\u2014\u2019\t\r\n\u2028\u2029]*$/;
 // Keep the patterns below in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
 // Only this screen also limits the words outside SALES_WORD and the form of MONTH_DATE.
 // A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
@@ -50,8 +52,8 @@ const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies
 // April and June are also names, so a month needs its own day or year. It has none after a comma, as in
 // "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990", "April 12. 03. 1990"
 // or "June 09:30". Only years and clock times may be the next numbers, as in "April 12, 2027" or "June 1 3pm".
-// Unicode has many commas and signs that look like one, so any non-ASCII sign but a dash counts as a comma.
-const COMMA = String.raw`(,|[^\p{ASCII}\p{L}\p{N}\p{Z}\p{Pd}])`;
+// The curly apostrophe looks like a comma, so it counts as one.
+const COMMA = String.raw`[,\u2019]`;
 const CLOCK_TIME = String.raw`(0?[1-9]|1[0-2])(:[0-5]\d)?\s?[ap]\.?m|([01]?\d|2[0-3]):[0-5]\d(?!\s?[ap]\.?m)`;
 const YEAR_OR_TIME = String.raw`[\s,]+((19|20)\d{2}|${CLOCK_TIME})(?!\p{N})`;
 const OTHER_NUMBER = String.raw`(${YEAR_OR_TIME})*(?!${YEAR_OR_TIME})[^\p{L}\p{N}]*\p{N}`;
@@ -90,11 +92,6 @@ const KNOWN_WORD = new RegExp(
   String.raw`(?<!\p{L})(${SPECIALTY_GROUP}|${SALES_PHRASE}|${REPEATED_LETTER}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(?!\p{L})`,
   "giu",
 );
-// Symbols can spell a name too, as in circled letters, flags or Braille, and Unicode has too many to list.
-// So beside the known words only these may stand, once NFKD has turned each compatibility form into its letters.
-// The range left out of the emoji is the Enclosed Alphanumeric Supplement: letters in circles, squares and flags.
-const WORDLESS_TEXT =
-  /^(?:(?![A-Za-z\u{1f100}-\u{1f1ff}])[\p{ASCII}\p{Z}\p{P}\p{Nd}\p{No}€£¥←-⇿\p{Extended_Pictographic}\p{Emoji_Modifier}]|\u200d|\u20e3|\ufe0e|\ufe0f)*$/u;
 const DISPUTE_MENTION =
   /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
@@ -209,13 +206,10 @@ const isExcluded = (message: GmailMessage): boolean =>
 
 /**
  * A name cannot be told from other words, and a listed word may be a surname, as in "Quick, Jane".
- * So any letter left outside the known words refuses the subject, also the "s" of "Quick's",
- * and so does any sign that could stand for a letter.
+ * So any letter left outside the known words refuses the subject, also the "s" of "Quick's".
  */
 const mayNamePatient = (text: string): boolean =>
-  !WORDLESS_TEXT.test(
-    text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " ").normalize("NFKD"),
-  );
+  /\p{L}/u.test(text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " "));
 
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&
@@ -225,17 +219,24 @@ const isSafeSubject = (text: string): boolean =>
       !mayNamePatient(text))) &&
   !(DISPUTE_MENTION.test(text) && /\p{N}/u.test(text));
 
+const lettersAndDigits = (text: string): string =>
+  text.replace(/[^A-Za-z0-9]/g, "");
+
+/** Returns null for a text with other characters, or with letters or digits in a look-alike form. */
+const toPlainText = (raw: string): string | null => {
+  const text = raw.normalize("NFKC");
+  return PLAIN_TEXT.test(text) &&
+    lettersAndDigits(text) === lettersAndDigits(raw)
+    ? text
+    : null;
+};
+
 const readSubject = (message: GmailMessage): string | null => {
   const [raw] = headerValues(message, "subject");
-  if (!raw || !isSafeSubject(raw)) return null;
-  // Code points, as PostgreSQL's length() counts them.
-  const subject = Array.from(raw.replace(/\s+/g, " "))
-    .slice(0, MAX_SUBJECT_LENGTH)
-    .join("")
-    .trim();
-  return isSafeSubject(subject) && !UNSTORABLE_CHAR.test(subject)
-    ? subject
-    : null;
+  const text = raw ? toPlainText(raw) : null;
+  if (text === null || !isSafeSubject(text)) return null;
+  const subject = text.replace(/\s+/g, " ").slice(0, MAX_SUBJECT_LENGTH).trim();
+  return isSafeSubject(subject) ? subject : null;
 };
 
 const readEnvelope = async (

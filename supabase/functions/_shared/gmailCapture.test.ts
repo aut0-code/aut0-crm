@@ -1014,6 +1014,7 @@ const UNLISTED_LABELS = [
   "Claim reviews \u2468\u2467\u2466",
   "Follow-up: Deck\ufe10 April 12",
   "Follow-up: Deck\u201a April 12",
+  "Follow-up: Deck\u2019 April 12",
   "Demo June 1, 24:30",
   "Demo June 1, 13pm",
   "Demo June 1, 0pm",
@@ -1031,6 +1032,21 @@ const UNLISTED_LABELS = [
   "Sales ⠚⠁⠝⠑",
   "Sales \u25cc\u036b\u0363\u0364",
   "Sales 🆂🅰🅼",
+  "Sales ２０２７",
+  "Sales ②⓪②⑦",
+  "Demo 🎉",
+  "Demo 🎉 next week → pricing",
+  "Demo 👩🏽‍💻 ✔️ 1️⃣ • Q1 … “pricing” – €500",
+  "NeoSoft® onboarding",
+  "Sales 𝟚𝟘𝟚𝟟",
+  "Sales ２",
+  "Sales q²",
+  "Sales \u212a",
+  "Ｄｅｍｏ at 3pm PT",
+  "Demo\u200b at 3pm PT",
+  "Pric\u0456ng call",
+  "Pricing\u0301 call",
+  "Pricing caf\u00e9",
 ];
 
 const SALES_SUBJECTS = [
@@ -1068,9 +1084,8 @@ const SALES_SUBJECTS = [
   "NeoBank pricing for 2027",
   "NeoBank's onboarding plan and next steps",
   "Radiology group proposal",
-  "Demo 🎉 next week → pricing",
-  "Demo 👩🏽‍💻 ✔️ 1️⃣ • Q1 … “pricing” – €500",
-  "NeoSoft® onboarding",
+  "NeoBank\u2019s onboarding plan \u2014 next steps",
+  "Demo & pricing: 50% discount, $500/month [Q1] #2 @ 3pm",
 ];
 
 describe("email subject", () => {
@@ -1114,7 +1129,10 @@ describe("email subject", () => {
     ["half of a character pair", "Synthetic Person \ud83d", null],
     ["a folded line", "Quarterly\r\n review", "Quarterly review"],
     ["a line separator", "Quarterly\u2028review", "Quarterly review"],
-    ["more than 200 characters", "😀".repeat(250), "😀".repeat(200)],
+    ["a no-break space", "Quarterly\u00a0review", "Quarterly review"],
+    ["full-width punctuation", "Demo\uff1a pricing", "Demo: pricing"],
+    ["more than 200 characters", "a".repeat(250), "a".repeat(200)],
+    ["an emoji past the cut", `${"a".repeat(210)} 🎉`, null],
   ])(
     "logs the email when its subject has %s",
     async (_case, subject, stored) => {
