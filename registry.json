@@ -359,6 +359,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/providers/supabase/campaigns.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/providers/supabase/campaign-sending.ts",
           "type": "registry:component"
         },
@@ -584,6 +588,10 @@
         },
         {
           "path": "src/components/atomic-crm/providers/commons/messages/companies.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/providers/commons/messages/campaigns.ts",
           "type": "registry:component"
         },
         {
@@ -1708,6 +1716,18 @@
         },
         {
           "path": "src/components/atomic-crm/companies/AccountLinks.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/campaigns/useTranslateCampaigns.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/campaigns/CampaignRows.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/campaigns/CampaignList.tsx",
           "type": "registry:component"
         },
         {

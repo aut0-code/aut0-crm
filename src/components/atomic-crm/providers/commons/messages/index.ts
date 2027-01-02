@@ -1,6 +1,7 @@
 import { accessMessages } from "./access";
 import { approvalsMessages } from "./approvals";
 import { campaignSendingMessages } from "./campaignSending";
+import { campaignsMessages } from "./campaigns";
 import { companiesMessages } from "./companies";
 import { contactsMessages } from "./contacts";
 import { dealsMessages } from "./deals";
@@ -13,6 +14,7 @@ export const areaMessagesEn = {
   access: accessMessages.en,
   approvals: approvalsMessages.en,
   campaign_sending: campaignSendingMessages.en,
+  campaigns: campaignsMessages.en,
   companies: companiesMessages.en,
   contacts: contactsMessages.en,
   deals: dealsMessages.en,
@@ -26,6 +28,7 @@ export const areaMessagesFr = {
   access: accessMessages.fr,
   approvals: approvalsMessages.fr,
   campaign_sending: campaignSendingMessages.fr,
+  campaigns: campaignsMessages.fr,
   companies: companiesMessages.fr,
   contacts: contactsMessages.fr,
   deals: dealsMessages.fr,
