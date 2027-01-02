@@ -72,7 +72,7 @@ Rows that the import cannot place are quarantined and never guessed. `difference
 - `missing_source_id`, `malformed_value`: correct the row in a fresh snapshot, or accept that it stays out.
 - `duplicate_row`, `conflicting_source_id`: the snapshot must hold each source ID once.
 - `shared_npi`, `source_npi_conflict`, `ambiguous_practice`, `ambiguous_rcm_firm`: a person decides which record is right. Never merge on a guess.
-- `unmatched_source_id`, `quarantined_prospect`: a working row whose master row is absent or was rejected. Settle the master row first.
+- `unmatched_source_id`, `quarantined_prospect`: a working row whose master row is absent or was rejected. Settle the master row first. A master row that has no other reason gets `quarantined_prospect` if the preview stops the import because of a [`Yes` with unreviewed text](provider-export-mapping.md#a-yes-with-unreviewed-text).
 - `count_below_expected`, `count_above_expected`: explain the difference before anyone approves the preview.
 
 A row left out of the import is entered in the CRM by hand after cutover. A second batch is not an option.
