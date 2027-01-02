@@ -14,6 +14,7 @@ import {
   toAccountId,
   type GoogleConsentDeps,
 } from "../_shared/googleConsent.ts";
+import { sha256Hex } from "../_shared/googleSync.ts";
 import {
   OutboxError,
   releaseRecipientThroughOutbox,
@@ -21,7 +22,13 @@ import {
   type OutboxErrorCode,
   type OutboxStore,
 } from "../_shared/outbox.ts";
-import { createGmailSender, gmailSendAccess } from "./gmailSender.ts";
+import type { UnresolvedAttempt } from "./deliveryStore.ts";
+import {
+  createGmailSender,
+  gmailSendAccess,
+  type SendMessageResult,
+} from "./gmailSender.ts";
+import type { SentRecord } from "./sentActivity.ts";
 import { loadLiveConsentConfig } from "./vaultConsentStore.ts";
 
 export type LiveRecipientResult = {
@@ -33,10 +40,14 @@ export type LiveRecipientResult = {
     | "reconciling"
     | "failed"
     | "denied";
-  code?: DeliveryErrorCode | OutboxErrorCode;
+  code?: DeliveryErrorCode | OutboxErrorCode | ReconcileCode;
   attemptId?: number;
   messageId?: string;
+  /** Set when the message was sent but only Gmail capture will log it. */
+  timeline?: "deferred";
 };
+
+type ReconcileCode = "sent_message_not_found" | "search_failed";
 
 export type LiveSendState = {
   snapshot: DeliverySnapshot | null;
@@ -57,8 +68,17 @@ export type LiveDeliveryDeps = Pick<DeliveryDeps, "getEnv" | "loadSnapshot"> & {
     request: DeliveryRequest,
     sender: { accountId: string; accountEmail: string },
   ) => Promise<LiveSendState>;
+  logSent: (record: SentRecord) => Promise<void>;
+  loadUnresolvedAttempts: (draftId: number) => Promise<UnresolvedAttempt[]>;
+  /** Must log the message and settle the attempt in one transaction. */
+  recordFound: (
+    attemptId: number,
+    record: SentRecord,
+  ) => Promise<"sent" | "already_sent">;
   toErrorCode: (error: unknown) => string;
-  onRequest: (request: DeliveryRequest) => void;
+  onRequest: (
+    request: Pick<DeliveryRequest, "draftId"> & Partial<DeliveryRequest>,
+  ) => void;
   onResult: (result: LiveRecipientResult) => void;
 };
 
@@ -67,7 +87,12 @@ export type LiveDeliveryDeps = Pick<DeliveryDeps, "getEnv" | "loadSnapshot"> & {
 // message as unknown when only its read-back is slow.
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-const bodySchema = z
+const reconcileBodySchema = z.strictObject({
+  action: z.literal("reconcile"),
+  draftId: z.number().int().positive(),
+});
+
+const sendBodySchema = z
   .looseObject({ action: z.literal("send").optional() })
   .transform(({ action: _action, ...request }) => request);
 
@@ -95,6 +120,12 @@ type LiveDraft = {
   request: DeliveryRequest;
   sender: { accountId: string; accountEmail: string };
 };
+
+/** The hash keeps attempt numbers out of a header that the recipient can read. */
+const toDeliveryKey = (
+  attemptId: number,
+  contentHash: string,
+): Promise<string> => sha256Hex(`delivery:${attemptId}:${contentHash}`);
 
 const openAccess = (
   { consent, getEnv }: LiveDeliveryDeps,
@@ -131,6 +162,7 @@ const recheckRecipient = async (
 const sendRechecked = async (
   draft: LiveDraft,
   { contactId, contactName, ...email }: LiveDeliveryMessage,
+  attemptId: number,
   signal: AbortSignal,
   deps: LiveDeliveryDeps,
 ) => {
@@ -165,6 +197,7 @@ const sendRechecked = async (
     now: deps.consent.now,
   });
   const { from, to, subject, body } = email;
+  const { contentHash } = draft.request;
   try {
     return await gmail.sendMessage(
       {
@@ -175,12 +208,30 @@ const sendRechecked = async (
         toName: contactName,
         subject,
         body,
+        deliveryKey: await toDeliveryKey(attemptId, contentHash),
       },
       signal,
     );
   } catch (error) {
     // `sendMessage` reports an error from `getAccess` as an unknown outcome.
     throw refusal ?? error;
+  }
+};
+
+const tryLogSent = async (
+  { messageId, metadata }: SendMessageResult,
+  { sender }: LiveDraft,
+  contactId: number,
+  { actor, logSent }: LiveDeliveryDeps,
+): Promise<Pick<LiveRecipientResult, "timeline">> => {
+  if (!metadata) return { timeline: "deferred" };
+  const { accountId } = sender;
+  const { saleId } = actor;
+  try {
+    await logSent({ accountId, messageId, metadata, contactId, saleId });
+    return {};
+  } catch {
+    return { timeline: "deferred" };
   }
 };
 
@@ -197,7 +248,7 @@ const releaseRecipient = async (
     timeoutMs = DEFAULT_TIMEOUT_MS,
   } = deps;
   let attemptId: number | undefined;
-  let messageId: string | undefined;
+  let sent: SendMessageResult | undefined;
   const release = () =>
     releaseRecipientThroughOutbox(draft.request, contactId, {
       getEnv,
@@ -213,27 +264,28 @@ const releaseRecipient = async (
         },
       },
       transport: async (message, signal) => {
-        ({ messageId } = await sendRechecked(draft, message, signal, deps));
+        sent = await sendRechecked(draft, message, attemptId!, signal, deps);
       },
     });
   const outcome = await release().then(
     () => ({ state: "sent" as const }),
     (error: unknown) => toFailedOutcome(error, attemptId !== undefined),
   );
-  return { contactId, ...outcome, attemptId, messageId };
+  const timeline =
+    outcome.state === "sent" && sent
+      ? await tryLogSent(sent, draft, contactId, deps)
+      : {};
+  const { messageId } = sent ?? {};
+  return { contactId, ...outcome, attemptId, messageId, ...timeline };
 };
 
 /**
  * Sends one email to each approved recipient. A draft that may not be sent at
  * all throws before any claim. After that each recipient has its own result.
  */
-export const sendLive = async (body: unknown, deps: LiveDeliveryDeps) => {
+const sendLive = async (body: unknown, deps: LiveDeliveryDeps) => {
   const { getEnv, loadSnapshot, actor } = deps;
-  const parsed = parseDeliveryConfig(getEnv);
-  if (!parsed.allowed) throw new DeliveryPolicyError(parsed.reason);
-  loadLiveConsentConfig(getEnv);
-
-  const { data: rawRequest } = bodySchema.safeParse(body);
+  const { data: rawRequest } = sendBodySchema.safeParse(body);
   const decision = await decideLiveDelivery(rawRequest, {
     getEnv,
     loadSnapshot,
@@ -256,4 +308,71 @@ export const sendLive = async (body: unknown, deps: LiveDeliveryDeps) => {
   }
   const { draftId, revisionId } = request;
   return { draftId, revisionId, actorUserId: actor.userId, recipients };
+};
+
+const resolveAttempt = async (
+  attempt: UnresolvedAttempt,
+  deps: LiveDeliveryDeps,
+): Promise<Pick<LiveRecipientResult, "state" | "code" | "messageId">> => {
+  const { attemptId, contactId, accountId, to, subject, contentHash } = attempt;
+  if (attempt.state === "sent") return { state: "already_sent" };
+  const gmail = createGmailSender({
+    getAccess: (id, rejectedAccessToken) =>
+      openAccess(deps, id, rejectedAccessToken),
+    fetch: deps.fetch,
+    now: deps.consent.now,
+  });
+  let found: Awaited<ReturnType<typeof gmail.findSentMessage>>;
+  try {
+    found = await gmail.findSentMessage(
+      {
+        accountId,
+        to,
+        subject,
+        deliveryKey: await toDeliveryKey(attemptId, contentHash),
+        claimedAt: attempt.claimedAt,
+        windowEnd: attempt.settledAt,
+      },
+      AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    );
+  } catch {
+    return { state: "reconciling", code: "search_failed" };
+  }
+  if (!found) return { state: "reconciling", code: "sent_message_not_found" };
+
+  const { messageId, metadata } = found;
+  const { saleId } = deps.actor;
+  const record = { accountId, messageId, metadata, contactId, saleId };
+  try {
+    return { state: await deps.recordFound(attemptId, record), messageId };
+  } catch {
+    return { state: "reconciling", code: "attempt_not_recorded", messageId };
+  }
+};
+
+const reconcileLive = async (
+  { draftId }: z.infer<typeof reconcileBodySchema>,
+  deps: LiveDeliveryDeps,
+) => {
+  deps.onRequest({ draftId });
+  const recipients: LiveRecipientResult[] = [];
+  for (const attempt of await deps.loadUnresolvedAttempts(draftId)) {
+    const { attemptId, contactId } = attempt;
+    const outcome = await resolveAttempt(attempt, deps);
+    const result = { contactId, ...outcome, attemptId };
+    deps.onResult(result);
+    recipients.push(result);
+  }
+  return { draftId, actorUserId: deps.actor.userId, recipients };
+};
+
+export const runLiveAction = async (body: unknown, deps: LiveDeliveryDeps) => {
+  const parsed = parseDeliveryConfig(deps.getEnv);
+  if (!parsed.allowed) throw new DeliveryPolicyError(parsed.reason);
+  loadLiveConsentConfig(deps.getEnv);
+
+  const { data: reconcileRequest } = reconcileBodySchema.safeParse(body);
+  return reconcileRequest
+    ? reconcileLive(reconcileRequest, deps)
+    : sendLive(body, deps);
 };
