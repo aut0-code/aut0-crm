@@ -1,15 +1,16 @@
 import type { PGlite } from "@electric-sql/pglite";
 import type { Mock } from "vitest";
+import { hang } from "../_shared/fakeGmail.ts";
+import { captureGmailPage } from "../_shared/gmailCapture.ts";
 import {
   toAccountId,
   type GoogleOAuthProvider,
 } from "../_shared/googleConsent.ts";
 import { TransportRejectedError } from "../_shared/outbox.ts";
+import { sha256Hex } from "../_shared/googleSync.ts";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleDelivery from "./index.ts";
 import type * as VaultConsentStore from "./vaultConsentStore.ts";
-
-const BIGINT_OID = 20;
 
 const harness = vi.hoisted(() => ({
   database: undefined as PGlite | undefined,
@@ -19,11 +20,36 @@ const harness = vi.hoisted(() => ({
   beforeRead: null as (() => Promise<unknown> | void) | null,
 }));
 
+const runStatement = vi.hoisted(
+  () =>
+    async (
+      executor: Pick<PGlite, "query">,
+      text: string,
+      values: unknown[] = [],
+    ) => {
+      harness.statements.push(text.trim());
+      if (harness.failOn && text.includes(harness.failOn)) {
+        throw new Error(`permission denied near ${values.join(" ")}`);
+      }
+      // The deployed Postgres driver decodes every bigint as a BigInt.
+      return executor.query(text, values, { parsers: { 20: BigInt } });
+    },
+);
+
 vi.mock("../_shared/db.ts", () => ({
+  CompiledQuery: {
+    raw: (text: string, parameters: unknown[]) => ({ text, parameters }),
+  },
   db: {
     transaction: () => ({
       execute: (work: (trx: unknown) => Promise<unknown>) =>
-        harness.database!.transaction(work),
+        harness.database!.transaction((transaction) =>
+          work({
+            query: transaction.query.bind(transaction),
+            executeQuery: (compiled: { text: string; parameters: unknown[] }) =>
+              runStatement(transaction, compiled.text, compiled.parameters),
+          }),
+        ),
     }),
   },
 }));
@@ -43,22 +69,15 @@ vi.mock("../_vendor/esm/kysely.js", () => {
     const transaction = "query" in executor ? (executor as PGlite) : null;
     const values: unknown[] = [];
     const text = compile(fragment, values);
-    harness.statements.push(text.trim());
-    if (harness.failOn && text.includes(harness.failOn)) {
-      throw new Error(`permission denied near ${values.join(" ")}`);
-    }
     // PGlite holds a query outside an open transaction until it ends, so a hook
     // that queries inside one would never return.
     if (!transaction && /crm_outreach_drafts|vault\./.test(text)) {
       await harness.beforeRead?.();
     }
-    // The deployed Postgres driver decodes every bigint as a BigInt.
-    const { rows } = await (transaction ?? harness.database!).query(
+    const { rows } = await runStatement(
+      transaction ?? harness.database!,
       text,
       values,
-      {
-        parsers: { [BIGINT_OID]: BigInt },
-      },
     );
     if (text.includes("claim_delivery_attempt")) await harness.afterClaim?.();
     return { rows };
@@ -144,6 +163,7 @@ const BODY = "SYNTH-BODY";
 const MESSAGE_ID = "synthetic-message-1";
 const NOW = new Date("2026-12-28T10:00:00.000Z");
 const LATER = "2026-12-28T11:00:00.000Z";
+const FAR_FUTURE = "2999-01-01T00:00:00.000Z";
 const SLOW_READ_MS = 100;
 
 const GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send";
@@ -202,11 +222,44 @@ const fetchSpy = vi.fn();
 const refreshGrant = vi.fn<GoogleOAuthProvider["refreshGrant"]>();
 
 type GmailRequest = { method: string; token: string | null; email: string };
+type SentMessage = {
+  id: string;
+  threadId: string;
+  labelIds: string[];
+  internalDate: string;
+  payload: { headers: { name: string; value: string }[] };
+};
 let gmailRequests: GmailRequest[];
-let gmailAnswers: number[];
+let gmailAnswers: (number | "accept-then-hang")[];
+let gmailReadStatus: number;
+let sentMail: SentMessage[];
+let beforeReadBack: (() => Promise<unknown>) | null;
+let clock: () => Date;
 
 const decodeRaw = (raw: string) =>
   atob(raw.replaceAll("-", "+").replaceAll("_", "/"));
+
+const acceptMessage = (email: string): SentMessage => {
+  const id = `18c${String(sentMail.length + 1).padStart(13, "0")}`;
+  const [head] = email.split("\r\n\r\n");
+  const message = {
+    id,
+    threadId: id,
+    labelIds: ["SENT"],
+    internalDate: String(clock().getTime()),
+    payload: {
+      headers: [
+        ...head.split("\r\n").map((line) => {
+          const [name, ...value] = line.split(": ");
+          return { name, value: value.join(": ") };
+        }),
+        { name: "Message-ID", value: `<${id}@mail.example.test>` },
+      ],
+    },
+  };
+  sentMail = [...sentMail, message];
+  return message;
+};
 
 const fakeGmail: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -215,22 +268,32 @@ const fakeGmail: typeof fetch = async (input, init) => {
   const email = init?.body ? decodeRaw(JSON.parse(String(init.body)).raw) : "";
   gmailRequests.push({ method, token, email });
   if (method === "POST") {
-    const status = gmailAnswers.shift() ?? 200;
-    const id = `gmail-${gmailRequests.length}`;
-    return Response.json(
-      status === 200 ? { id, threadId: `thread-${id}` } : {},
-      { status },
-    );
+    const answer = gmailAnswers.shift() ?? 200;
+    if (typeof answer === "number" && answer !== 200) {
+      return Response.json({}, { status: answer });
+    }
+    const { id, threadId } = acceptMessage(email);
+    if (answer === "accept-then-hang") {
+      vi.runAllTimers();
+      return hang(init!.signal!);
+    }
+    return Response.json({ id, threadId });
+  }
+  if (gmailReadStatus !== 200) {
+    return Response.json({}, { status: gmailReadStatus });
   }
   const id = url.pathname.split("/").at(-1);
-  return Response.json({
-    id,
-    threadId: `thread-${id}`,
-    internalDate: String(NOW.getTime()),
-    payload: {
-      headers: [{ name: "Message-ID", value: `<${id}@mail.example.test>` }],
-    },
-  });
+  if (id === "messages") {
+    const [, address] = /^to:(\S+) /.exec(url.searchParams.get("q")!)!;
+    const found = sentMail.filter(({ payload }) =>
+      payload.headers.some(
+        ({ name, value }) => name === "To" && value.includes(address),
+      ),
+    );
+    return Response.json({ messages: found.map(({ id }) => ({ id })) });
+  }
+  await beforeReadBack?.();
+  return Response.json(sentMail.find((message) => message.id === id));
 };
 
 const gmailSends = () =>
@@ -504,7 +567,7 @@ const createHandler = () =>
   google.createGoogleDeliveryHandler({
     getEnv: (name) => env[name],
     provider: { sendTestMessage },
-    now: () => NOW,
+    now: () => clock(),
     live: {
       fetch: fakeGmail,
       store: vaultConsentStore.createVaultConsentStore(),
@@ -595,6 +658,9 @@ beforeEach(async () => {
     set session_replication_role = replica;
     update public.crm_outreach_drafts set current_revision_id = null, current_revision_number = 0;
     ${OUTREACH_TABLES.map((table) => `delete from public.${table};`).join("\n")}
+    delete from public.crm_activity_participants;
+    delete from public.crm_activity_events;
+    delete from crm_private.gmail_message_copies;
     delete from public.contact_restrictions;
     delete from crm_private.contact_merges;
     delete from public.crm_google_accounts;
@@ -623,6 +689,10 @@ beforeEach(async () => {
   refreshGrant.mockReset();
   gmailRequests = [];
   gmailAnswers = [];
+  gmailReadStatus = 200;
+  sentMail = [];
+  beforeReadBack = null;
+  clock = () => NOW;
   sendTestMessage = vi.fn(async () => ({ messageId: MESSAGE_ID }));
   for (const method of ["log", "info", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation((...line) => {
@@ -1414,6 +1484,36 @@ describe("the delivery boundary", () => {
   });
 });
 
+describe("the audit log of a test message", () => {
+  const readOutcomes = () =>
+    exposed
+      .filter((line) => line.startsWith("google-delivery"))
+      .map((line) => JSON.parse(line.replace("google-delivery ", "")))
+      .map(({ outcome, code }) => ({ outcome, code }));
+
+  it("says sent_unrecorded, not refused, when a sent message could not be recorded", async () => {
+    const request = toRequest(await approve([recipient(EVENTS)]));
+    harness.failOn = "settle_delivery_attempt";
+
+    await post(request);
+
+    expect(readOutcomes()).toEqual([
+      { outcome: "sent_unrecorded", code: "sent_not_recorded" },
+    ]);
+  });
+
+  it("says reconciling, not refused or sent_unrecorded, when acceptance is unknown", async () => {
+    const request = toRequest(await approve([recipient(EVENTS)]));
+    sendTestMessage.mockRejectedValueOnce(new Error("connection reset"));
+
+    await post(request);
+
+    expect(readOutcomes()).toEqual([
+      { outcome: "reconciling", code: "delivery_unknown" },
+    ]);
+  });
+});
+
 describe("a slow database", () => {
   const readSlowlyAfterClaim = () =>
     onReadsAfterClaim(
@@ -1537,7 +1637,7 @@ describe("live delivery", () => {
       {
         ...shared,
         contactId: 4601,
-        messageId: expect.stringMatching(/^gmail-/),
+        messageId: expect.stringMatching(/^18c0+1$/),
         outcome: "sent",
       },
       {
@@ -1750,7 +1850,7 @@ describe("live delivery", () => {
         state: "sent_unrecorded",
         code: "sent_not_recorded",
         attemptId: expect.any(Number),
-        messageId: expect.stringMatching(/^gmail-/),
+        messageId: expect.stringMatching(/^18c0+1$/),
       },
     ]);
   });
@@ -1842,7 +1942,8 @@ describe("live delivery", () => {
   it.each([
     ["CC", { cc: [OUTSIDER] }, "403 cc_not_allowed"],
     ["BCC", { bcc: [OUTSIDER] }, "403 bcc_not_allowed"],
-    ["another action", { action: "reconcile" }, "400 invalid_input"],
+    ["an unknown action", { action: "resend" }, "400 invalid_input"],
+    ["send fields to reconcile", { action: "reconcile" }, "400 invalid_input"],
   ])("refuses a live request with %s", async (_name, overrides, denial) => {
     const request = await approveLive([EVENTS]);
 
@@ -1884,4 +1985,315 @@ describe("live delivery", () => {
     expect(gmailRequests).toEqual([]);
     await expectNothingClaimed();
   });
+
+  const readActivities = () =>
+    query(
+      `select event.source_event_id, event.channel, event.direction, event.occurred_at,
+         event.summary, event.source_url, event.contact_id,
+         (select array_agg(contact_id) filter (where contact_id is not null)
+          from public.crm_activity_participants where event_id = event.id) as contacts,
+         (select array_agg(sales_id) filter (where sales_id is not null)
+          from public.crm_activity_participants where event_id = event.id) as sales
+       from public.crm_activity_events as event order by event.id`,
+    );
+
+  const activityOf = async (
+    { id, internalDate }: SentMessage,
+    contactId = CONTACT_IDS[EVENTS],
+  ) => ({
+    source_event_id: await sha256Hex(`<${id}@mail.example.test>`),
+    channel: "email",
+    direction: "outbound",
+    occurred_at: new Date(Number(internalDate)),
+    summary: "Sent a sales email",
+    source_url: `https://mail.google.com/mail/u/0/#all/${id}`,
+    contact_id: contactId,
+    contacts: [contactId],
+    sales: [await readSaleId(TEAMMATE)],
+  });
+
+  const captureSentMail = async () => {
+    const page = {
+      stream: {
+        accountEmail: AUTHOR_INBOX,
+        accountId: await toAccountId(AUTHOR_INBOX),
+        source: "gmail" as const,
+      },
+      events: sentMail.map((payload) => ({
+        eventKey: payload.id,
+        providerItemId: payload.id,
+        payload,
+      })),
+      designatedAccounts: [AUTHOR_INBOX],
+    };
+    return database.transaction((transaction) =>
+      captureGmailPage(
+        page,
+        (text, params) => transaction.query(text, params),
+        async () => {
+          throw new Error("Nothing should be held for review");
+        },
+      ),
+    );
+  };
+
+  describe("the timeline", () => {
+    it("capture of the sent message adds no second entry after delivery logged it", async () => {
+      const answer = await postAsAuthor(await approveLive([EVENTS]));
+      const logged = await readActivities();
+
+      const report = await captureSentMail();
+
+      expect(readRecipients(answer)[0]).not.toHaveProperty("timeline");
+      expect(logged).toEqual([await activityOf(sentMail[0])]);
+      expect(report).toMatchObject({ logged: 0, already_logged: 1, held: 0 });
+      expect(await readActivities()).toEqual(logged);
+    });
+
+    it("capture of the sent message adds no second entry when capture logs before delivery", async () => {
+      const reports: unknown[] = [];
+      beforeReadBack = async () => reports.push(await captureSentMail());
+
+      const answer = await postAsAuthor(await approveLive([EVENTS]));
+      reports.push(await captureSentMail());
+
+      expect(reports).toEqual([
+        expect.objectContaining({ logged: 1, already_logged: 0 }),
+        expect.objectContaining({ logged: 0, already_logged: 1 }),
+      ]);
+      expect(readRecipients(answer)[0]).toMatchObject({ state: "sent" });
+      expect(readRecipients(answer)[0]).not.toHaveProperty("timeline");
+      expect(await readActivities()).toEqual([await activityOf(sentMail[0])]);
+    });
+
+    it.each<[string, () => void]>([
+      [
+        "the message could not be read back",
+        () => {
+          gmailReadStatus = 500;
+        },
+      ],
+      [
+        "the entry could not be stored",
+        () => {
+          harness.failOn = "log_crm_activity";
+        },
+      ],
+    ])(
+      "is left to capture, and the message stays sent, when %s",
+      async (_name, breakLogging) => {
+        const request = await approveLive([EVENTS]);
+        breakLogging();
+
+        const answer = await postAsAuthor(request);
+        const beforeCapture = await readActivities();
+        const report = await captureSentMail();
+
+        expect(readRecipients(answer)).toEqual([
+          expect.objectContaining({ state: "sent", timeline: "deferred" }),
+        ]);
+        expect(await readAttempts()).toEqual([
+          { state: "sent", failure_code: null },
+        ]);
+        expect(beforeCapture).toEqual([]);
+        expect(report).toMatchObject({ logged: 1, already_logged: 0 });
+      },
+    );
+
+    it("shows the message on the contact that the recipient was merged into", async () => {
+      const request = await approveLive([EVENTS]);
+      await mergeContact(EVENTS);
+
+      await postAsAuthor(request);
+
+      expect(await readActivities()).toEqual([
+        await activityOf(sentMail[0], MERGE_WINNER),
+      ]);
+    });
+  });
+
+  describe("reconcile", () => {
+    const reconcile = ({ draftId }: Approved, user = TEAMMATE) =>
+      post({ action: "reconcile", draftId }, { user });
+
+    beforeEach(async () => {
+      clock = () => new Date();
+      await putCredential(AUTHOR_INBOX, { expiresAt: FAR_FUTURE });
+    });
+
+    it("reconciles an accepted send that timed out without a second email", async () => {
+      const request = await approveLive([EVENTS]);
+      gmailAnswers = ["accept-then-hang"];
+      holdSendTimeout();
+
+      const sent = await postAsAuthor(request);
+      const afterTimeout = await readAttempts();
+      const found = await reconcile(request);
+      const repeated = await reconcile(request);
+      const resent = await postAsAuthor(request);
+
+      expect(readRecipients(sent)).toEqual([
+        expect.objectContaining({
+          state: "reconciling",
+          code: "delivery_unknown",
+        }),
+      ]);
+      expect(afterTimeout).toEqual([
+        { state: "reconciling", failure_code: "acceptance_unknown" },
+      ]);
+      expect(readRecipients(found)).toEqual([
+        {
+          contactId: 4602,
+          attemptId: expect.any(Number),
+          state: "sent",
+          messageId: sentMail[0].id,
+        },
+      ]);
+      expect(await readAttempts()).toEqual([
+        { state: "sent", failure_code: null },
+      ]);
+      expect(
+        [repeated, resent].map((answer) => readRecipients(answer)[0].state),
+      ).toEqual(["already_sent", "already_sent"]);
+      expect(gmailSends()).toHaveLength(1);
+      expect(await readActivities()).toEqual([await activityOf(sentMail[0])]);
+      expect(await captureSentMail()).toMatchObject({
+        logged: 0,
+        already_logged: 1,
+      });
+    });
+
+    it.each([
+      ["no sent message matches", 200, "sent_message_not_found"],
+      ["Sent mail cannot be searched", 500, "search_failed"],
+    ])("stays reconciling when %s", async (_name, readStatus, code) => {
+      const request = await approveLive([EVENTS]);
+      gmailAnswers = [500];
+      await postAsAuthor(request);
+      gmailReadStatus = readStatus;
+
+      const answer = await reconcile(request);
+
+      expect(readRecipients(answer)).toEqual([
+        expect.objectContaining({ state: "reconciling", code }),
+      ]);
+      expect(await readAttempts()).toEqual([
+        { state: "reconciling", failure_code: "acceptance_unknown" },
+      ]);
+      expect(gmailSends()).toHaveLength(1);
+      expect(await readActivities()).toEqual([]);
+    });
+
+    it("does not take the message of a similar send for its own", async () => {
+      const delivered = await approveLive([EVENTS]);
+      const unknown = await approveLive([EVENTS]);
+      gmailAnswers = [200, 500];
+      await postAsAuthor(delivered);
+      await postAsAuthor(unknown);
+
+      const answer = await reconcile(unknown);
+
+      expect(sentMail).toHaveLength(1);
+      expect(readRecipients(answer)).toEqual([
+        expect.objectContaining({
+          state: "reconciling",
+          code: "sent_message_ambiguous",
+        }),
+      ]);
+    });
+
+    it("neither logs nor settles a found message when settling it fails", async () => {
+      const request = await approveLive([EVENTS]);
+      gmailAnswers = ["accept-then-hang"];
+      holdSendTimeout();
+      await postAsAuthor(request);
+      harness.failOn = "settle_delivery_attempt";
+
+      const failed = await reconcile(request);
+      const afterFailure = await readActivities();
+      harness.failOn = null;
+      const retried = await reconcile(request);
+
+      expect(readRecipients(failed)).toEqual([
+        expect.objectContaining({
+          state: "reconciling",
+          code: "attempt_not_recorded",
+        }),
+      ]);
+      expect(afterFailure).toEqual([]);
+      expect(readRecipients(retried)[0].state).toBe("sent");
+      expect(await readActivities()).toHaveLength(1);
+    });
+
+    it("searches only an inbox of the person who asks", async () => {
+      const request = await approveLive([EVENTS]);
+      gmailAnswers = [500];
+      await postAsAuthor(request);
+      gmailRequests = [];
+
+      const answer = await reconcile(request, APPROVER);
+
+      expect(readRecipients(answer)).toEqual([]);
+      expect(gmailRequests).toEqual([]);
+    });
+  });
+
+  it("sends live to a signed contact ID", async () => {
+    const contactId = -91;
+    const address = "signed@example.test";
+    await query(
+      "insert into public.contacts (id, first_name) overriding system value values ($1, 'Synthetic')",
+      [contactId],
+    );
+    await query(
+      "insert into public.contact_channels (contact_id, kind, value) values ($1, 'email', $2)",
+      [contactId, address],
+    );
+    const draft = await prepare(
+      [recipient(address, { contact_id: contactId })],
+      "email",
+      await toAccountId(AUTHOR_INBOX),
+    );
+    await decide(draft, "approved");
+
+    const answer = await postAsAuthor({
+      ...draft,
+      from: AUTHOR_INBOX,
+      to: [address],
+    });
+
+    expect(readRecipients(answer)).toEqual([
+      expect.objectContaining({ contactId, state: "sent" }),
+    ]);
+    expect(
+      await query("select contact_id, state from public.crm_delivery_attempts"),
+    ).toEqual([{ contact_id: contactId, state: "sent" }]);
+    expect(await readActivities()).toEqual([
+      await activityOf(sentMail[0], contactId),
+    ]);
+  });
+
+  it.each([
+    ["an attribution", "On\u00a0Tue, Example wrote:"],
+    ["a quoted line", "Hello\n\u00a0> Synthetic quote"],
+  ])(
+    "refuses a draft with a Unicode-spaced reply marker before delivery: %s",
+    async (_name, body) => {
+      const senderAccountId = await toAccountId(AUTHOR_INBOX);
+
+      const draft = prepare(
+        [recipient(EVENTS, { body })],
+        "email",
+        senderAccountId,
+      );
+
+      await expect(draft).rejects.toMatchObject({
+        hint: "crm_draft_invalid",
+      });
+      expect(await query("select id from public.crm_outreach_drafts")).toEqual(
+        [],
+      );
+      expect(gmailRequests).toEqual([]);
+    },
+  );
 });

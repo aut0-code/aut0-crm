@@ -13,7 +13,7 @@ const MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const MESSAGE_LINK_PREFIX = "https://mail.google.com/mail/u/0/#all/";
 const SENT_LABEL = "SENT";
 const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_CLOCK_SKEW_MS = 5_000;
+export const DEFAULT_CLOCK_SKEW_MS = 5_000;
 const DEFAULT_MAX_CANDIDATES = 100;
 
 const MAX_ADDRESS_LENGTH = 254;
