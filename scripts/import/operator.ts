@@ -507,7 +507,10 @@ const SCORECARD = path.join(import.meta.dirname, "../acceptance/scorecard.ts");
 const NAME = z.string().regex(/^\S{1,255}$/);
 const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
 const COMMIT = z.string().regex(/^[0-9a-f]{40}$/);
-const TIME = z.iso.datetime();
+// `Date.parse` drops everything below a millisecond, which would hide the order of two times.
+const TIME = z.iso.datetime().refine((time) => !/\.\d{4}/.test(time));
+// The format that scripts/fixtures/cleanupCRM.ts accepts.
+const RUN_ID = z.string().regex(/^(?=.{3,40}$)[a-z0-9]+(-[a-z0-9]+)*$/);
 
 const TARGET = z.strictObject({
   environment: z.enum(["local_synthetic", "staging", "production"]),
@@ -524,7 +527,7 @@ const OPERATOR_ENTRY = z.strictObject({
 });
 
 const CLEARED_RUN = z.strictObject({
-  runId: NAME,
+  runId: RUN_ID,
   status: z.enum(["cleared", "already_clear"]),
   digest: SHA256,
   correlationId: z.uuid(),
@@ -628,51 +631,93 @@ export const assertOperatorEntry = (
   );
 };
 
-type Selection = { host?: string; project?: string; isAmbiguous?: boolean };
+type Selector = "host" | "project" | "database";
+type Selection = Partial<Record<Selector, string>> & { isAmbiguous?: boolean };
 
 const AMBIGUOUS: Selection = { isAmbiguous: true };
 
 // The narrow form of `PLAIN_URL` in reconcile.ts, because libpq and URL parsers disagree on where a host ends.
 const PLAIN_URL =
-  /^([a-z]+):\/\/(?:([^\s/?#@\\]*)@)?([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[\w./~-]*)?(?:\?(?:(?:sslmode|connect_timeout|application_name)=[\w.-]*(?:&|$))*)?$/i;
-const CONNINFO_HOST = /\b(host(addr)?|service)\s*=/i;
+  /^([a-z]+):\/\/(?:([^\s/?#@\\]*)@)?([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/([\w./~-]*))?(?:\?(?:(?:sslmode|connect_timeout|application_name)=[\w.-]*(?:&|$))*)?$/i;
+const CONNINFO = /\b(host(addr)?|service|dbname)\s*=/i;
 const DATABASE_VARIABLE = /SUPABASE|DATABASE|POSTGRES|^PG|^(DB|SB)_/;
 // Every project of a region shares this host. Only the user, `<role>.<project>`, tells them apart.
 const POOLER_HOST = /\.pooler\.supabase\.com$/;
+// One host name, IP address or socket directory, without a port.
+const SINGLE_HOST = /^([\w.-]+|[\da-f:.]+|\/[^\s,]*)$/;
+// A read replica adds a suffix to the project.
+const PROJECT_HOST = /^(?:db\.)?([a-z0-9]+)(?:-[a-z0-9-]+)?\.supabase\.co$/;
+
+const normalizeHost = (host: string) =>
+  host.toLowerCase().replace(/^\[|\]$|\.$/g, "");
+
+/** Only Supabase reads a project from the user. Elsewhere a role name can hold a dot. */
+const readUserProject = (user: string, host: string) =>
+  POOLER_HOST.test(host) || PROJECT_HOST.test(host)
+    ? /^[^:]*\.([^.:]+)(?::|$)/.exec(user)?.[1]
+    : undefined;
 
 const readUrl = (url: string): Selection => {
-  const [, scheme, user = "", urlHost] = PLAIN_URL.exec(url) ?? [];
+  const [, scheme, user = "", urlHost, database] = PLAIN_URL.exec(url) ?? [];
   if (urlHost === undefined) return AMBIGUOUS;
-  const host = urlHost.toLowerCase().replace(/^\[|\]$/g, "");
-  const api = /^([a-z0-9]+)\.supabase\.co$/.exec(host);
-  if (/^https?$/i.test(scheme) && api) return { project: api[1] };
-  if (!POOLER_HOST.test(host)) return { host };
-  const project = /^[^:]*\.([a-z0-9]+)(?::|$)/.exec(user)?.[1];
-  return project === undefined ? AMBIGUOUS : { host, project };
+  const host = normalizeHost(urlHost);
+  const isApi = /^https?$/i.test(scheme);
+  const apiProject = isApi ? PROJECT_HOST.exec(host)?.[1] : undefined;
+  if (apiProject !== undefined) return { project: apiProject };
+  const project = readUserProject(user, host);
+  if (POOLER_HOST.test(host) && project === undefined) return AMBIGUOUS;
+  return { host, project, database: (!isApi && database) || undefined };
 };
 
 const readHost = (value: string): Selection => {
-  const host = value.toLowerCase();
+  const host = normalizeHost(value);
   return /[\s,]/.test(host) || POOLER_HOST.test(host) ? AMBIGUOUS : { host };
 };
 
-const readSelection = (name: string, value: string): Selection => {
+const readSelection = (
+  name: string,
+  value: string,
+  targetHost: string,
+): Selection => {
   if (/^PGSERVICE(FILE)?$/.test(name)) return AMBIGUOUS;
-  if (CONNINFO_HOST.test(value)) return AMBIGUOUS;
+  // The pooler also takes its project from the option `reference`.
+  if (name === "PGOPTIONS" && /reference/i.test(value)) return AMBIGUOUS;
+  if (CONNINFO.test(value)) return AMBIGUOUS;
   if (/^\s*postgres[^:]*:\/\//i.test(value)) return readUrl(value);
   if (!DATABASE_VARIABLE.test(name)) return {};
-  if (/^SUPABASE_PROJECT_(REF|ID)$/.test(name)) return { project: value };
+  if (/PROJECT_(REF|ID)$/.test(name)) return { project: value };
   if (/UR[LI]$/.test(name) || value.includes("://")) return readUrl(value);
-  return /HOST(ADDR|NAME)?$/.test(name) ? readHost(value) : {};
+  if (/HOST(ADDR|NAME)?$/.test(name)) return readHost(value);
+  if (/USER(NAME)?$/.test(name)) {
+    return { project: readUserProject(value, targetHost) };
+  }
+  return /(DATABASE|DB)(_?NAME)?$/.test(name) ? { database: value } : {};
 };
 
-const assertEnvSelectsTarget = (env: Env, target: OperatorTarget) => {
+/** A direct Supabase host names its project, so the declaration can contradict itself. */
+const assertConsistentTarget = (
+  { projectRef }: OperatorTarget,
+  host: string,
+) => {
+  refuseIf(!SINGLE_HOST.test(host), "target_ambiguous", ["databaseHost"]);
+  const project = PROJECT_HOST.exec(host)?.[1] ?? projectRef;
+  refuseIf(project !== projectRef, "target_mismatch", [
+    "databaseHost",
+    "projectRef",
+  ]);
+};
+
+const assertEnvSelectsTarget = (
+  env: Env,
+  target: OperatorTarget,
+  targetHost: string,
+) => {
   const selections = Object.entries(env).flatMap(([name, value]) =>
-    value ? [{ name, ...readSelection(name, value) }] : [],
+    value ? [{ name, ...readSelection(name, value, targetHost) }] : [],
   );
   const listNames = (isListed: (selection: Selection) => boolean) =>
     selections.filter(isListed).map(({ name }) => name);
-  const assertOnly = (key: "host" | "project", wanted: string) => {
+  const assertOnly = (key: Selector, wanted: string) => {
     const values = new Set(selections.flatMap((item) => item[key] ?? []));
     const isSplit = values.size > 1;
     refuseListed(
@@ -687,8 +732,9 @@ const assertEnvSelectsTarget = (env: Env, target: OperatorTarget) => {
     "target_ambiguous",
     listNames(({ isAmbiguous }) => isAmbiguous === true),
   );
-  assertOnly("host", target.databaseHost.toLowerCase());
+  assertOnly("host", targetHost);
   assertOnly("project", target.projectRef);
+  assertOnly("database", target.databaseName);
 };
 
 /** A driver's error can hold the query, the row or the server address. Only its SQLSTATE is kept. */
@@ -739,13 +785,40 @@ export const assertUnambiguousTarget = async ({
   const target = parseInput(TARGET, declared, "target_missing", "declared");
   const approved = parseInput(TARGET, expected, "target_missing", "expected");
   refuseListed("target_mismatch", listTargetDifferences(target, approved));
-  assertEnvSelectsTarget(env, target);
+  const host = normalizeHost(target.databaseHost);
+  assertConsistentTarget(target, host);
+  assertEnvSelectsTarget(env, target, host);
   const { rows } = await readOnly(connection, (reader) =>
     reader.query("select current_database() as name"),
   );
   const isConnected = rows[0]?.name === target.databaseName;
   refuseIf(!isConnected, "target_mismatch", ["databaseName"]);
   return target;
+};
+
+const runScorecard = (ledger: unknown) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "operator-release-"));
+  try {
+    const file = path.join(directory, "ledger.json");
+    writeFileSync(file, JSON.stringify(ledger), { mode: 0o600 });
+    return spawnSync(process.execPath, [SCORECARD, "release", file], {
+      env: {},
+      encoding: "utf8",
+      maxBuffer: Infinity,
+      timeout: RELEASE_TIMEOUT_MS,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+};
+
+/** A file system error holds the path, which comes from the environment. */
+const runScorecardWithoutErrorDetails = (ledger: unknown) => {
+  try {
+    return runScorecard(ledger);
+  } catch {
+    throw new OperatorGateError("release_check_failed");
+  }
 };
 
 /**
@@ -764,27 +837,11 @@ export const assertReleaseEvidence = ({
   refuseIf(parsed.release.revision !== revision, "release_revision_mismatch", [
     "ledger.release.revision",
   ]);
-  const directory = mkdtempSync(path.join(tmpdir(), "operator-release-"));
-  try {
-    const file = path.join(directory, "ledger.json");
-    writeFileSync(file, JSON.stringify(parsed), { mode: 0o600 });
-    const { status, stdout } = spawnSync(
-      process.execPath,
-      [SCORECARD, "release", file],
-      {
-        env: {},
-        encoding: "utf8",
-        maxBuffer: Infinity,
-        timeout: RELEASE_TIMEOUT_MS,
-      },
-    );
-    refuseIf(status === 3, "release_evidence_incomplete");
-    // A Node without `import.meta.main` exits with 0 and never runs the scorecard.
-    const isAccepted = status === 0 && /^result=PASS$/m.test(stdout);
-    refuseIf(!isAccepted, "release_check_failed");
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  const { status, stdout } = runScorecardWithoutErrorDetails(parsed);
+  refuseIf(status === 3, "release_evidence_incomplete");
+  // A Node without `import.meta.main` exits with 0 and never runs the scorecard.
+  const isAccepted = status === 0 && /^result=PASS$/m.test(stdout);
+  refuseIf(!isAccepted, "release_check_failed");
 };
 
 /**
@@ -840,7 +897,13 @@ export const assertRestorableBackup = ({
   assertSameRelease(parsed, expected, "backup_target_mismatch", "backup");
   const { backupId, createdAt } = parsed;
   refuseIf(!isFresh(createdAt, expected), "backup_stale", ["backup.createdAt"]);
-  const isCleaned = Date.parse(createdAt) >= Date.parse(cleanupVerifiedAt);
+  const cleanedAt = parseInput(
+    TIME,
+    cleanupVerifiedAt,
+    "cleanup_evidence_invalid",
+    "cleanupVerifiedAt",
+  );
+  const isCleaned = Date.parse(createdAt) >= Date.parse(cleanedAt);
   refuseIf(!isCleaned, "backup_before_cleanup", ["backup.createdAt"]);
 
   const unverified = "backup_unverified_restore";

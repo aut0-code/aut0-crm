@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -49,6 +50,15 @@ import {
 import { computeBindingDigest } from "./operatorApproval.ts";
 import type { Connection } from "./preview.ts";
 import { convertProviderExports } from "./providerExports.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  return {
+    ...fs,
+    rmSync: vi.fn(fs.rmSync),
+    writeFileSync: vi.fn(fs.writeFileSync),
+  };
+});
 
 type Input = Parameters<typeof previewOperatorImport>[0];
 
@@ -1138,6 +1148,51 @@ const GATE_REFUSALS = [
         ),
       "DATABASE_URL",
     ],
+    [
+      "a pooler user of another project",
+      () =>
+        expectTarget(
+          { databaseHost: POOLER },
+          { PGUSER: "postgres.canaryother" },
+        ),
+      "PGUSER",
+    ],
+    [
+      "a direct URL whose user names another project",
+      () =>
+        expectTarget(
+          {},
+          { DATABASE_URL: `postgres://u.canaryother@${HOST}/template1` },
+        ),
+      "DATABASE_URL",
+    ],
+    [
+      "a project under another variable prefix",
+      () => expectTarget({}, { VITE_SUPABASE_PROJECT_ID: "canaryother" }),
+      "VITE_SUPABASE_PROJECT_ID",
+    ],
+    [
+      "a URL of another database",
+      () =>
+        expectTarget({}, { DATABASE_URL: `postgres://u@${HOST}/canary-other` }),
+      "DATABASE_URL",
+    ],
+    ...["PGDATABASE", "POSTGRES_DB", "DB_NAME"].map((name): Case => [
+      `another database in ${name}`,
+      () => expectTarget({}, { [name]: "canary-other" }),
+      name,
+    ]),
+    ...[
+      "db.canaryother.supabase.co",
+      "DB.CANARYOTHER.SUPABASE.CO.",
+      "canaryother.supabase.co",
+      "db.canaryother-rr-us-east-1-abcde.supabase.co",
+    ].map((databaseHost): Case => [
+      `the declared host ${databaseHost} of another project`,
+      () => expectTarget({ databaseHost }),
+      "databaseHost",
+      "projectRef",
+    ]),
   ]),
   ...listRefusals("target_ambiguous", [
     [
@@ -1183,6 +1238,49 @@ const GATE_REFUSALS = [
       "SUPABASE_PROJECT_REF",
       "SUPABASE_PROJECT_ID",
     ],
+    [
+      "two databases",
+      () =>
+        checkEnv({
+          PGDATABASE: "canary-other",
+          SUPABASE_DB_URL: `postgres://${HOST}/canary-other`,
+        }),
+      "DATABASE_URL",
+      "PGDATABASE",
+      "SUPABASE_DB_URL",
+    ],
+    [
+      "a pooler URL and a user of two projects",
+      () =>
+        expectTarget(
+          { databaseHost: POOLER },
+          {
+            PGUSER: "postgres.canaryother",
+            DATABASE_URL: `postgresql://postgres.canaryref@${POOLER}/template1`,
+          },
+        ),
+      "PGUSER",
+      "DATABASE_URL",
+    ],
+    [
+      "connection options that name a pooler project",
+      () => checkEnv({ PGOPTIONS: "reference=canaryother" }),
+      "PGOPTIONS",
+    ],
+    [
+      "a connection string that only names a database",
+      () => checkEnv({ LEGACY: "dbname=canary-other" }),
+      "LEGACY",
+    ],
+    ...[
+      `${HOST},canary-other`,
+      "db.canaryother.supabase.co:5432",
+      OTHER_URL,
+    ].map((databaseHost): Case => [
+      `the declared host ${databaseHost}`,
+      () => expectTarget({ databaseHost }),
+      "databaseHost",
+    ]),
     [
       "a pooler without its project",
       () =>
@@ -1235,6 +1333,33 @@ const GATE_REFUSALS = [
       "a cleanup that lists a run twice",
       () => changeCleanup({ runs: [CLEARED_RUN, CLEARED_RUN] }),
       "evidence.runs",
+    ],
+    ...[
+      "*",
+      "ab",
+      "Canary-run",
+      "canary_run",
+      "canary--run",
+      "canary-run-",
+      `canary-${"r".repeat(34)}`,
+    ].map((runId): Case => [
+      `a cleanup of the impossible run ${runId}`,
+      () => changeCleanup({ runs: [{ ...CLEARED_RUN, runId }] }),
+      "evidence.runs.0.runId",
+    ]),
+    [
+      "a cleanup time in microseconds",
+      () => changeCleanup({ verifiedAt: "2026-01-06T12:00:00.000999Z" }),
+      "evidence.verifiedAt",
+    ],
+    [
+      "a backup compared with a cleanup time in microseconds",
+      () =>
+        checkBackup(
+          { ...BACKUP, createdAt: "2026-01-06T12:00:00.000Z" },
+          { cleanupVerifiedAt: "2026-01-06T12:00:00.000999Z" },
+        ),
+      "cleanupVerifiedAt",
     ],
     [
       "a cleanup of another revision",
@@ -1300,6 +1425,18 @@ const GATE_REFUSALS = [
       () => changeBackup({ extra: "canary" }),
       "backup",
     ],
+    [
+      "a restore that precedes its backup by microseconds",
+      () =>
+        changeBackup({
+          createdAt: "2026-01-06T13:00:00.000999Z",
+          restoreTest: {
+            ...RESTORE_TEST,
+            restoredAt: "2026-01-06T13:00:00.000001Z",
+          },
+        }),
+      "backup.createdAt",
+    ],
   ]),
   ...listRefusals("backup_target_mismatch", [
     [
@@ -1323,6 +1460,23 @@ const GATE_REFUSALS = [
       "a failed restore test",
       () => checkRestore({ status: "failed" }),
       "backup.restoreTest.status",
+    ],
+    [
+      "a restore time in microseconds",
+      () => checkRestore({ restoredAt: "2026-01-06T14:00:00.000001Z" }),
+      "backup.restoreTest.restoredAt",
+    ],
+    [
+      "a restore test one millisecond before the backup",
+      () =>
+        changeBackup({
+          createdAt: "2026-01-06T13:00:00.002Z",
+          restoreTest: {
+            ...RESTORE_TEST,
+            restoredAt: "2026-01-06T13:00:00.001Z",
+          },
+        }),
+      "backup.restoreTest.restoredAt",
     ],
     [
       "a restore test from before the backup",
@@ -1408,13 +1562,31 @@ describe("operator gates", () => {
       "a pooler URL that names the project",
       { ...TARGET, databaseHost: POOLER },
       {
-        DATABASE_URL: `postgres://postgres.canaryref:pw@${POOLER}:6543/postgres`,
+        DATABASE_URL: `postgres://postgres.canaryref:pw@${POOLER}:6543/template1`,
+        PGUSER: "postgres.canaryref",
+        PGDATABASE: "template1",
+      },
+    ],
+    [
+      "a pooler user without a project next to a URL with one",
+      { ...TARGET, databaseHost: POOLER },
+      {
+        DATABASE_URL: `postgres://postgres.canaryref@${POOLER}/template1`,
+        PGUSER: "postgres",
       },
     ],
     [
       "a local API and database",
       { ...TARGET, databaseHost: "127.0.0.1" },
-      { SUPABASE_URL: "http://127.0.0.1:54321", PGHOST: "127.0.0.1" },
+      { SUPABASE_URL: "http://127.0.0.1:54321/rest/v1", PGHOST: "127.0.0.1" },
+    ],
+    [
+      "a dotted role on a host outside Supabase",
+      { ...TARGET, databaseHost: "127.0.0.1" },
+      {
+        PGUSER: "canary.role",
+        DATABASE_URL: "postgres://canary.role@127.0.0.1/template1",
+      },
     ],
   ])("accept an environment with %s", async (_, target, env) => {
     const accepted = await checkTarget({
@@ -1439,6 +1611,24 @@ describe("operator gates", () => {
     const { backupDigest } = checkBackup({ ...BACKUP, ...changes });
 
     expect(backupDigest).not.toBe(checkBackup(BACKUP).backupDigest);
+  });
+
+  it.each(["abc", "0-run", `canary-${"r".repeat(33)}`])(
+    "accept a cleanup of the run %s",
+    (runId) => {
+      const runs = [{ ...CLEARED_RUN, runId }];
+
+      expect(changeCleanup({ runs })).toEqual({ verifiedAt: CLEANED_AT });
+    },
+  );
+
+  it("accept a backup and its restore one millisecond apart", () => {
+    const accepted = changeBackup({
+      createdAt: "2026-01-06T13:00:00.001Z",
+      restoreTest: { ...RESTORE_TEST, restoredAt: "2026-01-06T13:00:00.002Z" },
+    });
+
+    expect(accepted.backupId).toBe("canary-backup");
   });
 
   it("keep only the SQLSTATE of a driver error", async () => {
@@ -1505,6 +1695,44 @@ describe("assertReleaseEvidence", () => {
       expect(readdirSync(scratchDir)).toEqual([]);
     },
   );
+
+  const findScratchLedger = () => {
+    const [directory] = readdirSync(scratchDir);
+    return path.join(scratchDir, directory, "ledger.json");
+  };
+
+  it.each<[string, () => void]>([
+    [
+      "create its scratch directory",
+      () => vi.stubEnv("TMPDIR", path.join(scratchDir, "missing-canary")),
+    ],
+    [
+      "write the ledger",
+      () =>
+        vi.mocked(writeFileSync).mockImplementationOnce(() => {
+          throw new Error("ENOSPC: canary");
+        }),
+    ],
+    [
+      "remove its scratch directory",
+      () =>
+        vi.mocked(rmSync).mockImplementationOnce(() => {
+          throw new Error(`EACCES: ${findScratchLedger()} canary`);
+        }),
+    ],
+  ])("refuses without a path when it cannot %s", (_, breakScratch) => {
+    breakScratch();
+
+    let error: unknown;
+    try {
+      checkRelease(COMPLETE);
+    } catch (thrown) {
+      error = thrown;
+    }
+
+    expect(error).toEqual(new OperatorGateError("release_check_failed"));
+    expect(inspect(error)).not.toMatch(/canary/);
+  });
 
   it("keeps the operator's environment out of the scorecard", () => {
     vi.stubEnv("NODE_OPTIONS", "--require=/absent.cjs");
