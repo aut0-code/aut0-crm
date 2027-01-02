@@ -2,6 +2,7 @@ import {
   Building2,
   ChevronRight,
   Handshake,
+  Link2,
   ListTodo,
   LogOut,
   type LucideIcon,
@@ -14,6 +15,7 @@ import { Link } from "react-router";
 
 import { CLOSED_STAGES } from "../deals/stages";
 import { useConfigurationContext } from "../root/ConfigurationContext";
+import { GoogleConnectionsPageMobile } from "../settings/GoogleConnectionsPage";
 import { ProfilePage } from "../settings/ProfilePage";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { isDone, isDueToday, isOverdue } from "../tasks/tasksPredicate";
@@ -167,6 +169,14 @@ export const MorePage = () => {
               />
             </button>
           </li>
+        </Card>
+        <Card>
+          <LinkRow
+            to={GoogleConnectionsPageMobile.path}
+            Icon={Link2}
+            label={translate("crm.settings.sections.google_connections")}
+            subtitle={translate("crm.google_connections.services_hint")}
+          />
         </Card>
       </main>
     </>

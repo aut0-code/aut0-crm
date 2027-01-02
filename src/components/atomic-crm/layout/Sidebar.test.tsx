@@ -135,6 +135,7 @@ describe("Sidebar", () => {
         "Profile",
         "Users",
         "Settings",
+        "Google connections",
         "Import data",
         "Changelog",
         "Log out",
@@ -153,7 +154,16 @@ describe("Sidebar", () => {
 
     await expect
       .poll(menuItemNames)
-      .toEqual(["Profile", "Import data", "Changelog", "Log out"]);
+      .toEqual([
+        "Profile",
+        "Google connections",
+        "Import data",
+        "Changelog",
+        "Log out",
+      ]);
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Google connections" }))
+      .toHaveAttribute("href", "/settings/google");
   });
 });
 

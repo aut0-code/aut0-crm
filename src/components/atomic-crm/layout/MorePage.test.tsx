@@ -121,10 +121,11 @@ describe("MorePage", () => {
         ...["Settings", "Theme and preferences"],
         ...["Sign out", "End this session"],
       ],
+      ["Google connections", "Gmail, Calendar and Drive"],
     ]);
     const rows = screen.getByRole("listitem").elements();
     expect(rows.map((row) => row.getBoundingClientRect().height)).toEqual(
-      Array(6).fill(ROW_HEIGHT),
+      Array(7).fill(ROW_HEIGHT),
     );
   });
 
@@ -134,6 +135,7 @@ describe("MorePage", () => {
     { name: /^Deals/, path: "/deals" },
     { name: /^Profile/, path: "/profile" },
     { name: /^Settings/, path: "/settings" },
+    { name: /^Google connections/, path: "/settings/google" },
   ])("each row opens its page: $path", async ({ name, path }) => {
     const screen = await renderMorePage();
 

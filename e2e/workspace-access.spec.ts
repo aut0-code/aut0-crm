@@ -24,6 +24,10 @@ const READ_SCOPES = [
   "https://www.googleapis.com/auth/calendar.readonly",
   "https://www.googleapis.com/auth/gmail.readonly",
 ];
+const GMAIL_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.send",
+];
 const TASK_TYPES = [
   { value: "none", label: "None" },
   { value: "call", label: "Call" },
@@ -468,6 +472,63 @@ test("an approver connects and disconnects a simulated Google account", async ({
   expect(await readConnections(reader)).toEqual({
     [SALES_ACCOUNT]: { status: "disconnected", scopes: [] },
     [EVENTS_ACCOUNT]: untouched,
+  });
+});
+
+test("an ordinary member connects their own Google account after a cancel", async ({
+  page,
+  isMobile,
+  workspace: { ordinary },
+}) => {
+  test.slow();
+  await openSettings(page, ordinary);
+  if (isMobile) {
+    await page.getByRole("link", { name: "More", exact: true }).click();
+    await page.getByRole("link", { name: /^Google connections/ }).click();
+  } else {
+    await page.getByRole("button", { name: /^Olive/ }).click();
+    await page.getByRole("menuitem", { name: "Google connections" }).click();
+  }
+
+  const service = (name: string) =>
+    page.getByRole("region", { name, exact: true });
+  const expectStatuses = async (gmail: string) => {
+    await expect(badge(service("Gmail"), gmail)).toBeVisible();
+    for (const name of ["Google Calendar", "Google Drive"]) {
+      await expect(badge(service(name), "Not connected")).toBeVisible();
+    }
+    await expect(page).toHaveURL(/^[^?]+\/#\/settings\/google$/);
+  };
+  const decide = async (decision: "Allow" | "Cancel") => {
+    const connect = page.getByRole("button", { name: "Connect Gmail" });
+    await focusWithKeyboard(page, connect);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(ordinary.email)).toBeVisible();
+    await expect(page.getByRole("listitem")).toHaveText([
+      "Read email",
+      "Send email",
+    ]);
+    await page.getByRole("link", { name: decision }).click();
+  };
+  await expectStatuses("Not connected");
+
+  await decide("Cancel");
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(alert).toHaveText(
+    "Google access was not granted. Nothing was connected.",
+  );
+  await expectStatuses("Not connected");
+
+  await decide("Allow");
+  await expectStatuses("Connected");
+  await expect(alert).toHaveCount(0);
+  await expect(service("Gmail")).toContainText(ordinary.email);
+  await page.reload();
+  await expectStatuses("Connected");
+  const connections = await readConnections(await signInClient(ordinary));
+  expect(connections[ordinary.email]).toEqual({
+    status: "connected",
+    scopes: GMAIL_SCOPES,
   });
 });
 

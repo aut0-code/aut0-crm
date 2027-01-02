@@ -78,6 +78,7 @@ describe("MobileNavigation", () => {
     ["/deals", "More"],
     ["/profile", "More"],
     ["/settings", "More"],
+    ["/settings/google", "More"],
     ["/changelog", "More"],
   ])("on %s only %s looks current", async (path, current) => {
     await renderAt(path);
