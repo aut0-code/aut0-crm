@@ -77,7 +77,6 @@ alter table public.crm_google_sync_schedule enable row level security;
 
 revoke all on table public.crm_google_sync_schedule from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_google_sync_schedule_id_seq from public, anon, authenticated, service_role;
--- The import cutover reads this column on every public table that has it.
 grant select (fixture_run_id) on table public.crm_google_sync_schedule to service_role;
 
 insert into public.crm_google_sync_schedule (enabled) values (false)
