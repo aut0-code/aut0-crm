@@ -43,6 +43,8 @@ const READ_TOOLS = [
   "display_task_list",
   "find_prospects",
   "list_tasks",
+  "preview_campaign_audience",
+  "read_campaign",
   "read_outreach_draft",
   "read_timeline",
 ];
@@ -50,6 +52,7 @@ const EDIT_TOOLS = [
   "complete_task",
   "log_activity",
   "manage_opportunity",
+  "prepare_campaign",
   "prepare_outreach",
   "save_prospect",
 ];
@@ -255,11 +258,11 @@ async function checkNoApproval(
   database: PGlite,
   client: McpClient,
   records: Records,
-  approvalTools: readonly string[],
+  authorityTools: readonly string[],
 ) {
   const { family, userId } = client;
   const answered: string[] = [];
-  for (const tool of approvalTools) {
+  for (const tool of authorityTools) {
     const { isError, text } = await client.attempt(tool, {
       draft_id: records.draft,
       revision_id: records.revision,
@@ -267,7 +270,11 @@ async function checkNoApproval(
     });
     if (!isError || !text.includes("not found")) answered.push(tool);
   }
-  check(`${family}: no MCP tool can approve or send`, answered, []);
+  check(
+    `${family}: no MCP tool can approve, start, send or change sending`,
+    answered,
+    [],
+  );
 
   const outcome = await decide(database, userId, records);
   transcript.push({
@@ -359,11 +366,20 @@ function checkReadBack(
 }
 
 async function runAcceptance(database: PGlite, serve: Fetch, evidence: Row) {
-  const { FORBIDDEN_OUTREACH_TOOL_NAMES, GENERIC_SQL_TOOL_NAMES } =
-    await import("../../supabase/functions/mcp/registry.ts");
+  const {
+    CATALOG_VERSION,
+    FORBIDDEN_CAMPAIGN_TOOL_NAMES,
+    FORBIDDEN_OUTREACH_TOOL_NAMES,
+    GENERIC_SQL_TOOL_NAMES,
+    SERVER_NAME,
+  } = await import("../../supabase/functions/mcp/registry.ts");
   const grok = await connect("grok", GROK, serve);
   const claude = await connect("claude", CLAUDE, serve);
   evidence.server = grok.server();
+  check("the server names its catalog version", grok.server(), {
+    name: SERVER_NAME,
+    version: CATALOG_VERSION,
+  });
 
   const grokTools = await grok.toolNames();
   check(
@@ -385,12 +401,10 @@ async function runAcceptance(database: PGlite, serve: Fetch, evidence: Row) {
   const records = await runWorkflow(grok);
   await checkSecondClient(claude, records);
   for (const client of [grok, claude]) {
-    await checkNoApproval(
-      database,
-      client,
-      records,
-      FORBIDDEN_OUTREACH_TOOL_NAMES,
-    );
+    await checkNoApproval(database, client, records, [
+      ...FORBIDDEN_OUTREACH_TOOL_NAMES,
+      ...FORBIDDEN_CAMPAIGN_TOOL_NAMES,
+    ]);
   }
 
   const saved = await readBack(database);
