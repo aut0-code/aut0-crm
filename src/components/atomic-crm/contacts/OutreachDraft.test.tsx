@@ -531,6 +531,53 @@ describe("OutreachDraft", () => {
     },
   );
 
+  it.each([
+    { step: "writing", width: 1280 },
+    { step: "writing", width: 390 },
+    { step: "review", width: 1280 },
+    { step: "review", width: 390 },
+  ])(
+    "keeps its buttons in place while the contact check finishes during $step at $width px",
+    async ({ step, width }) => {
+      revisions = [[buildRecipient()]];
+      let release = () => {};
+      const isReleased = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      serve.mockImplementation(async (path, body) => {
+        if (path === "contact_outreach_eligibility") await isReleased;
+        return servePostgrest(path, body);
+      });
+      const { screen, openCard, dialog, review, save } =
+        await openUncheckedContact({ width, height: 844 });
+      await openCard(1);
+      await screen.getByRole("button", { name: "Edit draft v1" }).click();
+      await dialog.getByLabelText(/Message/).fill("Edited text");
+      if (step === "review") await review.click();
+      const action = step === "review" ? save : review;
+      const warning = dialog.getByText(/restrictions are not confirmed/);
+      await expect.element(warning).toBeVisible();
+      await Promise.all(
+        dialog
+          .element()
+          .getAnimations()
+          .map(({ finished }) => finished),
+      );
+      const readBox = () => [
+        action.element().getBoundingClientRect().top,
+        dialog.element().getBoundingClientRect().height,
+      ];
+      const before = readBox();
+
+      release();
+
+      await expect.element(warning).not.toBeInTheDocument();
+      const after = readBox();
+      expect(after[0]).toBeCloseTo(before[0], 0);
+      expect(after[1]).toBeCloseTo(before[1], 0);
+    },
+  );
+
   it("refuses to review a draft without text", async () => {
     const { compose, dialog, review } = await openContact(desktop);
     await compose.click();

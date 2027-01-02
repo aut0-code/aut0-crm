@@ -1,4 +1,4 @@
-import { addDays, format, set, subMinutes } from "date-fns";
+import { addDays, format, set, subDays, subMinutes } from "date-fns";
 import { RecordContextProvider } from "ra-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -105,6 +105,40 @@ describe("TasksListByDueDate", () => {
       .element(screen.getByRole("menuitem", { name: "Delete" }))
       .toBeVisible();
     expect(screen.getByRole("menuitem").all()).toHaveLength(1);
+  });
+
+  it("lists an open task that comes after more than 1,000 completed ones", async () => {
+    await page.viewport(375, 667);
+    const contact = buildContact();
+    const buildTask = (id: number, daysAgo: number): Task => ({
+      id,
+      contact_id: contact.id,
+      sales_id: 0,
+      type: "call",
+      text: `Follow-up ${id}`,
+      due_date: subDays(new Date(), daysAgo).toISOString(),
+    });
+    const completed = Array.from({ length: 1001 }, (_, index) => ({
+      ...buildTask(index + 1, 30),
+      done_date: subDays(new Date(), 20).toISOString(),
+    }));
+
+    const screen = await render(
+      <StoryWrapper
+        data={{
+          contacts: [contact],
+          tasks: [...completed, buildTask(1002, 2)],
+        }}
+      >
+        <RecordContextProvider value={contact}>
+          <ContactTasksList />
+        </RecordContextProvider>
+      </StoryWrapper>,
+    );
+
+    await expect.element(screen.getByText("Overdue")).toBeVisible();
+    await expect.element(screen.getByText("Follow-up 1002")).toBeVisible();
+    expect(screen.getByRole("checkbox").all()).toHaveLength(1);
   });
 
   it("moves an overdue task to Completed when checked, and back with Undo", async () => {

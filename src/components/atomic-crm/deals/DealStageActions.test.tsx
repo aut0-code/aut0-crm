@@ -451,6 +451,20 @@ describe("adoption dates", () => {
     expect(await readDates()).toEqual(["won", "2026-02-10", "2026-03-05"]);
   });
 
+  it("refuses a date with a five-digit year and keeps the sheet", async () => {
+    const { screen, update, readDates } = await renderWonDeal();
+
+    const dialog = await saveDate(screen, "Mark onboarded", "12026-01-01");
+
+    await expect
+      .element(dialog.getByLabelText(DATE_LABEL))
+      .toHaveAccessibleDescription(/the date was not accepted/);
+    expect(update).not.toHaveBeenCalled();
+    expect(await readDates()).toEqual(["won", undefined, undefined]);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(progressOf(screen)).toBeVisible();
+  });
+
   it("starts from today", async () => {
     const { screen, readDates } = await renderWonDeal();
 

@@ -80,7 +80,7 @@ describe("getAgreementSteps", () => {
       4,
       [created_at, none, signed_on, onboarded_on, first_used_on],
     ],
-    [{ stage: "lost" }, 0, [created_at, none, none, none, none]],
+    [{ stage: "lost" }, -1, [created_at, none, none, none, none]],
   ])("dates each reached step of %j", (deal, current, dates) => {
     const progress = getAgreementSteps({ created_at, ...deal });
 

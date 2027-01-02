@@ -68,14 +68,16 @@ const CurrentPath = () => (
 const renderMorePage = ({
   authProvider,
   dataProvider,
+  tasks = TASKS,
 }: {
+  tasks?: Task[];
   authProvider?: Partial<AuthProvider>;
   dataProvider?: React.ComponentProps<typeof StoryWrapper>["dataProvider"];
 } = {}) =>
   render(
     <StoryWrapper
       authProvider={{ getIdentity: async () => VIEWER, ...authProvider }}
-      data={{ companies: COMPANIES, deals: DEALS, tasks: TASKS }}
+      data={{ companies: COMPANIES, deals: DEALS, tasks }}
       dataProvider={dataProvider}
       initialEntries={["/more"]}
       layout={({ children }) => (
@@ -126,6 +128,37 @@ describe("MorePage", () => {
     expect(rows.map((row) => row.getBoundingClientRect().height)).toEqual(
       Array(6).fill(ROW_HEIGHT),
     );
+  });
+
+  it("counts the open follow-ups that come after more than 1,000 completed ones", async () => {
+    const completed = Array.from({ length: 1001 }, (_, index) =>
+      buildTask(index + 100, new Date(2026, 10, 1), {
+        done_date: new Date(2026, 10, 2).toISOString(),
+      }),
+    );
+
+    const screen = await renderMorePage({ tasks: [...completed, ...TASKS] });
+
+    await expect.element(screen.getByText("2 overdue, 2 today")).toBeVisible();
+  });
+
+  it("hides the follow-up count line when the identity cannot be loaded", async () => {
+    const screen = await renderMorePage({
+      authProvider: {
+        getIdentity: async () => {
+          throw new Error("Synthetic failure");
+        },
+      },
+    });
+    const link = screen.getByRole("link", { name: "Follow-ups" });
+    await expect.element(screen.getByText("6 open")).toBeVisible();
+
+    await expect
+      .poll(() => offsetFromCenter(link.getByText("Follow-ups").element()), {
+        timeout: RETRIES_TIMEOUT_MS,
+      })
+      .toBeLessThan(1);
+    expect(link.element().textContent).toBe("Follow-ups");
   });
 
   it.each([
