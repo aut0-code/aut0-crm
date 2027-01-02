@@ -4,11 +4,70 @@ import { MAX_VENDOR_TEXT_LENGTH } from "./vendorFacts";
 const OPAQUE_RUN =
   /(?<![\w+/-])(?=[\w+/-]*[A-Z])(?=[\w+/-]*[a-z])(?=[\w+/-]*[\d+/])[\w+/-]{64}/;
 
+const MONTH =
+  "(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)";
+const DAY = String.raw`\d{1,2}(st|nd|rd|th)?`;
+const buildFullDate = (year: string, shortYear: string): string =>
+  [
+    String.raw`(?<!\d)(${DAY}[\s.,/-]+(of\s+)?(\d{1,2}|${MONTH})[\s.,/-]+${year}`,
+    String.raw`${MONTH}[\s.,/-]+${DAY}[\s.,/-]+${year}`,
+    String.raw`${year}([./-]\d{1,2}[./-]|[\s.,/-]+${MONTH}[\s.,/-]+)${DAY}`,
+    String.raw`\d{1,2}[./-]\d{1,2}[./-]${shortYear})(?!\d)`,
+  ].join("|");
+// Anywhere near a patient, a full date up to 2024 is read as a birth date. Later ones can be scheduling dates,
+// and so can two-digit years from 25 to 29.
+const PAST_DATE = buildFullDate(
+  String.raw`(19\d{2}|20[01]\d|202[0-4])`,
+  String.raw`([013-9]\d|2[0-4])`,
+);
+// Right next to "patient" and a name, a full date of any year is read as a birth date. Words are read as a name
+// unless one of them is a work word.
+const ANY_DATE = buildFullDate(String.raw`(19|20)\d{2}`, String.raw`\d{2}`);
+const WORK_WORD = `
+  about access after agreed agreement appointment asked at balance before begin billing booked by
+  call called canceled care check clinic communication confirmed contract coordinator coverage data
+  demo due education eligibility engagement enrollment estimate experience facing feedback financial
+  flow follow for form friday go-live group insurance intake invoice kickoff kiosk launch list live
+  load meeting meets message met migration monday moved next notice office on onboarding open
+  outreach packet panel payment pilot portal postponed practice pricing program project proposal
+  ready recall referral registration relations reminder renewal replied report rescheduled retention
+  review rollout said satisfaction saturday scheduled scheduling service session signed since
+  software start started statement step success sunday support survey system team thursday to today
+  tomorrow training tuesday until update visit volume walkthrough wants wednesday week with workflow
+`
+  .trim()
+  .split(/\s+/)
+  .join("|");
+const buildNameStart = (maxWords: number): string =>
+  String.raw`(?!([^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(${WORK_WORD})s?(?![a-z]))[^\s\d.,;()\[-]`;
+
 // Keep in sync with crm_private.is_sales_summary in supabase/schemas/01_tables.sql
 const FORBIDDEN = [
-  /(?<![a-z])(MRN|DOB|SSN|date of birth|medical record (number|no))(?![a-z])/i,
+  /(?<![a-z])(MRN|D[\s._/-]{0,3}O[\s._/-]{0,3}B|SSN|date[\s._/-]{0,3}of[\s._/-]{0,3}birth|birth[\s_-]?dates?|medical record (number|no))(?![a-z])/i,
   /(?<![a-z])patient('s)?[\s_-]*(id|name|mrn|dob|record|chart)(?![a-z])/i,
   /(?<![a-z])((patient|pt)\s*[:#=]\s*\S|patients\s*[:#=]\s*[a-z])/i,
+  /(?<![a-z])(born|birth[\s_-]?day)[\s:#=,(-]*((on|is|was|the)\s+){0,2}(\d{1,4}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+\d{2,4}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+\d{2,4})(?!\d)/i,
+  /(?<![a-z])(patient|pt)(?![a-z]).{0,80}((?<![a-z])born(?![a-z])|(?<!\d)(\d{1,2}(st|nd|rd|th)?[\s./-]+(of\s+)?[a-z\d]{1,9}[\s.,/-]+19\d{2}|19\d{2}[./-]\d{1,2}[./-]\d{1,2}|[a-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?,?\s+19\d{2})(?!\d))/is,
+  new RegExp(
+    String.raw`(?<![a-z])(born|birth[\s_-]?day)[\s:#=,(-]*((on|is|was|the)\s+){0,2}(${MONTH}[\s.,/-]+${DAY}[\s.,/-]+\d{2,4}|\d{4}[\s.,/-]+(\d{1,2}|${MONTH})[\s.,/-]+${DAY})(?!\d)`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`(?<![a-z])(patient|pt)(?![a-z]).{0,80}${PAST_DATE}`,
+    "is",
+  ),
+  new RegExp(
+    String.raw`${PAST_DATE}.{0,80}(?<![a-z])(patient|pt)(?![a-z])`,
+    "is",
+  ),
+  new RegExp(
+    String.raw`(?<![a-z])(patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(6)}[^\s\d]*(\s+[^\s\d]+){0,5}\s*${ANY_DATE}`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`${ANY_DATE}[\s.,;:)\]-]+(patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(2)}`,
+    "i",
+  ),
   /(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
   /(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d/i,
   /(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}/i,
