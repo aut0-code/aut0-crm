@@ -1,4 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite";
+import { createCalendarReader } from "../_shared/calendarReader.ts";
 import { createFakeGmail, SYNTHETIC_MARKER } from "../_shared/fakeGmail.ts";
 import { createGmailReader } from "../_shared/gmailReader.ts";
 import { toAccountId } from "../_shared/googleConsent.ts";
@@ -684,6 +685,188 @@ describe("capture through the Gmail reader", () => {
         .slice(restartedAt, restartedAt + 2)
         .map(({ path }) => path),
     ).toEqual(["profile", "messages"]);
+    expect(await readEvents()).toEqual(events);
+    expect(await readCopies()).toEqual(copies);
+  });
+});
+
+const createFakeCalendar = () => {
+  type Event = { id: string; updated: string } & Record<string, unknown>;
+  const googleError = (status: number, reason: string) =>
+    Response.json({ error: { errors: [{ reason }] } }, { status });
+  const changes: Event[] = [];
+  const requests: Record<string, string>[] = [];
+  let oldestValidToken = 0;
+
+  const fetch = async (input: RequestInfo | URL) => {
+    const params = Object.fromEntries(new URL(String(input)).searchParams);
+    requests.push(params);
+    const { syncToken, timeMin, timeMax } = params;
+    if (syncToken && (timeMin || timeMax)) return googleError(400, "invalid");
+    const since = syncToken ? Number(syncToken.replace("sync-", "")) : 0;
+    if (syncToken && since < oldestValidToken) {
+      return googleError(410, "fullSyncRequired");
+    }
+    const latest = new Map(
+      changes.slice(since).map((event) => [event.id, event]),
+    );
+    return Response.json({
+      timeZone: "UTC",
+      items: [...latest.values()],
+      nextSyncToken: `sync-${changes.length}`,
+    });
+  };
+
+  return {
+    fetch,
+    requests,
+    save: (...events: Event[]) => {
+      changes.push(...events);
+    },
+    expireSyncTokens: () => {
+      oldestValidToken = changes.length + 1;
+    },
+  };
+};
+
+describe("capture through the Calendar reader", () => {
+  const completed = { source: "calendar", outcome: "completed", pages: 1 };
+  const CHANGED_AT = "2026-12-28T10:00:00Z";
+  let calendar: ReturnType<typeof createFakeCalendar>;
+
+  const event = (overrides: Parameters<typeof meeting>[0]) =>
+    meeting({ updated: "2026-12-27T10:00:00Z", ...overrides }).payload;
+
+  const runCalendar = async () => {
+    const handler = google.createGoogleSyncHandler({
+      getEnv: (name) => env[name],
+      reader: google.readerBySource({
+        calendar: createCalendarReader({
+          getAccess: async () => "token-1",
+          fetch: calendar.fetch,
+          now: () => NOW,
+        }),
+      }),
+      now: () => NOW,
+    });
+    const { body } = await call({ handler });
+    return body.data?.reports.find(({ source }) => source === "calendar");
+  };
+
+  const readEvents = () =>
+    query<{ source_event_id: string; contact_id: number; summary: string }>(
+      `select id, source_event_id, contact_id, summary
+       from public.crm_activity_events order by id`,
+    );
+
+  const readCopies = () =>
+    query("select * from public.crm_calendar_copies order by meeting_key");
+
+  const readCheckpoint = async () => {
+    const [cursor] = await query<{ checkpoint: string | null }>(
+      `select split_part(checkpoint, '.', 2) as checkpoint
+       from public.crm_google_sync_cursors where source = 'calendar'`,
+    );
+    return cursor.checkpoint;
+  };
+
+  const endResyncDelay = () =>
+    query(
+      "update public.crm_google_sync_cursors set next_attempt_at = now() - interval '1 second'",
+    );
+
+  beforeEach(() => {
+    calendar = createFakeCalendar();
+    env.GOOGLE_SYNC_CALENDAR_ID = "primary";
+  });
+
+  it("a later run with the sync token alone captures a moved, a declined and a cancelled meeting", async () => {
+    calendar.save(
+      event({ id: "moved", day: "2027-01-04" }),
+      event({ id: "declined", day: "2027-01-05" }),
+      event({ id: "cancelled", day: "2027-01-06" }),
+    );
+    const first = await runCalendar();
+    const afterFirst = await readEvents();
+    const firstCheckpoint = await readCheckpoint();
+    const firstRunRequests = calendar.requests.length;
+    calendar.save(
+      event({ id: "moved", day: "2027-01-08", updated: CHANGED_AT }),
+      event({
+        id: "declined",
+        day: "2027-01-05",
+        updated: CHANGED_AT,
+        attendees: [{ email: JANE, responseStatus: "declined" }],
+      }),
+      { id: "cancelled", status: "cancelled", updated: CHANGED_AT },
+    );
+
+    const second = await runCalendar();
+
+    const afterSecond = await readEvents();
+    const laterRequests = calendar.requests.slice(firstRunRequests);
+    expect(first).toMatchObject({ ...completed, items: 3 });
+    expect(afterFirst.map(({ summary }) => summary)).toEqual([
+      expect.stringMatching(/^Meeting accepted: 2027-01-04/),
+      expect.stringMatching(/^Meeting accepted: 2027-01-05/),
+      expect.stringMatching(/^Meeting accepted: 2027-01-06/),
+    ]);
+    expect(firstCheckpoint).toBe("sync-3");
+    expect(second).toMatchObject({ ...completed, items: 3 });
+    expect(laterRequests).toHaveLength(1);
+    expect(laterRequests[0]).toMatchObject({ syncToken: "sync-3" });
+    expect(laterRequests[0]).not.toHaveProperty("timeMin");
+    expect(laterRequests[0]).not.toHaveProperty("timeMax");
+    expect(await readCheckpoint()).toBe("sync-6");
+    expect(afterSecond.slice(0, 3)).toEqual(afterFirst);
+    expect(afterSecond.slice(3)).toMatchObject([
+      {
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting accepted: 2027-01-08/),
+      },
+      {
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting declined: 2027-01-05/),
+      },
+      {
+        contact_id: JANE_ID,
+        summary: expect.stringMatching(/^Meeting cancelled: 2027-01-06/),
+      },
+    ]);
+  });
+
+  it("an expired sync token restarts from the first-run window and adds no second activity", async () => {
+    calendar.save(
+      event({ id: "first", day: "2027-01-04" }),
+      event({ id: "second", day: "2027-01-05" }),
+    );
+    const first = await runCalendar();
+    const events = await readEvents();
+    const copies = await readCopies();
+    calendar.expireSyncTokens();
+
+    const second = await runCalendar();
+    const clearedCheckpoint = await readCheckpoint();
+    await endResyncDelay();
+    const restartedAt = calendar.requests.length;
+    const third = await runCalendar();
+
+    const restartRequests = calendar.requests.slice(restartedAt);
+    expect(first).toMatchObject({ ...completed, items: 2 });
+    expect(events).toHaveLength(2);
+    expect(copies).toHaveLength(2);
+    expect(second).toMatchObject({
+      outcome: "failed",
+      errorCode: "cursor_expired",
+    });
+    expect(clearedCheckpoint).toBeNull();
+    expect(third).toMatchObject({ ...completed, items: 2 });
+    expect(restartRequests).toHaveLength(1);
+    expect(restartRequests[0]).toMatchObject({
+      timeMin: "2026-11-29T10:00:00.000Z",
+      timeMax: "2027-03-29T10:00:00.000Z",
+    });
+    expect(restartRequests[0]).not.toHaveProperty("syncToken");
     expect(await readEvents()).toEqual(events);
     expect(await readCopies()).toEqual(copies);
   });

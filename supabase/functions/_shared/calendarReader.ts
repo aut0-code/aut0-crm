@@ -1,5 +1,9 @@
 import { z } from "../_vendor/esm/zod.js";
-import { GoogleConsentError } from "./googleConsent.ts";
+import {
+  getGoogleAccess,
+  GoogleConsentError,
+  type GoogleConsentDeps,
+} from "./googleConsent.ts";
 import type {
   GoogleSyncReader,
   ReadPageRequest,
@@ -110,6 +114,18 @@ export type CalendarReaderDeps = {
   now: () => Date;
   timeoutMs?: number;
 };
+
+export const calendarAccess =
+  (consentDeps: GoogleConsentDeps): CalendarReaderDeps["getAccess"] =>
+  async (accountId, rejectedAccessToken) => {
+    const { accessToken } = await getGoogleAccess(
+      accountId,
+      "read_calendar",
+      consentDeps,
+      { rejectedAccessToken },
+    );
+    return accessToken;
+  };
 
 class CalendarReadError extends Error {
   readonly failure: ReadFailure;
