@@ -664,6 +664,7 @@ describe("with the database", () => {
       ["a line break in the request ID", { request_id: "a\nb" }],
       ["a path in the event ID", { google_event_id: "../calendars" }],
       ["a hash that is not SHA-256", { request_hash: "abc" }],
+      ["a guest hash that is not SHA-256", { guest_emails_hash: "abc" }],
     ])("refuses %s", async (_case, values) => {
       expect(await errorCodeOf(addRequest(values))).toMatch(
         /^calendar_write_requests_\w+_check$/,

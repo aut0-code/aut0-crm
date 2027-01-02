@@ -46,8 +46,11 @@ export const mapContactActivityError = (
     : new HttpError(error.message, status, error);
 };
 
+// Keep in sync with public.log_contact_activity in supabase/schemas/02_functions.sql
+export const MAX_ACTIVITY_MS_AHEAD = 5 * 60 * 1000;
+
 // Keep in sync with crm_activity_events_outcome_check in supabase/schemas/01_tables.sql
-const ACTIVITY_OUTCOMES: Record<
+export const ACTIVITY_OUTCOMES: Record<
   ManualActivityChannel,
   readonly ActivityOutcome[]
 > = {

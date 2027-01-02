@@ -39,15 +39,23 @@ import {
 import type { HumanPrincipal, PrincipalAction } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
 import { createLiveGoogleProvider } from "../google-connect/liveProvider.ts";
+import {
+  hasScheduleHeader,
+  isScheduleCaller,
+  type ScheduleCaller,
+} from "./schedule.ts";
 
 const MAX_BODY_LENGTH = 1024;
 const LEASE_SECONDS = 300;
 const MAX_PAGES_PER_RUN = 10;
+const RUN_DEADLINE_MS = 90_000;
 const CONNECTION_SECRET = "crm_google_connection:";
 
 const GOOGLE_SYNC_ERRORS = {
   sync_disabled: [404, "Google sync is not enabled"],
   config_invalid: [503, "Google sync is not configured"],
+  schedule_refused: [401, "The schedule secret is not valid"],
+  schedule_live_only: [403, "The schedule can only run a live sync"],
   invalid_input: [400, "Invalid request"],
   internal_error: [500, "The sync request could not be processed"],
 } as const satisfies Record<string, readonly [number, string]>;
@@ -168,14 +176,20 @@ const setCaller = (transactionQuery: SqlQuery, userId: string) =>
     JSON.stringify({ sub: userId }),
   ]);
 
+type SyncCaller = HumanPrincipal | ScheduleCaller;
+
+const userIdOf = (caller: SyncCaller): string | undefined =>
+  caller.kind === "human" ? caller.userId : undefined;
+
 const queryAsCaller = (
-  userId: string,
+  caller: SyncCaller,
   text: string,
   params: unknown[],
 ): ReturnType<SqlQuery> =>
   db.transaction().execute(async (transaction) => {
     const transactionQuery = queryOn(transaction);
-    await setCaller(transactionQuery, userId);
+    const userId = userIdOf(caller);
+    if (userId) await setCaller(transactionQuery, userId);
     return transactionQuery(text, params);
   });
 
@@ -239,6 +253,7 @@ const syncAccounts = (
   accounts: string[],
   selection: SyncSelection,
   reader: GoogleSyncReader,
+  now: () => Date,
   scope: CaptureScope = { designatedAccounts: accounts },
 ): Promise<SyncReport[]> =>
   runGoogleSync(
@@ -247,6 +262,7 @@ const syncAccounts = (
       selection,
       leaseSeconds: LEASE_SECONDS,
       maxPagesPerRun: MAX_PAGES_PER_RUN,
+      deadline: new Date(now().getTime() + RUN_DEADLINE_MS),
     },
     {
       config: {
@@ -259,24 +275,26 @@ const syncAccounts = (
       access,
       sink: createCaptureSink(scope),
       cursors,
+      now,
     },
   );
 
 const runReplay = async ({
   getEnv,
   reader,
+  now,
 }: GoogleSyncHandlerDeps): Promise<SyncReport[]> => {
   const accounts = parseAccounts(
     readList(getEnv, "GOOGLE_DESIGNATED_ACCOUNTS"),
   );
-  return syncAccounts(accounts, loadSelection(getEnv), reader);
+  return syncAccounts(accounts, loadSelection(getEnv), reader, now);
 };
 
-const listConnectedAccounts = async ({ userId, saleId }: HumanPrincipal) => {
+const listConnectedAccounts = async (caller: SyncCaller) => {
   const { rows } = await queryAsCaller(
-    userId,
+    caller,
     "select account_email from crm_private.list_google_sync_accounts($1)",
-    [saleId],
+    [caller.kind === "human" ? caller.saleId : null],
   );
   return (rows as { account_email: string }[]).map(
     ({ account_email }) => account_email,
@@ -285,12 +303,12 @@ const listConnectedAccounts = async ({ userId, saleId }: HumanPrincipal) => {
 
 /** Every calendar that some teammate's live run can read, not only the caller's. */
 const listSyncedCalendars = async (
-  { userId }: HumanPrincipal,
+  caller: SyncCaller,
   config: GoogleConnectConfig,
   store: GoogleConsentStore,
 ): Promise<string[]> => {
   const { rows } = await queryAsCaller(
-    userId,
+    caller,
     `select account_email, owner_sales_id from public.crm_google_accounts
      where status = 'connected' and $1 = any(capabilities)
        and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
@@ -314,7 +332,7 @@ const listSyncedCalendars = async (
 
 const runLive = async (
   { getEnv, now, fetch = globalThis.fetch }: GoogleSyncHandlerDeps,
-  principal: HumanPrincipal,
+  caller: SyncCaller,
 ): Promise<SyncReport[]> => {
   const config = loadConsentConfig(getEnv);
   const selection = loadLiveSelection(getEnv);
@@ -336,17 +354,17 @@ const runLive = async (
       now,
     }),
   });
-  const accounts = await listConnectedAccounts(principal);
-  return syncAccounts(accounts, selection, reader, {
+  const accounts = await listConnectedAccounts(caller);
+  return syncAccounts(accounts, selection, reader, now, {
     designatedAccounts: [
       ...new Set([...accounts, ...config.designatedAccounts]),
     ],
     syncedCalendars: await listSyncedCalendars(
-      principal,
+      caller,
       config,
       consentDeps.store,
     ),
-    callerUserId: principal.userId,
+    callerUserId: userIdOf(caller),
   });
 };
 
@@ -356,7 +374,7 @@ type SyncMode = {
   agentRefusal: "approval_forbidden" | "human_required";
   run: (
     deps: GoogleSyncHandlerDeps,
-    principal: HumanPrincipal,
+    caller: SyncCaller,
   ) => Promise<SyncReport[]>;
 };
 
@@ -403,20 +421,22 @@ const countOutcomes = (reports: SyncReport[]) =>
 
 const respond = async (
   req: Request,
-  principal: HumanPrincipal,
+  caller: SyncCaller,
   { label, run }: SyncMode,
   deps: GoogleSyncHandlerDeps,
 ): Promise<Response> => {
   const log = (outcome: object) =>
     JSON.stringify({
-      actorUserId: principal.userId,
+      ...(caller.kind === "human"
+        ? { actorUserId: caller.userId }
+        : { caller: caller.kind }),
       occurredAt: deps.now().toISOString(),
       ...label,
       ...outcome,
     });
   try {
     await assertRunRequest(req);
-    const reports = await run(deps, principal);
+    const reports = await run(deps, caller);
     console.warn(
       "google-sync",
       log({ outcome: "ran", reports: countOutcomes(reports) }),
@@ -436,7 +456,22 @@ const respond = async (
   }
 };
 
-const respondToCaller = (
+const respondToSchedule = async (
+  req: Request,
+  mode: SyncMode,
+  deps: GoogleSyncHandlerDeps,
+): Promise<Response> => {
+  if (!(await isScheduleCaller(req, deps.getEnv))) {
+    return refuse("schedule_refused");
+  }
+  if (req.method !== "POST") {
+    return createErrorResponse(405, "Method Not Allowed");
+  }
+  if (!mode.label.isLive) return refuse("schedule_live_only");
+  return respond(req, { kind: "schedule" }, mode, deps);
+};
+
+const respondToPerson = (
   req: Request,
   mode: SyncMode,
   deps: GoogleSyncHandlerDeps,
@@ -467,6 +502,9 @@ export const createGoogleSyncHandler =
       if (!name) return refuse("sync_disabled");
       const mode = SYNC_MODES.get(name);
       if (!mode) return refuse("config_invalid");
+      const respondToCaller = hasScheduleHeader(req)
+        ? respondToSchedule
+        : respondToPerson;
       return labelResponse(await respondToCaller(req, mode, deps), mode.label);
     });
 

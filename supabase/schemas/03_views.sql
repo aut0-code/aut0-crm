@@ -327,7 +327,20 @@ where imported.contact_id is not null or edited.contact_id is not null;
 
 create or replace view public.crm_customer_setups_summary with (security_invoker = on) as
 select
-  setup.*,
+  setup.id,
+  setup.deal_id,
+  setup.company_id,
+  setup.status,
+  setup.followup_task_id,
+  setup.fixture_run_id,
+  setup.created_at,
+  setup.updated_at,
+  setup.customer_id,
+  setup.draft,
+  setup.version,
+  setup.invited_at,
+  setup.onboarded_on,
+  setup.first_used_on,
   customer.name as customer_name,
   customer.name_confirmed_at as customer_name_confirmed_at,
   candidates.contact_ids as candidate_contact_ids,
