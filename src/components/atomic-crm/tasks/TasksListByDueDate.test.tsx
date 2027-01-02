@@ -137,7 +137,7 @@ describe("TasksListByDueDate", () => {
     );
 
     await expect.element(screen.getByText("Overdue")).toBeVisible();
-    await expect.element(screen.getByText("Follow-up 1002")).toBeVisible();
+    await expect.element(screen.getByText(/Follow-up 1002/)).toBeVisible();
     expect(screen.getByRole("checkbox").all()).toHaveLength(1);
   });
 

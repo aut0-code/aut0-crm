@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import type { Identifier } from "ra-core";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
@@ -326,15 +327,22 @@ describe("DealShow", () => {
         latency: 0,
         silent: true,
       });
-      const getOne: typeof base.getOne = async (resource, params) => {
-        if (isOffline && resource === "companies" && params.id === failingId) {
+      const assertOnline = (resource: string, ids: Identifier[]) => {
+        if (isOffline && resource === "companies" && ids.includes(failingId)) {
           throw new Error("Failed to fetch");
         }
+      };
+      const getOne: typeof base.getOne = async (resource, params) => {
+        assertOnline(resource, [params.id]);
         return base.getOne(resource, params);
+      };
+      const getMany: typeof base.getMany = async (resource, params) => {
+        assertOnline(resource, params.ids);
+        return base.getMany(resource, params);
       };
       const screen = await render(
         <StoryWrapper
-          dataProvider={{ ...base, getOne }}
+          dataProvider={{ ...base, getOne, getMany }}
           initialEntries={["/deals/1/show"]}
         >
           {null}

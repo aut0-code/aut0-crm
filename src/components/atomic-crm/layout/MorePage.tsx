@@ -17,7 +17,8 @@ import { useConfigurationContext } from "../root/ConfigurationContext";
 import { ProfilePage } from "../settings/ProfilePage";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { isDone, isDueToday, isOverdue } from "../tasks/tasksPredicate";
-import type { Company, CompanyType, Deal, Task } from "../types";
+import { useOpenTasks } from "../tasks/useFollowUps";
+import type { Company, CompanyType, Deal } from "../types";
 import MobileHeader from "./MobileHeader";
 
 const EMPTY_LINE = "";
@@ -32,18 +33,10 @@ type RowContent = {
 
 const useFollowUpCounts = (): Subtitle => {
   const translate = useTranslate();
-  const { identity } = useGetIdentity();
-  const { data, isError } = useGetList<Task>(
-    "tasks",
-    {
-      pagination: { page: 1, perPage: 1000 },
-      sort: { field: "due_date", order: "ASC" },
-      filter: { sales_id: identity?.id },
-    },
-    { enabled: !!identity },
-  );
+  const { identity, isPending: isIdentityPending } = useGetIdentity();
+  const { data, isError } = useOpenTasks();
 
-  if (isError) return NO_LINE;
+  if (isError || (!isIdentityPending && !identity)) return NO_LINE;
   if (!data) return EMPTY_LINE;
   const dueDates = data
     .filter((task) => !isDone(task))

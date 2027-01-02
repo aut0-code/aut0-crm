@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
 import { SegmentedControl } from "../misc/redesign/SegmentedControl";
+import { useNextPage } from "../misc/useNextPage";
 import type {
   Company,
   CompanyTimelineFilter,
@@ -125,7 +126,8 @@ const TimelineEntries = ({
   const copy = COPY[subject.kind];
   const { data, error, isPending, refetch } =
     useListContext<TimelineEntryRecord>();
-  const { fetchNextPage, hasNextPage } = useInfinitePaginationContext();
+  const { hasNextPage } = useInfinitePaginationContext();
+  const { loadNextPage, isNextPageError } = useNextPage();
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   // An entry added while the pages are read moves the last one of a page to the next page.
   const entries = uniqBy(data ?? [], "id");
@@ -136,7 +138,7 @@ const TimelineEntries = ({
   const showMore = async () => {
     setIsLoadingMore(true);
     const refreshed = await refetch();
-    if (refreshed && !refreshed.isError) await fetchNextPage();
+    if (refreshed && !refreshed.isError) await loadNextPage();
     setIsLoadingMore(false);
   };
 
@@ -154,7 +156,8 @@ const TimelineEntries = ({
               variant="outline"
               onClick={() => {
                 regionRef.current?.focus();
-                refetch();
+                if (isNextPageError) showMore();
+                else refetch();
               }}
             >
               <RefreshCw aria-hidden />

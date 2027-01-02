@@ -7,15 +7,20 @@ import {
   useNotify,
   useUpdate,
 } from "ra-core";
-import { useSyncExternalStore } from "react";
+import { startOfMinute } from "date-fns";
+import uniqBy from "lodash/uniqBy";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { isClosedTaskError } from "../providers/supabase/provider-profile";
 import type { Task } from "../types";
-import { isDone } from "./tasksPredicate";
+import { getRecentlyDoneStart, isDone } from "./tasksPredicate";
 
-export const useTasksByDueDate = ({
-  filterByContact,
-}: { filterByContact?: Identifier } = {}) => {
+type FollowUpScope = { filterByContact?: Identifier };
+
+const useFollowUpList = (
+  { filterByContact }: FollowUpScope,
+  doneFilter: Record<string, unknown>,
+) => {
   const { identity } = useGetIdentity();
   return useGetList<Task>(
     "tasks",
@@ -26,10 +31,34 @@ export const useTasksByDueDate = ({
         ...(filterByContact != null
           ? { contact_id: filterByContact }
           : { sales_id: identity?.id }),
+        ...doneFilter,
       },
     },
     { enabled: filterByContact != null ? true : !!identity },
   );
+};
+
+export const useOpenTasks = (scope: FollowUpScope = {}) =>
+  useFollowUpList(scope, { "done_date@is": null });
+
+export const useTasksByDueDate = (scope: FollowUpScope = {}) => {
+  // Whole minutes, so that the lists opened together share one request.
+  const [doneSince] = useState(() =>
+    startOfMinute(getRecentlyDoneStart()).toISOString(),
+  );
+  const open = useOpenTasks(scope);
+  const recentlyDone = useFollowUpList(scope, { "done_date@gte": doneSince });
+  const data = useMemo(
+    () =>
+      open.data && uniqBy([...(recentlyDone.data ?? []), ...open.data], "id"),
+    [open.data, recentlyDone.data],
+  );
+  return {
+    data,
+    isPending: open.isPending,
+    error: open.error ?? recentlyDone.error,
+    refetch: () => Promise.all([open.refetch(), recentlyDone.refetch()]),
+  };
 };
 
 // Outside React: the undo toast, and the save it holds back, outlive the page

@@ -48,6 +48,7 @@ const DashboardContent = () => {
     return (
       <>
         {setupTitle}
+        <ReplyReviewEntry />
         <DashboardStepper step={1} />
       </>
     );
@@ -57,6 +58,7 @@ const DashboardContent = () => {
     return (
       <>
         {setupTitle}
+        <ReplyReviewEntry />
         <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
       </>
     );

@@ -81,8 +81,8 @@ it.each([
     await screen.getByRole("button", { name: "Edit and save" }).click();
 
     const alert = screen.getByRole("alert");
-    await expect.element(alert.getByText("Lakeside")).toBeVisible();
-    await expect.element(alert.getByText("Bob Rep")).toBeVisible();
+    await expect.element(alert).toMatchTextContent(/Company: Lakeside/);
+    await expect.element(alert).toMatchTextContent(/Account manager: Bob Rep/);
     await expect.element(alert).not.toMatchTextContent(/#\d/);
     expect(alert.getByRole("link").elements()).toHaveLength(0);
   },

@@ -571,7 +571,7 @@ describe("OutreachDraft", () => {
 
       release();
 
-      await expect.element(warning).not.toBeInTheDocument();
+      await expect.element(warning).not.toBeVisible();
       const after = readBox();
       expect(after[0]).toBeCloseTo(before[0], 0);
       expect(after[1]).toBeCloseTo(before[1], 0);

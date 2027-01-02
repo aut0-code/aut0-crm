@@ -112,6 +112,8 @@ export const DEAL_SIDE_FILTER_KEYS = [
   "after_signing",
 ] as const;
 
+const NO_CURRENT_STEP = -1;
+
 type ProgressDates = SigningDates & Pick<Deal, "created_at" | "signed_on">;
 
 export type AgreementSteps = {
@@ -126,9 +128,10 @@ export const getAgreementSteps = (deal: ProgressDates): AgreementSteps => {
     onboarded: deal.onboarded_on,
     first_use: deal.first_used_on,
   };
+  const step = getProgressStep(deal);
   return {
     steps: PROGRESS_STEPS.map((key) => ({ key, date: dates[key] })),
-    current: PROGRESS_STEPS.indexOf(getProgressStep(deal) ?? "initial"),
+    current: step ? PROGRESS_STEPS.indexOf(step) : NO_CURRENT_STEP,
   };
 };
 

@@ -321,6 +321,7 @@ const ReviewStep = ({
         {translateDraft("review_help")}
       </StepHeader>
       <OutreachDraftPreview
+        isInDialog
         content={content}
         status={status}
         approval={{

@@ -655,6 +655,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/misc/useNextPage.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/misc/useImportFromJson.ts",
           "type": "registry:component"
         },

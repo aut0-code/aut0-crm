@@ -92,7 +92,10 @@ const renderToday = async ({
     };
   };
   const taskReads = () =>
-    getList.mock.calls.filter(([resource]) => resource === "tasks");
+    getList.mock.calls.filter(
+      ([resource, { filter }]) =>
+        resource === "tasks" && filter["done_date@is"] === null,
+    );
   await render(
     <StoryWrapper
       dataProvider={{ ...server, getList, update, delete: deleteOne } as never}
