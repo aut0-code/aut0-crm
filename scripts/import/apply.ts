@@ -263,9 +263,21 @@ const findAppliedBatch = async (
   return rows[0] as { batchId: string; inputDigest: string } | undefined;
 };
 
+const listQuarantined = async (connection: Connection, batchId: string) => {
+  const { rows } = await connection.query(
+    `select source_id as "sourceId" from public.crm_import_batch_rows
+     where batch_id = $1::bigint and sheet = 'master' and outcome = 'quarantined'
+     order by source_id collate "C"`,
+    [batchId],
+  );
+  return (rows as { sourceId: string }[]).map(({ sourceId }) => sourceId);
+};
+
 type AppliedImport = {
   batchId: string;
   replayed: boolean;
+  /** Source IDs held back because the CRM gained a conflicting identity after the batch was resolved. */
+  quarantined: string[];
   report: ReturnType<typeof reconcileImport>;
 };
 
@@ -318,7 +330,9 @@ export const applyImport = async ({
     );
     const report = reconcileImport(staged, resolution, expected);
     if (appliedBatch) {
-      return { batchId: appliedBatch.batchId, replayed: true, report };
+      const { batchId } = appliedBatch;
+      const quarantined = await listQuarantined(connection, batchId);
+      return { batchId, replayed: true, quarantined, report };
     }
 
     if (digestDecisions(resolution, scope) !== approval.decisionDigest) {
@@ -348,7 +362,8 @@ export const applyImport = async ({
       throw new ImportApplyError("incomplete_batch");
     }
 
-    return { batchId, replayed: false, report };
+    const quarantined = await listQuarantined(connection, batchId);
+    return { batchId, replayed: false, quarantined, report };
   };
 
   return inTransaction(connection, async () => {

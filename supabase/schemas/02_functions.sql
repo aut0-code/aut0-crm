@@ -2240,6 +2240,7 @@ declare
   v_contact_source_id bigint;
   v_is_applied boolean;
   v_outcome text;
+  v_npi_holders bigint[];
 begin
   if jsonb_typeof(p_batch) is distinct from 'object'
     or (v_source ~ '^[a-z][a-z0-9_]{0,62}$' and v_digest ~ '^[0-9a-f]{64}$') is not true
@@ -2416,6 +2417,41 @@ begin
         if not found then
           raise exception using errcode = '23503', message = 'import contact not found in this scope';
         end if;
+      end if;
+
+      v_npi_holders := array(
+        select holder.id
+        from public.contact_identifiers as identifier
+        join public.contacts as holder on holder.id = identifier.contact_id
+        where identifier.type = 'npi'
+          and identifier.value = v_prospect.npi
+          and holder.fixture_run_id is not distinct from v_fixture_run_id
+          and holder.id is distinct from v_contact_id
+      );
+
+      -- The batch was resolved before this call, so the CRM may have gained a conflicting identity since.
+      if v_npi_holders <> '{}'
+        or exists (
+          select 1 from public.contact_identifiers as identifier
+          where identifier.contact_id = v_contact_id and identifier.type = 'npi' and identifier.value <> v_prospect.npi
+        )
+        or exists (
+          select 1 from public.contact_sources as origin
+          where origin.contact_id = v_contact_id and origin.source = v_source
+          having not bool_or(origin.source_id = v_prospect.source_id)
+        )
+      then
+        insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome)
+        select v_batch.id, sheet, v_prospect.source_id, 'quarantined'
+        from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
+        where sheet is not null;
+
+        insert into public.contact_restrictions (contact_id, source, reason_code)
+        select person.id, 'import', 'source_flag'
+        from unnest(v_npi_holders || v_contact_id) as person(id)
+        where v_prospect.do_not_contact and person.id is not null
+        on conflict do nothing;
+        continue;
       end if;
 
       if v_contact_id is null then

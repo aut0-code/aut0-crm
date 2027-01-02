@@ -601,11 +601,11 @@ create table public.crm_import_batch_rows (
   source_id text not null
     constraint crm_import_batch_rows_source_id_check
     check (source_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
-  -- The binding follows a merge. It is null once the binding is deleted, and the row keeps its outcome.
+  -- The binding follows a merge. It is null for a quarantined row and once the binding is deleted. The row keeps its outcome.
   contact_source_id bigint references public.contact_sources(id) on delete set null,
   outcome text not null
     constraint crm_import_batch_rows_outcome_check
-    check (outcome in ('created', 'matched')),
+    check (outcome in ('created', 'matched', 'quarantined')),
   primary key (batch_id, sheet, source_id)
 );
 
