@@ -16,6 +16,7 @@ export interface TimelineEntry {
   direction: "inbound" | "outbound";
   occurred_at: string;
   summary: string;
+  subject: string | null;
   source_url: string | null;
   provider_id: number | null;
   organization_id: number | null;
@@ -32,7 +33,7 @@ const TIMELINE_SQL = `
   select
     id, actor_type, actor_id, actor_sales_id, source, channel, direction,
     to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as occurred_at,
-    summary, source_url,
+    summary, subject, source_url,
     contact_id as provider_id, company_id as organization_id, deal_id, outcome
   from public.crm_activity_events as event
   where ($1::bigint is null or contact_id = $1)
@@ -95,7 +96,7 @@ export const readTimeline: CrmTool<
       {
         title: "Read Timeline",
         description:
-          "Read the latest logged activity of a provider, an organization or a deal, oldest entry first. Entries match every id you pass. Each one tells who logged it (actor), where it came from (source), its channel, direction and time. When has_more is true, earlier entries exist: pass the id of the first entry as before_id. An empty result means that no activity you can access matches.",
+          "Read the latest logged activity of a provider, an organization or a deal, oldest entry first. Entries match every id you pass. Each one tells who logged it (actor), where it came from (source), its channel, direction and time, and an email's subject. When has_more is true, earlier entries exist: pass the id of the first entry as before_id. An empty result means that no activity you can access matches.",
         inputSchema: timelineSchema,
         annotations: { readOnlyHint: true },
       },

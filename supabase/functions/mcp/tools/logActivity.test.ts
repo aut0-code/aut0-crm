@@ -812,6 +812,7 @@ describe("read_timeline", () => {
       direction: "inbound",
       occurred_at: "2026-01-02T12:00:00.000000Z",
       summary: "Discussed pricing",
+      subject: null,
       source_url: null,
       provider_id: PROVIDER,
       organization_id: null,
@@ -820,6 +821,31 @@ describe("read_timeline", () => {
     });
     expect(entries[3].actor_id).toBe(COLLEAGUE);
     expect(has_more).toBe(false);
+  });
+
+  it("returns an email's subject to a member and an agent, and null for a call", async () => {
+    const email = await at("2026-01-02T12:00:00Z", { channel: "email" });
+    const phone = await at("2026-01-02T13:00:00Z");
+    await database.query(
+      "update public.crm_activity_events set subject = 'Pricing call' where id = $1",
+      [email],
+    );
+
+    const asMember = await timeline({ provider_id: PROVIDER });
+    const asAgent = await succeed<Timeline>(
+      readTimeline,
+      { provider_id: PROVIDER },
+      AGENT,
+      claimsForPrincipal({}, agentPrincipal()),
+    );
+
+    expect(
+      asMember.entries.map(({ id, subject }) => ({ id, subject })),
+    ).toEqual([
+      { id: email, subject: "Pricing call" },
+      { id: phone, subject: null },
+    ]);
+    expect(asAgent).toEqual(asMember);
   });
 
   it("pages back from the latest entries without a gap or a repeat", async () => {

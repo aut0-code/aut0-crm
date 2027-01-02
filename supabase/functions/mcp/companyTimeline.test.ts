@@ -6,6 +6,8 @@ import { applyMigrations, createTestDatabase, poolOf } from "./testDatabase.ts";
 
 const MIGRATION = "20261231020000_company_timeline.sql";
 const AFTER_MIGRATION = "20261231020001";
+const SUBJECT_MIGRATION = "20270101170000_crm_timeline_email_subject.sql";
+const AFTER_SUBJECT_MIGRATION = "20270101170001";
 const PARITY_DATA = path.resolve(
   import.meta.dirname,
   "../../../docs/design/crm-redesign/parity-data.json",
@@ -27,6 +29,7 @@ const PRIYA = 13;
 const OTHER = 14;
 
 const AT = "2026-12-20T15:00:00.000Z";
+const SUBJECT = "Pricing call";
 const CONTENT_HASH = "0".repeat(64);
 const AGENT = { app_metadata: { actor_type: "agent" } };
 
@@ -49,6 +52,7 @@ const COLUMNS = [
   "event_id",
   "inbox_address",
   "outcome",
+  "subject",
 ];
 
 const MEMBERS = `
@@ -405,6 +409,7 @@ describe("company timeline", () => {
       event_id: null,
       inbox_address: null,
       outcome: null,
+      subject: null,
       ...values,
     });
     const logged = (event_id: number, contact_id: number | null) => ({
@@ -462,6 +467,65 @@ describe("company timeline", () => {
       "deal.42.2",
       "company.2.2",
     ]);
+  });
+
+  it("returns a captured email's subject to members and agents, and null for other entries", async () => {
+    await seedEveryBranch(database, SUMMIT);
+    await insertEvent(database, {
+      id: 31,
+      company_id: SUMMIT,
+      subject: SUBJECT,
+    });
+    await insertEvent(database, {
+      id: 32,
+      contact_id: LENA,
+      subject: "Re: Pricing call",
+    });
+    await insertEvent(database, { id: 33, contact_id: LENA, channel: "call" });
+    const sql =
+      "select id, subject from public.company_timeline where company_id = $1 order by id";
+
+    const asMember = await queryAs(RILEY, sql, [SUMMIT]);
+    const asAgent = await queryAs(GROK, sql, [SUMMIT], AGENT);
+
+    expect(asMember).toEqual([
+      { id: "company.1.1", subject: null },
+      { id: "contact_note.1.1", subject: null },
+      { id: "deal.1.1", subject: null },
+      { id: "deal_note.1.1", subject: null },
+      { id: "draft.1.1", subject: null },
+      { id: "event.1.1", subject: null },
+      { id: "event.101.1", subject: null },
+      { id: "event.31.1", subject: SUBJECT },
+      { id: "event.32.1", subject: "Re: Pricing call" },
+      { id: "event.33.1", subject: null },
+    ]);
+    expect(asAgent).toEqual(asMember);
+  });
+
+  it("shows a held email's subject on the company it is resolved to", async () => {
+    await insertPeople({});
+    await insertRow(database, "crm_match_queue", {
+      id: 71,
+      source: "gmail",
+      source_event_id: "held-email",
+      channel: "email",
+      direction: "inbound",
+      occurred_at: AT,
+      summary: "Received a sales email",
+      subject: SUBJECT,
+    });
+
+    const [{ event_id }] = await queryAs(
+      RILEY,
+      "select * from public.resolve_crm_match($1, $2, $3, $4)",
+      [71, null, SUMMIT, "The practice wrote it"],
+    );
+
+    const entries = await timelineOf(SUMMIT);
+    expect(
+      entries.filter(({ entry_kind }) => entry_kind === "email"),
+    ).toMatchObject([{ event_id, subject: SUBJECT }]);
   });
 
   it("credits company_added to the creator in its insert audit, else to the company owner", async () => {
@@ -1132,6 +1196,45 @@ it("adds only the view and its grants to a database with records", async () => {
     { kind: "relation", name: "company_timeline" },
   ]);
   expect(catalogAfter.filter((item) => !isAdded(item))).toEqual(catalogBefore);
+  expect(await readRows(database)).toEqual(rowsBefore);
+  expect(await readGrants(database)).toEqual([
+    { grantee: "authenticated", privileges: "SELECT" },
+    { grantee: "service_role", privileges: "SELECT" },
+  ]);
+  await database.close();
+}, 120_000);
+
+it("changes only the timeline views, appending subject, when email subjects reach the timeline", async () => {
+  const database = await createTestDatabase({ until: SUBJECT_MIGRATION });
+  await seedEveryBranch(database, SUMMIT);
+  await database.query("update public.crm_activity_events set subject = $1", [
+    SUBJECT,
+  ]);
+  const catalogBefore = await readCatalog(database);
+  const rowsBefore = await readRows(database);
+
+  await applyMigrations(database, {
+    from: SUBJECT_MIGRATION,
+    until: AFTER_SUBJECT_MIGRATION,
+  });
+
+  const catalogAfter = await readCatalog(database);
+  const isTimeline = ({ name }: CatalogItem) => name === "company_timeline";
+  const [before] = catalogBefore.filter(isTimeline);
+  const [after] = catalogAfter.filter(isTimeline);
+  const [kind, acl, options, rowSecurity, , columns] = before.definition;
+  expect(options).toEqual(["security_invoker=on"]);
+  expect(after.definition).toEqual([
+    kind,
+    acl,
+    options,
+    rowSecurity,
+    expect.any(String),
+    [...(columns as unknown[]), ["subject", "text", false, null]],
+  ]);
+  const isOther = ({ name }: CatalogItem) =>
+    !["contact_timeline", "company_timeline"].includes(name);
+  expect(catalogAfter.filter(isOther)).toEqual(catalogBefore.filter(isOther));
   expect(await readRows(database)).toEqual(rowsBefore);
   expect(await readGrants(database)).toEqual([
     { grantee: "authenticated", privileges: "SELECT" },
