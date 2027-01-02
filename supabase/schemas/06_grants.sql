@@ -85,6 +85,15 @@ revoke all on function public.execute_customer_setup(text, bigint, integer)
 from public, anon, authenticated, service_role;
 grant execute on function public.execute_customer_setup(text, bigint, integer) to authenticated;
 
+revoke all on function
+  crm_private.is_customer_setup_approver(),
+  crm_private.invite_customer_setup_contact(public.crm_customer_setups, bigint, integer, bigint)
+from public, anon, authenticated, service_role;
+
+revoke all on function public.send_customer_setup_invitations(text, bigint, integer)
+from public, anon, authenticated, service_role;
+grant execute on function public.send_customer_setup_invitations(text, bigint, integer) to authenticated;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
