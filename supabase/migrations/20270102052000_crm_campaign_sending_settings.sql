@@ -14,12 +14,15 @@ create table public.crm_campaign_sending_settings (
   constraint crm_campaign_sending_settings_fixture_run_key unique nulls not distinct (fixture_run_id)
 );
 
+-- No foreign key to the inbox: it can move to another scope, and the limit stays with the scope that saved it.
 create table public.crm_campaign_inbox_limits (
-  account_id text primary key references public.crm_google_accounts(account_id) on delete cascade,
+  account_id text not null
+    constraint crm_campaign_inbox_limits_account_id_check check (account_id ~ '^[0-9a-f]{64}$'),
   daily_limit smallint not null default 40
     constraint crm_campaign_inbox_limits_daily_limit_check check (daily_limit between 1 and 200),
   updated_at timestamptz not null default now(),
-  fixture_run_id text references public.fixture_runs(run_id)
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_campaign_inbox_limits_account_key unique nulls not distinct (account_id, fixture_run_id)
 );
 
 create index crm_campaign_inbox_limits_fixture_run_idx
@@ -124,6 +127,15 @@ begin
           and account.fixture_run_id is not distinct from v_fixture_run_id
         order by account.connected_at, account.account_id
         limit 1
+      ),
+      'inbox_limits', (
+        select coalesce(jsonb_agg(
+          jsonb_build_object('account_id', inbox.account_id, 'daily_limit', inbox.daily_limit) order by inbox.account_id
+        ), '[]')
+        from public.crm_campaign_inbox_limits as inbox
+        join public.crm_google_accounts as account on account.account_id = inbox.account_id
+        where inbox.fixture_run_id is not distinct from v_fixture_run_id
+          and account.fixture_run_id is not distinct from v_fixture_run_id
       )
     )
     from (values (v_fixture_run_id)) as caller(fixture_run_id)
@@ -199,8 +211,8 @@ begin
     if p_settings ? 'account_id' then
       insert into public.crm_campaign_inbox_limits (account_id, daily_limit, fixture_run_id)
       values (p_settings ->> 'account_id', (p_settings ->> 'daily_limit')::smallint, v_fixture_run_id)
-      on conflict (account_id) do update
-      set daily_limit = excluded.daily_limit, updated_at = now(), fixture_run_id = excluded.fixture_run_id;
+      on conflict on constraint crm_campaign_inbox_limits_account_key do update
+      set daily_limit = excluded.daily_limit, updated_at = now();
     end if;
   exception when check_violation or data_exception then
     raise exception using

@@ -2214,6 +2214,18 @@ describe("campaign sending settings", () => {
     daily_limit,
     sent_today,
   });
+  const limit = (email: string, daily_limit: number) => ({
+    account_id: inboxId(email),
+    daily_limit,
+  });
+  const reassign = async (email: string, from: string, to: string) => {
+    const record = (userId: string, state: string) =>
+      `select crm_private.record_google_account('${inboxId(email)}', '${email}', ${memberId(userId)}, ${state});`;
+    await database.exec(`
+      reset role;
+      ${record(from, "'{}', 'disconnected', now(), now()")}
+      ${record(to, "'{https://www.googleapis.com/auth/gmail.send}', 'connected', now()")}`);
+  };
   const savedRows = async () => {
     await database.exec("reset role");
     return Promise.all(
@@ -2236,6 +2248,7 @@ describe("campaign sending settings", () => {
         ...DEFAULTS,
         can_edit: true,
         default_inbox: inbox(adminInbox),
+        inbox_limits: [],
       });
 
       await database.exec(
@@ -2246,23 +2259,24 @@ describe("campaign sending settings", () => {
         ...SAVED,
         can_edit: true,
         default_inbox: inbox(adminInbox, 200),
+        inbox_limits: [limit(adminInbox, 200)],
       });
       await become("authenticated", outsider);
       expect(await read()).toEqual({
         ...DEFAULTS,
         can_edit: true,
         default_inbox: inbox(outsiderInbox),
+        inbox_limits: [],
       });
     },
   );
 
   it("saves only the settings it is given", async () => {
-    const limit = { account_id: inboxId(INBOX), daily_limit: 1 };
     await become("authenticated", MEMBER);
     await database.exec(save(SAVED));
 
     await database.exec(save({ sending_end_hour: 24 }));
-    await database.exec(save(limit));
+    await database.exec(save(limit(INBOX, 1)));
     await database.exec(save({ postal_address: null }));
     await database.exec(save({}));
 
@@ -2272,6 +2286,7 @@ describe("campaign sending settings", () => {
       postal_address: null,
       can_edit: true,
       default_inbox: inbox(INBOX, 1),
+      inbox_limits: [limit(INBOX, 1)],
     });
   });
 
@@ -2341,6 +2356,7 @@ describe("campaign sending settings", () => {
       ...SAVED,
       can_edit: false,
       default_inbox: null,
+      inbox_limits: [limit(INBOX, 50)],
     });
     for (const settings of [
       { ...DEFAULTS, postal_address: "2 Changed Way" },
@@ -2351,6 +2367,59 @@ describe("campaign sending settings", () => {
 
     expect(await savedRows()).toEqual(before);
   });
+
+  it("returns every limit saved for the scope, whoever owns the inbox", async () => {
+    const teammateInbox = "teammate@example.test";
+    await database.exec(`
+      ${addInbox(teammateInbox)}
+      update public.crm_google_accounts set owner_sales_id = ${memberId(APPROVER)}
+      where account_id = '${inboxId(teammateInbox)}';`);
+    await become("authenticated", MEMBER);
+    await database.exec(save(limit(teammateInbox, 73)));
+    await database.exec(save(limit(INBOX, 20)));
+    const limits = [limit(teammateInbox, 73), limit(INBOX, 20)].sort((a, b) =>
+      a.account_id < b.account_id ? -1 : 1,
+    );
+
+    expect(await read()).toMatchObject({
+      default_inbox: inbox(INBOX, 20),
+      inbox_limits: limits,
+    });
+    await become("authenticated", APPROVER);
+    expect(await read()).toMatchObject({
+      default_inbox: inbox(teammateInbox, 73),
+      inbox_limits: limits,
+    });
+    await become("authenticated", RUN_MEMBER);
+    expect(await read()).toMatchObject({ inbox_limits: [] });
+  });
+
+  it.each([
+    ["the workspace", MEMBER, INBOX, RUN_MEMBER],
+    ["a fixture run", RUN_MEMBER, RUN_INBOX, MEMBER],
+  ])(
+    "an inbox that leaves %s keeps the limit saved there",
+    async (_from, owner, email, nextOwner) => {
+      await become("authenticated", owner);
+      await database.exec(save(limit(email, 55)));
+
+      await reassign(email, owner, nextOwner);
+      await become("authenticated", nextOwner);
+      expect(await read()).toMatchObject({ inbox_limits: [] });
+      await database.exec(save(limit(email, 31)));
+      await database.exec(save(limit(email, 32)));
+
+      expect(await read()).toMatchObject({ inbox_limits: [limit(email, 32)] });
+      await become("authenticated", owner);
+      expect(await read()).toMatchObject({ inbox_limits: [] });
+      await reassign(email, nextOwner, owner);
+      await become("authenticated", owner);
+      expect(await read()).toMatchObject({
+        default_inbox: { daily_limit: 55 },
+        inbox_limits: [limit(email, 55)],
+      });
+    },
+  );
 
   const changeUser = (change: string) =>
     `update auth.users set ${change} where id = '${MEMBER}'`;

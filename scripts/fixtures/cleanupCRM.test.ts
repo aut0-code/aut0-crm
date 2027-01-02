@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import {
   afterAll,
@@ -181,6 +182,22 @@ const addInbox = (salesId: string, runId: string | null) => `
   insert into public.crm_google_accounts (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id)
   select encode(sha256('member@example.invalid'), 'hex'), 'member@example.invalid', ${salesId}, '{}', 'reconnect_needed', now(), ${runId ? `'${runId}'` : "null"};
 `;
+
+const INBOX_ID = createHash("sha256")
+  .update("member@example.invalid")
+  .digest("hex");
+const addInboxLimit = (dailyLimit: number, runId: string | null) => `
+  insert into public.crm_campaign_inbox_limits (account_id, daily_limit, fixture_run_id)
+  values ('${INBOX_ID}', ${dailyLimit}, ${runId ? `'${runId}'` : "null"});
+`;
+const moveInbox = (from: string, to: string) => {
+  const record = (salesId: string, status: string, disconnectedAt: string) =>
+    `select crm_private.record_google_account('${INBOX_ID}', 'member@example.invalid', ${salesId}, '{}', '${status}', now(), ${disconnectedAt});`;
+  return (
+    record(from, "disconnected", "now()") +
+    record(to, "reconnect_needed", "null")
+  );
+};
 
 const RUN_CAMPAIGN = `(select id from public.crm_campaigns where fixture_run_id = '${RUN}')`;
 const ADD_CAMPAIGN = `
@@ -869,6 +886,70 @@ describe("clearRun", () => {
       },
     );
   });
+
+  const inboxLimits = () =>
+    rowsOf(
+      "select daily_limit, fixture_run_id from public.crm_campaign_inbox_limits order by daily_limit",
+    );
+
+  it.each([
+    { name: "the workspace", from: ORDINARY_MEMBER, scope: null },
+    { name: "another run", from: memberOf(OTHER_RUN), scope: OTHER_RUN },
+  ])(
+    "clears a run that saved a limit for an inbox it took over from $name",
+    async ({ from, scope }) => {
+      await withPlanted(
+        addInbox(from, scope) + addInboxLimit(55, scope),
+        async () => {
+          await database.exec(moveInbox(from, memberOf(RUN)));
+          const unsaved = await previewUnchanged(RUN);
+          await database.exec(`
+            update public.sales set administrator = true where id = ${memberOf(RUN)};
+            select set_config('request.jwt.claims', '{"role": "authenticated", "sub": "${accountOf(RUN)}"}', true);
+            select public.save_campaign_sending('{"account_id": "${INBOX_ID}", "daily_limit": 32}');
+            select set_config('request.jwt.claims', '', true);
+            update public.sales set administrator = false where id = ${memberOf(RUN)};`);
+
+          const { status, deleted } = await clear(RUN, autocommitting());
+
+          expect(unsaved.refusals).toEqual([]);
+          expect(unsaved.counts["public.crm_campaign_inbox_limits"]).toBe(0);
+          expect(status).toBe("cleared");
+          expect(deleted).toMatchObject({
+            "public.crm_campaign_inbox_limits": 1,
+            "public.crm_google_accounts": 1,
+          });
+          expect(await inboxLimits()).toEqual([
+            { daily_limit: 55, fixture_run_id: scope },
+          ]);
+        },
+      );
+    },
+  );
+
+  it.each([
+    { name: "the workspace", to: ORDINARY_MEMBER },
+    { name: "another run", to: memberOf(OTHER_RUN) },
+  ])(
+    "clears a run that saved a limit for an inbox $name took over",
+    async ({ to }) => {
+      await withPlanted(
+        addInbox(memberOf(RUN), RUN) + addInboxLimit(55, RUN),
+        async () => {
+          await database.exec(moveInbox(memberOf(RUN), to));
+
+          const { status, deleted } = await clear(RUN, autocommitting());
+
+          expect(status).toBe("cleared");
+          expect(deleted).toMatchObject({
+            "public.crm_campaign_inbox_limits": 1,
+            "public.crm_google_accounts": 0,
+          });
+          expect(await inboxLimits()).toEqual([]);
+        },
+      );
+    },
+  );
 
   // A session insert takes RowShareLock on auth.users, which only this mode and stronger ones block.
   it("holds a lock that blocks new sessions until it commits", async () => {
