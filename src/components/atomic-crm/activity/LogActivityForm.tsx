@@ -44,12 +44,16 @@ import type {
   LogContactActivityResult,
 } from "../types";
 import {
+  createDraft,
   createRequest,
-  EMPTY_DRAFT,
   FIELD_OF_PROBLEM,
   findProblem,
+  getProblemKey,
+  getTomorrow,
   toDateTimeLocal,
+  toLogParams,
   toProblem,
+  type LogActivityChannel,
   type LogActivityDraft,
   type LogActivityProblem,
 } from "./logActivityModel";
@@ -58,16 +62,30 @@ const COPY = "crm.activity.composer";
 const DIRECTIONS = ["outbound", "inbound"] as const;
 const TICK_MS = 5_000;
 
-export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
+export const LogActivityForm = ({
+  channel,
+  contactId,
+  contactName,
+}: {
+  channel: LogActivityChannel;
+  contactId: Identifier;
+  contactName: string;
+}) => {
   const translate = useTranslate();
   const notify = useNotify();
   const refresh = useRefresh();
   const dataProvider = useDataProvider<CrmDataProvider>();
   const formRef = useRef<HTMLFormElement>(null);
   const now = useTickingNow();
-  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [draft, setDraft] = useState(() => createDraft(channel));
   const [request, setRequest] = useState(createRequest);
   const [problem, setProblem] = useState<LogActivityProblem | null>(null);
+
+  const followUpText =
+    draft.editedFollowUpText ??
+    translate(`${COPY}.follow_up.suggestion`, { name: contactName });
+  const translateProblem = (found: LogActivityProblem) =>
+    translate(`${COPY}.problems.${getProblemKey(found, channel)}`);
 
   const showProblem = (found: LogActivityProblem) => {
     flushSync(() => setProblem(found));
@@ -78,14 +96,18 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
 
   const { mutate, isPending } = useMutation({
     mutationFn: async (params: LogContactActivityParams) => {
-      const { event_id, replayed }: Partial<LogContactActivityResult> =
+      const { event_id, task_id, replayed }: Partial<LogContactActivityResult> =
         await dataProvider.logContactActivity(params);
       // A refusal that ends the session arrives here as an empty answer, not as an error.
-      if (event_id == null || typeof replayed !== "boolean") {
-        throw new Error("The answer does not confirm the call");
+      if (
+        event_id == null ||
+        typeof replayed !== "boolean" ||
+        (params.followUp && task_id == null)
+      ) {
+        throw new Error("The answer does not confirm the save");
       }
       if (!replayed) return;
-      // The server answers a retry with the first call, even when the text has changed since.
+      // The server answers a retry with the first save, even when the text has changed since.
       const { data: saved } = await dataProvider.getOne<CrmActivityEvent>(
         "crm_activity_events",
         { id: event_id },
@@ -93,7 +115,7 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
       if (saved.summary.trim() !== params.activity.summary.trim()) {
         throw new ContactActivityError(
           "conflict",
-          "the call was saved with another text",
+          "the activity was saved with another text",
           409,
         );
       }
@@ -101,8 +123,8 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
     // Offline, a save must fail now: a paused one would keep the form locked.
     networkMode: "always",
     onSuccess: () => {
-      notify(`${COPY}.saved_call`, { type: "info" });
-      setDraft(EMPTY_DRAFT);
+      notify(`${COPY}.saved.${channel}`, { type: "info" });
+      setDraft(createDraft(channel));
       setRequest(createRequest());
       refresh();
     },
@@ -110,7 +132,7 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
       const found = toProblem(error);
       const isFormVisible = formRef.current?.checkVisibility() ?? false;
       if (!isFormVisible) {
-        notify(`${COPY}.problems.${found}`, { type: "error" });
+        notify(translateProblem(found), { type: "error" });
       }
       if (found === "conflict") {
         setRequest(createRequest());
@@ -123,25 +145,24 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isPending) return;
-    const found = findProblem(draft, Date.now());
+    const found = findProblem(draft, followUpText, Date.now());
     if (found) {
       showProblem(found);
       return;
     }
-    const { chosenTime, ...activity } = draft;
     const sentAt = request.sentAt ?? new Date().toISOString();
     setRequest({ ...request, sentAt });
     setProblem(null);
-    mutate({
-      requestKey: request.key,
-      activity: {
-        ...activity,
+    mutate(
+      toLogParams({
         contact_id: contactId,
-        channel: "call",
-        occurred_at:
-          chosenTime === null ? sentAt : new Date(chosenTime).toISOString(),
-      },
-    });
+        channel,
+        draft,
+        followUpText,
+        requestKey: request.key,
+        sentAt,
+      }),
+    );
   };
 
   const handleChange = (changes: Partial<LogActivityDraft>) => {
@@ -150,10 +171,10 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
   };
 
   const field = problem && FIELD_OF_PROBLEM[problem];
-  const message = problem && translate(`${COPY}.problems.${problem}`);
+  const message = problem && translateProblem(problem);
   const directionItems = DIRECTIONS.map((value) => ({
     value,
-    label: translate(`${COPY}.directions.${value}`),
+    label: translate(`${COPY}.directions.${channel}.${value}`),
   }));
   const outcomeItems = [
     { value: null, label: translate(`${COPY}.no_outcome`) },
@@ -179,14 +200,16 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
           isReadOnly={isPending}
           onChange={(direction) => direction && handleChange({ direction })}
         />
-        <ChoiceField
-          label={translate(`${COPY}.outcome`)}
-          className="flex-[1_1_160px]"
-          items={outcomeItems}
-          value={draft.outcome}
-          isReadOnly={isPending}
-          onChange={(outcome) => handleChange({ outcome })}
-        />
+        {channel === "call" && (
+          <ChoiceField
+            label={translate(`${COPY}.outcome`)}
+            className="flex-[1_1_160px]"
+            items={outcomeItems}
+            value={draft.outcome}
+            isReadOnly={isPending}
+            onChange={(outcome) => handleChange({ outcome })}
+          />
+        )}
         <Field
           label={translate(`${COPY}.when`)}
           className="min-w-[210px] flex-[1_1_150px]"
@@ -224,14 +247,69 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
         )}
       </Field>
       {message && !field && <AlertBanner tone="error">{message}</AlertBanner>}
-      <Button
-        type="submit"
-        className="self-end"
-        disabled={isPending}
-        focusableWhenDisabled
-      >
-        {translate(`${COPY}.save_call`)}
-      </Button>
+      <div className="flex flex-wrap items-center gap-3.5">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[14.5px]">
+          <input
+            type="checkbox"
+            checked={draft.hasFollowUp}
+            disabled={isPending}
+            onChange={({ target }) =>
+              handleChange({
+                hasFollowUp: target.checked,
+                followUpDueDay: draft.followUpDueDay || getTomorrow(),
+              })
+            }
+            className="size-[18px] shrink-0 cursor-pointer accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:scheme-dark"
+          />
+          {translate(`${COPY}.follow_up.add`)}
+        </label>
+        {draft.hasFollowUp && (
+          <div className="flex basis-full flex-wrap gap-3.5">
+            <Field
+              label={translate(`${COPY}.follow_up.text`)}
+              className="flex-[2_1_260px]"
+              error={field === "followUpText" && message}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  maxLength={MAX_VENDOR_TEXT_LENGTH}
+                  value={followUpText}
+                  readOnly={isPending}
+                  onChange={({ target }) =>
+                    handleChange({ editedFollowUpText: target.value })
+                  }
+                />
+              )}
+            </Field>
+            <Field
+              label={translate(`${COPY}.follow_up.due_date`)}
+              className="flex-[1_1_150px]"
+              error={field === "followUpDueDay" && message}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  type="date"
+                  value={draft.followUpDueDay}
+                  readOnly={isPending}
+                  onChange={({ target }) =>
+                    handleChange({ followUpDueDay: target.value })
+                  }
+                />
+              )}
+            </Field>
+          </div>
+        )}
+        <Button
+          type="submit"
+          className="ml-auto"
+          disabled={isPending}
+          focusableWhenDisabled
+        >
+          {translate(`${COPY}.save.${channel}`)}
+        </Button>
+      </div>
     </form>
   );
 };

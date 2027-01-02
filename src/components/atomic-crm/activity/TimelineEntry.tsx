@@ -75,12 +75,14 @@ const LOOKS: Record<
   company_added: { icon: Building2, tone: "grey", action: "added_company" },
 };
 
+const hasActor = ({ actor_kind, actor_sales_id }: TimelineEntryRecord) =>
+  actor_kind !== null || actor_sales_id !== null;
+
 const isActorContact = (entry: TimelineEntryRecord): boolean =>
   isCompanyEntry(entry)
     ? isFromContact(entry)
     : entry.direction === "inbound" &&
-      entry.actor_kind === null &&
-      entry.actor_sales_id === null;
+      (entry.entry_kind === "text" || !hasActor(entry));
 
 const getLook = (entry: TimelineEntryRecord): Look | undefined => {
   const { entry_kind, direction, summary } = entry;
@@ -94,6 +96,9 @@ const getLook = (entry: TimelineEntryRecord): Look | undefined => {
     !isActorContact(entry)
   ) {
     return { ...LOOKS.call, action: "received_call" };
+  }
+  if (entry_kind === "text" && direction === "inbound" && hasActor(entry)) {
+    return { ...LOOKS.text, tone: "green", action: "texted" };
   }
   return (direction === "inbound" && RECEIVED[entry_kind]) || LOOKS[entry_kind];
 };
