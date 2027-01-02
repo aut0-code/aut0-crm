@@ -36,15 +36,22 @@ export const usePreparedLine = ({
   });
 };
 
+const getDecisionKey = (
+  { decision, isSelfApproval, isByCurrentUser }: ApprovalDecision,
+  isApproverNamed: boolean,
+) => {
+  if (isSelfApproval && isByCurrentUser) return "version_self_approved_by_you";
+  const outcome = isSelfApproval ? "self_approved" : decision;
+  return `version_${outcome}${isApproverNamed ? "_by" : ""}`;
+};
+
 export const useDecisionSentence = () => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
-  return (
-    { decision, versionNumber, approver, decidedAt, reason }: ApprovalDecision,
-    isApproverNamed: boolean,
-  ) => {
+  return (decision: ApprovalDecision, isApproverNamed: boolean) => {
+    const { versionNumber, approver, decidedAt, reason } = decision;
     const sentence = translate(
-      `crm.approvals.version_${decision}${isApproverNamed ? "_by" : ""}`,
+      `crm.approvals.${getDecisionKey(decision, isApproverNamed)}`,
       {
         number: versionNumber,
         name: approver,

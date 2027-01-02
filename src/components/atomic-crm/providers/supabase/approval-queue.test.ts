@@ -42,22 +42,43 @@ describe("fetchPendingApprovalCount", () => {
 });
 
 describe("fetchApprovalDraft", () => {
-  it("returns the winner's restrictionCodes for a merged recipient", async () => {
-    const answers: Record<string, unknown[]> = {
+  const AVERY = "00000000-0000-4000-8000-000000000001";
+  const ALLOWED = {
+    can_decide: true,
+    is_preparer: false,
+    is_self_approval: false,
+    denial_reason: null,
+    revision_id: 20,
+  };
+  const writeRevision = (id: number, decisions: object[] = []) => ({
+    id,
+    draft_id: 10,
+    revision_number: id - 19,
+    content_hash: `hash-${id}`,
+    recipient_count: 1,
+    prepared_at: "2027-01-01T00:00:00Z",
+    actor_id: AVERY,
+    actor_sales_id: null,
+    decisions,
+  });
+  const answerWith = (answers: Record<string, unknown[]>) => {
+    const requests: string[] = [];
+    const allAnswers: Record<string, unknown[]> = {
       crm_outreach_drafts: [{ channel: "email", current_revision_id: 20 }],
-      crm_outreach_draft_revisions: [
-        {
-          id: 20,
-          draft_id: 10,
-          revision_number: 1,
-          content_hash: "hash",
-          recipient_count: 2,
-          prepared_at: "2027-01-01T00:00:00Z",
-          actor_id: "00000000-0000-4000-8000-000000000001",
-          actor_sales_id: null,
-          decisions: [],
-        },
-      ],
+      crm_outreach_draft_revisions: [writeRevision(20)],
+      get_outreach_decision_access: [ALLOWED],
+      ...answers,
+    };
+    fetchMock.mockImplementation(async (input) => {
+      const table = new URL(String(input)).pathname.split("/").at(-1)!;
+      requests.push(table);
+      return Response.json(allAnswers[table] ?? []);
+    });
+    return requests;
+  };
+
+  it("returns the winner's restrictionCodes for a merged recipient", async () => {
+    answerWith({
       crm_outreach_draft_recipients: [
         { id: 30, contact_id: 1, recipient_address: "merged@example.invalid" },
         { id: 31, contact_id: 3, recipient_address: "other@example.invalid" },
@@ -66,10 +87,6 @@ describe("fetchApprovalDraft", () => {
       crm_outreach_recipient_restrictions: [
         { recipient_id: 30, reason_code: "requested" },
       ],
-    };
-    fetchMock.mockImplementation(async (input) => {
-      const table = new URL(String(input)).pathname.split("/").at(-1)!;
-      return Response.json(answers[table] ?? []);
     });
 
     const draft = await fetchApprovalDraft(10);
@@ -83,6 +100,87 @@ describe("fetchApprovalDraft", () => {
       { id: 30, restrictionCodes: ["requested"] },
       { id: 31, restrictionCodes: [] },
     ]);
+  });
+
+  it.each([
+    {
+      answer: "a self-approval",
+      access: { is_preparer: true, is_self_approval: true },
+      expected: { canDecide: true, isSelfApproval: true, denialReason: null },
+    },
+    ...[
+      "not_approver",
+      "other_approver_inbox",
+      "other_approver_collaborator",
+    ].map((denial_reason) => ({
+      answer: denial_reason,
+      access: { can_decide: false, denial_reason },
+      expected: {
+        canDecide: false,
+        isSelfApproval: false,
+        denialReason: denial_reason,
+      },
+    })),
+  ])("follows the server when it answers $answer", async (testCase) => {
+    answerWith({
+      get_outreach_decision_access: [{ ...ALLOWED, ...testCase.access }],
+    });
+
+    expect(await fetchApprovalDraft(10)).toMatchObject(testCase.expected);
+  });
+
+  it("offers no second decision on a decided version", async () => {
+    answerWith({
+      crm_outreach_draft_revisions: [
+        writeRevision(20, [
+          { id: 40, decision: "approved", is_self_approval: true },
+        ]),
+      ],
+    });
+
+    expect(await fetchApprovalDraft(10)).toMatchObject({
+      canDecide: false,
+      decision: { isSelfApproval: true },
+    });
+  });
+
+  it("loads the new version when the draft is revised while it loads", async () => {
+    const drafts = [{ channel: "email", current_revision_id: 20 }];
+    answerWith({
+      crm_outreach_drafts: drafts,
+      crm_outreach_draft_revisions: [writeRevision(21), writeRevision(20)],
+      get_outreach_decision_access: [{ ...ALLOWED, revision_id: 21 }],
+    });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input) => {
+      const response = await answer(input);
+      if (String(input).includes("/crm_outreach_drafts")) {
+        drafts[0] = { channel: "email", current_revision_id: 21 };
+      }
+      return response;
+    });
+
+    expect(await fetchApprovalDraft(10)).toMatchObject({
+      revisionId: 21,
+      canDecide: true,
+    });
+  });
+
+  it("offers no decision when the server keeps answering for another version", async () => {
+    const requests = answerWith({
+      get_outreach_decision_access: [
+        { ...ALLOWED, is_self_approval: true, revision_id: 21 },
+      ],
+    });
+
+    expect(await fetchApprovalDraft(10)).toMatchObject({
+      revisionId: 20,
+      canDecide: false,
+      isSelfApproval: false,
+    });
+    expect(
+      requests.filter((name) => name === "get_outreach_decision_access"),
+    ).toHaveLength(2);
   });
 });
 

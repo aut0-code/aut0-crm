@@ -173,13 +173,17 @@ const PreparedLine = ({ item }: { item: ApprovalQueueItem }) =>
   usePreparedLine(item);
 
 const DecidedLine = ({
-  decision: { decision, approver, decidedAt },
+  decision: { decision, approver, decidedAt, isSelfApproval, isByCurrentUser },
 }: {
   decision: ApprovalDecision;
 }) => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
-  return translate(`crm.approvals.${decision}_by`, {
+  const selfApprovalKey = isByCurrentUser
+    ? "self_approved_by_you"
+    : "self_approved_by";
+  const key = isSelfApproval ? selfApprovalKey : `${decision}_by`;
+  return translate(`crm.approvals.${key}`, {
     name: approver,
     date: formatDate(decidedAt, { inline: true }),
   });

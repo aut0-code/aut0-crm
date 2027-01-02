@@ -21,10 +21,17 @@ const en = {
   rejected: "Rejected",
   approved_by: "Approved by %{name}, %{date}",
   rejected_by: "Rejected by %{name}, %{date}",
+  self_approved_by: "%{name} approved their own draft, %{date}",
+  self_approved_by_you: "You approved your own draft, %{date}",
   version_approved: "Version %{number} was approved %{when}",
   version_approved_by: "Version %{number} was approved by %{name} %{when}",
   version_rejected: "Version %{number} was rejected %{when}",
   version_rejected_by: "Version %{number} was rejected by %{name} %{when}",
+  version_self_approved: "Version %{number} was approved by its author %{when}",
+  version_self_approved_by:
+    "%{name} approved their own draft (version %{number}) %{when}",
+  version_self_approved_by_you:
+    "You approved your own draft (version %{number}) %{when}",
   when_today: "at %{date}",
   when_yesterday: "%{date}",
   when_on: "on %{date}",
@@ -62,10 +69,22 @@ const en = {
     "You approved version %{number}. Any edit needs a new decision.",
   you_approved_all:
     "You approved version %{number} for all %{count} recipients. Any edit needs a new decision.",
+  you_self_approved:
+    "You approved version %{number} of your own draft. Any edit needs a new decision.",
+  you_self_approved_all:
+    "You approved version %{number} of your own draft for all %{count} recipients. Any edit needs a new decision.",
   you_rejected:
     "You rejected version %{number}. Any edit needs a new decision.",
   you_rejected_all:
     "You rejected version %{number} for all %{count} recipients. Any edit needs a new decision.",
+  self_approval_notice:
+    "You wrote this draft. You can approve it because it sends from your own inbox.",
+  denial: {
+    other_approver_inbox:
+      "You wrote this draft, and it does not send from your own connected inbox. Another approver must decide.",
+    other_approver_collaborator:
+      "Another teammate also prepared a version of this draft. Another approver must decide.",
+  },
   direct: "Direct",
   shared: "Shared office",
   filters: {
@@ -121,11 +140,19 @@ const fr = {
   rejected: "Refusé",
   approved_by: "Approuvé par %{name}, %{date}",
   rejected_by: "Refusé par %{name}, %{date}",
+  self_approved_by: "%{name} a approuvé son propre brouillon, %{date}",
+  self_approved_by_you: "Vous avez approuvé votre propre brouillon, %{date}",
   version_approved: "La version %{number} a été approuvée %{when}",
   version_approved_by:
     "La version %{number} a été approuvée par %{name} %{when}",
   version_rejected: "La version %{number} a été refusée %{when}",
   version_rejected_by: "La version %{number} a été refusée par %{name} %{when}",
+  version_self_approved:
+    "La version %{number} a été approuvée par la personne qui l’a préparée %{when}",
+  version_self_approved_by:
+    "%{name} a approuvé son propre brouillon (version %{number}) %{when}",
+  version_self_approved_by_you:
+    "Vous avez approuvé votre propre brouillon (version %{number}) %{when}",
   when_today: "à %{date}",
   when_yesterday: "%{date}",
   when_on: "le %{date}",
@@ -163,10 +190,22 @@ const fr = {
     "Vous avez approuvé la version %{number}. Toute modification exige une nouvelle décision.",
   you_approved_all:
     "Vous avez approuvé la version %{number} pour les %{count} destinataires. Toute modification exige une nouvelle décision.",
+  you_self_approved:
+    "Vous avez approuvé la version %{number} de votre propre brouillon. Toute modification exige une nouvelle décision.",
+  you_self_approved_all:
+    "Vous avez approuvé la version %{number} de votre propre brouillon pour les %{count} destinataires. Toute modification exige une nouvelle décision.",
   you_rejected:
     "Vous avez refusé la version %{number}. Toute modification exige une nouvelle décision.",
   you_rejected_all:
     "Vous avez refusé la version %{number} pour les %{count} destinataires. Toute modification exige une nouvelle décision.",
+  self_approval_notice:
+    "Vous avez écrit ce brouillon. Vous pouvez l’approuver, car il part de votre propre boîte.",
+  denial: {
+    other_approver_inbox:
+      "Vous avez écrit ce brouillon, et il ne part pas de votre propre boîte connectée. Un autre approbateur doit décider.",
+    other_approver_collaborator:
+      "Un autre membre de l’équipe a aussi préparé une version de ce brouillon. Un autre approbateur doit décider.",
+  },
   direct: "Directe",
   shared: "Bureau partagé",
   filters: {

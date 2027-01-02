@@ -34,6 +34,7 @@ const RESET = `
   delete from public.crm_outreach_draft_recipients;
   delete from public.crm_outreach_draft_revisions;
   delete from public.crm_outreach_drafts;
+  delete from public.crm_google_accounts;
   delete from public.contact_restrictions;
   delete from crm_private.contact_merges;
   insert into public.contacts (id, first_name, last_name) values (3826, 'Riley', 'Duplicate')
@@ -210,6 +211,24 @@ const restrictContact = async (
   );
 };
 
+const connectGoogleAccount = async (
+  context: Context,
+  userId: string,
+): Promise<string> => {
+  const { rows } = await (
+    await openDatabase(context)
+  ).query<{ account_id: string }>(
+    `insert into public.crm_google_accounts
+       (account_id, account_email, owner_sales_id, capabilities, status, connected_at)
+     select encode(sha256(convert_to(email, 'UTF8')), 'hex'), email, id,
+       array['https://www.googleapis.com/auth/gmail.send'], 'connected', now()
+     from public.sales where user_id = $1
+     returning account_id`,
+    [userId],
+  );
+  return rows[0].account_id;
+};
+
 const resetHeldReplies = async (
   context: Context,
   replies: {
@@ -272,6 +291,7 @@ export const approvalCommands = {
   readSavedRows,
   resetApprovals,
   restrictContact,
+  connectGoogleAccount,
   resetHeldReplies,
   holdMeeting,
   resetCampaignSending,

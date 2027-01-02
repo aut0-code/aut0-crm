@@ -5,12 +5,12 @@
 - `src/components/atomic-crm/dashboard/ApprovalsSplit.tsx`, `ApprovalQueue.tsx`, `ApprovalFilters.tsx`, `ApprovalDetail.tsx`, `ApprovalDetailMobile.tsx`
 - `src/components/atomic-crm/providers/supabase/approval-queue.ts`, `approval-filters.ts`
 - `src/components/atomic-crm/root/CRM.tsx`
-- `public.create_outreach_draft`, `public.revise_outreach_draft` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
+- `public.create_outreach_draft`, `public.revise_outreach_draft`, `public.get_outreach_decision_access` and `public.decide_outreach_draft` in `supabase/schemas/02_functions.sql`
 - `e2e/approval-queue.spec.ts`, `e2e/approval-filters.spec.ts`
 
 ## How to get to it
 
-Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port` and `api_port`. Use them for `<app_port>` and `<api_port>` below: 5175 and 54341 on slot 0. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first. No menu links to the queue yet, so open the address.
+Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh` and `factory-boot.sh` print the lane's `app_port`, `api_port` and `project_id`. Use them for `<app_port>`, `<api_port>` and `<project_id>` below: 5175, 54341 and `atomic-crm-e2e` on slot 0. On a shifted lane slot, run `export VITE_SUPABASE_URL=http://127.0.0.1:<api_port>` first. No menu links to the queue yet, so open the address.
 
 Run this seed from the checkout before each screen size. It makes a new fixture run with the approver `Avery Approver`, the preparer `Taylor Teammate` and no drafts. Members only see the drafts of their own run, so each seed starts from an empty queue. The extra `Bootstrap Member` keeps the app on the sign-in form.
 
@@ -165,6 +165,71 @@ Run steps 1 to 11 at 1280×800, then seed again and repeat them at 390×844, eac
 11. Go back to `/#/approvals`. Block requests to `/rest/v1/crm_outreach_approval_state` in the browser and reload. After the automatic retries, about ten seconds, the page shows `Approvals could not be loaded.` and **Retry**, not the empty queue. Unblock them and press **Retry**: the drafts come back. Then open `/#/approvals/999999999`: it reads `This draft does not exist or you cannot see it.`
 12. List the recorded requests. The only host is 127.0.0.1, and none goes to `/functions/v1/google-delivery`.
 
+## Self-approval
+
+An approver can approve a draft they wrote only when it sends from their own connected inbox. Run this at 1280×800, then seed again and repeat it at 390×844, each time in a new browser context. Record browser requests as above. Seed a fresh run first, with the seed command of the first section.
+
+Give Avery and Taylor a synthetic connected inbox, with `<marker>` from the seed file. They hold no Google credential:
+
+```sh
+docker exec supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -c "insert into public.crm_google_accounts (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id) select encode(sha256(convert_to(email, 'UTF8')), 'hex'), email, id, '{https://www.googleapis.com/auth/gmail.send}', 'connected', now(), fixture_run_id from public.sales where email in ('avery-<marker>@example.invalid', 'taylor-<marker>@example.invalid')"
+```
+
+Then prepare four drafts through Avery's own API session. Taylor, who is not an approver, revises the last one.
+
+```sh
+node --env-file=.env.e2e --input-type=module > test-results/approval-queue-own-drafts.json <<'OWN'
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
+const { VITE_SUPABASE_URL: url, VITE_SB_PUBLISHABLE_KEY: key } = process.env;
+if (!["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw new Error("Local lane only");
+const { marker, password, avery, taylor } = JSON.parse(readFileSync("test-results/approval-queue-seed.json", "utf8"));
+const run = async (query) => {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+};
+const signIn = async ({ email }) => {
+  const api = createClient(url, key, { auth: { persistSession: false } });
+  await run(api.auth.signInWithPassword({ email, password }));
+  return api;
+};
+const [asAvery, asTaylor] = [await signIn(avery), await signIn(taylor)];
+const inboxOf = ({ email }) => createHash("sha256").update(email).digest("hex");
+const now = new Date().toISOString();
+const { id: contact_id } = await run(asAvery.from("contacts").insert({ first_name: "Jordan", last_name: `Prospect-${marker}`, sales_id: avery.id, first_seen: now, last_seen: now, tags: [], email_jsonb: [], phone_jsonb: [] }).select("id").single());
+const write = (subject) => [{ contact_id, recipient_address: `jordan-${marker}@example.invalid`, subject, body: `Full synthetic text of ${subject}.` }];
+const prepare = async (subject, sender_account_id) => ({
+  subject,
+  ...(await run(asAvery.rpc("create_outreach_draft", { p_draft: { channel: "email", recipients: write(subject), sender_account_id } }).single())),
+});
+const drafts = [
+  await prepare("Own inbox", inboxOf(avery)),
+  await prepare("Taylor inbox", inboxOf(taylor)),
+  await prepare("No inbox", null),
+  await prepare("Shared work", inboxOf(avery)),
+];
+const { draft_id, revision_id } = drafts[3];
+await run(asTaylor.rpc("revise_outreach_draft", { p_draft_id: draft_id, p_expected_revision_id: revision_id, p_recipients: write("Shared work") }));
+console.log(JSON.stringify(drafts, null, 2));
+OWN
+```
+
+Open `/#/approvals` and sign in as `avery`.
+
+1. Open `Own inbox`. The decision area reads `You wrote this draft. You can approve it because it sends from your own inbox.`, with **Approve** and **Reject**.
+2. Press **Approve**. The decision area reads `You approved version 1 of your own draft. Any edit needs a new decision.`
+3. Reload. The header reads `You approved your own draft (version 1) at` and the time. In **Decided**, the row reads `You approved your own draft,` and the time. On mobile, go back to the queue to see it.
+4. Open `Taylor inbox`, then `No inbox`. Each reads `You wrote this draft, and it does not send from your own connected inbox. Another approver must decide.`, with no **Reason** field and no button to approve or reject.
+5. Open `Shared work`. It reads `Another teammate also prepared a version of this draft. Another approver must decide.`, with no **Reason** field and no button to approve or reject.
+6. In a second browser context, sign in as `taylor` and open `Own inbox`. The header reads `Avery Approver approved their own draft (version 1) at` and the time.
+7. Read the saved rows. Only `Own inbox` has a decision, `approved` with `is_self_approval` true, and `attempts` is 0 for all four.
+
+   ```sh
+   docker exec supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -c "select draft.id, decision.decision, decision.is_self_approval, (select count(*) from public.crm_delivery_attempts where draft_id = draft.id) as attempts from public.crm_outreach_drafts as draft left join public.crm_outreach_approval_decisions as decision on decision.draft_id = draft.id where draft.fixture_run_id = 'approval-queue-<marker>' order by draft.id"
+   ```
+
 ## Filters in the side menu
 
 Desktop only: phones have no side menu. Seed again as above, for a fresh run. Then add the second preparer and the drafts. The command makes `Pat Preparer`, prepares six drafts and has Avery reject two of them, one of Taylor's and one of Pat's.
@@ -232,4 +297,4 @@ At 1280×800, open `/#/approvals` in a new browser context and sign in as `avery
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the empty queue, the four pending drafts, the two-recipient draft with its buttons, the Decided section after the reload, the header of a decided draft, the teammate's view of D, the stale refusal, version 2, the load error, the two filtered queues and the no-match message. Also keep both `audit` outputs, the `decideAsTaylor` output, the request list, the fixture marker and the tested commit. Delete `test-results/approval-queue-seed.json`, `test-results/approval-queue-drafts.json` and `test-results/approval-queue-check.mjs`, then discard the lane: drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run `e2e/approval-queue.spec.ts` and `e2e/approval-filters.spec.ts` in a separate test instance from the observation session.
+Keep sanitized desktop and mobile screenshots of the empty queue, the four pending drafts, the two-recipient draft with its buttons, the Decided section after the reload, the header of a decided draft, the teammate's view of D, the stale refusal, version 2, the load error, the two filtered queues, the no-match message, and the own draft before and after its approval and with each refusal. Also keep both `audit` outputs, the `decideAsTaylor` output, the request list, the fixture marker and the tested commit. Delete `test-results/approval-queue-seed.json`, `test-results/approval-queue-drafts.json`, `test-results/approval-queue-own-drafts.json` and `test-results/approval-queue-check.mjs`, then discard the lane: drafts and decisions cannot be deleted. The Playwright fixtures reset data, so run `e2e/approval-queue.spec.ts` and `e2e/approval-filters.spec.ts` in a separate test instance from the observation session.
