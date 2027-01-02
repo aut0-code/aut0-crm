@@ -22,6 +22,7 @@ const en = {
       contacts: "Contacts %{count}",
       deals: "Deals %{count}",
       activity: "Activity",
+      files: "Files %{count}",
     },
   },
   contacts: {
@@ -48,6 +49,34 @@ const en = {
     signed: "signed %{date}",
     onboarded: "onboarded %{date}",
     in_use_since: "in use since %{date}",
+  },
+  files: {
+    table_label: "Files for %{name}",
+    columns: {
+      file: "File",
+      status: "Status",
+      deal: "Deal",
+      attached: "Attached",
+    },
+    types: {
+      document: "Google Docs",
+      spreadsheet: "Google Sheets",
+      presentation: "Google Slides",
+      folder: "Folder",
+      pdf: "PDF",
+      other: "File",
+    },
+    agreement: {
+      draft: "Draft",
+      waiting: "Waiting for signature",
+      signed: "Signed",
+    },
+    load_error: "Files could not be loaded.",
+    empty: {
+      title: "No files yet",
+      description:
+        "Files stay in Google Drive. The CRM keeps only a link to each one.",
+    },
   },
   vendor: {
     not_known: "We do not know who handles their billing or NSA disputes.",
@@ -190,6 +219,7 @@ const fr = {
       contacts: "Contacts %{count}",
       deals: "Affaires %{count}",
       activity: "Activité",
+      files: "Fichiers %{count}",
     },
   },
   contacts: {
@@ -216,6 +246,34 @@ const fr = {
     signed: "signée le %{date}",
     onboarded: "intégrée le %{date}",
     in_use_since: "utilisée depuis le %{date}",
+  },
+  files: {
+    table_label: "Fichiers de %{name}",
+    columns: {
+      file: "Fichier",
+      status: "Statut",
+      deal: "Affaire",
+      attached: "Ajouté",
+    },
+    types: {
+      document: "Google Docs",
+      spreadsheet: "Google Sheets",
+      presentation: "Google Slides",
+      folder: "Dossier",
+      pdf: "PDF",
+      other: "Fichier",
+    },
+    agreement: {
+      draft: "Brouillon",
+      waiting: "En attente de signature",
+      signed: "Signé",
+    },
+    load_error: "Impossible de charger les fichiers.",
+    empty: {
+      title: "Aucun fichier pour le moment",
+      description:
+        "Les fichiers restent dans Google Drive. Le CRM ne garde qu'un lien vers chacun.",
+    },
   },
   vendor: {
     not_known:

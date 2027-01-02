@@ -287,6 +287,36 @@ export interface CrmActivityEvent extends Required<LogContactActivityInput> {
   actor_sales_id: Identifier | null;
 }
 
+export type CrmFileAgreementState = "none" | "draft" | "waiting" | "signed";
+
+export interface CrmFile {
+  id: Identifier;
+  google_file_id: string;
+  name: string;
+  mime_type: string;
+  web_view_link: string;
+  owner_account_id: string;
+  company_id: Identifier;
+  deal_id: Identifier | null;
+  contact_id: Identifier | null;
+  agreement_state: CrmFileAgreementState;
+  agreement_set_by_sales_id: Identifier | null;
+  agreement_set_at: string | null;
+  attached_by_sales_id: Identifier;
+  attached_at: string;
+}
+
+export interface CrmCompanyDriveFolder {
+  id: Identifier;
+  company_id: Identifier;
+  google_file_id: string;
+  owner_account_id: string;
+  status: "pending" | "created";
+  web_view_link: string | null;
+  created_by_sales_id: Identifier;
+  created_at: string;
+}
+
 export type ContactTimelineGroup = "note" | "outreach" | "record";
 
 export interface ContactTimelineFilter {

@@ -30,6 +30,7 @@ import {
   DealEstimate,
   DealFee,
 } from "./CompanyAside";
+import { CompanyFiles } from "./CompanyFiles";
 import { CompanyHeader } from "./CompanyHeader";
 import {
   CompanyContactsTable,
@@ -38,6 +39,7 @@ import {
   RetryBanner,
 } from "./CompanyRoster";
 import { ACTIVE_DEALS_FILTER, useCompanyDeals } from "./useCompanyDeals";
+import { useCompanyFiles } from "./useCompanyFiles";
 import { useCompanyRoster } from "./useCompanyRoster";
 
 const DEALS_PER_PAGE = 25;
@@ -118,9 +120,8 @@ const CompanyShowContent = () => {
             <CompanyTabPanel record={record} currentTab={currentTab} />
           )}
         </div>
-        {currentTab === "overview" ? (
-          <CompanyRightColumn record={record} />
-        ) : (
+        {currentTab === "overview" && <CompanyRightColumn record={record} />}
+        {currentTab !== "overview" && currentTab !== "files" && (
           <CompanyAside />
         )}
       </div>
@@ -171,7 +172,13 @@ const OverviewContacts = ({ record }: { record: Company }) => (
   </CompanyRoster>
 );
 
-const COMPANY_TABS = ["overview", "contacts", "deals", "activity"] as const;
+const COMPANY_TABS = [
+  "overview",
+  "contacts",
+  "deals",
+  "activity",
+  "files",
+] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number];
 
 const useCurrentTab = (): CompanyTab => {
@@ -190,6 +197,7 @@ const CompanyTabPanel = ({
     {currentTab === "contacts" && <CompanyContactsPanel record={record} />}
     {currentTab === "deals" && <CompanyDealsPanel record={record} />}
     {currentTab === "activity" && <CompanyActivity company={record} />}
+    {currentTab === "files" && <CompanyFiles company={record} />}
   </div>
 );
 
@@ -215,6 +223,7 @@ const CompanyTabs = ({
   const counts: Partial<Record<CompanyTab, number>> = {
     contacts: useContactCount(record),
     deals: useDealCount(record),
+    files: useCompanyFiles(record.id).data?.length ?? 0,
   };
 
   const handleChange = (tab: CompanyTab) => {

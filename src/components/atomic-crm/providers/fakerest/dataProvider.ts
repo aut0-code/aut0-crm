@@ -158,7 +158,12 @@ export const createDataProvider = ({
   silent = false,
 }: CreateFakeRestDataProviderOptions = {}): CrmDataProvider => {
   const baseDataProvider = fakeRestDataProvider(
-    { ...db, crm_activity_events: db.crm_activity_events ?? [] },
+    {
+      ...db,
+      crm_activity_events: db.crm_activity_events ?? [],
+      crm_company_drive_folders: db.crm_company_drive_folders ?? [],
+      crm_files: db.crm_files ?? [],
+    },
     !silent,
     latency,
   );
