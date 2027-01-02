@@ -160,8 +160,8 @@ create table public.contact_channels (
 create table public.contact_restrictions (
     id bigint generated always as identity primary key,
     contact_id bigint not null,
-    source text not null check (source in ('manual', 'import', 'inbound_reply')),
-    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag')),
+    source text not null check (source in ('manual', 'import', 'inbound_reply', 'unsubscribe_link')),
+    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag', 'unsubscribe')),
     restricted_at timestamp with time zone not null default clock_timestamp(),
     restricted_by uuid default auth.uid(),
     unique (contact_id, source, reason_code)

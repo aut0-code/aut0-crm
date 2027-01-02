@@ -179,3 +179,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.mcp]
 verify_jwt = false
+[functions.unsubscribe]
+verify_jwt = false
