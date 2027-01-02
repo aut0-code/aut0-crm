@@ -1280,6 +1280,69 @@ describe("campaign lifecycle", () => {
     }
   });
 
+  it("a submitted campaign keeps its whole schedule, and a draft can clear it", async () => {
+    await database.exec(APPROVED);
+    const fields = [
+      "start_date",
+      "sending_start_hour",
+      "sending_end_hour",
+      "time_zone",
+    ];
+    const noSchedule = Object.fromEntries(fields.map((key) => [key, null]));
+    const schedule = async () => {
+      await database.exec("reset role");
+      return (
+        await rowsOf(
+          `select status, start_date::text, sending_start_hour, sending_end_hour, time_zone
+           from public.crm_campaigns where id = ${CAMPAIGN}`,
+        )
+      )[0];
+    };
+    const moved = {
+      start_date: "2027-03-01",
+      sending_start_hour: 8,
+      sending_end_hour: 12,
+      time_zone: "Europe/Paris",
+    };
+
+    for (const status of ["needs_approval", "approved", "running", "paused"]) {
+      await database.exec(`reset role; ${seedStatus(status)}`);
+      await become("authenticated", MEMBER);
+      for (const cleared of [
+        ...fields.map((key) => ({ [key]: null })),
+        noSchedule,
+      ])
+        expect({
+          status,
+          cleared,
+          failure: await failureOf(save({ id: CAMPAIGN, ...cleared })),
+        }).toEqual({ status, cleared, failure: INVALID });
+
+      await database.exec(save({ id: CAMPAIGN, ...moved }));
+      expect(await schedule()).toEqual({ status, ...moved });
+    }
+
+    await database.exec(seedStatus("approved"));
+    await become("authenticated", MEMBER);
+    await database.exec(
+      save({ id: CAMPAIGN, daily_new_people: 30, start_date: null }),
+    );
+    expect(await schedule()).toEqual({
+      ...moved,
+      status: "draft",
+      start_date: null,
+    });
+
+    await become("authenticated", MEMBER);
+    await database.exec(save({ id: CAMPAIGN, ...noSchedule }));
+    expect(await failureOf(submit)).toEqual({
+      code: "22023",
+      hint: "crm_campaign_incomplete",
+      detail: fields.join(", "),
+    });
+    expect(await schedule()).toEqual({ ...noSchedule, status: "draft" });
+  });
+
   it("changing a person's address refuses an excluded, duplicate or foreign address", async () => {
     await database.exec(`
       ${APPROVED}

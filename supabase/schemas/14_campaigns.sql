@@ -985,6 +985,18 @@ begin
   where person.id = orphan.id;
 
   perform crm_private.note_campaign_change(v_campaign.id);
+
+  -- The content hash leaves the schedule out, so clearing it would not return the campaign to draft.
+  if exists (
+    select 1
+    from public.crm_campaigns as saved
+    where saved.id = v_campaign.id
+      and saved.status in ('needs_approval', 'approved', 'running', 'paused')
+      and num_nulls(saved.start_date, saved.sending_start_hour, saved.sending_end_hour, saved.time_zone) > 0
+  ) then
+    raise exception using
+      errcode = '22023', message = 'a submitted campaign needs its whole schedule', hint = 'crm_campaign_invalid';
+  end if;
   return v_campaign.id;
 end;
 $$;
