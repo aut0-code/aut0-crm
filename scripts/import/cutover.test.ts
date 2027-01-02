@@ -239,6 +239,19 @@ const KNOWN_CONTACT = `
 const KNOWN_ALDER = `${KNOWN_CONTACT}
   insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101');`;
 
+/** Quarantines SYN-0001, which alone names another RCM firm for the practice it shares with SYN-0002. */
+const quarantineAlderWithOwnFirm = async () => {
+  const rcmFirm = WORKBOOK.master[0].indexOf("RCM Firm");
+  writeSheet(
+    "master",
+    WORKBOOK.master.map((row) =>
+      row[0] === "SYN-0001" ? row.with(rcmFirm, "Quarantined RCM") : row,
+    ),
+  );
+  await database.exec(`${KNOWN_ALDER}
+    insert into public.contact_sources (contact_id, source, source_id) values (901, 'workbook', 'OTHER-SYN')`);
+};
+
 const watchQueries = () => {
   const statements: string[] = [];
   const connection: Connection = {
@@ -755,6 +768,16 @@ describe("comparing an applied batch", () => {
     expect(report).toMatchObject({ ok: true, checked: { eligibility: 4 } });
   });
 
+  it("flags a lost link to the RCM firm of an applied row beside a quarantined one", async () => {
+    await quarantineAlderWithOwnFirm();
+    await apply();
+    await database.exec("delete from public.rcm_practice_links");
+
+    const mismatches = await listMismatches();
+
+    expect(mismatches).toEqual([["links", 1]]);
+  });
+
   it("flags a prospect whose contact was deleted", async () => {
     await apply();
     await database.exec(
@@ -896,6 +919,22 @@ describe("rehearsing the cutover", () => {
       ok: true,
       batchId: evidence.batchId,
     });
+  });
+
+  it("applies a batch whose practice has an RCM firm that only a quarantined row names", async () => {
+    await quarantineAlderWithOwnFirm();
+
+    const evidence = await rehearse(await capture());
+
+    expect(evidence).toMatchObject({
+      outcome: "applied",
+      checked: { links: 3 },
+      mismatches: [],
+    });
+    const { rows } = await database.query(
+      "select count(*)::int as batches from public.crm_import_batches",
+    );
+    expect(rows).toEqual([{ batches: 1 }]);
   });
 
   it("rolls back a mismatching batch and leaves every table at its restore point", async () => {

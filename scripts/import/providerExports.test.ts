@@ -904,6 +904,53 @@ describe("i1-format", () => {
     expect(fs.readFileSync(other, "utf8")).toBe("theirs");
   });
 
+  it("keeps both files when another process replaces the first and creates the second", async () => {
+    const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+    const replacement = path.join(root, "replacement.csv");
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(
+      (file, text, options) => {
+        writeFileSync(file, text, options);
+        writeFileSync(replacement, "other master");
+        fs.renameSync(replacement, path.join(outputDir, "master.csv"));
+        writeFileSync(path.join(outputDir, "working.csv"), "theirs");
+      },
+    );
+
+    const error = catchError(convert);
+
+    expect(error).toMatchObject({ code: "EEXIST" });
+    expect(readOutput("master")).toBe("other master");
+    expect(readOutput("working")).toBe("theirs");
+  });
+
+  it.each([
+    ["master.csv", 0],
+    ["working.csv", 1],
+  ])(
+    "keeps only the replacement when %s is replaced before its write fails",
+    async (name, earlierWrites) => {
+      const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+      const replacement = path.join(root, "replacement.csv");
+      const write = vi.mocked(fs.writeFileSync);
+      for (let count = 0; count < earlierWrites; count += 1) {
+        write.mockImplementationOnce(writeFileSync);
+      }
+      write.mockImplementationOnce(() => {
+        writeFileSync(replacement, "theirs");
+        fs.renameSync(replacement, path.join(outputDir, name));
+        throw new Error("ENOSPC");
+      });
+
+      const error = catchError(convert);
+
+      expect(error.message).toBe("ENOSPC");
+      expect(fs.readdirSync(outputDir)).toEqual([name]);
+      expect(fs.readFileSync(path.join(outputDir, name), "utf8")).toBe(
+        "theirs",
+      );
+    },
+  );
+
   it("refuses an input that is edited during the run", async () => {
     const { readFileSync } = await vi.importActual<typeof Fs>("node:fs");
     vi.mocked(fs.readFileSync).mockImplementationOnce(((file: string) => {

@@ -474,12 +474,13 @@ export const resolveImport = (staged: StagedImport, known: KnownRecords) => {
 
   return {
     accepted: prospects.map(
-      ({ row, sourceId, contactId, matchedBy, practice }) => ({
+      ({ row, sourceId, contactId, matchedBy, practice, rcmFirm }) => ({
         row,
         sourceId,
         contactId,
         matchedBy,
         practice: practice?.key ?? null,
+        rcmFirm: rcmFirm?.key ?? null,
       }),
     ),
     accounts: sortUnique(accounts, ({ key }) => key),

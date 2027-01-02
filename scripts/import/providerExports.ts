@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -1076,24 +1078,29 @@ const resolveOutputs = (paths: Record<SheetName, string>) => {
   };
 };
 
-const removeOnFailure = (file: string, work: () => void) => {
-  try {
-    work();
-  } catch (error) {
-    rmSync(file, { force: true });
-    throw error;
-  }
+const isSameFile = (file: string, { dev, ino }: BigIntStats) => {
+  const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return current?.dev === dev && current.ino === ino;
 };
 
-const writePrivateNewFile = (file: string, text: string) => {
+/**
+ * Writes a new `file`, then runs `next`. If either fails, it removes the file, unless another one took its place.
+ * The file stays open during `next`, so that no replacement can get its inode number.
+ */
+const writePrivateNewFile = (file: string, text: string, next?: () => void) => {
   const handle = openSync(file, "wx", 0o600);
-  removeOnFailure(file, () => {
+  const created = fstatSync(handle, { bigint: true });
+  try {
     try {
       writeFileSync(handle, text);
+      next?.();
     } finally {
       closeSync(handle);
     }
-  });
+  } catch (error) {
+    if (isSameFile(file, created)) rmSync(file, { force: true });
+    throw error;
+  }
 };
 
 /**
@@ -1129,8 +1136,7 @@ export const convertProviderExports = ({
   }
 
   mkdirSync(outputDir, { recursive: true });
-  writePrivateNewFile(paths.master, outputs.master);
-  removeOnFailure(paths.master, () =>
+  writePrivateNewFile(paths.master, outputs.master, () =>
     writePrivateNewFile(paths.working, outputs.working),
   );
 

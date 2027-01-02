@@ -538,7 +538,8 @@ type ExpectedProspect = AppliedRow & {
   isWorking: boolean;
   workingPriority: number | null;
   practiceId: CompanyId;
-  rcmFirmIds: CompanyId[];
+  rcmFirm: string | null;
+  rcmFirmId: CompanyId;
 };
 
 /**
@@ -556,7 +557,7 @@ const readExpectedProspects = async (
     fixtureRunId,
   ]);
   const { companies } = rows[0].known as KnownRecords;
-  const { accepted, accounts, rcmLinks, working } = resolveImport(staged, {
+  const { accepted, accounts, working } = resolveImport(staged, {
     contacts: [],
     companies,
   });
@@ -572,20 +573,21 @@ const readExpectedProspects = async (
     working.map(({ sourceId, workingPriority }) => [sourceId, workingPriority]),
   );
   return new Map(
-    accepted.map(({ row, sourceId, practice }): [string, ExpectedProspect] => [
-      sourceId,
-      {
+    accepted.map(
+      ({ row, sourceId, practice, rcmFirm }): [string, ExpectedProspect] => [
         sourceId,
-        practice,
-        values: valuesByRow.get(row)!,
-        isWorking: priorities.has(sourceId),
-        workingPriority: priorities.get(sourceId) ?? null,
-        practiceId: findCompanyId(practice),
-        rcmFirmIds: rcmLinks
-          .filter((link) => link.practice === practice)
-          .map(({ rcmFirm }) => findCompanyId(rcmFirm)),
-      },
-    ]),
+        {
+          sourceId,
+          practice,
+          values: valuesByRow.get(row)!,
+          isWorking: priorities.has(sourceId),
+          workingPriority: priorities.get(sourceId) ?? null,
+          practiceId: findCompanyId(practice),
+          rcmFirm,
+          rcmFirmId: findCompanyId(rcmFirm),
+        },
+      ],
+    ),
   );
 };
 
@@ -608,13 +610,13 @@ const readRcmLinks = async (
 
 const includesWorkbookLinks = (
   { firmLinks }: AppliedProspect,
-  { practice, practiceId, rcmFirmIds }: ExpectedProspect,
+  { practice, practiceId, rcmFirm, rcmFirmId }: ExpectedProspect,
   rcmLinks: ReadonlySet<string>,
 ) =>
   practice === null ||
   (firmLinks !== null &&
     firmLinks.some((link) => link.company_id === practiceId) &&
-    rcmFirmIds.every((id) => rcmLinks.has(toLinkKey(id, practiceId))));
+    (rcmFirm === null || rcmLinks.has(toLinkKey(rcmFirmId, practiceId))));
 
 const compareProspect = (
   applied: AppliedProspect,
