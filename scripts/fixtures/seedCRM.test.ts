@@ -25,9 +25,7 @@ const AUTH_AND_HTTP_STUBS = `
     add column confirmation_token text,
     add column recovery_token text,
     add column email_change_token_new text,
-    add column email_change text,
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
+    add column email_change text;
   create table public.recorded_http_lookups (url text);
   grant insert on public.recorded_http_lookups to authenticated;
   create function extensions.http_set_curlopt(text, text) returns boolean

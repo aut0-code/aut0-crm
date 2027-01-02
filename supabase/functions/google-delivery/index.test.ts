@@ -403,9 +403,6 @@ beforeAll(async () => {
   database = await createTestDatabase();
   harness.database = database;
   await database.exec(`
-    alter table auth.users
-      add column banned_until timestamptz,
-      add column deleted_at timestamptz;
     alter table vault.secrets add column decrypted_secret text, add unique (name);
     create view vault.decrypted_secrets as select name, decrypted_secret from vault.secrets;
     insert into public.fixture_runs (run_id) values ('synthetic-run');

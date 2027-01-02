@@ -16,9 +16,7 @@ const AUTH_COLUMNS = `
     add column confirmation_token text,
     add column recovery_token text,
     add column email_change_token_new text,
-    add column email_change text,
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
+    add column email_change text;
 `;
 
 const SKIPPED = ["contact_channels.type"];
