@@ -277,7 +277,7 @@ describe("applying a reviewed preview", () => {
     const firstTables = await readTables();
     const second = await apply(SUPPRESSED, { approval });
 
-    expect(first).toMatchObject({ replayed: false, report });
+    expect(first).toMatchObject({ replayed: false, quarantined: [], report });
     expect(firstCensus).toEqual(SUPPRESSED_CENSUS);
     expect(second).toEqual({ ...first, replayed: true });
     expect(await readCensus()).toEqual(SUPPRESSED_CENSUS);
@@ -354,6 +354,32 @@ describe("applying a reviewed preview", () => {
       expect(await readTables()).toEqual(before);
     },
   );
+
+  it("names the rows the database quarantined, also in a replay", async () => {
+    const approval = await review(SYNTHETIC);
+    const connection: Connection = {
+      query: async (sql, params) => {
+        if (sql.includes("apply_import_batch")) {
+          await database.exec(`
+            insert into public.contacts (id, first_name, last_name, avatar) values (901, 'Known', 'Contact', '{}');
+            insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101')`);
+        }
+        return database.query(sql, params);
+      },
+    };
+
+    const first = await apply(SYNTHETIC, { approval, connection });
+    const replay = await apply(SYNTHETIC, { approval });
+
+    expect(first).toMatchObject({
+      replayed: false,
+      quarantined: ["SYN-0001"],
+    });
+    expect(replay).toMatchObject({
+      replayed: true,
+      quarantined: ["SYN-0001"],
+    });
+  });
 
   it("replays without adding a row that became eligible after the import", async () => {
     await database.exec(DUPLICATE_PRACTICES);

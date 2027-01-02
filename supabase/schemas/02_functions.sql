@@ -446,8 +446,15 @@ begin
             union all
             select contact_id, company_id from public.contact_company_memberships
           ) as link on link.contact_id = restriction.contact_id
+          union all
+          select denied_company_id from public.crm_import_batch_rows where denied_channels is not null
         ))
       )
+  ) or exists (
+    select 1
+    from public.crm_import_batch_rows
+    where denied_channels is not null
+      and v_kind || ':' || v_key = any (denied_channels)
   );
 end;
 $$;
@@ -2258,6 +2265,8 @@ declare
   v_contact_source_id bigint;
   v_is_applied boolean;
   v_outcome text;
+  v_npi_holders bigint[];
+  v_quarantined jsonb := '[]';
 begin
   if jsonb_typeof(p_batch) is distinct from 'object'
     or (v_source ~ '^[a-z][a-z0-9_]{0,62}$' and v_digest ~ '^[0-9a-f]{64}$') is not true
@@ -2436,6 +2445,36 @@ begin
         end if;
       end if;
 
+      v_npi_holders := array(
+        select holder.id
+        from public.contact_identifiers as identifier
+        join public.contacts as holder on holder.id = identifier.contact_id
+        where identifier.type = 'npi'
+          and identifier.value = v_prospect.npi
+          and holder.fixture_run_id is not distinct from v_fixture_run_id
+          and holder.id is distinct from v_contact_id
+      );
+
+      -- The batch was resolved before this call, so the CRM may have gained a conflicting identity since.
+      if v_npi_holders <> '{}'
+        or exists (
+          select 1 from public.contact_identifiers as identifier
+          where identifier.contact_id = v_contact_id and identifier.type = 'npi' and identifier.value <> v_prospect.npi
+        )
+        or exists (
+          select 1 from public.contact_sources as origin
+          where origin.contact_id = v_contact_id and origin.source = v_source
+          having not bool_or(origin.source_id = v_prospect.source_id)
+        )
+      then
+        v_quarantined := v_quarantined || jsonb_build_array(to_jsonb(v_prospect) || jsonb_build_object(
+          'position', v_position,
+          'company_id', v_company_id,
+          'person_ids', array_remove(v_npi_holders || v_contact_id, null)
+        ));
+        continue;
+      end if;
+
       if v_contact_id is null then
         insert into public.contacts (
           first_name, last_name, title, company_id, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags, fixture_run_id
@@ -2508,6 +2547,39 @@ begin
       insert into public.contact_restrictions (contact_id, source, reason_code)
       select v_contact_id, 'import', 'source_flag' where v_prospect.do_not_contact
       on conflict do nothing;
+    end loop;
+
+    -- Any row can restrict a quarantined row's people, so the denials wait until every restriction is stored.
+    insert into public.contact_restrictions (contact_id, source, reason_code)
+    select person.id, 'import', 'source_flag'
+    from jsonb_to_recordset(v_quarantined) as prospect(do_not_contact boolean, person_ids bigint[]),
+      unnest(prospect.person_ids) as person(id)
+    where prospect.do_not_contact
+    on conflict do nothing;
+
+    for v_prospect in
+      select *
+      from jsonb_to_recordset(v_quarantined) as prospect(
+        position integer, source_id text, company_id bigint, person_ids bigint[], in_working_sheet boolean, channels jsonb
+      )
+    loop
+      v_position := v_prospect.position;
+
+      -- No contact is bound to carry the row's channels and practice, so a restricted row's trace denies them.
+      insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome, denied_company_id, denied_channels)
+      select v_batch.id, sheet, v_prospect.source_id, 'quarantined', denial.company_id, denial.channels
+      from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
+      left join (
+        select v_prospect.company_id, array(
+          select channel.kind || ':' || crm_private.channel_key(channel.kind, channel.value)
+          from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
+        )
+        where exists (
+          select 1 from public.contact_restrictions as restriction
+          where restriction.contact_id = any (v_prospect.person_ids)
+        )
+      ) as denial(company_id, channels) on true
+      where sheet is not null;
     end loop;
   exception when data_exception or check_violation or not_null_violation then
     raise exception using

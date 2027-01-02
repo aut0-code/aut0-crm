@@ -111,7 +111,7 @@ A defective file stops the whole run with exit code 1, before anything is writte
 | `output_exists` | The output directory holds an earlier result, or the evidence file exists. Use an empty directory and a new file. |
 | `output_not_separate` | The output directory is the input directory or inside it. Only the command checks this. |
 | `evidence_not_separate` | The evidence file would be in the input or output directory. See [Reconciliation and evidence](#reconciliation-and-evidence). |
-| `unwritable_output` | The output directory or a file cannot be written, or the directory of the evidence file does not exist. The message never has the path. This is the one refusal that can leave a file behind, so use a new output directory. |
+| `unwritable_output` | The output directory or a file cannot be written, or the directory of the evidence file does not exist. The message never has the path. The command creates all its files or none, so correct the cause and run the same command again. It needs a file system with hard links, which exFAT lacks. If it cannot clean up, a warning names a `.provider-exports-` directory to check and delete. |
 
 The command prints any other failure as `unexpected_error` only, because the system's own message can have a private path.
 

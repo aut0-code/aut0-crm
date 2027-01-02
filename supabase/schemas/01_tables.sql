@@ -160,8 +160,8 @@ create table public.contact_channels (
 create table public.contact_restrictions (
     id bigint generated always as identity primary key,
     contact_id bigint not null,
-    source text not null check (source in ('manual', 'import', 'inbound_reply')),
-    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag')),
+    source text not null check (source in ('manual', 'import', 'inbound_reply', 'unsubscribe_link')),
+    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag', 'unsubscribe')),
     restricted_at timestamp with time zone not null default clock_timestamp(),
     restricted_by uuid default auth.uid(),
     unique (contact_id, source, reason_code)
@@ -601,11 +601,19 @@ create table public.crm_import_batch_rows (
   source_id text not null
     constraint crm_import_batch_rows_source_id_check
     check (source_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
-  -- The binding follows a merge. It is null once the binding is deleted, and the row keeps its outcome.
+  -- The binding follows a merge. It is null for a quarantined row and once the binding is deleted. The row keeps its outcome.
   contact_source_id bigint references public.contact_sources(id) on delete set null,
   outcome text not null
     constraint crm_import_batch_rows_outcome_check
-    check (outcome in ('created', 'matched')),
+    check (outcome in ('created', 'matched', 'quarantined')),
+  -- Set when a quarantined row may belong to a restricted person: its practice, and its own channels as kind:channel_key.
+  denied_company_id bigint references public.companies(id) on delete set null,
+  denied_channels text[],
+  constraint crm_import_batch_rows_denial_check
+    check (
+      array_position(denied_channels, null) is null
+      and (outcome = 'quarantined' or num_nonnulls(denied_company_id, denied_channels) = 0)
+    ),
   primary key (batch_id, sheet, source_id)
 );
 
@@ -1127,6 +1135,8 @@ create index crm_outreach_draft_recipients_contact_id_idx
 create index crm_outreach_draft_recipients_fixture_run_id_idx
   on public.crm_outreach_draft_recipients (fixture_run_id) where fixture_run_id is not null;
 create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
+create index crm_import_batch_rows_denied_idx
+  on public.crm_import_batch_rows (denied_company_id) where denied_channels is not null;
 create index crm_outreach_approval_decisions_fixture_run_id_idx
   on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
 -- A reconciling attempt may have reached the recipient, so it stays live and blocks another one.
@@ -1185,7 +1195,7 @@ create table public.crm_request_keys (
     check (result_entity_type in (
       'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
       'tasks', 'tags', 'sales', 'configuration', 'crm_activity_events',
-      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers'
+      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers', 'crm_campaigns'
     )),
   result_entity_id bigint not null,
   correlation_id uuid not null,

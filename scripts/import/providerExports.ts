@@ -5,12 +5,11 @@ import {
   readFileSync,
   realpathSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING, TEXT_REMOVED_HEADER } from "./columns.ts";
-import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
+import { parseEmail, parseExportBytes } from "./parse.ts";
 import {
   collapseSpaces,
   isKnownSpecialty,
@@ -27,6 +26,7 @@ import {
   toResearchKey,
 } from "./providerExportText.ts";
 import { type Reason, resolveImport } from "./resolve.ts";
+import { writeNewFiles } from "./writeNewFiles.ts";
 
 type SheetName = "master" | "working";
 type CanonicalHeader =
@@ -1271,11 +1271,6 @@ const writeOutput = (name: string, write: () => void) => {
   }
 };
 
-const writePrivateFile = (name: string, file: string, content: string) =>
-  writeOutput(name, () =>
-    writeFileSync(path.resolve(file), content, { flag: "wx", mode: 0o600 }),
-  );
-
 type EvidenceSource = {
   mappingVersion: number;
   canonicalVersion: number;
@@ -1336,13 +1331,13 @@ export const convertProviderExports = ({
     }
   }
 
-  writeOutput(OUTPUT_DIRECTORY, () =>
-    mkdirSync(path.resolve(outputDir), { recursive: true }),
+  const resolvedImport = resolveImport(
+    parseExportBytes({
+      master: Buffer.from(outputs.master),
+      working: Buffer.from(outputs.working),
+    }),
+    EMPTY_CRM,
   );
-  writePrivateFile("master.csv", paths.master, outputs.master);
-  writePrivateFile("working.csv", paths.working, outputs.working);
-
-  const resolvedImport = resolveImport(parseExports(paths), EMPTY_CRM);
   const resolved = summarizeResolved(resolvedImport);
   const isAccepted = ({ prospectId }: PendingReview<string>) =>
     resolved.accepted.includes(prospectId);
@@ -1387,9 +1382,25 @@ export const convertProviderExports = ({
     sourcePendingReview,
     resolved,
   };
-  if (evidenceFile !== undefined) {
-    writePrivateFile(EVIDENCE_FILE, evidenceFile, toEvidence(result));
-  }
+  writeOutput(OUTPUT_DIRECTORY, () =>
+    mkdirSync(path.resolve(outputDir), { recursive: true }),
+  );
+  writeNewFiles(
+    [
+      { label: "master.csv", file: paths.master, content: outputs.master },
+      { label: "working.csv", file: paths.working, content: outputs.working },
+      ...(evidenceFile === undefined
+        ? []
+        : [
+            {
+              label: EVIDENCE_FILE,
+              file: evidenceFile,
+              content: toEvidence(result),
+            },
+          ]),
+    ],
+    writeOutput,
+  );
   return result;
 };
 

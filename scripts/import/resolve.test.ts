@@ -84,6 +84,9 @@ type Resolution = ReturnType<typeof resolveImport>;
 const listReasons = ({ rejected }: Resolution) =>
   rejected.map(({ sourceId, reasons }) => [sourceId, ...reasons]);
 
+const sortById = (reasons: unknown[][]) =>
+  reasons.toSorted(([a], [b]) => (String(a ?? "") < String(b ?? "") ? -1 : 1));
+
 const listAccepted = ({ accepted }: Resolution) =>
   accepted.map(({ sourceId }) => sourceId);
 
@@ -443,6 +446,178 @@ describe("accounts", () => {
     expect(accounts).toMatchObject([
       { companyId: null, name: "Clinic", state: "NY" },
     ]);
+  });
+
+  const testville = (zip = "") => at("Clinic", "Testville", "MA", zip);
+
+  it("does not bind a row without a ZIP to a known company in another city", () => {
+    const result = resolveRows(
+      [doctor("A", testville("00101")), doctor("B", testville())],
+      {
+        companies: [
+          {
+            id: 1,
+            name: "Clinic",
+            city: "Sampleton",
+            state: "NY",
+            zip: "00101",
+          },
+        ],
+      },
+    );
+
+    expect(result.accounts).toEqual([]);
+    expect(listReasons(result)).toEqual([
+      ["A", "ambiguous_practice"],
+      ["B", "ambiguous_practice"],
+    ]);
+  });
+
+  it("does not give a row without a ZIP one that two cities dispute", () => {
+    const result = resolveRows([
+      doctor("A", testville("00101")),
+      doctor("B", testville()),
+      doctor("D", at("Clinic", "Sampleton", "MA", "00101")),
+    ]);
+
+    expect(result.accounts).toEqual([]);
+    expect(listReasons(result)).toEqual([
+      ["A", "ambiguous_practice"],
+      ["B", "ambiguous_practice"],
+      ["D", "ambiguous_practice"],
+    ]);
+  });
+
+  it.each<[string, Cells[], unknown[][]]>([
+    [
+      "has no source ID",
+      [doctor("", testville("99999"))],
+      [[null, "missing_source_id"]],
+    ],
+    [
+      "has an unreadable value",
+      [doctor("BAD", { ...testville("99999"), "Do Not Contact": "Maybe" })],
+      [["BAD", "malformed_value"]],
+    ],
+    [
+      "contradicts its own copy",
+      [
+        doctor("BAD", testville("99999")),
+        doctor("BAD", { ...testville("99999"), "Do Not Contact": "Yes" }),
+      ],
+      [
+        ["BAD", "conflicting_source_id"],
+        ["BAD", "conflicting_source_id"],
+      ],
+    ],
+    [
+      "shares its NPI",
+      [
+        doctor("BAD-1", { ...testville("99999"), NPI: "0000000101" }),
+        doctor("BAD-2", { NPI: "0000000101" }),
+      ],
+      [
+        ["BAD-1", "shared_npi"],
+        ["BAD-2", "shared_npi"],
+      ],
+    ],
+    [
+      "has an unclear RCM firm",
+      [doctor("BAD", { ...testville("99999"), "RCM Firm": "Clinic" })],
+      [["BAD", "ambiguous_rcm_firm"]],
+    ],
+  ])(
+    "does not take a ZIP from a rejected row that %s",
+    (_, rejectedRows, rejectedReasons) => {
+      const result = resolveRows([
+        doctor("GOOD", testville()),
+        ...rejectedRows,
+      ]);
+
+      expect(result.accounts).toEqual([]);
+      expect(listReasons(result)).toEqual(
+        sortById([...rejectedReasons, ["GOOD", "ambiguous_practice"]]),
+      );
+    },
+  );
+
+  it("does not take the office of an RCM firm from a rejected row", () => {
+    const result = resolveRows([
+      doctor("GOOD", {
+        ...at("Fixture Spine", "Testville", "MA", "00101"),
+        "RCM Firm": "Fixture RCM",
+      }),
+      doctor("BAD", {
+        ...at("Fixture RCM", "Bogus", "ZZ", "99999"),
+        "Do Not Contact": "Maybe",
+      }),
+    ]);
+
+    expect(result.accounts).toEqual([]);
+    expect(listReasons(result)).toEqual([
+      ["BAD", "malformed_value"],
+      ["GOOD", "ambiguous_rcm_firm"],
+    ]);
+  });
+
+  it("does not take a location from a row rejected only because its own source was", () => {
+    const result = resolveRows([
+      doctor("A", at("Fixture Spine", "Sampleton", "NY")),
+      doctor("B", {
+        ...at("Fixture Spine", "Sampleton", "NY", "00102"),
+        "RCM Firm": "Fixture RCM",
+      }),
+      doctor("C", {
+        ...at("Fixture RCM", "Bogus", "ZZ", "99999"),
+        "Do Not Contact": "Maybe",
+      }),
+    ]);
+
+    expect(result.accounts).toEqual([]);
+    expect(listReasons(result)).toEqual([
+      ["A", "ambiguous_practice"],
+      ["B", "ambiguous_rcm_firm"],
+      ["C", "malformed_value"],
+    ]);
+  });
+
+  it("lets a rejected row dispute a practice without choosing a namesake for it", () => {
+    const result = resolveRows([
+      doctor("GOOD-1", testville()),
+      doctor("GOOD-2", testville("00101")),
+      doctor("BAD", { ...testville("00102"), "Do Not Contact": "Maybe" }),
+    ]);
+
+    expect(listAccepted(result)).toEqual(["GOOD-2"]);
+    expect(result.accounts).toMatchObject([{ zip: "00101" }]);
+    expect(listReasons(result)).toEqual([
+      ["BAD", "malformed_value"],
+      ["GOOD-1", "ambiguous_practice"],
+    ]);
+  });
+
+  it("describes a practice by its accepted row, not by a rejected namesake", () => {
+    const result = resolveRows([
+      doctor("GOOD", at("Clinic", "testville", "MA", "00101")),
+      doctor("BAD", {
+        ...at("CLINIC", "TESTVILLE", "MA", "00101-9999"),
+        "Do Not Contact": "Maybe",
+      }),
+    ]);
+
+    expect(result.accounts).toMatchObject([
+      { name: "Clinic", city: "testville", zip: "00101" },
+    ]);
+  });
+
+  it("accepts an RCM firm that a rejected row names without a location", () => {
+    const result = resolveRows([
+      doctor("GOOD", { ...testville("00101"), "RCM Firm": "Fixture RCM" }),
+      doctor("BAD", { ...at("Fixture RCM"), "Do Not Contact": "Maybe" }),
+    ]);
+
+    expect(listAccepted(result)).toEqual(["GOOD"]);
+    expect(result.rcmLinks).toHaveLength(1);
   });
 
   it("quarantines a row whose RCM firm has two offices or is the practice itself", () => {
