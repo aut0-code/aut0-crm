@@ -82,6 +82,19 @@ describe("birth dates in a sales summary", () => {
     "Patient Pat Care [01/02/2026]",
     "Patient Pat Q. Friday ( January 2, 2026 )",
     "Pt Sam Sessions (01/02/2026)",
+    "Called at 2 pt Pat Sample (01/02/2026)",
+    "Called at 2 PT Sun Sample (01/02/2026)",
+    "Patient Wei Sun (01/02/2026)",
+    "Patient Sun, January 2, 2026",
+    "Patient Satō (01/02/2026)",
+    "Patient Pat Sample rescheduled (01/02/2026)",
+    "Patient – Pat Sample (01/02/2026)",
+    "01/02/2026, patient Pat Sample asked for a demo",
+    "Patient\u00a0Pat Sample (01/02/2026)",
+    "Patient Pat\u202fBillings\u00a0(01/02/2026)",
+    "01/02/2026,\u00a0patient Pat Weeks",
+    "Pat Sample, date of\u00a0birth unknown",
+    "Patient Pat Sample,\u00a0born 01/02/1990",
   ])("refuses %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: false,
@@ -123,11 +136,52 @@ describe("birth dates in a sales summary", () => {
     "01/12/2027: patient meetings resume",
     "Patient payments review moved to 01/12/2027",
     "Patient Pat Weeks asked for a demo",
+    "Demo at 2 PT Tue, January 12, 2027",
+    "Demo at 2 PT Sun, January 10, 2027",
+    "Demo at 2:30 p.m. PT Thurs. (01/14/2027)",
+    "Demo with Summit PT Tue, January 12, 2027",
+    "Demo at 2 PT this Sun, January 10, 2027",
+    "Demo at 2 PT Zoom (01/12/2027)",
+    "Demo at 2 PT – January 12, 2027",
+    "Demo at 2 PT | January 12, 2027",
+    "First patient Tue, January 12, 2027",
+    "Patient collections demo (01/12/2027)",
+    "Patient collections (01/12/2027)",
+    "Patient no-show review (01/12/2027)",
+    "Patient self pay demo [January 12, 2027]",
+    "Patient self-pay follow-up (01/12/2027)",
+    "Demo at 2 PT w/ Jane 01/12/2027",
+    "Summit PT and billing team meeting (01/12/2027)",
+    "Patient sessions resume 01/12/2027",
+    "01/12/2027: patient collections demo",
+    "01/12/2027: patient kiosks demo",
   ])("accepts %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: true,
       database: true,
       capture: true,
     });
+  });
+
+  it.each(
+    Array.from(
+      "\u0085\u00a0\u1680\u2000\u2007\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",
+    ).map((blank) => [
+      `U+${blank.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      blank,
+    ]),
+  )("reads %s as a space everywhere", async (_, blank) => {
+    const scheduling = `Patient kiosks${blank}demo${blank}01/12/2027`;
+    const birthDate = `Patient${blank}Pat${blank}Weeks${blank}(01/02/2026)`;
+
+    const verdicts = [
+      await readVerdicts(scheduling),
+      await readVerdicts(birthDate),
+    ];
+
+    expect(verdicts).toEqual([
+      { form: true, database: true, capture: true },
+      { form: false, database: false, capture: false },
+    ]);
   });
 });

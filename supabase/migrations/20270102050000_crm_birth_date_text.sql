@@ -13,35 +13,44 @@ as $$
         '(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)',
         '\d{1,2}(st|nd|rd|th)?',
         regexp_replace(btrim('
+          demo follow-up go-live kickoff launch meeting meetings migration onboarding review reviews
+          rollout training trainings walkthrough webinar zoom
+        ', E' \n'), '\s+', '|', 'g'),
+        regexp_replace(btrim('
           about access after agreed agreement appointment asked at balance before begin billing
           booked by call called canceled care check clinic communication confirmed contract
-          coordinator coverage data demo due education eligibility engagement enrollment estimate
-          experience facing feedback financial flow follow for form friday go-live group insurance
-          intake invoice kickoff kiosk launch list live load meeting meets message met migration
-          monday moved next notice office on onboarding open outreach packet panel payment pilot
-          portal postponed practice pricing program project proposal ready recall referral
-          registration relations reminder renewal replied report rescheduled retention review
-          rollout said satisfaction saturday scheduled scheduling service session signed since
-          software start started statement step success sunday support survey system team thursday
-          to today tomorrow training tuesday until update visit volume walkthrough wants wednesday
-          week with workflow
-          appointments calls clinics contracts enrollments estimates forms intakes invoices meetings payments
-          portals programs referrals registrations reminders renewals reports reviews statements surveys
-          systems trainings updates visits workflows
-        ', E' \n'), '\s+', '|', 'g')
-      )) as part(month, day, work_word)
+          coordinator coverage data due education eligibility engagement enrollment estimate
+          experience facing feedback financial flow follow for form friday group insurance intake
+          invoice kiosk list live load meets message met monday moved next notice office on open
+          outreach packet panel payment pilot portal postponed practice pricing program project
+          proposal ready recall referral registration relations reminder renewal replied report
+          rescheduled retention said satisfaction saturday scheduled scheduling service session
+          signed since software start started statement step success sunday support survey system
+          team thursday to today tomorrow tuesday until update visit volume wants wednesday week
+          with workflow appointments calls clinics contracts enrollments estimates forms intakes
+          invoices payments portals programs referrals registrations reminders renewals reports
+          statements surveys systems updates visits workflows balances collection collections count
+          financing messaging no-show no-shows resume resumes self-pay texting this w/
+        ', E' \n'), '\s+', '|', 'g'),
+        '[\s.,;|/\u2013\u2014-]*\s'
+      )) as part(month, day, event_word, work_word, name_gap)
       cross join lateral (values (
         '(?<!\d)(' || part.day || '[\s.,/-]+(of\s+)?(\d{1,2}|' || part.month || ')[\s.,/-]+<year>'
         || '|' || part.month || '[\s.,/-]+' || part.day || '[\s.,/-]+<year>'
         || '|<year>([./-]\d{1,2}[./-]|[\s.,/-]+' || part.month || '[\s.,/-]+)' || part.day
         || '|\d{1,2}[./-]\d{1,2}[./-]<short_year>)(?!\d)',
-        '(?!([^\s\d]+\s+){0,<last_word>}[^\s\da-z]*(' || part.work_word || ')(?![a-z]))[^\s\d.,;()\[-]'
+        '(?!([^\s\d]+\s+){0,<last_word>}[^\s\da-z]*(' || part.work_word || ')(?![a-z]))'
+        || '(?!([^\s\d]+\s+){0,<last_event_word>}[^\s\da-z]*(' || part.event_word || ')(?![a-z]))'
+        || '(?!(mon|tues?|wed|thu(rs?)?|fri|sat|sun(?<=\d(\s*[ap]\.?m\.?)?\s*pt' || part.name_gap || 'sun))'
+        || '[\s.,;([\u2013\u2014-]+(\d|' || part.month || '(?![a-z])))[^\s\d.,;()[|/\u2013\u2014-]'
       )) as template(full_date, name_start)
       -- Anywhere near a patient, a full date up to 2024 is read as a birth date. Later ones can be scheduling
       -- dates, and so can two-digit years from 25 to 29. Right next to "patient" and a name, a full date of any
-      -- year is read as a birth date. Words are read as a name unless one of them is a work word. In brackets, or
-      -- after the date, only the first word counts, because a surname can be a work word. Plurals are listed one
-      -- by one, because some, such as "Weeks", are surnames.
+      -- year is read as a birth date. Words are read as a name unless one of them is a work word. In brackets,
+      -- or after the date, only the first word counts, because a surname can be a work word. Event words are
+      -- not surnames, so one may also come later in brackets, or second after the date. Plurals are listed one
+      -- by one, because some, such as "Weeks", are surnames. A short weekday right before the date is not a
+      -- name either, but "Sun" is also a surname, so it needs a clock time before "PT".
       cross join lateral (values (
         replace(replace(template.full_date, '<year>', '(19\d{2}|20[01]\d|202[0-4])'), '<short_year>', '([013-9]\d|2[0-4])'),
         replace(replace(template.full_date, '<year>', '(19|20)\d{2}'), '<short_year>', '\d{2}')
@@ -56,11 +65,14 @@ as $$
         || '[\s.,/-]+\d{2,4}|\d{4}[\s.,/-]+(\d{1,2}|' || part.month || ')[\s.,/-]+' || part.day || ')(?!\d)',
         '(?<![a-z])(patient|pt)(?![a-z]).{0,80}' || dates.past_date,
         dates.past_date || '.{0,80}(?<![a-z])(patient|pt)(?![a-z])',
-        '(?<![a-z])(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '5')
+        '(?<![a-z])(patient|pt)(?![a-z])' || part.name_gap
+        || replace(replace(template.name_start, '<last_word>', '5'), '<last_event_word>', '5')
         || '[^\s\d]*(\s+[^\s\d]+){0,5}\s*' || dates.any_date,
-        '(?<![a-z])(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '0')
+        '(?<![a-z])(patient|pt)(?![a-z])' || part.name_gap
+        || replace(replace(template.name_start, '<last_word>', '0'), '<last_event_word>', '5')
         || '[^\s\d]*(\s+[^\s\d]+){0,5}\s*[(\[]\s*' || dates.any_date,
-        dates.any_date || '[\s.,;:)\]-]+(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '0'),
+        dates.any_date || '[\s.,;:)\]-]+(patient|pt)(?![a-z])' || part.name_gap
+        || replace(replace(template.name_start, '<last_word>', '0'), '<last_event_word>', '1'),
         '(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}',
@@ -77,6 +89,9 @@ as $$
         '--[ \t]*original message|forwarded message',
         'unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification'
       ]) as forbidden(pattern)
-      where translate(p_summary, E'\r\u2028\u2029', E'\n\n\n') ~* forbidden.pattern
+      where regexp_replace(
+        translate(p_summary, E'\r\u2028\u2029', E'\n\n\n'),
+        '[\u0085\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]', ' ', 'g'
+      ) ~* forbidden.pattern
     );
 $$;

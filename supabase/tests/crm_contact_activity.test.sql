@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(65);
+select plan(68);
 
 create function pg_temp.run_as(p_role text, p_uid uuid, p_sql text)
 returns jsonb
@@ -175,6 +175,18 @@ select is(
   'a summary with a scheduling date is accepted'
 );
 
+select is(
+  pg_temp.log_as('ann', 'call-5', pg_temp.activity('{"summary": "Demo at 2 PT Tue, January 12, 2027"}')) -> 'replayed',
+  'false',
+  'a summary with a Pacific time and a short weekday is accepted'
+);
+
+select is(
+  pg_temp.log_as('ann', 'call-6', pg_temp.activity('{"summary": "Patient collections\u00a0demo (01/12/2027)"}')) -> 'replayed',
+  'false',
+  'a summary with a nonbreaking space and a scheduling date is accepted'
+);
+
 create temporary table fixture_text as
 select pg_temp.log_as(
   'fixture', 'text-1',
@@ -223,6 +235,7 @@ from (values
   ('a summary with a patient named Weeks and a birth date', '{"summary": "Patient Jane Weeks (01/02/2026)"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with a patient named Billings and a birth date', '{"summary": "Patient Jane Billings (01/02/2026)"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with a patient named Billing and a birth date', '{"summary": "Patient Jane Billing (01/02/2026)"}', null, '22023', 'crm_activity_sensitive'),
+  ('a summary with a patient name after a nonbreaking space and a birth date', '{"summary": "Patient\u00a0Jane Weeks (01/02/2026)"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with a punctuated birth date label', '{"summary": "Patient Jane Roe D.O.B. 01/02/2001"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with patient details and a follow-up', '{"summary": "Called about patient name Jane Roe, DOB 01/02/1980"}', pg_temp.follow_up(), '22023', 'crm_activity_sensitive'),
   ('a text with a call outcome', '{"channel": "text", "outcome": "spoke"}', null, '22023', 'crm_activity_outcome_invalid'),

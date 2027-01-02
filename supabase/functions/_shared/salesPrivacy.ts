@@ -129,6 +129,9 @@ const MAIL_HEADER_NAME = new RegExp(`^${MAIL_HEADER_FIELD}$`, "i");
 const INVISIBLE_CLASSES = String.raw`\p{Cf}\p{Default_Ignorable_Code_Point}\u2800`;
 const INVISIBLE_CHARS = new RegExp(`[${INVISIBLE_CLASSES}]`, "gu");
 const VISIBLE_CHAR = new RegExp(`[^${INVISIBLE_CLASSES}\\p{Z}\\p{C}]`, "u");
+// Same blanks as in crm_private.is_sales_summary, because Postgres does not match all of them with \s.
+const BLANK_CHARS =
+  /[\u0085\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]/g;
 const HEADER_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Z}\t\v\f*]*`;
 const LINE_PADDING = String.raw`[${INVISIBLE_CLASSES}\p{Zs}\t\v\f*]*`;
 const MAIL_HEADER_LINE = new RegExp(
@@ -176,28 +179,39 @@ const PAST_DATE = buildFullDate(
 );
 // Right next to "patient" and a name, a full date of any year is read as a birth date. Words are read as a name
 // unless one of them is a work word. In brackets, or after the date, only the first word counts, because a surname
-// can be a work word. Plurals are listed one by one, because some, such as "Weeks", are surnames.
+// can be a work word. Event words are not surnames, so one may also come later in brackets, or second after the
+// date. Plurals are listed one by one, because some, such as "Weeks", are surnames. A short weekday right before
+// the date is not a name either, but "Sun" is also a surname, so it needs a clock time before "PT".
 const ANY_DATE = buildFullDate(String.raw`(?:19|20)\d{2}`, String.raw`\d{2}`);
-const WORK_WORD = `
-  about access after agreed agreement appointment asked at balance before begin billing booked by
-  call called canceled care check clinic communication confirmed contract coordinator coverage data
-  demo due education eligibility engagement enrollment estimate experience facing feedback financial
-  flow follow for form friday go-live group insurance intake invoice kickoff kiosk launch list live
-  load meeting meets message met migration monday moved next notice office on onboarding open
-  outreach packet panel payment pilot portal postponed practice pricing program project proposal
-  ready recall referral registration relations reminder renewal replied report rescheduled retention
-  review rollout said satisfaction saturday scheduled scheduling service session signed since
-  software start started statement step success sunday support survey system team thursday to today
-  tomorrow training tuesday until update visit volume walkthrough wants wednesday week with workflow
-  appointments calls clinics contracts enrollments estimates forms intakes invoices meetings payments
-  portals programs referrals registrations reminders renewals reports reviews statements surveys
-  systems trainings updates visits workflows
+const EVENT_WORD = `
+  demo follow-up go-live kickoff launch meeting meetings migration onboarding review reviews rollout
+  training trainings walkthrough webinar zoom
 `
   .trim()
   .split(/\s+/)
   .join("|");
-const buildNameStart = (maxWords: number): string =>
-  String.raw`(?!(?:[^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(?:${WORK_WORD})(?![a-z]))[^\s\d.,;()\[-]`;
+const WORK_WORD = `
+  about access after agreed agreement appointment asked at balance before begin billing booked by
+  call called canceled care check clinic communication confirmed contract coordinator coverage data
+  due education eligibility engagement enrollment estimate experience facing feedback financial flow
+  follow for form friday group insurance intake invoice kiosk list live load meets message met
+  monday moved next notice office on open outreach packet panel payment pilot portal postponed
+  practice pricing program project proposal ready recall referral registration relations reminder
+  renewal replied report rescheduled retention said satisfaction saturday scheduled scheduling
+  service session signed since software start started statement step success sunday support survey
+  system team thursday to today tomorrow tuesday until update visit volume wants wednesday week with
+  workflow appointments calls clinics contracts enrollments estimates forms intakes invoices
+  payments portals programs referrals registrations reminders renewals reports statements surveys
+  systems updates visits workflows balances collection collections count financing messaging no-show
+  no-shows resume resumes self-pay texting this w/
+`
+  .trim()
+  .split(/\s+/)
+  .join("|");
+const NAME_GAP = String.raw`[\s.,;|/\u2013\u2014-]*\s`;
+const SHORT_WEEKDAY = String.raw`(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun(?<=\d(?:\s*[ap]\.?m\.?)?\s*pt${NAME_GAP}sun))[\s.,;([\u2013\u2014-]+(?:\d|${MONTH}(?![a-z]))`;
+const buildNameStart = (maxWords: number, maxEventWords = maxWords): string =>
+  String.raw`(?!(?:[^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(?:${WORK_WORD})(?![a-z]))(?!(?:[^\s\d]+\s+){0,${maxEventWords - 1}}[^\s\da-z]*(?:${EVENT_WORD})(?![a-z]))(?!${SHORT_WEEKDAY})[^\s\d.,;()[|/\u2013\u2014-]`;
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
@@ -222,15 +236,15 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
         "is",
       ),
       new RegExp(
-        String.raw`(?<![a-z])(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(6)}[^\s\d]*(?:\s+[^\s\d]+){0,5}\s*${ANY_DATE}`,
+        String.raw`(?<![a-z])(?:patient|pt)(?![a-z])${NAME_GAP}${buildNameStart(6)}[^\s\d]*(?:\s+[^\s\d]+){0,5}\s*${ANY_DATE}`,
         "i",
       ),
       new RegExp(
-        String.raw`(?<![a-z])(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(1)}[^\s\d]*(?:\s+[^\s\d]+){0,5}\s*[(\[]\s*${ANY_DATE}`,
+        String.raw`(?<![a-z])(?:patient|pt)(?![a-z])${NAME_GAP}${buildNameStart(1, 6)}[^\s\d]*(?:\s+[^\s\d]+){0,5}\s*[(\[]\s*${ANY_DATE}`,
         "i",
       ),
       new RegExp(
-        String.raw`${ANY_DATE}[\s.,;:)\]-]+(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(1)}`,
+        String.raw`${ANY_DATE}[\s.,;:)\]-]+(?:patient|pt)(?![a-z])${NAME_GAP}${buildNameStart(1, 2)}`,
         "i",
       ),
       /(?<![a-z])(?:ICD[- ]?(?:9|10)(?:-(?:CM|PCS))?|diagnosis|dx)(?: codes?)?(?:\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
@@ -304,8 +318,9 @@ export const findTextReasons = (
   shouldTest: (pattern: RegExp) => boolean = () => true,
 ): ReasonCode[] => {
   const visibleText = text.replace(INVISIBLE_CHARS, "");
+  const spacedText = text.replace(BLANK_CHARS, " ");
   const matches = (pattern: RegExp) =>
-    pattern.test(text) ||
+    pattern.test(spacedText) ||
     (visibleText !== text &&
       INVISIBLE_TOLERANT_RULES.has(pattern) &&
       pattern.test(visibleText));
