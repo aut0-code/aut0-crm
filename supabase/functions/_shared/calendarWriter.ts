@@ -1,7 +1,15 @@
+import { z } from "../_vendor/esm/zod.js";
 import type { MeetingWindow } from "./calendarTime.ts";
 import { CalendarWriteError } from "./calendarWriteError.ts";
+import type {
+  BusyInterval,
+  GoogleCalendarClient,
+  TimeRange,
+} from "./googleCalendarClient.ts";
+import { GOOGLE_CAPABILITIES } from "./googleCapabilities.ts";
 import { parseAccountEmail } from "./googleConsent.ts";
 import { sha256Hex, type GoogleSyncSink } from "./googleSync.ts";
+import type { HumanPrincipal } from "./principal.ts";
 
 export * from "./calendarTime.ts";
 export * from "./calendarWriteError.ts";
@@ -11,6 +19,33 @@ type Query = Parameters<GoogleSyncSink["processPage"]>[2];
 
 const MAX_GUESTS = 10;
 const TEST_ALLOWLIST_SIZE = 2;
+const MAX_AVAILABILITY_MS = 14 * 24 * 60 * 60 * 1000;
+
+export type CalendarWriterDeps = {
+  query: Query;
+  /** Rolls back only the work of `run` when it rejects, also inside another transaction. */
+  transaction: <T>(run: (query: Query) => Promise<T>) => Promise<T>;
+  calendarFor: (
+    capability: "read_calendar" | "write_calendar",
+  ) => GoogleCalendarClient;
+  getEnv: (name: string) => string | undefined;
+  designatedAccounts: readonly string[];
+  now: () => Date;
+};
+
+export type CalendarActor = Pick<HumanPrincipal, "kind" | "userId" | "saleId">;
+
+const calendarActorSchema = z.object({
+  kind: z.literal("human"),
+  userId: z.string().min(1),
+  saleId: z.int().positive(),
+});
+
+export const requireHumanActor = (actor: unknown): CalendarActor => {
+  const { data } = calendarActorSchema.safeParse(actor);
+  if (!data) throw new CalendarWriteError("human_required");
+  return data;
+};
 
 /**
  * The same account and request always give the same event ID, so a retry names the
@@ -195,4 +230,116 @@ export const resolveGuestChannels = async (
     contactId: contactIds[index],
     email: toGuestEmail(row, mode),
   }));
+};
+
+export type Availability = {
+  caller: BusyInterval[];
+  /** `busy` is null when the teammate's calendar could not be read in full. */
+  teammates: { salesId: number; busy: BusyInterval[] | null }[];
+};
+
+type CalendarAccount = {
+  salesId: number;
+  accountId: string;
+  canReadFreeBusy: boolean;
+};
+
+const CALENDAR_ACCOUNTS_SQL = `
+  select
+    member.id::float8 as "salesId",
+    account.account_id as "accountId",
+    $3::text = any (account.capabilities) as "canReadFreeBusy"
+  from public.sales as caller
+  join public.sales as member
+    on member.fixture_run_id is not distinct from caller.fixture_run_id
+  join public.crm_google_accounts as account
+    on account.owner_sales_id = member.id
+    and account.fixture_run_id is not distinct from member.fixture_run_id
+  where caller.id = $1::bigint
+    and caller.user_id = $2::uuid
+    and not caller.disabled
+    and not member.disabled
+    and account.status = 'connected'
+    and account.capabilities && array[$3::text, $4::text]
+  order by member.id, account.account_id`;
+
+const timeRangeSchema = z.object({
+  timeMin: z.iso.datetime({ offset: true }),
+  timeMax: z.iso.datetime({ offset: true }),
+});
+
+const parseAvailabilityRange = (range: unknown): TimeRange => {
+  const { data } = timeRangeSchema.safeParse(range);
+  if (!data) throw new CalendarWriteError("invalid_request");
+  const startMs = Date.parse(data.timeMin);
+  const endMs = Date.parse(data.timeMax);
+  if (!(startMs < endMs)) throw new CalendarWriteError("invalid_request");
+  if (endMs - startMs > MAX_AVAILABILITY_MS) {
+    throw new CalendarWriteError("availability_window_too_long");
+  }
+  return {
+    timeMin: new Date(startMs).toISOString(),
+    timeMax: new Date(endMs).toISOString(),
+  };
+};
+
+const readBusyTimes = async (
+  accounts: readonly CalendarAccount[],
+  range: TimeRange,
+  { calendarFor }: CalendarWriterDeps,
+): Promise<BusyInterval[]> => {
+  const calendars = await Promise.all(
+    accounts.map(({ accountId, canReadFreeBusy }) =>
+      // Google does not accept the calendar.events scope for freeBusy.
+      canReadFreeBusy
+        ? calendarFor("read_calendar").readFreeBusy(accountId, range)
+        : calendarFor("write_calendar").listBusyIntervals(accountId, range),
+    ),
+  );
+  return calendars
+    .flat()
+    .map(({ start, end }) => ({ start, end }))
+    .sort((left, right) => Date.parse(left.start) - Date.parse(right.start));
+};
+
+/**
+ * Busy times of the caller and of the connected teammates in the caller's fixture
+ * run, over at most 14 days. Never tells what an event is about or who is in it.
+ */
+export const checkAvailability = async (
+  actor: unknown,
+  range: TimeRange,
+  deps: CalendarWriterDeps,
+): Promise<Availability> => {
+  const { saleId, userId } = requireHumanActor(actor);
+  const window = parseAvailabilityRange(range);
+  const { rows } = await deps.query(CALENDAR_ACCOUNTS_SQL, [
+    saleId,
+    userId,
+    GOOGLE_CAPABILITIES.read_calendar,
+    GOOGLE_CAPABILITIES.write_calendar,
+  ]);
+  const accounts = rows as CalendarAccount[];
+  const accountsOf = (salesId: number) =>
+    accounts.filter((account) => account.salesId === salesId);
+  const callerAccounts = accountsOf(saleId);
+  if (callerAccounts.length === 0) {
+    throw new CalendarWriteError("calendar_account_missing");
+  }
+  const teammateIds = [
+    ...new Set(accounts.map(({ salesId }) => salesId)),
+  ].filter((salesId) => salesId !== saleId);
+
+  const [caller, teammates] = await Promise.all([
+    readBusyTimes(callerAccounts, window, deps),
+    Promise.all(
+      teammateIds.map(async (salesId) => ({
+        salesId,
+        busy: await readBusyTimes(accountsOf(salesId), window, deps).catch(
+          () => null,
+        ),
+      })),
+    ),
+  ]);
+  return { caller, teammates };
 };
