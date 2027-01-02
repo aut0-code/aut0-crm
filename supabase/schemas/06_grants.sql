@@ -80,7 +80,7 @@ revoke all on function
   crm_private.is_aut0_app_response(jsonb),
   crm_private.call_aut0_app(text, uuid, text),
   crm_private.apply_aut0_app_progress(jsonb, bigint),
-  crm_private.clear_customer_setup_milestones()
+  crm_private.derive_customer_setup_milestones()
 from public, anon, authenticated, service_role;
 
 revoke all on function public.record_aut0_app_response(jsonb) from public, anon, authenticated, service_role;

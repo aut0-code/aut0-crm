@@ -6,7 +6,7 @@ set local timezone = 'UTC';
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(53);
+select plan(61);
 
 create function pg_temp.attempt(p_role text, p_sql text)
 returns text
@@ -348,6 +348,47 @@ select is_empty(
 update public.deals set company_id = -2, contact_ids = '{-21}' where id = -2;
 select is(
   pg_temp.milestones(-2), pg_temp.reached(0), 'a setup moved to another customer drops the milestones of the previous one'
+);
+
+create temporary table before_moves as select pg_temp.milestones(-1) as first_setup;
+update public.deals set company_id = -2, contact_ids = '{-21}' where id = -1;
+select is(
+  pg_temp.milestones(-1), pg_temp.reached(0), 'a setup moved to a customer it invited nobody for has no milestones'
+);
+set local timezone = 'Pacific/Kiritimati';
+update public.deals set company_id = -1, contact_ids = '{-11}' where id = -1;
+set local timezone = 'UTC';
+select is(pg_temp.milestones(-1), first_setup, 'a setup returned from another customer has its milestones again')
+from before_moves;
+update public.deals set company_id = null, contact_ids = '{}' where id = -1;
+select is(pg_temp.milestones(-1), pg_temp.reached(null), 'a setup without a customer has no milestones');
+update public.deals set company_id = -1, contact_ids = '{-11}' where id = -1;
+select is(pg_temp.milestones(-1), first_setup, 'a setup returned from having no customer has its milestones again')
+from before_moves;
+
+update public.deals set company_id = -2, contact_ids = '{-21}' where id = -1;
+select is(
+  pg_temp.record(:'aut0_app_v1_progress_accepted'::jsonb || '{"sequence": 12, "progress": [
+    {"contact_id": -12, "first_used_at": "2027-01-05T12:00:00Z"}
+  ]}'),
+  '-1 org-synthetic-created #12 applied', 'progress is applied while the setup is with another customer'
+);
+update public.deals set company_id = -1, contact_ids = '{-11}' where id = -1;
+select is(
+  pg_temp.milestones(-1), first_setup || '{"sequence": 12, "first_used": "2027-01-05"}',
+  'a returned setup shows progress recorded while it was away'
+)
+from before_moves;
+
+select pg_temp.invite(-2, -21, 'succeeded', '2027-01-08T00:00Z', '2027-01-08T10:00Z') \g /dev/null
+update public.deals set company_id = -1, contact_ids = '{-11}' where id = -2;
+select is(
+  pg_temp.milestones(-2), pg_temp.reached(12, '2027-01-08T09:00Z', '2027-01-08T00:00Z', '2027-01-09', '2027-01-10'),
+  'a setup that invited people for two customers shows only those of its current one'
+);
+update public.deals set company_id = -2, contact_ids = '{-21}' where id = -2;
+select is(
+  pg_temp.milestones(-2), pg_temp.reached(0), 'a setup returned to a customer without progress has no milestones yet'
 );
 
 select * from finish();

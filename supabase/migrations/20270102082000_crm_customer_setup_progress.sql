@@ -109,23 +109,29 @@ CREATE OR REPLACE FUNCTION "public"."record_aut0_app_progress"("p_response" "jso
   from crm_private.apply_aut0_app_progress(p_response) as progress;
 $$;
 
-CREATE OR REPLACE FUNCTION "crm_private"."clear_customer_setup_milestones"() RETURNS "trigger"
+CREATE OR REPLACE FUNCTION "crm_private"."derive_customer_setup_milestones"() RETURNS "trigger"
     LANGUAGE "plpgsql"
     SET "search_path" TO ''
     AS $$
 begin
-  new.invited_at := null;
-  new.accepted_at := null;
-  new.onboarded_on := null;
-  new.first_used_on := null;
+  select
+    min(invite.settled_at),
+    min(invite.accepted_at),
+    min((invite.onboarded_at at time zone 'UTC')::date),
+    min((invite.first_used_at at time zone 'UTC')::date)
+  into new.invited_at, new.accepted_at, new.onboarded_on, new.first_used_on
+  from public.crm_customer_setup_requests as invite
+  join public.crm_customers as customer on customer.id = invite.customer_id
+  where invite.setup_id = new.id and invite.customer_id = new.customer_id and invite.kind = 'invite'
+    and invite.state = 'succeeded' and customer.app_progress_seq > 0;
   return new;
 end;
 $$;
 
-create or replace trigger clear_customer_setup_milestones
+create or replace trigger derive_customer_setup_milestones
     before update of customer_id on public.crm_customer_setups
     for each row when (old.customer_id is distinct from new.customer_id)
-    execute function crm_private.clear_customer_setup_milestones();
+    execute function crm_private.derive_customer_setup_milestones();
 
 create or replace view public.crm_customer_setups_summary with (security_invoker = on) as
 select
@@ -216,7 +222,7 @@ cross join lateral (
 
 revoke all on function
   crm_private.apply_aut0_app_progress(jsonb, bigint),
-  crm_private.clear_customer_setup_milestones()
+  crm_private.derive_customer_setup_milestones()
 from public, anon, authenticated, service_role;
 
 revoke all on function public.record_aut0_app_progress(jsonb) from public, anon, authenticated, service_role;
