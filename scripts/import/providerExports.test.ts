@@ -14,6 +14,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 import { z } from "zod";
@@ -41,7 +42,11 @@ import { resolveImport } from "./resolve.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
-  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+  return {
+    ...actual,
+    readFileSync: vi.fn(actual.readFileSync),
+    realpathSync: vi.fn(actual.realpathSync),
+  };
 });
 
 vi.mock("./providerExportText.ts", async (importOriginal) => {
@@ -4604,6 +4609,102 @@ describe("i1-safety", () => {
     },
   );
 
+  describe("a Yes that reaches another practice only through other rows", () => {
+    const YES = copyOf(4, { ...NO_CHANNELS, do_not_contact: "Yes", npi: "" });
+    const noAt = (prospect_id: string, npi: string, group_name?: string) =>
+      copyOf(4, {
+        ...NO_CHANNELS,
+        prospect_id,
+        npi,
+        do_not_contact: "No",
+        group_name: group_name ?? prospects[4][4],
+      });
+    const withYes = (...rows: string[][]) => [
+      ...prospects.map((cells, row) => (row === 4 ? YES : cells)),
+      ...rows,
+    ];
+
+    it.each<[string, Partial<Sheets>]>([
+      [
+        "the NPI of another row of its ID",
+        {
+          prospects: withYes(
+            noAt("SYN-P04", "0000000202"),
+            noAt("SYN-P10", "0000000202", "Fixture Ear Clinic"),
+          ),
+        },
+      ],
+      [
+        "two NPIs and the ID between them",
+        {
+          prospects: withYes(
+            noAt("SYN-P10", "0000000213", "Fixture Ear Clinic"),
+            noAt("SYN-P11", "0000000213"),
+            noAt("SYN-P11", "0000000202"),
+            noAt("SYN-P04", "0000000202"),
+          ),
+        },
+      ],
+      [
+        "the NPI of its quarantine row",
+        {
+          prospects: withYes(
+            noAt("SYN-P10", "0000000202", "Fixture Ear Clinic"),
+          ),
+          npiQuarantine: [
+            ...npiQuarantine,
+            ["SYN-P04", "0000000202", "Mismatch"],
+          ],
+        },
+      ],
+    ])("holds the mates there, through %s", (_, sheets) => {
+      const result = convertSheets(sheets);
+
+      expect(codesOf(result, 9)).toEqual(["held_suppression"]);
+      expect(codesOf(result, 10)).toEqual(["held_suppression"]);
+      expect(Object.keys(readAnswers())).toEqual([
+        "SYN-P01",
+        "SYN-P02",
+        "SYN-P05",
+      ]);
+    });
+
+    it("does not join two IDs because both have no NPI", () => {
+      const result = convertSheets({
+        prospects: withYes(
+          noAt("SYN-P04", ""),
+          noAt("SYN-P10", "", "Fixture Ear Clinic"),
+        ),
+      });
+
+      expect(codesOf(result, 5)).toEqual(["suppression_conflict"]);
+      expect(codesOf(result, 9)).toBeUndefined();
+      expect(Object.keys(readAnswers())).toContain("SYN-P08");
+    });
+
+    it.each([
+      ["the Yes", "Testville 2", "Testville"],
+      ["the No of another ID", "Testville", "Testville 2"],
+    ])(
+      "accepts nobody when %s has an unreviewed city",
+      (_, yesCity, noCity) => {
+        const sheet = withYes(
+          noAt("SYN-P10", "0000000212", "Fixture Ear Clinic"),
+        );
+        const yesRow = { npi: "0000000212", city: yesCity };
+
+        const result = convertSheets({
+          prospects: withCells(withCells(sheet, 4, yesRow), 10, {
+            city: noCity,
+          }),
+        });
+
+        expect(codesOf(result, 5)).toContain("shared_npi");
+        expect(result.resolved.accepted).toEqual([]);
+      },
+    );
+  });
+
   it("holds the mates at both practices of a conflicting ID", () => {
     const result = convertSheets({
       prospects: [
@@ -5176,6 +5277,64 @@ describe("i1-report", () => {
         "output_not_separate in the output directory\n",
       ]);
       expect(listFiles(from)).toEqual(FILE_KEYS.map(nameOf).toSorted());
+    });
+
+    describe("through a second name that its real path does not show", () => {
+      const ALIAS = `${TOKEN}-alias`;
+
+      // Like another letter case on a volume that ignores case, or a bind mount.
+      const aliasTo = (directory: string) => {
+        const alias = path.join(root, ALIAS);
+        fs.mkdirSync(directory, { recursive: true });
+        fs.symlinkSync(directory, alias);
+        const realPath = vi.mocked(fs.realpathSync).getMockImplementation()!;
+        vi.mocked(fs.realpathSync).mockImplementation((target) =>
+          String(target).startsWith(alias)
+            ? path.join(
+                String(realPath(root)),
+                path.relative(root, String(target)),
+              )
+            : realPath(target),
+        );
+        onTestFinished(() => {
+          vi.mocked(fs.realpathSync).mockImplementation(realPath);
+        });
+        return alias;
+      };
+
+      it.each<[string, () => string, string]>([
+        ["the output directory", () => to, ""],
+        ["a directory in the output directory", () => to, "sub"],
+        ["the input directory", () => from, ""],
+      ])("refuses evidence in %s", (_, locate, below) => {
+        fs.mkdirSync(path.join(locate(), below), { recursive: true });
+        const target = path.join(aliasTo(locate()), below, "evidence.json");
+
+        const error = catchError(() =>
+          convertProviderExports({
+            inputDir: from,
+            outputDir: to,
+            evidenceFile: target,
+          }),
+        );
+
+        expect(error.code).toBe("evidence_not_separate");
+        expect(fs.existsSync(target)).toBe(false);
+        expect(fs.existsSync(path.join(to, "master.csv"))).toBe(false);
+      });
+
+      it("accepts evidence in another directory", () => {
+        const target = path.join(aliasTo(evidenceDir), "evidence.json");
+
+        convertProviderExports({
+          inputDir: from,
+          outputDir: to,
+          evidenceFile: target,
+        });
+
+        expect(listFiles(evidenceDir)).toEqual(["evidence.json"]);
+        expect(listFiles(to)).toEqual(["master.csv", "working.csv"]);
+      });
     });
 
     it("never writes evidence through a link that its path steps back out of", () => {

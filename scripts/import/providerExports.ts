@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -438,6 +439,10 @@ const readCellValue = (facts: readonly Fact[], header: CanonicalHeader) =>
 type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
 type Prospect = Carrier & {
   codes: Set<HoldCode>;
+  /** A Yes counts for every row that an ID or NPI joins to it. */
+  isSuppressed: boolean;
+  /** The joined rows disagree about that Yes. */
+  isDisputed: boolean;
   isSuppressionOnly?: true;
 };
 
@@ -591,15 +596,35 @@ const mayBeYes = (source: SourceRow) =>
 const hasSuppressionConflict = (copies: readonly SourceRow[]) =>
   copies.some(mayBeYes) && new Set(copies.map(readAnswer)).size > 1;
 
-/** A Yes counts for every row with its ID or its NPI, whatever that row answers. */
-const createSuppressedCheck = (prospects: readonly Prospect[]) => {
-  const answers = prospects.map(({ source }) => source).filter(mayBeYes);
-  const owners = new Set(answers.map(ownerOf));
-  const npis = new Set(answers.map(({ cells }) => toNpi(cells.npi)));
-  return ({ source }: Prospect) => {
-    const npi = toNpi(source.cells.npi);
-    return owners.has(ownerOf(source)) || (npi !== null && npis.has(npi));
-  };
+const listIdentities = ({ file, row, id, cells }: SourceRow) => {
+  const npi = toNpi(cells.npi);
+  return [
+    JSON.stringify(id === null ? { file, row } : { id }),
+    ...(npi === null ? [] : [JSON.stringify({ npi })]),
+  ];
+};
+
+/** The rows that share an ID or NPI with each row, directly or through other rows. */
+const groupJoinedRows = (rows: readonly SourceRow[]) => {
+  const byIdentity = Map.groupBy(
+    rows.flatMap((source) =>
+      listIdentities(source).map((identity) => ({ identity, source })),
+    ),
+    ({ identity }) => identity,
+  );
+  const groups = new Map<SourceRow, Set<SourceRow>>();
+  for (const row of rows) {
+    if (groups.has(row)) continue;
+    const group = new Set([row]);
+    // The loop also visits the rows that it adds.
+    for (const member of group) {
+      groups.set(member, group);
+      for (const identity of listIdentities(member)) {
+        byIdentity.get(identity)?.forEach(({ source }) => group.add(source));
+      }
+    }
+  }
+  return groups;
 };
 
 const differs = (a: string, b: string) =>
@@ -617,8 +642,7 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
   const practices = resolvePractices(prospects.filter(isKept));
   const findPractice = ({ source: { id } }: Prospect) =>
     id === null ? undefined : practices.get(id);
-  const isSuppressed = createSuppressedCheck(prospects);
-  const suppressed = prospects.filter(isSuppressed);
+  const suppressed = prospects.filter(({ isSuppressed }) => isSuppressed);
   const closed = new Set(suppressed.map(findPractice).filter(Boolean));
   const lost = Map.groupBy(
     suppressed
@@ -629,7 +653,7 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
     ({ name }) => name,
   );
   return (prospect: Prospect) =>
-    !isSuppressed(prospect) &&
+    !prospect.isSuppressed &&
     listChannels(prospect.source).length > 0 &&
     !closed.has(findPractice(prospect)) &&
     listNames(prospect.facts, "Practice Name").some((name) =>
@@ -698,8 +722,8 @@ const hasUnreviewedText = ({ cells }: SourceRow) =>
     ([header, isReviewed]) => cells[header] && !isReviewed(cells[header]),
   );
 
-const hidesConflictingYes = ({ source, codes }: Prospect) =>
-  codes.has("suppression_conflict") && hasUnreviewedText(source);
+const hidesDisputedYes = ({ source, isDisputed }: Prospect) =>
+  isDisputed && hasUnreviewedText(source);
 
 const findValidationCodes = (
   { source, related, codes }: Prospect,
@@ -775,8 +799,8 @@ const toSuppressionOnly = (prospect: Prospect): Prospect => {
  * be the ones that a Yes closes, and the CRM can restrict a contact that the export
  * does not. So if the import could read one of them, everybody is held, unless each of
  * them is a Yes that the resolver accepts without its unreviewed text. Everybody is
- * also held if an ID with conflicting answers has an unreviewed practice or place,
- * because nobody can be matched to it.
+ * also held if a row with a disputed Yes has an unreviewed practice or place, because
+ * nobody can be matched to it.
  */
 const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
@@ -797,7 +821,7 @@ const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const isComplete = settled.every(
     (prospect) => !isExpected(prospect) || isReadable(prospect),
   );
-  if (isComplete && !settled.some(hidesConflictingYes)) return next;
+  if (isComplete && !settled.some(hidesDisputedYes)) return next;
   return holdDependents(validated).map((prospect) =>
     isKept(prospect)
       ? { ...prospect, codes: new Set(["held_suppression" as const]) }
@@ -863,6 +887,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     };
   });
   const unverifiable = findUnverifiableChannels(carriers);
+  const joinedRows = groupJoinedRows([...prospects, ...npiQuarantine]);
 
   const decided = carriers.map((carrier): Prospect => {
     const { source, related, facts } = carrier;
@@ -889,7 +914,15 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
       ...findTextCodes([...copies, ...related]),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
-    return { ...carrier, codes };
+    const answers = [...(joinedRows.get(source) ?? [])].filter(
+      ({ file }) => file === "prospects",
+    );
+    return {
+      ...carrier,
+      codes,
+      isSuppressed: answers.some(mayBeYes),
+      isDisputed: hasSuppressionConflict(answers),
+    };
   });
 
   return holdUnvalidated(holdDependents(shareCodes(decided)));
@@ -1182,9 +1215,29 @@ const toRealPath = (target: string): string => {
   return path.join(toRealPath(parent), path.basename(absolute));
 };
 
+const listAncestors = (target: string): string[] => {
+  const parent = path.dirname(target);
+  return parent === target ? [target] : [target, ...listAncestors(parent)];
+};
+
+/**
+ * One directory can have two real paths, such as in another letter case on a volume that
+ * ignores case, or through a bind mount. Only its device and inode show that.
+ */
+const isSameDirectory = (a: string, b: string) => {
+  if (a === b) return true;
+  if (!existsSync(a) || !existsSync(b)) return false;
+  const [first, second] = [a, b].map((directory) =>
+    statSync(directory, { bigint: true }),
+  );
+  return first.dev === second.dev && first.ino === second.ino;
+};
+
 const isInside = (target: string, directory: string) => {
-  const relative = path.relative(toRealPath(directory), toRealPath(target));
-  return relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative);
+  const realDirectory = toRealPath(directory);
+  return listAncestors(toRealPath(target)).some((ancestor) =>
+    isSameDirectory(ancestor, realDirectory),
+  );
 };
 
 // An error names these instead of their paths, which are private.

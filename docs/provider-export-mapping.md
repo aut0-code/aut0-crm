@@ -157,8 +157,8 @@ A `Yes` in `do_not_contact` is never lost without a hold:
 - **Only `prospects.csv` decides it.** The working list, profiles, firm links and quarantine can neither set nor clear it. It also stays if the prospect has blank fields.
 - **Nothing in the output permits a send.** `rank`, `Did we reach out to them?` and `Do we know them?` never change Do Not Contact. Only the CRM's `contact_outreach_eligibility` view says who can be reached.
 - **A conflict is never settled by guessing.** If the rows of one ID answer `Yes` and No, `Yes` and blank, or `Yes` and something unreadable, all of them are held as `suppression_conflict`. An answer other than Yes, No or blank counts as a possible `Yes`. A No and a blank are not such a conflict. The resolver rejects them as `conflicting_source_id`.
-- **A possible `Yes` counts for every row with its ID or its NPI**, also for a row that answers No. So it protects the colleagues at each practice that any of those rows names, as `held_suppression`.
-- **An unreviewed practice of a conflicting ID stops the import.** If a row of it has a practice, city or state without the [right form](#practices-firms-and-places), nobody can be matched to it, so everybody else is held as `held_suppression`.
+- **A possible `Yes` counts for every row that an ID or NPI joins to it**, also for a row that answers No. The join can pass through several rows of `prospects.csv` and `npi_quarantine.csv`: if one row of an ID has the `Yes` and another has the NPI, the `Yes` also counts for other IDs with that NPI. A blank ID or NPI joins nothing. So the `Yes` protects the colleagues at each practice that any of those rows names, as `held_suppression`.
+- **An unreviewed practice in a conflict stops the import.** If joined rows disagree about a `Yes`, of one ID or of several, and one of them has a practice, city or state without the [right form](#practices-firms-and-places), nobody can be matched to it, so everybody else is held as `held_suppression`.
 
 For a phone or email that the `Yes` shares:
 
@@ -172,7 +172,7 @@ An RCM firm does not pass a `Yes` on to its other clients.
 
 ### Review
 
-`convertProviderExports` returns a `review` list with the `file`, the `row` and the `codes` of each flagged row, never an ID or a cell value. It is private, so the command prints only the counts.
+`convertProviderExports` returns a `review` list with the `file`, the `row` and the `codes` of each flagged row, never an ID or a cell value. The [evidence](#reconciliation-and-evidence) shows the same: the counts by file in `exceptions`, and the file, row and codes of each flagged row in `reconciliation`.
 
 | Code | Meaning |
 | --- | --- |
@@ -348,7 +348,7 @@ The evidence has only these fields:
 | `held` | The converter holds the row or its prospect. A matched row of `npi_quarantine.csv` is `held` as `quarantined`. |
 | `unmatched` | The row has no key or matches no prospect, and is not held. |
 
-The codes are the converter's and the resolver's. The three `*_pending_review` codes count IDs, not rows, so they are only in `exceptions`. A `Yes` that is [written without its unreviewed text](#a-yes-with-unreviewed-text) is `accepted` with the code `unreviewed_text`.
+The codes are the converter's and the resolver's. The three `*_pending_review` codes do not count rows, so they are only in `exceptions`. `summary_pending_review` and `specialty_pending_review` count each ID once. `source_pending_review` counts each different failed value of an ID, so one ID with three of them counts as 3. A `Yes` that is [written without its unreviewed text](#a-yes-with-unreviewed-text) is `accepted` with the code `unreviewed_text`.
 
 To keep the evidence apart from the private files, give a third argument. The command then prints nothing:
 
@@ -356,7 +356,7 @@ To keep the evidence apart from the private files, give a third argument. The co
 node scripts/import/providerExports.ts <inputDir> <outputDir> <evidenceFile>
 ```
 
-The file must be new, its directory must exist, and it must not be in the input or output directory, also not through a link. Only its owner can read it. If you redirect the printed evidence instead, the command cannot check where it goes.
+The file must be new, its directory must exist, and it must not be in the input or output directory. The command also finds these directories through a link, a bind mount or another letter case of their name. Only its owner can read it. If you redirect the printed evidence instead, the command cannot check where it goes.
 
 ## Limits
 
