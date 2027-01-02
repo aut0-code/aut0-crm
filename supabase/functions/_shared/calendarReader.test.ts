@@ -10,6 +10,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ACCOUNT_ID = "a".repeat(64);
 const INITIAL_TOKEN = "synthetic-access-1";
 const REFRESHED_TOKEN = "synthetic-access-2";
+const MEET_URL = "https://meet.google.com/abc-defg-hij";
 const PRIVATE_MARKER = "synthetic private agenda";
 const STORED_TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]+$/;
 const MAX_TOKEN_LENGTH = 1024;
@@ -23,7 +24,12 @@ const buildMeeting = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
   status: "confirmed",
   updated: daysFromNow(-1),
+  summary: "Synthetic intro call",
   htmlLink: `https://www.google.com/calendar/event?eid=${id}`,
+  hangoutLink: MEET_URL,
+  conferenceData: {
+    entryPoints: [{ entryPointType: "video", uri: MEET_URL }],
+  },
   start: { dateTime: daysFromNow(1), timeZone: "UTC" },
   end: { dateTime: daysFromNow(1.5), timeZone: "UTC" },
   organizer: { email: "owner@example.invalid", self: true },
@@ -36,9 +42,16 @@ const buildMeeting = (id: string, overrides: Record<string, unknown> = {}) => ({
 
 const withPrivateFields = (meeting: ReturnType<typeof buildMeeting>) => ({
   ...meeting,
-  summary: PRIVATE_MARKER,
   description: PRIVATE_MARKER,
   location: PRIVATE_MARKER,
+  conferenceData: {
+    ...meeting.conferenceData,
+    notes: PRIVATE_MARKER,
+    entryPoints: meeting.conferenceData.entryPoints.map((entryPoint) => ({
+      ...entryPoint,
+      passcode: PRIVATE_MARKER,
+    })),
+  },
   organizer: { ...meeting.organizer, displayName: PRIVATE_MARKER },
   attendees: meeting.attendees.map((guest) => ({
     ...guest,
@@ -232,7 +245,7 @@ describe("first run", () => {
       "https://www.googleapis.com/calendar/v3/calendars/primary/events",
     );
     expect(params.fields).toBe(
-      "timeZone,nextPageToken,nextSyncToken,items(id,recurringEventId,status,visibility,updated,recurrence,htmlLink,start,end,organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted)",
+      "timeZone,nextPageToken,nextSyncToken,items(id,recurringEventId,status,visibility,updated,recurrence,summary,htmlLink,hangoutLink,start,end,conferenceData(entryPoints(entryPointType,uri)),organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted)",
     );
     expect(authorization).toBe(`Bearer ${INITIAL_TOKEN}`);
     expect(redirect).toBe("error");
