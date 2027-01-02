@@ -5,7 +5,7 @@ set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(71);
+select plan(103);
 
 create function pg_temp.attempt(p_role text, p_sql text, p_user_id uuid default null, p_app_metadata jsonb default '{}')
 returns text
@@ -71,7 +71,9 @@ from (values
   (-19, -19, 'open', true, '{"selected_contact_ids": [-191]}'),
   (-20, -20, 'open', true, '{"selected_contact_ids": ["-201"]}'),
   (-21, -21, 'open', true, '{"selected_contact_ids": [-211, -212, -213]}'),
-  (-22, -22, 'open', true, '{"selected_contact_ids": [-221, -222, -223]}')
+  (-22, -22, 'open', true, '{"selected_contact_ids": [-221, -222, -223]}'),
+  (-23, -23, 'open', true, '{"selected_contact_ids": [-231, -232, -233]}'),
+  (-24, -24, 'open', true, '{"selected_contact_ids": [-241]}')
 ) as listed(id, customer_id, status, is_linked, draft);
 insert into public.companies (id, name, logo, fixture_run_id)
 select id, 'Synthetic Practice ' || id, '{}', run_id from setup_case;
@@ -107,6 +109,18 @@ as $$
     'select string_agg(concat_ws('' '', sent.contact_id, sent.state, ''#'' || sent.attempt, sent.failure_code,
        case when sent.replayed then ''replayed'' end), '', '')
      from public.send_customer_setup_invitations(%L, %L, %L) as sent', p_key, p_setup_id, p_version
+  ), user_id, claims)
+  from people where name = p_person;
+$$;
+
+create function pg_temp.retry(p_key text, p_setup_id bigint, p_contact_id bigint, p_person text default 'approver')
+returns text
+language sql
+as $$
+  select pg_temp.attempt('authenticated', format(
+    'select string_agg(concat_ws('' '', retried.contact_id, retried.state, ''#'' || retried.attempt, retried.failure_code,
+       case when retried.replayed then ''replayed'' end), '', '')
+     from public.retry_customer_setup_invitation(%L, %L, %L) as retried', p_key, p_setup_id, p_contact_id
   ), user_id, claims)
   from people where name = p_person;
 $$;
@@ -436,6 +450,111 @@ select is(
   '-224 succeeded 1 sent, -223 succeeded 1 sent, -222 failed 1 sent, -222 succeeded 1 sent, -221 pending 2 sent',
   'only the pending invitation of the returning customer is resent'
 );
+
+select pg_temp.script('immediate', :'aut0_app_v1_invite_sent');
+select pg_temp.script('immediate', :'aut0_app_v1_invite_failed');
+select pg_temp.script('delayed', :'aut0_app_v1_invite_sent');
+select is(
+  pg_temp.send('retry-send', -23), '-233 succeeded #1, -232 failed #1 recipient_unavailable, -231 pending #1',
+  'three selected people have three outcomes before a retry'
+);
+update public.crm_customer_setup_requests set settled_at = '2026-01-02' where setup_id = -23 and state <> 'pending';
+create temporary view retry_requests as
+select request.*, script.calls
+from public.crm_customer_setup_requests as request
+left join crm_private.aut0_app_simulator as script using (request_id)
+where request.setup_id in (-22, -23);
+create temporary table retry_requests_before as select * from retry_requests;
+
+select pg_temp.script('immediate', :'aut0_app_v1_invite_sent');
+select is(pg_temp.retry('refused', setup_id, contact_id, person), expected, label)
+from (values
+  (1, -23, -233, 'approver', '22023 crm_setup_invitation_sent', 'retrying a succeeded invitation is refused'),
+  (2, -23, -231, 'approver', '22023 crm_setup_invitation_pending', 'retrying a pending invitation is refused'),
+  (3, -23, -234, 'approver', '22023 crm_setup_invitation_not_found', 'retrying a person nobody invited is refused'),
+  (4, -23, null, 'approver', '22023', 'retrying a missing person is refused'),
+  (5, -22, -222, 'approver', '22023 crm_setup_invitation_customer_changed',
+    'retrying a person since invited for another customer of the setup is refused'),
+  (6, -23, -232, 'approver of another run', '22023 crm_customer_setup_not_found', 'a retry from another run is refused'),
+  (7, -23, -232, 'member', '42501 crm_setup_invitation_forbidden', 'a member who is not an approver cannot retry'),
+  (8, -23, -232, 'revoked approver', '42501 crm_setup_invitation_forbidden', 'a revoked approver cannot retry'),
+  (9, -23, -232, 'agent token', '42501 crm_setup_invitation_forbidden', 'an agent token cannot retry'),
+  (10, -23, -232, 'agent account', '42501 crm_setup_invitation_forbidden', 'an agent account cannot retry')
+) as refusal(position, setup_id, contact_id, person, expected, label)
+order by position;
+select is(
+  pg_temp.attempt(role, 'select state from public.retry_customer_setup_invitation(''refused'', -23, -232)'), '42501',
+  role || ' cannot retry an invitation'
+)
+from unnest(array['anon', 'service_role']) as role;
+select set_eq(
+  'select * from retry_requests', 'select * from retry_requests_before', 'a refused retry changes and calls nothing'
+);
+select is_empty(
+  $$select request_key from public.crm_request_keys where operation = 'retry_customer_setup_invitation'$$,
+  'a refused retry records no key'
+);
+
+select is(pg_temp.retry('retry-1', -23, -232), '-232 succeeded #2', 'a failed invitation is retried as the next attempt');
+select is(
+  pg_temp.calls(-23), '-233 succeeded 1 sent, -232 failed 1 sent, -232 succeeded 1 sent, -231 pending 1 sent',
+  'a retry adds one request and sends it once'
+);
+select is(pg_temp.retry('retry-1', -23, -232), '-232 succeeded #2 replayed', 'the same key replays the retried attempt');
+select is(pg_temp.retry('retry-1', -23, -233), '23505 crm_request_key_conflict', 'a retry key cannot carry another person');
+select is(
+  pg_temp.retry('retry-2', -23, -232), '22023 crm_setup_invitation_sent', 'a second key cannot retry a retried invitation'
+);
+select is(
+  pg_temp.calls(-23), '-233 succeeded 1 sent, -232 failed 1 sent, -232 succeeded 1 sent, -231 pending 1 sent',
+  'a replay or a second key adds and sends nothing'
+);
+select set_eq(
+  'select * from retry_requests where (contact_id, attempt) <> (-232, 2)', 'select * from retry_requests_before',
+  'a retry leaves every earlier request and its calls unchanged'
+);
+select is(
+  pg_temp.summary(-23),
+  jsonb_build_array(
+    pg_temp.entry(-233, 'succeeded', null, '2026-01-02'), pg_temp.entry(-232, 'succeeded') || '{"attempt": 2}',
+    pg_temp.entry(-231, 'pending')
+  ),
+  'the summary still lists three people, with the retried one succeeded'
+);
+update public.crm_customer_setups set customer_id = -24 where id = -23;
+select is(
+  pg_temp.retry('retry-1', -23, -232), '22023 crm_customer_setup_conflict', 'a retry key does not replay for another customer'
+);
+
+select pg_temp.script('immediate', :'aut0_app_v1_invite_failed') from generate_series(1, 2);
+select is(
+  pg_temp.send('retry-send-2', -24), '-241 failed #1 recipient_unavailable', 'the only selected person has a failed invitation'
+);
+select is(
+  pg_temp.retry('retry-failed', -24, -241), '-241 failed #2 recipient_unavailable', 'a retry can fail again'
+);
+update public.crm_customer_setups set status = 'needs_confirmation' where id = -24;
+select is(
+  pg_temp.retry('retry-closed', -24, -241), '22023 crm_customer_setup_not_ready', 'a retry needs a confirmed customer'
+);
+update public.crm_customer_setups set status = 'open' where id = -24;
+update public.crm_customers set app_org_id = null, app_linked_at = null where id = -24;
+select is(
+  pg_temp.retry('retry-closed', -24, -241), '22023 crm_setup_invitation_not_linked', 'a retry needs a linked customer'
+);
+update public.crm_customers set app_org_id = 'org-synthetic-24', app_linked_at = now() where id = -24;
+insert into public.contact_restrictions (contact_id, source, reason_code) values (-241, 'manual', 'requested');
+select is(
+  pg_temp.retry('retry-restricted', -24, -241), '-241 blocked #3 contact_restricted',
+  'a person restricted since the failure is blocked'
+);
+select is(
+  pg_temp.retry('retry-blocked', -24, -241), '22023 crm_setup_invitation_blocked', 'retrying a blocked invitation is refused'
+);
+select is(
+  pg_temp.calls(-24), '-241 failed 1 sent, -241 failed 1 sent, -241 blocked 0 sent', 'a blocked retry is never sent'
+);
+select is(pg_temp.outbound(), counts, 'retrying adds no user invitation, delivery or HTTP request') from outbound_before;
 
 select * from finish();
 rollback;

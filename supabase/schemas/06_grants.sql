@@ -95,6 +95,10 @@ revoke all on function public.send_customer_setup_invitations(text, bigint, inte
 from public, anon, authenticated, service_role;
 grant execute on function public.send_customer_setup_invitations(text, bigint, integer) to authenticated;
 
+revoke all on function public.retry_customer_setup_invitation(text, bigint, bigint)
+from public, anon, authenticated, service_role;
+grant execute on function public.retry_customer_setup_invitation(text, bigint, bigint) to authenticated;
+
 revoke all on function crm_private.enforce_account_link_scope() from public, anon, authenticated, service_role;
 
 revoke all on function crm_private.is_valid_audit_reason(text) from public, anon;
