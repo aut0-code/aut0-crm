@@ -1871,6 +1871,8 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_account_run_id text;
 begin
   if not exists (
     select 1
@@ -1881,6 +1883,25 @@ begin
       and draft.current_revision_id is not distinct from new.parent_revision_id
   ) then
     raise exception using errcode = '42501', message = 'an outreach revision must follow the current one';
+  end if;
+
+  if new.sender_account_id is null then
+    return new;
+  end if;
+  if not exists (
+    select 1 from public.crm_outreach_drafts as draft where draft.id = new.draft_id and draft.channel = 'email'
+  ) then
+    raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
+  end if;
+  select account.fixture_run_id into v_account_run_id
+  from public.crm_google_accounts as account
+  where account.account_id = new.sender_account_id
+  for key share;
+  if not found then
+    raise exception 'Missing parent reference to public.crm_google_accounts' using errcode = '23503';
+  end if;
+  if v_account_run_id is distinct from new.fixture_run_id then
+    raise exception 'Cross-scope reference to public.crm_google_accounts' using errcode = '42501';
   end if;
   return new;
 end;
@@ -1928,6 +1949,7 @@ $$;
 create or replace function crm_private.parse_outreach_recipients(
   p_channel text,
   p_recipients jsonb,
+  p_sender_account_id text default null,
   out recipients jsonb,
   out content_hash text
 )
@@ -1964,7 +1986,9 @@ begin
       select count(distinct entry -> 'contact_id') from jsonb_array_elements(p_recipients) as entries(entry)
     )
   end;
-  if v_is_valid is not true then
+  if v_is_valid is not true
+    or (p_sender_account_id is not null and (p_channel <> 'email' or p_sender_account_id !~ '^[0-9a-f]{64}$'))
+  then
     raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
   end if;
 
@@ -1983,9 +2007,11 @@ begin
   into recipients
   from jsonb_array_elements(p_recipients) as entries(entry);
 
-  content_hash := encode(extensions.digest(convert_to(
-    jsonb_build_object('channel', p_channel, 'recipients', recipients)::text, 'UTF8'
-  ), 'sha256'), 'hex');
+  -- Without an inbox the key is absent, not null, so the hashes that approvals already hold stay valid.
+  content_hash := encode(extensions.digest(convert_to((
+    jsonb_build_object('channel', p_channel, 'recipients', recipients)
+      || case when p_sender_account_id is null then '{}' else jsonb_build_object('sender_account_id', p_sender_account_id) end
+  )::text, 'UTF8'), 'sha256'), 'hex');
 end;
 $$;
 
@@ -2019,7 +2045,8 @@ $$;
 create or replace function crm_private.append_outreach_revision(
   p_draft public.crm_outreach_drafts,
   p_recipients jsonb,
-  p_content_hash text
+  p_content_hash text,
+  p_sender_account_id text default null
 )
 returns public.crm_outreach_draft_revisions
 language plpgsql
@@ -2031,10 +2058,11 @@ declare
 begin
   insert into public.crm_outreach_draft_revisions (
     draft_id, revision_number, parent_revision_id, content_hash, recipient_count,
-    actor_type, actor_id, actor_sales_id, fixture_run_id
+    actor_type, actor_id, actor_sales_id, fixture_run_id, sender_account_id
   ) values (
     p_draft.id, p_draft.current_revision_number + 1, p_draft.current_revision_id, p_content_hash,
-    jsonb_array_length(p_recipients), v_actor.actor_type, v_actor.actor_id, v_actor.actor_sales_id, p_draft.fixture_run_id
+    jsonb_array_length(p_recipients), v_actor.actor_type, v_actor.actor_id, v_actor.actor_sales_id, p_draft.fixture_run_id,
+    p_sender_account_id
   )
   returning * into v_revision;
 
@@ -2074,13 +2102,16 @@ declare
   v_draft public.crm_outreach_drafts;
 begin
   if jsonb_typeof(p_draft) is distinct from 'object'
-    or p_draft - array['channel', 'recipients'] <> '{}'
+    or p_draft - array['channel', 'recipients', 'sender_account_id'] <> '{}'
     or jsonb_typeof(p_draft -> 'channel') <> 'string'
+    or jsonb_typeof(p_draft -> 'sender_account_id') not in ('string', 'null')
   then
     raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
   end if;
   v_channel := coalesce(p_draft ->> 'channel', 'email');
-  v_parsed := crm_private.parse_outreach_recipients(v_channel, p_draft -> 'recipients');
+  v_parsed := crm_private.parse_outreach_recipients(
+    v_channel, p_draft -> 'recipients', p_draft ->> 'sender_account_id'
+  );
 
   insert into public.crm_outreach_drafts (
     channel, created_by_actor_type, created_by_actor_id, created_by_sales_id, fixture_run_id
@@ -2097,14 +2128,17 @@ begin
 
   return query
   select revision.draft_id, revision.id, revision.revision_number, revision.content_hash, revision.recipient_count
-  from crm_private.append_outreach_revision(v_draft, v_parsed.recipients, v_parsed.content_hash) as revision;
+  from crm_private.append_outreach_revision(
+    v_draft, v_parsed.recipients, v_parsed.content_hash, p_draft ->> 'sender_account_id'
+  ) as revision;
 end;
 $$;
 
 create or replace function public.revise_outreach_draft(
   p_draft_id bigint,
   p_expected_revision_id bigint,
-  p_recipients jsonb
+  p_recipients jsonb,
+  p_sender_account_id text default null
 )
 returns table (
   draft_id bigint,
@@ -2122,6 +2156,8 @@ declare
   v_is_member constant boolean := crm_private.current_request_principal() like 'user:%';
   v_parsed record;
   v_draft public.crm_outreach_drafts;
+  v_current public.crm_outreach_draft_revisions;
+  v_sender_account_id text;
 begin
   if p_draft_id is null or p_expected_revision_id is null then
     raise exception using errcode = '22023', message = 'invalid outreach draft', hint = 'crm_draft_invalid';
@@ -2140,12 +2176,13 @@ begin
     raise exception using errcode = '40001', message = 'stale draft revision', hint = 'crm_draft_stale_revision';
   end if;
 
-  v_parsed := crm_private.parse_outreach_recipients(v_draft.channel, p_recipients);
-  if v_parsed.content_hash = (
-    select current_revision.content_hash
-    from public.crm_outreach_draft_revisions as current_revision
-    where current_revision.id = v_draft.current_revision_id
-  ) then
+  select * into v_current
+  from public.crm_outreach_draft_revisions as current_revision
+  where current_revision.id = v_draft.current_revision_id;
+  v_sender_account_id := coalesce(p_sender_account_id, v_current.sender_account_id);
+
+  v_parsed := crm_private.parse_outreach_recipients(v_draft.channel, p_recipients, v_sender_account_id);
+  if v_parsed.content_hash = v_current.content_hash then
     raise exception using errcode = '22023', message = 'outreach draft is unchanged', hint = 'crm_draft_unchanged';
   end if;
 
@@ -2153,7 +2190,9 @@ begin
   select
     revision.draft_id, revision.id, revision.revision_number, revision.parent_revision_id,
     revision.content_hash, revision.recipient_count
-  from crm_private.append_outreach_revision(v_draft, v_parsed.recipients, v_parsed.content_hash) as revision;
+  from crm_private.append_outreach_revision(
+    v_draft, v_parsed.recipients, v_parsed.content_hash, v_sender_account_id
+  ) as revision;
 end;
 $$;
 
@@ -2668,8 +2707,10 @@ declare
   v_settled constant text[] := array['state', 'failure_code', 'settled_at'];
 begin
   if tg_op = 'UPDATE' then
-    if old.state = 'claimed'
-      and new.state in ('sent', 'failed', 'reconciling')
+    if (
+        (old.state = 'claimed' and new.state in ('sent', 'failed', 'reconciling'))
+        or (old.state = 'reconciling' and new.state = 'sent')
+      )
       and to_jsonb(new) - v_settled = to_jsonb(old) - v_settled
     then
       return new;
@@ -2686,7 +2727,8 @@ $$;
 create or replace function public.claim_delivery_attempt(
   p_draft_id bigint,
   p_revision_id bigint,
-  p_content_hash text
+  p_content_hash text,
+  p_contact_id bigint default null
 )
 returns table (attempt_id bigint, state text, is_new boolean)
 language plpgsql
@@ -2695,6 +2737,7 @@ set search_path = ''
 as $$
 declare
   v_revision public.crm_outreach_draft_revisions;
+  v_contact_id bigint;
 begin
   -- Waits for a revision in progress, so the approval read below sees the draft it leaves.
   perform 1 from public.crm_outreach_drafts where id = p_draft_id for share;
@@ -2713,16 +2756,37 @@ begin
       hint = 'crm_delivery_not_approved';
   end if;
 
+  if p_contact_id is null and v_revision.recipient_count > 1 then
+    raise exception using
+      errcode = '22023',
+      message = 'name the recipient of a draft with more than one',
+      hint = 'crm_delivery_recipient_required';
+  end if;
+  select recipient.contact_id into v_contact_id
+  from public.crm_outreach_draft_recipients as recipient
+  where recipient.revision_id = v_revision.id
+    and (p_contact_id is null or recipient.contact_id = p_contact_id);
+  if not found then
+    raise exception using
+      errcode = '22023',
+      message = 'the contact is not a recipient of this revision',
+      hint = 'crm_delivery_recipient_not_found';
+  end if;
+
   begin
     return query
-    insert into public.crm_delivery_attempts as attempt (draft_id, revision_id, content_hash, state, fixture_run_id)
-    values (v_revision.draft_id, v_revision.id, v_revision.content_hash, 'claimed', v_revision.fixture_run_id)
+    insert into public.crm_delivery_attempts as attempt (
+      draft_id, revision_id, contact_id, content_hash, state, fixture_run_id
+    )
+    values (
+      v_revision.draft_id, v_revision.id, v_contact_id, v_revision.content_hash, 'claimed', v_revision.fixture_run_id
+    )
     returning attempt.id, attempt.state, true;
   exception when unique_violation then
     return query
     select attempt.id, attempt.state, false
     from public.crm_delivery_attempts as attempt
-    where attempt.revision_id = v_revision.id and attempt.state <> 'failed';
+    where attempt.revision_id = v_revision.id and attempt.contact_id = v_contact_id and attempt.state <> 'failed';
     -- No live attempt is visible: it failed meanwhile, or this snapshot predates it.
     if not found then
       raise;

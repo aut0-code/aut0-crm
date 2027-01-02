@@ -26,9 +26,12 @@ type CanonicalHeader =
   | (typeof SOURCE_MAPPING)[SheetName][number]["header"]
   | typeof TEXT_REMOVED_HEADER;
 
+type ReviewCode = "undated_outreach" | "unlinked_source";
+
 type SourceColumn =
   | { header: string; use: "key" | "map"; to: readonly CanonicalHeader[] }
-  | { header: string; use: "check" | "exclude"; why: string };
+  | { header: string; use: "check" | "exclude"; why: string }
+  | { header: string; use: "review"; code: ReviewCode; why: string };
 
 const map = (header: string, ...to: CanonicalHeader[]): SourceColumn => ({
   header,
@@ -40,6 +43,11 @@ const exclude = (header: string, why: string): SourceColumn => ({
   use: "exclude",
   why,
 });
+const review = (
+  header: string,
+  code: ReviewCode,
+  why: string,
+): SourceColumn => ({ header, use: "review", code, why });
 const PROSPECT_KEY: SourceColumn = {
   header: "prospect_id",
   use: "key",
@@ -47,7 +55,7 @@ const PROSPECT_KEY: SourceColumn = {
 };
 
 export const PROVIDER_EXPORT_MAPPING = {
-  version: 1,
+  version: 2,
   canonicalVersion: SOURCE_MAPPING.version,
   files: {
     prospects: {
@@ -74,7 +82,11 @@ export const PROVIDER_EXPORT_MAPPING = {
       columns: [
         PROSPECT_KEY,
         map("rank", "Working Priority"),
-        exclude("Did we reach out to them?", "Undated, so not an outreach."),
+        review(
+          "Did we reach out to them?",
+          "undated_outreach",
+          "Has no date, channel or outcome.",
+        ),
         map("Do we know them?", "Known Relationship"),
       ],
     },
@@ -83,7 +95,7 @@ export const PROVIDER_EXPORT_MAPPING = {
       columns: [
         PROSPECT_KEY,
         map("profile_summary", "Sales Profile"),
-        exclude("research_source", "Research Source describes the prospect."),
+        map("research_source", "Research Source"),
       ],
     },
     firmLinks: {
@@ -120,10 +132,11 @@ const LABELLED_HEADERS: readonly string[] = [
   "firm_name",
 ];
 
-const RESEARCH_HEADERS: readonly CanonicalHeader[] = [
+const COMBINED_HEADERS: readonly CanonicalHeader[] = [
   "Sales Profile",
   "Research Source",
 ];
+const COMBINED_SEPARATOR = " | ";
 
 const BLANK_UNLESS: Partial<
   Record<CanonicalHeader, (value: string) => boolean>
@@ -195,6 +208,8 @@ type HoldCode =
   | "held_suppression"
   | "held_prospect";
 
+type Fact = { to: CanonicalHeader; value: string };
+
 type SourceRow = {
   file: FileKey;
   row: number;
@@ -202,12 +217,14 @@ type SourceRow = {
   cells: Record<string, string>;
   missingLabels: string[];
   isSensitive: boolean;
+  rawResearch: Fact[];
   failedSourceDigest: string | null;
 };
 
-type Fact = { to: CanonicalHeader; value: string };
 type RowEvent = { file: FileKey; code: string };
-type Held = { file: FileKey; row: number; codes: HoldCode[] };
+type Flagged<Code> = { file: FileKey; row: number; codes: Code[] };
+type Held = Flagged<HoldCode>;
+type Review = Flagged<ReviewCode>;
 
 type PendingReview<Field extends string> = {
   prospectId: string;
@@ -318,6 +335,11 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
   const outputIndexes = columnsOf(file)
     .filter((column) => "to" in column)
     .map(({ header }) => headers.indexOf(header));
+  const combinedColumns = columnsOf(file).flatMap((column) =>
+    "to" in column && COMBINED_HEADERS.includes(column.to[0])
+      ? [{ to: column.to[0], index: headers.indexOf(column.header) }]
+      : [],
+  );
   return sheet.flatMap((values, index) => {
     if (index === 0 || values.every((value) => !value)) return [];
     const read = (header: string) => values[headers.indexOf(header)];
@@ -334,7 +356,7 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
       ]),
     );
     const { failedSourceDigest, ...checkedCells } =
-      file === "prospects"
+      file === "prospects" || file === "profiles"
         ? checkSource(data[index][headers.indexOf("research_source")])
         : { failedSourceDigest: null };
     const id = cells.prospect_id || null;
@@ -349,6 +371,12 @@ const readRows = (file: FileKey, bytes: Uint8Array): SourceRow[] => {
         cells: { ...cells, ...checkedCells },
         missingLabels,
         isSensitive,
+        rawResearch: combinedColumns
+          .map(({ to, index: column }) => ({
+            to,
+            value: data[index][column].replace(/^ +| +$/g, ""),
+          }))
+          .filter(({ value }) => value.trim() !== ""),
         failedSourceDigest,
       },
     ];
@@ -385,8 +413,16 @@ const isRepresentableLink = ({ cells }: SourceRow) =>
 const readValues = (facts: readonly Fact[], header: CanonicalHeader) =>
   listDistinct(
     facts.filter(({ to }) => to === header).map(({ value }) => value),
-    RESEARCH_HEADERS.includes(header) ? toResearchKey : normalize,
+    COMBINED_HEADERS.includes(header) ? toResearchKey : normalize,
   );
+
+const readCombined = (facts: readonly Fact[], header: CanonicalHeader) =>
+  readValues(facts, header).join(COMBINED_SEPARATOR);
+
+const readCellValue = (facts: readonly Fact[], header: CanonicalHeader) =>
+  COMBINED_HEADERS.includes(header)
+    ? readCombined(facts, header)
+    : (readValues(facts, header)[0] ?? "");
 
 type Carrier = { source: SourceRow; related: SourceRow[]; facts: Fact[] };
 type Prospect = Carrier & {
@@ -401,7 +437,11 @@ const findOwnCodes = (
 ): HoldCode[] => {
   const repeated = SOURCE_MAPPING.master
     .map(({ header }) => header)
-    .filter((header) => readValues(facts, header).length > 1);
+    .filter(
+      (header) =>
+        !COMBINED_HEADERS.includes(header) &&
+        readValues(facts, header).length > 1,
+    );
   return [
     ...(splitName(cells.provider_name) ? [] : ["ambiguous_name" as const]),
     ...repeated.map((header) =>
@@ -413,8 +453,40 @@ const findOwnCodes = (
   ];
 };
 
-const findTextCodes = ({ source, related }: Carrier): HoldCode[] =>
-  [source, ...related].some(({ isSensitive }) => isSensitive)
+const toRawResearchKey = (raw: string) => toResearchKey(collapseSpaces(raw));
+
+/** Two spellings of one value are never a pair, but each one pairs with the others. */
+const listOrderedPairs = (values: readonly string[]) =>
+  values.flatMap((first) =>
+    values
+      .filter((second) => toRawResearchKey(second) !== toRawResearchKey(first))
+      .map((second) => [first, second]),
+  );
+
+/** Reads raw cells, because a split link must never be joined and decoded. */
+const isSensitiveTogether = (
+  rows: readonly SourceRow[],
+  header: CanonicalHeader,
+) => {
+  const values = listDistinct(
+    rows
+      .flatMap(({ rawResearch }) => rawResearch)
+      .filter(({ to }) => to === header)
+      .map(({ value }) => value),
+    (value) => value,
+  );
+  const distinct = listDistinct(values, toRawResearchKey);
+  return (
+    distinct.length > 1 &&
+    [distinct, ...listOrderedPairs(values)].some((parts) =>
+      isSensitiveText(parts.join(COMBINED_SEPARATOR)),
+    )
+  );
+};
+
+const findTextCodes = (rows: readonly SourceRow[]): HoldCode[] =>
+  rows.some(({ isSensitive }) => isSensitive) ||
+  COMBINED_HEADERS.some((header) => isSensitiveTogether(rows, header))
     ? ["sensitive_text"]
     : [];
 
@@ -742,6 +814,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     [...working, ...profiles, ...firmLinks],
     ({ id }) => id,
   );
+  const byOwner = Map.groupBy(prospects, ownerOf);
   const byNpi = Map.groupBy(prospects, ({ cells }) => toNpi(cells.npi));
   const quarantinedIds = new Set(npiQuarantine.map(({ id }) => id));
   const quarantinedNpis = new Set(
@@ -776,7 +849,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
-      ...findTextCodes(carrier),
+      ...findTextCodes([...(byOwner.get(ownerOf(source)) ?? []), ...related]),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
     return { ...carrier, codes };
@@ -797,7 +870,7 @@ const toCanonicalCsv = (
     ...(isTextRemoved ? [TEXT_REMOVED_HEADER] : []),
   ];
   const rows = records
-    .map((facts) => headers.map((header) => readValues(facts, header)[0] ?? ""))
+    .map((facts) => headers.map((header) => readCellValue(facts, header)))
     .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
   return `${Papa.unparse([headers, ...rows], { newline: "\n" })}\n`;
 };
@@ -852,7 +925,7 @@ const listPendingReview = <Field extends string>(
 ): PendingReview<Field>[] => {
   const digests = new Map(
     kept.flatMap(({ source: { id }, facts }) => {
-      const [value] = readValues(facts, header);
+      const value = readCellValue(facts, header);
       return id !== null && value && !isWritable(header, value)
         ? [[id, digest(value)] as const]
         : [];
@@ -869,19 +942,54 @@ const listPendingReview = <Field extends string>(
 
 const listSources = (kept: readonly Prospect[]): SourcePendingReview[] => {
   const references = new Map(
-    kept.flatMap(({ source: { id, failedSourceDigest } }) => {
-      if (id === null || failedSourceDigest === null) return [];
-      const reference: SourcePendingReview = {
-        prospectId: id,
-        field: "research_source",
-        digest: failedSourceDigest,
-      };
-      return [[JSON.stringify(reference), reference] as const];
-    }),
+    kept.flatMap(({ source, related }) =>
+      [source, ...related].flatMap(({ id, failedSourceDigest }) => {
+        if (id === null || failedSourceDigest === null) return [];
+        const reference: SourcePendingReview = {
+          prospectId: id,
+          field: "research_source",
+          digest: failedSourceDigest,
+        };
+        return [[JSON.stringify(reference), reference] as const];
+      }),
+    ),
   );
   return [...references]
     .toSorted(([a], [b]) => compareText(a, b))
     .map(([, reference]) => reference);
+};
+
+const findUnlinkedProfiles = (kept: readonly Prospect[]) =>
+  new Set(
+    kept.flatMap(({ related, facts }) => {
+      const combined = toResearchKey(readCombined(facts, "Research Source"));
+      return related.filter(
+        ({ file, cells }) =>
+          file === "profiles" &&
+          (cells.profile_summary || cells.research_source) &&
+          toResearchKey(cells.research_source) !== combined,
+      );
+    }),
+  );
+
+const listReviews = (
+  rows: Record<FileKey, SourceRow[]>,
+  kept: readonly Prospect[],
+): Review[] => {
+  const unlinked = findUnlinkedProfiles(kept);
+  return FILE_KEYS.flatMap((file) =>
+    rows[file].flatMap((source) => {
+      const codes = [
+        ...columnsOf(file).flatMap((column) =>
+          column.use === "review" && source.cells[column.header]
+            ? [column.code]
+            : [],
+        ),
+        ...(unlinked.has(source) ? ["unlinked_source" as const] : []),
+      ];
+      return codes.length > 0 ? [{ file, row: source.row, codes }] : [];
+    }),
+  );
 };
 
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
@@ -912,8 +1020,11 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     })),
   ];
 
+  const reviews = listReviews(rows, keptProspects);
+
   return {
     held,
+    reviews,
     summaries: listPendingReview(
       keptProspects,
       "Sales Profile",
@@ -923,7 +1034,7 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     sources: listSources(keptProspects),
     events: [
       ...findRowEvents(rows),
-      ...held.flatMap(({ file, codes }) =>
+      ...[...held, ...reviews].flatMap(({ file, codes }) =>
         codes.map((code) => ({ file, code })),
       ),
     ],
@@ -980,7 +1091,7 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, events, held, summaries, specialties, sources } =
+  const { outputs, events, held, reviews, summaries, specialties, sources } =
     convertRows(mapFiles((file) => readRows(file, inputs[file])));
   for (const file of FILE_KEYS) {
     if (digest(readInput(inputDir, file)) !== inputDigests[file]) {
@@ -1027,6 +1138,7 @@ export const convertProviderExports = ({
       })),
     ]),
     held,
+    review: reviews,
     summaryPendingReview,
     specialtyPendingReview,
     sourcePendingReview,
@@ -1042,6 +1154,7 @@ const runCommand = ([inputDir, outputDir]: readonly string[]) => {
   }
   const {
     held: _held,
+    review: _review,
     summaryPendingReview: _summaryPendingReview,
     specialtyPendingReview: _specialtyPendingReview,
     sourcePendingReview: _sourcePendingReview,

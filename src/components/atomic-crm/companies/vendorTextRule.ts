@@ -20,8 +20,8 @@ const FORBIDDEN = [
   /data:[^,\s]{0,100};base64,/i,
   /\S\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])/i,
   /(?<![a-z])((see|find) attached(?![a-z])|attachments?\s*:)/i,
-  /^[ \t]*>/m,
-  /(?<![a-z])On\s.{1,200}\swrote:/is,
+  /^[ \t\v\f\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]*>/m,
+  /(?<![a-z])On[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff].{1,200}[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]wrote:/is,
   /--[ \t]*original message|forwarded message/i,
   /unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification/i,
 ];

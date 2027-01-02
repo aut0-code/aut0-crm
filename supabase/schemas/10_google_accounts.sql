@@ -44,6 +44,11 @@ create index if not exists crm_google_accounts_owner_idx
 create index if not exists crm_google_accounts_fixture_run_idx
   on public.crm_google_accounts (fixture_run_id) where fixture_run_id is not null;
 
+-- Declared here because this table loads after 01_tables.sql.
+alter table public.crm_outreach_draft_revisions
+  add constraint crm_outreach_draft_revisions_sender_account_id_fkey
+  foreign key (sender_account_id) references public.crm_google_accounts (account_id) on delete restrict;
+
 alter table public.crm_google_accounts enable row level security;
 
 -- Locks before it reads the owner: a concurrent disable is either seen here or sees this row.

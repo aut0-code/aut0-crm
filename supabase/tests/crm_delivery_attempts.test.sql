@@ -264,7 +264,8 @@ from people where name <> 'uninvited user' order by user_id;
 update public.sales set fixture_run_id = people.run_id
 from people where people.user_id = sales.user_id and people.run_id is not null;
 insert into public.contacts (id, first_name, avatar, fixture_run_id) values
-  (-3491, 'Ordinary', '{}', null), (-3492, 'Run', '{}', 'delivery-attempt-test');
+  (-3491, 'Ordinary', '{}', null), (-3492, 'Run', '{}', 'delivery-attempt-test'),
+  (-3493, 'First', '{}', null), (-3494, 'Second', '{}', null), (-3495, 'Third', '{}', null);
 
 create function pg_temp.become(p_person text, p_role text)
 returns void
@@ -294,7 +295,8 @@ grant execute on function pg_temp.outcome(text), pg_temp.recipients(bigint, text
 
 create temporary table prepared (name text primary key, draft_id bigint, revision_id bigint, content_hash text);
 create function pg_temp.prepare(
-  p_name text, p_decision text, p_member text default 'member', p_approver text default 'approver', p_contact_id bigint default -3491
+  p_name text, p_decision text, p_member text default 'member', p_approver text default 'approver',
+  p_recipients jsonb default pg_temp.recipients(-3491)
 )
 returns void
 language plpgsql
@@ -304,7 +306,7 @@ declare
 begin
   perform pg_temp.become(p_member, 'authenticated');
   select * into v_draft
-  from public.create_outreach_draft(jsonb_build_object('recipients', pg_temp.recipients(p_contact_id)));
+  from public.create_outreach_draft(jsonb_build_object('recipients', p_recipients));
   perform set_config('role', 'none', true);
   if p_decision is not null then
     perform pg_temp.become(p_approver, 'authenticated');
@@ -320,6 +322,21 @@ returns text
 language sql
 as $$
   select format('select * from public.claim_delivery_attempt(%L, %L, %L)', p_draft_id, p_revision_id, p_content_hash);
+$$;
+
+create function pg_temp.claim(p_name text, p_contact_id bigint)
+returns table (attempt_id bigint, state text, is_new boolean)
+language plpgsql
+as $$
+declare
+  v_draft constant prepared := (select prepared from prepared where name = p_name);
+begin
+  perform set_config('role', 'service_role', true);
+  return query select * from public.claim_delivery_attempt(
+    v_draft.draft_id, v_draft.revision_id, v_draft.content_hash, p_contact_id
+  );
+  perform set_config('role', 'none', true);
+end;
 $$;
 
 create function pg_temp.claim(p_name text)
@@ -354,7 +371,11 @@ from (values
   ('undecided', null), ('rejected', 'rejected'), ('edited', 'approved'), ('claimed', 'approved'), ('sent', 'approved'),
   ('failed', 'approved'), ('reconciling', 'approved'), ('unguarded', 'approved')
 ) as drafts(name, decision);
-select pg_temp.prepare('run', 'approved', 'run member', 'run approver', -3492);
+select pg_temp.prepare('run', 'approved', 'run member', 'run approver', pg_temp.recipients(-3492));
+select pg_temp.prepare(
+  'group', 'approved',
+  p_recipients => pg_temp.recipients(-3493) || pg_temp.recipients(-3494) || pg_temp.recipients(-3495)
+);
 
 grant select on prepared to authenticated;
 select pg_temp.become('member', 'authenticated');
@@ -378,6 +399,20 @@ from (
   union all select 'an approved draft with no revision', draft_id, null, content_hash from prepared where name = 'claimed'
   union all select 'a draft that does not exist', -1, revision_id, content_hash from prepared where name = 'claimed'
 ) as refused;
+select is(
+  pg_temp.outcome_as('service_role', format(
+    'select * from public.claim_delivery_attempt(%s, %s, %L, %L)', draft_id, revision_id, content_hash, contact_id
+  )),
+  expected, format('a claim of the %s draft is refused for %s', prepared.name, refused.name)
+)
+from prepared join (values
+  ('group', 'no named recipient', null::bigint,
+   '22023|name the recipient of a draft with more than one|crm_delivery_recipient_required'),
+  ('group', 'a contact who is not a recipient', -3491,
+   '22023|the contact is not a recipient of this revision|crm_delivery_recipient_not_found'),
+  ('claimed', 'a contact who is not its sole recipient', -3493,
+   '22023|the contact is not a recipient of this revision|crm_delivery_recipient_not_found')
+) as refused(draft, name, contact_id, expected) on refused.draft = prepared.name;
 select is_empty('select * from public.crm_delivery_attempts', 'no refused claim leaves an attempt');
 
 create temporary table claims as
@@ -386,16 +421,16 @@ from prepared, pg_temp.claim(prepared.name) as claimed
 where prepared.name in ('claimed', 'sent', 'failed', 'reconciling', 'run');
 select results_eq(
   $$
-    select name, claims.state, is_new, attempt.draft_id, attempt.revision_id, attempt.content_hash, attempt.state,
+    select name, claims.state, is_new, attempt.draft_id, attempt.revision_id, attempt.contact_id, attempt.content_hash, attempt.state,
       failure_code, claimed_at, settled_at, fixture_run_id
     from claims join public.crm_delivery_attempts as attempt on attempt.id = attempt_id order by name
   $$,
   $$
-    select name, 'claimed', true, draft_id, revision_id, content_hash, 'claimed',
+    select name, 'claimed', true, draft_id, revision_id, case when name = 'run' then -3492 else -3491 end::bigint, content_hash, 'claimed',
       null::text, now(), null::timestamptz, case when name = 'run' then 'delivery-attempt-test' end
     from prepared where name in ('claimed', 'sent', 'failed', 'reconciling', 'run') order by name
   $$,
-  'the first claim of an approved current revision records one attempt for it'
+  'the first claim of an approved current revision records one attempt for its sole recipient'
 );
 
 select results_eq(
@@ -453,7 +488,7 @@ from claims,
       'update public.crm_delivery_attempts set state = %2$L, failure_code = %3$L, settled_at = case when %2$L <> ''claimed'' then now() end where id = %1$s'
     )
   ) as writer(name, role_name, sql)
-where claims.name in ('sent', 'failed', 'reconciling');
+where claims.name in ('sent', 'failed') or (claims.name = 'reconciling' and target <> 'sent');
 
 select is(
   pg_temp.outcome_as('service_role', format('select public.settle_delivery_attempt(%s, %L, %L)', attempt_id, target, failure_code)),
@@ -481,15 +516,17 @@ select is(
 
 select is(
   pg_temp.outcome(format(
-    'update public.crm_delivery_attempts set state = ''sent'', settled_at = now(), %s where id = %s', change, attempt_id
+    'update public.crm_delivery_attempts set state = ''sent'', failure_code = null, settled_at = now(), %s where id = %s',
+    change, attempt_id
   )),
-  pg_temp.immutable(), format('settling an attempt cannot also set %s', change)
+  pg_temp.immutable(), format('settling a %s attempt as sent cannot also set %s', claims.name, change)
 )
 from claims, prepared as other, unnest(array[
   'id = default', format('draft_id = %s', other.draft_id), format('revision_id = %s', other.revision_id),
-  format('content_hash = %L', repeat('0', 64)), 'claimed_at = ''2001-01-01''', 'fixture_run_id = ''delivery-attempt-test'''
+  'contact_id = -3493', format('content_hash = %L', repeat('0', 64)), 'claimed_at = ''2001-01-01''',
+  'fixture_run_id = ''delivery-attempt-test'''
 ]) as change
-where claims.name = 'claimed' and other.name = 'undecided';
+where claims.name in ('claimed', 'reconciling') and other.name = 'undecided';
 select is(pg_temp.outcome(sql), pg_temp.immutable(), format('the table owner cannot run: %s', sql))
 from unnest(array['delete from public.crm_delivery_attempts', 'truncate public.crm_delivery_attempts']) as sql;
 
@@ -521,11 +558,15 @@ select function_privs_are(
   'public', function_name, arguments, role_name, privileges, format('%s has only %s on %s', role_name, privileges, function_name)
 )
 from (values
-  ('claim_delivery_attempt', array['bigint', 'bigint', 'text']), ('settle_delivery_attempt', array['bigint', 'text', 'text'])
+  ('claim_delivery_attempt', array['bigint', 'bigint', 'text', 'bigint']), ('settle_delivery_attempt', array['bigint', 'text', 'text'])
 ) as functions(function_name, arguments),
 (values ('anon', '{}'::text[]), ('authenticated', '{}'), ('service_role', '{EXECUTE}')) as roles(role_name, privileges);
+select hasnt_function(
+  'public', 'claim_delivery_attempt', array['bigint', 'bigint', 'text'], 'a revision can no longer be claimed as a whole'
+);
 select columns_are('public', 'crm_delivery_attempts', array[
-  'id', 'draft_id', 'revision_id', 'content_hash', 'state', 'failure_code', 'claimed_at', 'settled_at', 'fixture_run_id'
+  'id', 'draft_id', 'revision_id', 'contact_id', 'content_hash', 'state', 'failure_code', 'claimed_at', 'settled_at',
+  'fixture_run_id'
 ], 'an attempt has no address, subject or body');
 
 create temporary table reads (name text, attempt_id bigint);
@@ -574,6 +615,77 @@ select results_eq(
   'select step, is_new, attempt_id = min(attempt_id) over () from unguarded_claims order by step',
   $$ values ('first'::text, true, true), ('second', false, true) $$,
   'negative control: with the live index restored, a duplicate claim returns the first attempt'
+);
+
+select throws_ok(
+  format('select pg_temp.settle(%s, ''sent'', ''acceptance_unknown'')', attempt_id), '23514', null,
+  'a reconciling attempt cannot be settled as sent with a failure code'
+)
+from claims where name = 'reconciling';
+select results_eq(
+  format('select state, failure_code, settled_at from pg_temp.settle(%s, ''sent'')', attempt_id),
+  $$ values ('sent'::text, null::text, now()) $$,
+  'a reconciling attempt can be settled as sent, which clears its failure code'
+)
+from claims where name = 'reconciling';
+select is(
+  pg_temp.outcome_as('service_role', format('select public.settle_delivery_attempt(%s, %L, %L)', attempt_id, target, failure_code)),
+  pg_temp.immutable(), format('an attempt reconciled as sent cannot move to %s', target)
+)
+from claims, (values
+  ('claimed', null), ('sent', null), ('failed', 'retry_code'), ('reconciling', 'retry_code')
+) as targets(target, failure_code)
+where claims.name = 'reconciling';
+
+create function pg_temp.group_attempts()
+returns table (contact_id bigint, states text[])
+language sql
+as $$
+  select attempt.contact_id, array_agg(attempt.state order by attempt.id)
+  from public.crm_delivery_attempts as attempt join prepared using (revision_id)
+  where prepared.name = 'group' group by attempt.contact_id order by attempt.contact_id desc;
+$$;
+
+create temporary table group_claims as
+select contact_id, claimed.*
+from unnest(array[-3493, -3494, -3495]::bigint[]) as contact_id, pg_temp.claim('group', contact_id) as claimed;
+select results_eq(
+  'select contact_id, state, is_new from group_claims order by contact_id desc',
+  $$ values (-3493::bigint, 'claimed'::text, true), (-3494, 'claimed', true), (-3495, 'claimed', true) $$,
+  'each recipient of one approved revision gets an attempt of their own'
+);
+select pg_temp.settle(
+  attempt_id, case contact_id when -3494 then 'failed' else 'sent' end,
+  case contact_id when -3494 then 'transport_rejected' end
+)
+from group_claims;
+select results_eq(
+  $$
+    select contact_id, claimed.state, claimed.is_new, claimed.attempt_id = group_claims.attempt_id
+    from group_claims, pg_temp.claim('group', contact_id) as claimed order by contact_id desc
+  $$,
+  $$ values (-3493::bigint, 'sent'::text, false, true), (-3494, 'claimed', true, false), (-3495, 'sent', false, true) $$,
+  'after two sends and a failure, only the failed recipient can be claimed again'
+);
+select results_eq(
+  'select * from pg_temp.group_attempts()',
+  $$ values (-3493::bigint, array['sent']), (-3494, array['failed', 'claimed']), (-3495, array['sent']) $$,
+  'the retry adds one attempt for the failed recipient and leaves the sent ones alone'
+);
+select throws_ok(
+  $$
+    insert into public.crm_delivery_attempts (draft_id, revision_id, contact_id, content_hash, state)
+    select draft_id, revision_id, -3493, content_hash, 'claimed' from prepared where name = 'group'
+  $$,
+  '23505', 'duplicate key value violates unique constraint "crm_delivery_attempts_live_key"',
+  'the live index itself refuses a second live attempt for a recipient'
+);
+select throws_ok(
+  $$
+    insert into public.crm_delivery_attempts (draft_id, revision_id, contact_id, content_hash, state)
+    select draft_id, revision_id, -3491, content_hash, 'claimed' from prepared where name = 'group'
+  $$,
+  '23503', null, 'an attempt must name a recipient of its revision'
 );
 
 select * from finish();

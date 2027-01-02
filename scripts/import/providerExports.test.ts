@@ -119,6 +119,11 @@ const withCells = (sheet: string[][], row: number, cells: object) =>
       : values,
   );
 
+const withoutSources = (sheet: string[][]) =>
+  sheet.map((cells, row) =>
+    row === 0 ? cells : withCells(sheet, row, { research_source: "" })[row],
+  );
+
 const sha256 = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 
@@ -156,11 +161,11 @@ const FIXTURE_EXCEPTIONS = {
     summary_pending_review: 1,
   },
   working: {
-    "excluded_value:Did we reach out to them?": 2,
     held_prospect: 1,
     orphan_row: 1,
+    undated_outreach: 2,
   },
-  profiles: { "excluded_value:research_source": 1, orphan_row: 1 },
+  profiles: { orphan_row: 1, unlinked_source: 2 },
   firmLinks: { orphan_row: 1 },
   npiQuarantine: { "excluded_value:quarantine_reason": 1 },
 };
@@ -173,7 +178,7 @@ describe("i1-format", () => {
 
     const result = convert();
 
-    expect(result).toMatchObject({ mappingVersion: 1, canonicalVersion: 1 });
+    expect(result).toMatchObject({ mappingVersion: 2, canonicalVersion: 1 });
     expect(result.resolved.accepted).toEqual([
       "SYN-P01",
       "SYN-P02",
@@ -203,6 +208,12 @@ describe("i1-format", () => {
       { file: "prospects", row: 7, codes: ["ambiguous_name"] },
       { file: "prospects", row: 8, codes: ["quarantined"] },
       { file: "working", row: 5, codes: ["held_prospect"] },
+    ]);
+    expect(result.review).toEqual([
+      { file: "working", row: 2, codes: ["undated_outreach"] },
+      { file: "working", row: 3, codes: ["undated_outreach"] },
+      { file: "profiles", row: 2, codes: ["unlinked_source"] },
+      { file: "profiles", row: 3, codes: ["unlinked_source"] },
     ]);
     expect(
       FILE_KEYS.map((key) =>
@@ -236,7 +247,8 @@ describe("i1-format", () => {
       Specialty: "Surgery",
       "Research Score": "91",
       "Sales Profile": "",
-      "Research Source": "Synthetic directory",
+      "Research Source":
+        "Synthetic directory | Synthetic registry | Synthetic survey",
       "RCM Firm": "",
       "Known Relationship": "",
       "Do Not Contact": "No",
@@ -513,8 +525,7 @@ describe("i1-format", () => {
   });
 
   describe("holds a prospect and its working rows", () => {
-    const { prospects, profiles, firmLinks, working, npiQuarantine } =
-      readFixtures();
+    const { prospects, firmLinks, working, npiQuarantine } = readFixtures();
     const setProspect = (cells: object) => ({
       prospects: withCells(prospects, 1, cells),
     });
@@ -571,11 +582,6 @@ describe("i1-format", () => {
         "a facility and a group that differ",
         "ambiguous_practice",
         setProspect({ group_name: "Fixture Surgical Group" }),
-      ],
-      [
-        "two profiles",
-        "multiple_facts",
-        { profiles: [...profiles, ["SYN-P01", "Another fixture profile", ""]] },
       ],
       [
         "two RCM firms",
@@ -867,13 +873,14 @@ describe("i1-format", () => {
 
       expect(status).toBe(0);
       expect(JSON.parse(stdout)).toMatchObject({
-        mappingVersion: 1,
+        mappingVersion: 2,
         exceptions: FIXTURE_EXCEPTIONS,
         counts: {
           master: { accepted: 6, rejected: 1 },
           working: { accepted: 3, rejected: 1 },
         },
       });
+      expect(JSON.parse(stdout)).not.toHaveProperty("review");
       expect(stdout).not.toMatch(/SYN-P|CANARY|Fixture|@example/);
       expect(readRecords("master")).toHaveLength(7);
     });
@@ -1476,17 +1483,19 @@ describe("i1-identity", () => {
       });
 
     it("are two facts when only the case of a link's path differs", () => {
-      const result = convertProfiles(
-        "See https://research.example.invalid/report/ABC",
-        "See https://research.example.invalid/report/abc",
-      );
+      const upper = "See https://research.example.invalid/report/ABC";
+      const lower = "See https://research.example.invalid/report/abc";
 
-      expect(result.held).toContainEqual({
-        file: "prospects",
-        row: 2,
-        codes: ["multiple_facts"],
-      });
-      expect(readOutput("master")).not.toContain("SYN-P01");
+      const result = convertProfiles(lower, upper);
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(result.summaryPendingReview).toEqual([
+        {
+          prospectId: "SYN-P01",
+          field: "profile_summary",
+          digest: sha256(`${upper} | ${lower}`),
+        },
+      ]);
     });
 
     it("are one fact when only the case of plain words differs", () => {
@@ -1784,8 +1793,10 @@ describe("i1-privacy source length", () => {
 
 describe("i1-privacy conversion", () => {
   const sheets = readFixtures();
+  const profilesWithoutSources = withoutSources(sheets.profiles);
   const withProspect = (cells: object) => ({
     prospects: withCells(sheets.prospects, 1, cells),
+    profiles: profilesWithoutSources,
   });
   const withProfile = (profile_summary: string) => ({
     profiles: withCells(sheets.profiles, 1, { profile_summary }),
@@ -1833,6 +1844,7 @@ describe("i1-privacy conversion", () => {
   it.each([
     ["prospects", "research_source"],
     ["profiles", "profile_summary"],
+    ["profiles", "research_source"],
   ] as const)("holds a link in %s %s that cannot be read", (file, header) => {
     const result = convertSheets({
       [file]: withCells(sheets[file], 1, { [header]: UNREADABLE_INSTRUCTION }),
@@ -1915,6 +1927,365 @@ describe("i1-privacy conversion", () => {
   });
 });
 
+describe("i1-research", () => {
+  const { prospects, profiles } = readFixtures();
+  const [profileHeaders] = profiles;
+  const REGISTRY = "Synthetic registry";
+  const DIRECTORY = "Synthetic directory";
+  const UNREVIEWED_SOURCES = [
+    ...INSTRUCTION_SOURCES,
+    `Unreviewed notes - call ${SECRET} after lunch`,
+    `Please update ${SECRET} listing`,
+  ];
+
+  const convertResearch = (source: string, rows: [string, string][]) =>
+    convertSheets({
+      prospects: withCells(prospects, 1, { research_source: source }),
+      profiles: [
+        profileHeaders,
+        ...rows.map(([summary, from]) => ["SYN-P01", summary, from]),
+      ],
+    });
+  const readSource = () => readRecords("master")[0]["Research Source"];
+  const expectBlocked = (result: ReturnType<typeof convert>) => {
+    expect(result.held).toContainEqual({
+      file: "prospects",
+      row: 2,
+      codes: ["sensitive_text"],
+    });
+    expect(result.held).toContainEqual({
+      file: "working",
+      row: 3,
+      codes: ["held_prospect"],
+    });
+    expect(readOutputs().includes("SYN-P01")).toBe(false);
+    expect(readAccepted()).not.toContain("SYN-P01");
+    expect(result.summaryPendingReview).toEqual([]);
+    expect(result.sourcePendingReview).toEqual([]);
+    expect(result.review.filter(({ file }) => file === "profiles")).toEqual([]);
+    expect((readOutputs() + JSON.stringify(result)).includes(SECRET)).toBe(
+      false,
+    );
+  };
+
+  it("combines distinct sources of both files and the digest of all summaries", () => {
+    const rows: [string, string][] = [
+      ["Regional group", REGISTRY],
+      ["Out of network", "synthetic DIRECTORY"],
+      ["out of network", REGISTRY],
+    ];
+
+    const result = convertResearch(DIRECTORY, rows);
+    const master = readOutput("master");
+    fs.rmSync(outputDir, { recursive: true });
+    const reordered = convertResearch(DIRECTORY, rows.toReversed());
+
+    expect(readSource()).toBe(`${DIRECTORY} | ${REGISTRY}`);
+    expect(readRecords("master")[0]["Sales Profile"]).toBe("");
+    expect(result.resolved.accepted).toContain("SYN-P01");
+    expect(result.summaryPendingReview).toEqual([
+      {
+        prospectId: "SYN-P01",
+        field: "profile_summary",
+        digest: sha256("Out of network | Regional group"),
+      },
+    ]);
+    expect(readOutput("master")).toBe(master);
+    expect(reordered.summaryPendingReview).toEqual(result.summaryPendingReview);
+    expect(reordered.exceptions).toEqual(result.exceptions);
+  });
+
+  it("keeps two sources whose link paths differ only in case", () => {
+    convertResearch(`${LINK}report/abc`, [["", `${LINK}report/ABC`]]);
+
+    expect(readSource()).toBe(`${LINK}report/ABC | ${LINK}report/abc`);
+  });
+
+  it("accepts long summaries, which stay blank", () => {
+    const result = convertResearch(DIRECTORY, [
+      ["Regional group ".repeat(40), ""],
+      ["Out of network ".repeat(40), ""],
+    ]);
+
+    expect(result.resolved.accepted).toContain("SYN-P01");
+    expect(readRecords("master")[0]["Sales Profile"]).toBe("");
+    expect(result.exceptions.prospects.summary_pending_review).toBe(1);
+  });
+
+  it.each([
+    "Fixture IDR public use file",
+    `${LINK}report/7`,
+    "Fixture Board of Registration in Medicine",
+  ])("accepts the profile source %s alone and with another", (source) => {
+    const alone = convertResearch("", [["", source]]);
+    expect(readSource()).toBe(source);
+    fs.rmSync(outputDir, { recursive: true });
+
+    const combined = convertResearch(DIRECTORY, [["", source]]);
+
+    expect(readSource()).toBe([source, DIRECTORY].toSorted().join(" | "));
+    for (const result of [alone, combined]) {
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(result.sourcePendingReview).toEqual([]);
+    }
+  });
+
+  it.each(
+    UNREVIEWED_SOURCES.flatMap((source, index) =>
+      (["prospects", "profiles"] as const).flatMap((file) =>
+        ["", REGISTRY].map((other) => ({ index, file, source, other })),
+      ),
+    ),
+  )(
+    "reduces unreviewed source $index in $file to the other source '$other'",
+    ({ file, source, other }) => {
+      const result =
+        file === "prospects"
+          ? convertResearch(source, [["", other]])
+          : convertResearch(other, [["", source]]);
+
+      expect(readAccepted()).toContain("SYN-P01");
+      expect(readSource() === other).toBe(true);
+      expect(result.sourcePendingReview).toEqual([
+        {
+          prospectId: "SYN-P01",
+          field: "research_source",
+          digest: sha256(source),
+        },
+      ]);
+      expect(result.exceptions.prospects.source_pending_review).toBe(1);
+      expect((readOutputs() + JSON.stringify(result)).includes(SECRET)).toBe(
+        false,
+      );
+    },
+  );
+
+  it("refers once to a failed source that both files have", () => {
+    const [failed, other] = UNREVIEWED_SOURCES;
+
+    const result = convertResearch(failed, [
+      ["", failed],
+      ["", other],
+    ]);
+
+    expect(readSource()).toBe("");
+    expect(result.sourcePendingReview.map(({ digest }) => digest)).toEqual(
+      [sha256(failed), sha256(other)].toSorted(),
+    );
+  });
+
+  it.each<[string, [string, string][]]>([
+    ["profile source", [["", `Patient First Name: ${SECRET}`]]],
+    [
+      "first summary of two",
+      [
+        [PATIENT_NAMES, ""],
+        ["Regional group", ""],
+      ],
+    ],
+    [
+      "pair of summaries",
+      [
+        ["On Tuesday", ""],
+        [`someone wrote: ${SECRET}`, ""],
+      ],
+    ],
+    [
+      "pair of summaries in the other row order",
+      [
+        [`someone wrote: ${SECRET}`, ""],
+        ["On Tuesday", ""],
+      ],
+    ],
+    [
+      "pair of summaries that sort the other way",
+      [
+        ["on Tuesday", ""],
+        [`Someone wrote: ${SECRET}`, ""],
+      ],
+    ],
+    [
+      "pair of summaries around a long one",
+      [
+        ["On Tuesday", ""],
+        ["Regional group ".repeat(40), ""],
+        [`someone wrote: ${SECRET}`, ""],
+      ],
+    ],
+    [
+      "pair of unreviewed sources",
+      [
+        ["", "On Tuesday"],
+        ["", `someone wrote: ${SECRET}`],
+      ],
+    ],
+  ])(
+    "blocks the prospect and its working row for a sensitive %s",
+    (_, rows) => {
+      expectBlocked(convertResearch(DIRECTORY, rows));
+    },
+  );
+
+  const SOURCE_HALVES = ["On Tuesday", `someone wrote: ${SECRET}`];
+  const convertProspectRows = (sources: readonly string[]) =>
+    convertSheets({
+      prospects: [
+        ...withCells(prospects, 1, { research_source: sources[0] }),
+        ...sources
+          .slice(1)
+          .map(
+            (research_source) =>
+              withCells(prospects, 1, { research_source })[1],
+          ),
+      ],
+      profiles: [profileHeaders],
+    });
+
+  it.each([
+    ["in order", SOURCE_HALVES],
+    ["in the other order", SOURCE_HALVES.toReversed()],
+    ["around a reviewed one", SOURCE_HALVES.toSpliced(1, 0, DIRECTORY)],
+  ])(
+    "blocks every row of an ID for a sensitive pair of prospect sources %s",
+    (_, sources) => {
+      const result = convertProspectRows(sources);
+
+      expectBlocked(result);
+      expect(
+        result.held.filter(({ codes }) => codes.includes("sensitive_text")),
+      ).toHaveLength(sources.length);
+    },
+  );
+
+  it("accepts duplicate prospects that repeat one half of the pair", () => {
+    for (const half of SOURCE_HALVES) {
+      const result = convertProspectRows([half, half]);
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(result.sourcePendingReview).toHaveLength(1);
+      expect(readOutputs().includes(SECRET)).toBe(false);
+      fs.rmSync(outputDir, { recursive: true });
+    }
+  });
+
+  it("does not pair the sources of two different prospects", () => {
+    const [first, second] = SOURCE_HALVES;
+
+    const result = convertSheets({
+      prospects: withCells(
+        withCells(prospects, 1, { research_source: first }),
+        3,
+        { research_source: second },
+      ),
+    });
+
+    expect(result.resolved.accepted).toEqual(
+      expect.arrayContaining(["SYN-P01", "SYN-P03"]),
+    );
+  });
+
+  const PATIENT_VOLUME = "High patient volume and a strong brand name";
+
+  it.each([
+    ["case", PATIENT_VOLUME.toUpperCase()],
+    ["spaces", PATIENT_VOLUME.replace(" and ", "  and ")],
+    ["a line break", PATIENT_VOLUME.replace(" and ", "\nand ")],
+    ["character width", PATIENT_VOLUME.replace("High", "\uFF28igh")],
+  ])("accepts two copies of one text that differ only in %s", (_, copy) => {
+    const summaries = convertResearch("", [
+      [PATIENT_VOLUME, ""],
+      [copy, ""],
+    ]);
+    const working = readRecords("working");
+    fs.rmSync(outputDir, { recursive: true });
+    const profileSources = convertResearch(PATIENT_VOLUME, [["", copy]]);
+    fs.rmSync(outputDir, { recursive: true });
+    const prospectSources = convertProspectRows([PATIENT_VOLUME, copy]);
+
+    expect(
+      working.filter((row) => row["Prospect ID"] === "SYN-P01"),
+    ).toHaveLength(1);
+    expect(summaries.summaryPendingReview).toHaveLength(1);
+    for (const result of [summaries, profileSources, prospectSources]) {
+      expect(result.resolved.accepted).toContain("SYN-P01");
+    }
+  });
+
+  it("still pairs each copy of a repeated summary with the others", () => {
+    for (const half of ["ON TUESDAY", "On\nTuesday"]) {
+      expectBlocked(
+        convertResearch(DIRECTORY, [
+          ["On Tuesday", ""],
+          [half, ""],
+          [`someone wrote: ${SECRET}`, ""],
+        ]),
+      );
+      fs.rmSync(outputDir, { recursive: true });
+    }
+  });
+
+  it("accepts each half of the sensitive pair without the other", () => {
+    for (const summary of ["On Tuesday", `someone wrote: ${SECRET}`]) {
+      const result = convertResearch(DIRECTORY, [[summary, ""]]);
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(readOutputs().includes(SECRET)).toBe(false);
+      fs.rmSync(outputDir, { recursive: true });
+    }
+  });
+
+  it.each<[string, string, [string, string][], number[]]>([
+    ["has the only source", "", [["Regional group", REGISTRY]], []],
+    [
+      "has the source of the prospect",
+      REGISTRY,
+      [["Regional group", REGISTRY]],
+      [],
+    ],
+    ["names no source", DIRECTORY, [["Regional group", ""]], [2]],
+    ["is blank", DIRECTORY, [["", ""]], []],
+    [
+      "has one of several sources",
+      "",
+      [
+        ["Regional group", REGISTRY],
+        ["Out of network", DIRECTORY],
+      ],
+      [2, 3],
+    ],
+  ])("flags an unlinked source if the row %s", (_, source, rows, flagged) => {
+    const { review, exceptions } = convertResearch(source, rows);
+
+    expect(review.filter(({ file }) => file === "profiles")).toEqual(
+      flagged.map((row) => ({
+        file: "profiles",
+        row,
+        codes: ["unlinked_source"],
+      })),
+    );
+    expect(exceptions.profiles.unlinked_source ?? 0).toBe(flagged.length);
+  });
+
+  it("flags an undated outreach by file, row and code only", () => {
+    const { working } = readFixtures();
+
+    const { review } = convertSheets({
+      working: withCells(working, 2, { "Did we reach out to them?": SECRET }),
+    });
+
+    expect(review).toContainEqual({
+      file: "working",
+      row: 3,
+      codes: ["undated_outreach"],
+    });
+    for (const entry of review) {
+      expect(Object.keys(entry).toSorted()).toEqual(["codes", "file", "row"]);
+    }
+    expect(JSON.stringify(review).includes(SECRET)).toBe(false);
+    expect(readOutputs().includes(SECRET)).toBe(false);
+  });
+});
+
 // Test output must not hold summary text: keep it out of test names and compare booleans.
 describe("i1-summary-pending-review", () => {
   const UNFLAGGED_ALIAS = `After registering her under ${SECRET}, I helped the nurse and the new inpatient practice and repeat the breathing exercises`;
@@ -1925,6 +2296,7 @@ describe("i1-summary-pending-review", () => {
   const withSummary = (profile_summary: string) => ({
     profiles: withCells(profiles, 1, { profile_summary }),
   });
+  const SECOND_SUMMARY = profiles[2][1];
   const hasSecret = (text: string) => text.includes(SECRET);
 
   it.each([
@@ -1987,7 +2359,7 @@ describe("i1-summary-pending-review", () => {
       {
         prospectId: "SYN-P01",
         field: "profile_summary",
-        digest: sha256(UNFLAGGED_ALIAS),
+        digest: sha256(`${UNFLAGGED_ALIAS} | ${SECOND_SUMMARY}`),
       },
     ]);
     const evidence = JSON.stringify(result);
@@ -2007,7 +2379,9 @@ describe("i1-summary-pending-review", () => {
     const printed = stdout + stderr;
     expect(hasSecret(printed)).toBe(false);
     expect(printed.includes("breathing")).toBe(false);
-    expect(printed.includes(sha256(UNFLAGGED_ALIAS))).toBe(false);
+    expect(
+      printed.includes(sha256(`${UNFLAGGED_ALIAS} | ${SECOND_SUMMARY}`)),
+    ).toBe(false);
     expect(printed).not.toMatch(/SYN-P/);
   });
 
@@ -2081,6 +2455,7 @@ describe("i1-source-reference", () => {
   const { prospects, profiles, working } = readFixtures();
   const withSource = (research_source: string) => ({
     prospects: withCells(prospects, 1, { research_source }),
+    profiles: withoutSources(profiles),
   });
   const hasSecret = (text: string) =>
     text.includes(CHECK) || text.includes(SECRET);
@@ -2332,14 +2707,12 @@ describe("i1-source-reference", () => {
       expect(hasSecret(readOutputs())).toBe(false);
       expect(hasSecret(JSON.stringify(result))).toBe(false);
       expect(readAccepted()).toContain("SYN-P01");
-      const isProspectSource = file === "prospects";
-      expect(readSource() === "").toBe(isProspectSource);
-      expect(result.exceptions.prospects.source_pending_review).toBe(
-        isProspectSource ? 1 : undefined,
+      expect(readSource()).toBe(
+        file === "prospects"
+          ? "Synthetic registry | Synthetic survey"
+          : "Synthetic directory | Synthetic survey",
       );
-      expect(result.exceptions.profiles["excluded_value:research_source"]).toBe(
-        1,
-      );
+      expect(result.exceptions.prospects.source_pending_review).toBe(1);
     },
   );
 
@@ -3331,7 +3704,8 @@ describe("i1-free-text", () => {
 
 // Test output must not hold a generated cell: name a case by its label and compare booleans.
 describe("i1-default-blank-e2e", () => {
-  type CaseField = "profile_summary" | "specialty" | "research_source";
+  type CaseField =
+    "profile_summary" | "specialty" | "research_source" | "profile_source";
   type PrivacyCase = {
     label: string;
     field: CaseField;
@@ -3344,6 +3718,7 @@ describe("i1-default-blank-e2e", () => {
     "profile_summary",
     "specialty",
     "research_source",
+    "profile_source",
   ];
   const SENTENCES: readonly Variant[] = [
     ["active", "Staff {active} {subject} {as} {canary}{place}"],
@@ -3487,6 +3862,12 @@ describe("i1-default-blank-e2e", () => {
       isBlocked: false,
     },
     {
+      label: "the #478 split link as a profile source",
+      field: "profile_source",
+      cell: NEWLINE_ALIAS,
+      isBlocked: false,
+    },
+    {
       label: "the #478 split link as a summary",
       field: "profile_summary",
       cell: NEWLINE_ALIAS,
@@ -3506,6 +3887,26 @@ describe("i1-default-blank-e2e", () => {
   };
   const CASES = [...HAND_LABELLED, ...GENERATED].map(toNumberedCase);
   type NumberedCase = (typeof CASES)[number];
+  const SECOND_SUMMARY = "Plans a second fixture site";
+  const hasSecondSummary = ({ field, npi }: NumberedCase) =>
+    field === "profile_summary" && Number(npi) % 2 === 0;
+  const combineSummaries = (privacyCase: NumberedCase) => {
+    const summary = collapseSpaces(privacyCase.cell);
+    return hasSecondSummary(privacyCase)
+      ? [summary, SECOND_SUMMARY].toSorted().join(" | ")
+      : summary;
+  };
+  const listProfileRows = (privacyCase: NumberedCase) => {
+    const { id, field, cell } = privacyCase;
+    if (field === "profile_source") return [[id, "", cell]];
+    if (field !== "profile_summary") return [];
+    return hasSecondSummary(privacyCase)
+      ? [
+          [id, cell, ""],
+          [id, SECOND_SUMMARY, ""],
+        ]
+      : [[id, cell, ""]];
+  };
   const PINNED_CASES = CASES.slice(0, HAND_LABELLED.length);
   const GENERATED_CASES = CASES.slice(HAND_LABELLED.length);
   const ACCEPTED_CASES = CASES.filter(({ isBlocked }) => !isBlocked);
@@ -3528,7 +3929,9 @@ describe("i1-default-blank-e2e", () => {
           lead_score: "50",
           do_not_contact: "No",
           research_source: "Synthetic directory",
-          ...(field === "profile_summary" ? {} : { [field]: cell }),
+          ...(field === "specialty" || field === "research_source"
+            ? { [field]: cell }
+            : {}),
         };
         return FIXTURE_SHEETS.prospects[0].map((header) => cells[header] ?? "");
       }),
@@ -3537,12 +3940,7 @@ describe("i1-default-blank-e2e", () => {
       ...FIXTURE_SHEETS.working,
       ...CASES.map(({ id }, index) => [id, String(index + 10), "", ""]),
     ],
-    profiles: [
-      ...FIXTURE_SHEETS.profiles,
-      ...CASES.filter(({ field }) => field === "profile_summary").map(
-        ({ id, cell }) => [id, cell, ""],
-      ),
-    ],
+    profiles: [...FIXTURE_SHEETS.profiles, ...CASES.flatMap(listProfileRows)],
     firmLinks: [
       ...FIXTURE_SHEETS.firmLinks,
       ...CASES.map(({ id, firm }) => [id, firm, "RCM"]),
@@ -3635,17 +4033,31 @@ describe("i1-default-blank-e2e", () => {
   const FIELD_OUTCOMES = {
     profile_summary: {
       header: "Sales Profile",
+      written: "",
+      reference: "profile_summary",
       code: "summary_pending_review",
     },
     specialty: {
       header: "Specialty",
+      written: "",
+      reference: "specialty",
       code: "specialty_pending_review",
     },
     research_source: {
       header: "Research Source",
+      written: "",
+      reference: "research_source",
+      code: "source_pending_review",
+    },
+    profile_source: {
+      header: "Research Source",
+      written: "Synthetic directory",
+      reference: "research_source",
       code: "source_pending_review",
     },
   } as const;
+  const isSourceField = (field: CaseField) =>
+    FIELD_OUTCOMES[field].reference === "research_source";
 
   const listReferences = (id: string) =>
     [
@@ -3662,13 +4074,12 @@ describe("i1-default-blank-e2e", () => {
   const expectAccepted = (privacyCase: NumberedCase) => {
     const { id, npi, practice, firm, field, cell } = privacyCase;
     const record = workbook.records.get(id) ?? {};
-    const { header } = FIELD_OUTCOMES[field];
-    const readCell =
-      field === "research_source"
-        ? cell.replaceAll("\r\n", "\n")
-        : collapseSpaces(cell);
+    const { header, written, reference } = FIELD_OUTCOMES[field];
+    const readCell = isSourceField(field)
+      ? cell.replaceAll("\r\n", "\n")
+      : combineSummaries(privacyCase);
 
-    expect(record[header] === "").toBe(true);
+    expect(record[header] === written).toBe(true);
     expect(leaksCanary(JSON.stringify([record, listReferences(id)]))).toBe(
       false,
     );
@@ -3695,7 +4106,7 @@ describe("i1-default-blank-e2e", () => {
       workbook.result.resolved.working.some(({ sourceId }) => sourceId === id),
     ).toBe(true);
     expect(listReferences(id)).toEqual([
-      { prospectId: id, field, digest: sha256(readCell) },
+      { prospectId: id, field: reference, digest: sha256(readCell) },
     ]);
     expect(listHolds(privacyCase)).toEqual([]);
   };
@@ -3769,9 +4180,10 @@ describe("i1-default-blank-e2e", () => {
 
     const { result } = workbook;
 
-    for (const field of CASE_FIELDS) {
-      const { code } = FIELD_OUTCOMES[field];
-      const flagged = ACCEPTED_CASES.filter((item) => item.field === field);
+    for (const { code } of Object.values(FIELD_OUTCOMES)) {
+      const flagged = ACCEPTED_CASES.filter(
+        ({ field }) => FIELD_OUTCOMES[field].code === code,
+      );
       expect(result.exceptions.prospects[code]).toBe(
         flagged.length + (fixture.exceptions.prospects[code] ?? 0),
       );
@@ -3840,7 +4252,7 @@ describe("i1-default-blank-e2e", () => {
       leaksCanary(bypassed.records.get(id)?.["Research Source"] ?? ""),
     );
     expect(copied.map(({ label }) => label)).toEqual(
-      ACCEPTED_CASES.filter(({ field }) => field === "research_source").map(
+      ACCEPTED_CASES.filter(({ field }) => isSourceField(field)).map(
         ({ label }) => label,
       ),
     );
@@ -4001,7 +4413,7 @@ describe("i1-default-blank-e2e", () => {
 
     it("fails when a raw summary is copied, and no import or replay path stores it", async () => {
       const summaries = new Map(
-        SUMMARY_CASES.map(({ id, cell }) => [id, collapseSpaces(cell)]),
+        SUMMARY_CASES.map((item) => [item.id, combineSummaries(item)]),
       );
       const master = Papa.unparse(
         parseRecords(workbook.master).map((record) => ({
