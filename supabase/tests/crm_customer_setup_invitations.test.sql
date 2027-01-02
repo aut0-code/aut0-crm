@@ -1,11 +1,12 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
+create extension if not exists dblink with schema extensions;
 set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(103);
+select plan(112);
 
 create function pg_temp.attempt(p_role text, p_sql text, p_user_id uuid default null, p_app_metadata jsonb default '{}')
 returns text
@@ -28,6 +29,150 @@ exception when others then
   return concat_ws(' ', sqlstate, nullif(v_hint, ''));
 end;
 $$;
+
+create function pg_temp.remove_race_rows()
+returns void
+language sql
+as $$
+  select dblink_exec('mover', $sql$
+    create temporary table race_sales on commit drop as
+    select id from public.sales where user_id = '00000000-0000-4000-8000-000000059399';
+    delete from public.crm_customer_setup_requests where setup_id = -9460;
+    delete from crm_private.aut0_app_simulator where fixture_run_id = 'synthetic-retry-race';
+    delete from public.crm_request_keys where principal_id = 'user:00000000-0000-4000-8000-000000059399';
+    delete from public.crm_customer_setups where id = -9460;
+    delete from public.crm_customers where id in (-9460, -9461);
+    delete from public.deals where id = -9460;
+    delete from public.contacts where id = -9460;
+    delete from public.companies where id in (-9460, -9461);
+    alter table public.sales disable trigger crm_audit_sales;
+    delete from public.sales where id in (select id from race_sales);
+    alter table public.sales enable trigger crm_audit_sales;
+    delete from auth.users where id = '00000000-0000-4000-8000-000000059399';
+    delete from public.crm_audit_events
+    where (entity_type in ('companies', 'contacts', 'deals') and entity_id in (-9460, -9461))
+      or (entity_type = 'sales' and entity_id in (select id from race_sales));
+    delete from public.fixture_runs where run_id = 'synthetic-retry-race';
+  $sql$);
+$$;
+
+-- "mover" moves the deal from customer -9460 to -9461 while "retrier" waits. One person's invitation failed for both.
+create function pg_temp.race_to_retry(p_held_lock text, p_ending text, p_response jsonb)
+returns text
+language plpgsql
+as $$
+declare
+  v_result text;
+  v_hint text;
+begin
+  perform pg_temp.remove_race_rows();
+  perform dblink_exec('mover', $sql$
+    insert into public.fixture_runs (run_id) values ('synthetic-retry-race');
+    insert into auth.users (id, email, is_sso_user, raw_app_meta_data)
+    values ('00000000-0000-4000-8000-000000059399', 'retry-race@example.invalid', true, '{"crm_role": "approver"}');
+    update public.sales set disabled = false, fixture_run_id = 'synthetic-retry-race'
+    where user_id = '00000000-0000-4000-8000-000000059399';
+    insert into public.companies (id, name, logo, fixture_run_id)
+    select id, 'Synthetic Race Practice ' || id, '{}', 'synthetic-retry-race' from unnest(array[-9460, -9461]) as id;
+    insert into public.contacts (id, first_name, last_name, avatar, company_id, fixture_run_id)
+    values (-9460, 'Synthetic', 'Person', '{}', -9460, 'synthetic-retry-race');
+    insert into public.crm_customers (id, company_id, name, app_org_id, app_linked_at, fixture_run_id)
+    overriding system value
+    select id, id, 'Synthetic Race Practice ' || id, 'org-synthetic-race' || id, now(), 'synthetic-retry-race'
+    from unnest(array[-9460, -9461]) as id;
+    insert into public.deals (id, name, company_id, stage, contact_ids, fixture_run_id)
+    values (-9460, 'Synthetic Race Deal', -9460, 'in-discussion', '{-9460}', 'synthetic-retry-race');
+    insert into public.crm_customer_setups (id, deal_id, company_id, customer_id, status, fixture_run_id)
+    overriding system value values (-9460, -9460, -9460, -9460, 'open', 'synthetic-retry-race');
+    update public.deals set stage = 'won', signed_on = current_date, signature_evidence = 'Synthetic signed agreement'
+    where id = -9460;
+    insert into public.crm_customer_setup_requests
+      (setup_id, customer_id, kind, contact_id, attempt, state, failure_code, settled_at, fixture_run_id)
+    values
+      (-9460, -9461, 'invite', -9460, 1, 'failed', 'recipient_unavailable', now(), 'synthetic-retry-race'),
+      (-9460, -9460, 'invite', -9460, 2, 'failed', 'recipient_unavailable', now(), 'synthetic-retry-race');
+  $sql$);
+  perform dblink_exec('mover', format(
+    'insert into crm_private.aut0_app_simulator (fixture_run_id, operation, mode, response)
+     values (''synthetic-retry-race'', ''invite'', ''immediate'', %L)', p_response
+  ));
+
+  perform dblink_exec('mover', 'begin; update public.deals set company_id = -9461 where id = -9460');
+  if p_held_lock = 'request key' then
+    perform * from dblink('mover', $sql$
+      select pg_advisory_xact_lock(hashtextextended(jsonb_build_array(
+        'crm_request_key', 'user:00000000-0000-4000-8000-000000059399', 'retry_customer_setup_invitation', 'race'
+      )::text, 0))::text
+    $sql$) as held(result text);
+  end if;
+  perform dblink_send_query('retrier', $sql$
+    select state || ' #' || attempt from public.retry_customer_setup_invitation('race', -9460, -9460)
+  $sql$);
+  for attempt in 1..200 loop
+    exit when (select pid from race_pids where name = 'mover')
+      = any(pg_blocking_pids((select pid from race_pids where name = 'retrier')));
+    if attempt = 200 then
+      raise exception 'the retry never waited for the move';
+    end if;
+    perform pg_sleep(0.05);
+  end loop;
+  perform dblink_exec('mover', p_ending);
+  begin
+    select result into v_result from dblink_get_result('retrier') as retried(result text);
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    v_result := concat_ws(' ', sqlstate, nullif(v_hint, ''));
+  end;
+  perform * from dblink_get_result('retrier') as drained(result text);
+
+  select v_result || ': ' || string_agg(
+    concat_ws(' ', request.customer_id, '#' || request.attempt, request.state, coalesce(script.calls, 0) || ' sent'), ', '
+    order by request.attempt
+  ) into v_result
+  from public.crm_customer_setup_requests as request
+  left join crm_private.aut0_app_simulator as script using (request_id)
+  where request.setup_id = -9460;
+  perform pg_temp.remove_race_rows();
+  return v_result;
+exception when others then
+  perform dblink_disconnect('retrier');
+  perform dblink_exec('mover', 'rollback');
+  perform pg_temp.remove_race_rows();
+  raise;
+end;
+$$;
+
+-- dblink refuses a server that asks for no password, unless the caller is a superuser.
+select dblink_connect(name, format(
+  'host=%s port=%s dbname=%s user=%s password=postgres',
+  coalesce(host(inet_server_addr()), '127.0.0.1'), current_setting('port'), current_database(), current_user
+))
+from unnest(array['mover', 'retrier']) as name;
+create temporary table race_pids as
+select name, pid
+from unnest(array['mover', 'retrier']) as name, dblink(name, 'select pg_backend_pid()') as session(pid integer);
+select dblink_exec('retrier', $$
+  set request.jwt.claims = '{"role": "authenticated", "sub": "00000000-0000-4000-8000-000000059399"}';
+  set role authenticated
+$$);
+
+-- The cleanup needs table locks that this transaction would block after its own first write, so
+-- every race runs before the fixtures below.
+select is(pg_temp.race_to_retry(held_lock, ending, :'aut0_app_v1_invite_sent'), expected, label)
+from (values
+  (1, 'setup', 'commit',
+    '22023 crm_customer_setup_conflict: -9461 #1 failed 0 sent, -9460 #2 failed 0 sent',
+    'a retry that waited while the setup moved to another customer is refused'),
+  (2, 'request key', 'commit',
+    '22023 crm_customer_setup_conflict: -9461 #1 failed 0 sent, -9460 #2 failed 0 sent',
+    'a retry whose key was held while the setup moved to another customer is refused'),
+  (3, 'setup', 'rollback',
+    'succeeded #3: -9461 #1 failed 0 sent, -9460 #2 failed 0 sent, -9460 #3 succeeded 1 sent',
+    'a retry that waited for a rolled back move stays with its customer')
+) as race(position, held_lock, ending, expected, label)
+order by position;
+
+select dblink_disconnect(name) from unnest(array['mover', 'retrier']) as name;
 
 insert into public.fixture_runs (run_id) values ('synthetic-invitations'), ('synthetic-invitations-other');
 create temporary table people (name text primary key, user_id uuid, account jsonb, claims jsonb, run_id text, disabled boolean);
@@ -554,6 +699,28 @@ select is(
 select is(
   pg_temp.calls(-24), '-241 failed 1 sent, -241 failed 1 sent, -241 blocked 0 sent', 'a blocked retry is never sent'
 );
+
+select pg_temp.script('immediate', :'aut0_app_v1_invite_failed');
+select is(
+  pg_temp.send('left-send', -15), '-151 failed #1 recipient_unavailable', 'a person has a failed invitation before leaving'
+);
+update public.contacts set company_id = -14 where id = -151;
+select pg_temp.script('immediate', :'aut0_app_v1_invite_sent');
+select is(
+  pg_temp.retry('left-1', -15, -151), '22023 crm_setup_invitation_not_candidate',
+  'retrying a person who left the practice is refused'
+);
+select is(pg_temp.calls(-15), '-151 failed 1 sent', 'a refused retry of a person who left sends nothing');
+update public.contacts set company_id = -15 where id = -151;
+select is(pg_temp.retry('left-1', -15, -151), '-151 succeeded #2', 'a person back at the practice can be retried');
+update public.contacts set company_id = -14 where id = -151;
+select is(
+  pg_temp.retry('left-1', -15, -151), '-151 succeeded #2 replayed', 'a retry key still replays after the person left'
+);
+select is(
+  pg_temp.calls(-15), '-151 failed 1 sent, -151 succeeded 1 sent', 'a replay for a person who left adds and sends nothing'
+);
+
 select is(pg_temp.outbound(), counts, 'retrying adds no user invitation, delivery or HTTP request') from outbound_before;
 
 select * from finish();

@@ -7,6 +7,7 @@ CREATE OR REPLACE FUNCTION "public"."retry_customer_setup_invitation"("p_request
 declare
   v_request_hash text;
   v_claim record;
+  v_customer_id bigint;
   v_setup public.crm_customer_setups;
   v_app_org_id text;
   v_latest public.crm_customer_setup_requests;
@@ -23,6 +24,9 @@ begin
     raise exception using errcode = '22023', message = 'a setup and a person are required';
   end if;
 
+  -- Read before any lock, so a move to another customer during a wait is refused below.
+  select setup.customer_id into v_customer_id from public.crm_customer_setups as setup where setup.id = p_setup_id;
+
   v_request_hash := crm_private.request_payload_hash(jsonb_build_object(
     'setup_id', p_setup_id, 'contact_id', p_contact_id
   ));
@@ -31,7 +35,7 @@ begin
 
   perform
   from public.crm_customers as customer
-  where customer.id = (select setup.customer_id from public.crm_customer_setups as setup where setup.id = p_setup_id)
+  where customer.id = v_customer_id
   for update;
   select setup.* into v_setup
   from public.crm_customer_setups as setup
@@ -50,6 +54,10 @@ begin
     end if;
     v_request_id := v_claim.correlation_id;
   else
+    if v_setup.customer_id is distinct from v_customer_id then
+      raise exception using
+        errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+    end if;
     if v_setup.status <> 'open' or v_setup.customer_id is null then
       raise exception using
         errcode = '22023', message = 'customer setup is not confirmed', hint = 'crm_customer_setup_not_ready';
@@ -93,6 +101,14 @@ begin
       raise exception using
         errcode = '22023', message = 'this person was already invited for another customer of this setup',
         hint = 'crm_setup_invitation_customer_changed';
+    end if;
+    if not exists (
+      select from public.crm_customer_setups_summary as summary
+      where summary.id = v_setup.id and p_contact_id = any(summary.candidate_contact_ids)
+    ) then
+      raise exception using
+        errcode = '22023', message = 'this person does not belong to this customer',
+        hint = 'crm_setup_invitation_not_candidate';
     end if;
 
     select invited.request_id into v_request_id
