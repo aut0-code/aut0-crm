@@ -2126,6 +2126,104 @@ describe("i1-research", () => {
     },
   );
 
+  const SOURCE_HALVES = ["On Tuesday", `someone wrote: ${SECRET}`];
+  const convertProspectRows = (sources: readonly string[]) =>
+    convertSheets({
+      prospects: [
+        ...withCells(prospects, 1, { research_source: sources[0] }),
+        ...sources
+          .slice(1)
+          .map(
+            (research_source) =>
+              withCells(prospects, 1, { research_source })[1],
+          ),
+      ],
+      profiles: [profileHeaders],
+    });
+
+  it.each([
+    ["in order", SOURCE_HALVES],
+    ["in the other order", SOURCE_HALVES.toReversed()],
+    ["around a reviewed one", SOURCE_HALVES.toSpliced(1, 0, DIRECTORY)],
+  ])(
+    "blocks every row of an ID for a sensitive pair of prospect sources %s",
+    (_, sources) => {
+      const result = convertProspectRows(sources);
+
+      expectBlocked(result);
+      expect(
+        result.held.filter(({ codes }) => codes.includes("sensitive_text")),
+      ).toHaveLength(sources.length);
+    },
+  );
+
+  it("accepts duplicate prospects that repeat one half of the pair", () => {
+    for (const half of SOURCE_HALVES) {
+      const result = convertProspectRows([half, half]);
+
+      expect(result.resolved.accepted).toContain("SYN-P01");
+      expect(result.sourcePendingReview).toHaveLength(1);
+      expect(readOutputs().includes(SECRET)).toBe(false);
+      fs.rmSync(outputDir, { recursive: true });
+    }
+  });
+
+  it("does not pair the sources of two different prospects", () => {
+    const [first, second] = SOURCE_HALVES;
+
+    const result = convertSheets({
+      prospects: withCells(
+        withCells(prospects, 1, { research_source: first }),
+        3,
+        { research_source: second },
+      ),
+    });
+
+    expect(result.resolved.accepted).toEqual(
+      expect.arrayContaining(["SYN-P01", "SYN-P03"]),
+    );
+  });
+
+  const PATIENT_VOLUME = "High patient volume and a strong brand name";
+
+  it.each([
+    ["case", PATIENT_VOLUME.toUpperCase()],
+    ["spaces", PATIENT_VOLUME.replace(" and ", "  and ")],
+    ["a line break", PATIENT_VOLUME.replace(" and ", "\nand ")],
+    ["character width", PATIENT_VOLUME.replace("High", "\uFF28igh")],
+  ])("accepts two copies of one text that differ only in %s", (_, copy) => {
+    const summaries = convertResearch("", [
+      [PATIENT_VOLUME, ""],
+      [copy, ""],
+    ]);
+    const working = readRecords("working");
+    fs.rmSync(outputDir, { recursive: true });
+    const profileSources = convertResearch(PATIENT_VOLUME, [["", copy]]);
+    fs.rmSync(outputDir, { recursive: true });
+    const prospectSources = convertProspectRows([PATIENT_VOLUME, copy]);
+
+    expect(
+      working.filter((row) => row["Prospect ID"] === "SYN-P01"),
+    ).toHaveLength(1);
+    expect(summaries.summaryPendingReview).toHaveLength(1);
+    for (const result of [summaries, profileSources, prospectSources]) {
+      expect(result.resolved.accepted).toContain("SYN-P01");
+    }
+  });
+
+  it("still pairs each copy of a repeated summary with the others", () => {
+    for (const half of ["ON TUESDAY", "On\nTuesday"]) {
+      expectBlocked(
+        convertResearch(DIRECTORY, [
+          ["On Tuesday", ""],
+          [half, ""],
+          [`someone wrote: ${SECRET}`, ""],
+        ]),
+      );
+      fs.rmSync(outputDir, { recursive: true });
+    }
+  });
+
   it("accepts each half of the sensitive pair without the other", () => {
     for (const summary of ["On Tuesday", `someone wrote: ${SECRET}`]) {
       const result = convertResearch(DIRECTORY, [[summary, ""]]);

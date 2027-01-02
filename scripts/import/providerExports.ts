@@ -453,10 +453,13 @@ const findOwnCodes = (
   ];
 };
 
+const toRawResearchKey = (raw: string) => toResearchKey(collapseSpaces(raw));
+
+/** Two spellings of one value are never a pair, but each one pairs with the others. */
 const listOrderedPairs = (values: readonly string[]) =>
   values.flatMap((first) =>
     values
-      .filter((second) => second !== first)
+      .filter((second) => toRawResearchKey(second) !== toRawResearchKey(first))
       .map((second) => [first, second]),
   );
 
@@ -472,21 +475,20 @@ const isSensitiveTogether = (
       .map(({ value }) => value),
     (value) => value,
   );
+  const distinct = listDistinct(values, toRawResearchKey);
   return (
-    values.length > 1 &&
-    [values, ...listOrderedPairs(values)].some((parts) =>
+    distinct.length > 1 &&
+    [distinct, ...listOrderedPairs(values)].some((parts) =>
       isSensitiveText(parts.join(COMBINED_SEPARATOR)),
     )
   );
 };
 
-const findTextCodes = ({ source, related }: Carrier): HoldCode[] => {
-  const rows = [source, ...related];
-  return rows.some(({ isSensitive }) => isSensitive) ||
-    COMBINED_HEADERS.some((header) => isSensitiveTogether(rows, header))
+const findTextCodes = (rows: readonly SourceRow[]): HoldCode[] =>
+  rows.some(({ isSensitive }) => isSensitive) ||
+  COMBINED_HEADERS.some((header) => isSensitiveTogether(rows, header))
     ? ["sensitive_text"]
     : [];
-};
 
 const ownerOf = ({ id, row }: SourceRow) => id ?? row;
 
@@ -812,6 +814,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     [...working, ...profiles, ...firmLinks],
     ({ id }) => id,
   );
+  const byOwner = Map.groupBy(prospects, ownerOf);
   const byNpi = Map.groupBy(prospects, ({ cells }) => toNpi(cells.npi));
   const quarantinedIds = new Set(npiQuarantine.map(({ id }) => id));
   const quarantinedNpis = new Set(
@@ -846,7 +849,7 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
-      ...findTextCodes(carrier),
+      ...findTextCodes([...(byOwner.get(ownerOf(source)) ?? []), ...related]),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
     return { ...carrier, codes };
