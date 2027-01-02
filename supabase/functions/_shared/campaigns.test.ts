@@ -875,21 +875,44 @@ describe("campaign lifecycle", () => {
   };
 
   it.each([
-    ["start", "approved"],
-    ["resume", "paused"],
+    ["an agent session", "", () => become("authenticated", MEMBER, AGENT)],
+    [
+      "an agent account marked only by its CRM role",
+      MARKED_BY_ROLE,
+      () => become("authenticated", MEMBER),
+    ],
+    ["a service caller acting for an agent", "", becomeServiceAgent],
   ])(
-    "refuses a %s by an agent account marked only by its CRM role and by a service caller acting for an agent",
-    async (action, status) => {
-      await database.exec(`${seedStatus(status)}; ${MARKED_BY_ROLE}`);
+    "%s can neither start nor resume a campaign, whatever its status",
+    async (_caller, setup, becomeAgent) => {
+      await database.exec(setup);
 
-      await become("authenticated", MEMBER);
-      expect(await failureOf(act(action))).toEqual(AGENT_FORBIDDEN);
-
-      await becomeServiceAgent();
-      expect(await failureOf(act(action))).toEqual(AGENT_FORBIDDEN);
-      expect((await campaignState()).status).toBe(status);
+      for (const status of STATUSES)
+        for (const action of ["start", "resume"]) {
+          await database.exec(`reset role; ${seedStatus(status)}`);
+          await becomeAgent();
+          expect({
+            status,
+            action,
+            failure: await failureOf(act(action)),
+          }).toEqual({ status, action, failure: AGENT_FORBIDDEN });
+          expect((await campaignState()).status).toBe(status);
+        }
     },
   );
+
+  it("names the status problem to a human who starts or resumes a draft, and hides another run's campaign from an agent", async () => {
+    await database.exec(seedStatus("draft"));
+
+    await become("authenticated", MEMBER);
+    for (const action of ["start", "resume"])
+      expect(await failureOf(act(action))).toEqual(STATUS_INVALID);
+
+    await become("authenticated", MEMBER, AGENT);
+    expect(await failureOf(act("pause"))).toEqual(STATUS_INVALID);
+    for (const action of ["start", "resume"])
+      expect(await failureOf(act(action, RUN_CAMPAIGN))).toEqual(NOT_FOUND);
+  });
 
   it("a human starts, pauses, resumes and finishes a campaign, and an agent may pause and withdraw", async () => {
     await database.exec(seedStatus("approved"));

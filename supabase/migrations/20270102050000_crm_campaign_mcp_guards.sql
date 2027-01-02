@@ -189,6 +189,47 @@ begin
 end;
 $$;
 
+create or replace function public.set_campaign_status(p_campaign_id bigint, p_action text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_campaign constant public.crm_campaigns := crm_private.lock_campaign(p_campaign_id);
+  v_from text[];
+  v_to text;
+begin
+  select move.from_statuses, move.to_status into v_from, v_to
+  from (values
+    ('start', array['approved'], 'running'),
+    ('pause', array['running'], 'paused'),
+    ('resume', array['paused'], 'running'),
+    ('finish', array['running', 'paused'], 'finished'),
+    ('withdraw', array['needs_approval', 'approved', 'rejected'], 'draft')
+  ) as move(action, from_statuses, to_status)
+  where move.action = p_action;
+  if not found then
+    raise exception using errcode = '22023', message = 'unknown campaign action', hint = 'crm_campaign_invalid';
+  end if;
+  if v_to = 'running' and crm_private.is_campaign_agent() then
+    raise exception using
+      errcode = '42501',
+      message = 'an agent cannot start or resume a campaign',
+      hint = 'crm_campaign_agent_forbidden';
+  end if;
+  if v_campaign.status <> all(v_from) then
+    raise exception using
+      errcode = '22023',
+      message = format('cannot %s a campaign that is %s', p_action, v_campaign.status),
+      hint = 'crm_campaign_status_invalid';
+  end if;
+
+  update public.crm_campaigns set status = v_to, updated_at = now() where id = p_campaign_id;
+  return v_to;
+end;
+$$;
+
 create or replace function public.save_campaign(p_campaign jsonb)
 returns bigint
 language plpgsql

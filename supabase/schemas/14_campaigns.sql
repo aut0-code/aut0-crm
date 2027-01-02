@@ -923,6 +923,12 @@ begin
   if not found then
     raise exception using errcode = '22023', message = 'unknown campaign action', hint = 'crm_campaign_invalid';
   end if;
+  if v_to = 'running' and crm_private.is_campaign_agent() then
+    raise exception using
+      errcode = '42501',
+      message = 'an agent cannot start or resume a campaign',
+      hint = 'crm_campaign_agent_forbidden';
+  end if;
   if v_campaign.status <> all(v_from) then
     raise exception using
       errcode = '22023',
