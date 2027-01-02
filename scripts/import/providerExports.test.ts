@@ -44,7 +44,11 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
   return {
     ...actual,
+    closeSync: vi.fn(actual.closeSync),
+    linkSync: vi.fn(actual.linkSync),
+    lstatSync: vi.fn(actual.lstatSync),
     readFileSync: vi.fn(actual.readFileSync),
+    writeFileSync: vi.fn(actual.writeFileSync),
     realpathSync: vi.fn(actual.realpathSync),
   };
 });
@@ -846,6 +850,233 @@ describe("i1-format", () => {
       file: "master.csv",
     });
     expect(readOutput("master")).toBe(earlier);
+  });
+
+  it("writes nothing next to a dangling link, and succeeds once the link is gone", () => {
+    const clean = path.join(root, "clean");
+    const expected = convert(clean);
+    fs.mkdirSync(outputDir);
+    const link = path.join(outputDir, "working.csv");
+    fs.symlinkSync(path.join(root, "absent.csv"), link);
+
+    const error = catchError(convert);
+
+    expect(error.message).toBe("unwritable_output in working.csv");
+    expect(fs.readdirSync(outputDir)).toEqual(["working.csv"]);
+    fs.rmSync(link);
+    expect(convert()).toEqual(expected);
+    expect(readOutput("master")).toBe(readOutput("master", clean));
+    expect(readOutput("working")).toBe(readOutput("working", clean));
+  });
+
+  it.each([
+    ["master.csv", 0],
+    ["working.csv", 1],
+  ])(
+    "removes its own files when writing %s fails, and succeeds on a retry",
+    async (name, earlierWrites) => {
+      const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+      const write = vi.mocked(fs.writeFileSync);
+      for (let count = 0; count < earlierWrites; count += 1) {
+        write.mockImplementationOnce(writeFileSync);
+      }
+      write.mockImplementationOnce((file) => {
+        writeFileSync(file, "Prospect");
+        throw new Error("ENOSPC");
+      });
+
+      const error = catchError(convert);
+
+      expect(error.message).toBe(`unwritable_output in ${name}`);
+      expect(fs.readdirSync(outputDir)).toEqual([]);
+      expect(convert().resolved.accepted).toHaveLength(6);
+    },
+  );
+
+  it("keeps a file that another process creates before the second write", async () => {
+    const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+    const other = path.join(outputDir, "working.csv");
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(
+      (file, text, options) => {
+        writeFileSync(file, text, options);
+        writeFileSync(other, "theirs");
+      },
+    );
+
+    const error = catchError(convert);
+
+    expect(error.message).toBe("unwritable_output in working.csv");
+    expect(fs.readdirSync(outputDir)).toEqual(["working.csv"]);
+    expect(fs.readFileSync(other, "utf8")).toBe("theirs");
+  });
+
+  it("keeps both files when another process replaces the first and creates the second", async () => {
+    const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+    const replacement = path.join(root, "replacement.csv");
+    vi.mocked(fs.writeFileSync).mockImplementationOnce(
+      (file, text, options) => {
+        writeFileSync(file, text, options);
+        writeFileSync(replacement, "other master");
+        fs.renameSync(replacement, path.join(outputDir, "master.csv"));
+        writeFileSync(path.join(outputDir, "working.csv"), "theirs");
+      },
+    );
+
+    const error = catchError(convert);
+
+    expect(error.message).toBe("unwritable_output in master.csv");
+    expect(readOutput("master")).toBe("other master");
+    expect(readOutput("working")).toBe("theirs");
+  });
+
+  it.each([
+    ["master.csv", 0],
+    ["working.csv", 1],
+  ])(
+    "keeps only the replacement when %s is replaced before its write fails",
+    async (name, earlierWrites) => {
+      const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+      const replacement = path.join(root, "replacement.csv");
+      const write = vi.mocked(fs.writeFileSync);
+      for (let count = 0; count < earlierWrites; count += 1) {
+        write.mockImplementationOnce(writeFileSync);
+      }
+      write.mockImplementationOnce(() => {
+        writeFileSync(replacement, "theirs");
+        fs.renameSync(replacement, path.join(outputDir, name));
+        throw new Error("ENOSPC");
+      });
+
+      const error = catchError(convert);
+
+      expect(error.message).toBe(`unwritable_output in ${name}`);
+      expect(fs.readdirSync(outputDir)).toEqual([name]);
+      expect(fs.readFileSync(path.join(outputDir, name), "utf8")).toBe(
+        "theirs",
+      );
+    },
+  );
+
+  const replaceFile = (file: string, text: string) => {
+    const replacement = path.join(root, "replacement.csv");
+    fs.writeFileSync(replacement, text);
+    fs.renameSync(replacement, file);
+  };
+
+  /** Another process creates working.csv, then replaces master.csv just after it was checked. */
+  const replaceMasterDuringRemoval = async () => {
+    const { lstatSync, writeFileSync } =
+      await vi.importActual<typeof Fs>("node:fs");
+    const master = path.join(outputDir, "master.csv");
+    const replace = vi.fn(() => replaceFile(master, "other master"));
+    vi.mocked(fs.writeFileSync).mockImplementationOnce((file, text) => {
+      writeFileSync(file, text);
+      writeFileSync(path.join(outputDir, "working.csv"), "theirs");
+    });
+    vi.mocked(fs.lstatSync).mockImplementation(((file, options) => {
+      const stats = lstatSync(file, options);
+      if (file === master && stats && replace.mock.calls.length === 0) {
+        replace();
+      }
+      return stats;
+    }) as typeof fs.lstatSync);
+    onTestFinished(() => {
+      vi.mocked(fs.lstatSync).mockImplementation(lstatSync);
+    });
+    return replace;
+  };
+
+  it("keeps both files when another process replaces the first while it is being removed", async () => {
+    const replace = await replaceMasterDuringRemoval();
+
+    const error = catchError(convert);
+
+    expect(replace).toHaveBeenCalledOnce();
+    expect(error.message).toBe("unwritable_output in working.csv");
+    expect(fs.readdirSync(outputDir)).toEqual(["master.csv", "working.csv"]);
+    expect(readOutput("master")).toBe("other master");
+    expect(readOutput("working")).toBe("theirs");
+  });
+
+  it("deletes no file when a third one takes the place of the replacement", async () => {
+    const { linkSync, writeFileSync } =
+      await vi.importActual<typeof Fs>("node:fs");
+    await replaceMasterDuringRemoval();
+    vi.mocked(fs.linkSync)
+      .mockImplementationOnce(linkSync)
+      .mockImplementationOnce(linkSync)
+      .mockImplementationOnce((from, to) => {
+        writeFileSync(to, "third master");
+        linkSync(from, to);
+      });
+    const warn = vi.spyOn(process, "emitWarning").mockReturnValue();
+    onTestFinished(() => warn.mockRestore());
+
+    const error = catchError(convert);
+
+    expect(error.message).toBe("unwritable_output in working.csv");
+    const [kept, ...outputs] = fs.readdirSync(outputDir).toSorted();
+    expect(outputs).toEqual(["master.csv", "working.csv"]);
+    expect(readOutput("master")).toBe("third master");
+    expect(readOutput("working")).toBe("theirs");
+    expect(fs.readFileSync(path.join(outputDir, kept, "taken"), "utf8")).toBe(
+      "other master",
+    );
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain(kept);
+    expect(warn.mock.calls[0][0]).not.toContain(root);
+  });
+
+  describe("with an evidence file", () => {
+    let evidenceDir: string;
+    let evidenceFile: string;
+
+    beforeEach(() => {
+      evidenceDir = path.join(root, "evidence");
+      evidenceFile = path.join(evidenceDir, "evidence.json");
+      fs.mkdirSync(evidenceDir);
+    });
+
+    const convertWithEvidence = () =>
+      convertProviderExports({ inputDir, outputDir, evidenceFile });
+
+    it.each([1, 2, 3])(
+      "leaves no output when close number %i fails, and succeeds on a retry",
+      async (failing) => {
+        const { closeSync } = await vi.importActual<typeof Fs>("node:fs");
+        const close = vi.mocked(fs.closeSync);
+        for (let count = 1; count < failing; count += 1) {
+          close.mockImplementationOnce(closeSync);
+        }
+        close.mockImplementationOnce((handle) => {
+          closeSync(handle);
+          throw new Error("ENOSPC");
+        });
+
+        const error = catchError(convertWithEvidence);
+
+        expect(error.message).toMatch(/^unwritable_output in /);
+        expect(fs.readdirSync(outputDir)).toEqual([]);
+        expect(fs.readdirSync(evidenceDir)).toEqual([]);
+        expect(convertWithEvidence().resolved.accepted).toHaveLength(6);
+      },
+    );
+
+    it("leaves no output when another process creates the evidence file, and succeeds on a retry", async () => {
+      const { writeFileSync } = await vi.importActual<typeof Fs>("node:fs");
+      vi.mocked(fs.writeFileSync).mockImplementationOnce((file, text) => {
+        writeFileSync(file, text);
+        writeFileSync(evidenceFile, "theirs");
+      });
+
+      const error = catchError(convertWithEvidence);
+
+      expect(error.message).toBe("unwritable_output in the evidence file");
+      expect(fs.readdirSync(outputDir)).toEqual([]);
+      expect(fs.readFileSync(evidenceFile, "utf8")).toBe("theirs");
+      fs.rmSync(evidenceFile);
+      expect(convertWithEvidence().resolved.accepted).toHaveLength(6);
+    });
   });
 
   it("refuses an input that is edited during the run", async () => {

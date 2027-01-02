@@ -20,7 +20,7 @@ Each run does this, in order:
 2. **Restore point.** `captureRestorePoint` recorded a count and digest of every table the import writes. Check that it is at most 30 minutes old, unedited, of this revision and scope, and that the database still matches it. Delivery must be off, and a scope of real records must hold no marked fixtures.
 3. **Preview.** Resolve every row read-only and list how each cohort differs from its expected count.
 4. **Apply.** Write the batch in one transaction, bound to the exports and decisions of the preview. For a scope of real records, refuse it if marked fixtures arrived since step 2.
-5. **Compare.** Before the commit, compare batch, priority, profile, suppression, eligibility and delivery with the workbook. The database refuses writes during the comparison.
+5. **Compare.** Before the commit, compare batch, priority, profile, suppression, firm links, eligibility and delivery with the workbook. The database refuses writes during the comparison.
 6. **Commit or roll back.** Commit only if everything matches. Otherwise roll the whole batch back and check the restore point again.
 
 The rollback needs no extra privilege and deletes nothing, so earlier manual work stays as it was. ID sequences do not go back, so later IDs can skip numbers.

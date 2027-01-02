@@ -216,11 +216,41 @@ const updateSnapshot = (sourceId: string, change: string) =>
 const contactOf = (sourceId: string) =>
   `(select contact_id from public.contact_sources where source_id = '${sourceId}')`;
 
+const copyResearchToForeignSource = (sourceId: string) => `
+  insert into public.contact_sources (source, source_id, contact_id)
+  values ('other_source', 'OTHER-1', ${contactOf(sourceId)});
+  insert into public.contact_research_snapshots
+    (contact_source_id, snapshot_key, captured_at, scores, in_working_cohort, relationship_flags)
+  select (select id from public.contact_sources where source = 'other_source'),
+    snapshot_key, captured_at, scores, in_working_cohort, relationship_flags
+  from public.contact_research_snapshots
+  where contact_source_id = (select id from public.contact_sources where source_id = '${sourceId}')`;
+const useForeignSource = (sourceId: string, sheet: string) =>
+  `update public.crm_import_batch_rows
+   set contact_source_id = (select id from public.contact_sources where source = 'other_source')
+   where sheet = '${sheet}' and source_id = '${sourceId}'`;
+const dropFirmLinks = (sourceId: string) =>
+  `delete from public.contact_company_memberships where contact_id = ${contactOf(sourceId)};
+   update public.contacts set company_id = null where id = ${contactOf(sourceId)}`;
+
 const KNOWN_CONTACT = `
   insert into public.contacts (id, first_name, last_name, avatar, email_jsonb, phone_jsonb, first_seen, last_seen, tags)
   overriding system value values (901, 'Known', 'Contact', '{}', '[]', '[]', now(), now(), '{}');`;
 const KNOWN_ALDER = `${KNOWN_CONTACT}
   insert into public.contact_identifiers (contact_id, type, value) values (901, 'npi', '0000000101');`;
+
+/** Quarantines SYN-0001, which alone names another RCM firm for the practice it shares with SYN-0002. */
+const quarantineAlderWithOwnFirm = async () => {
+  const rcmFirm = WORKBOOK.master[0].indexOf("RCM Firm");
+  writeSheet(
+    "master",
+    WORKBOOK.master.map((row) =>
+      row[0] === "SYN-0001" ? row.with(rcmFirm, "Quarantined RCM") : row,
+    ),
+  );
+  await database.exec(`${KNOWN_ALDER}
+    insert into public.contact_sources (contact_id, source, source_id) values (901, 'workbook', 'OTHER-SYN')`);
+};
 
 const watchQueries = () => {
   const statements: string[] = [];
@@ -501,6 +531,7 @@ describe("comparing an applied batch", () => {
         priority: 4,
         profile: 4,
         suppression: 4,
+        links: 4,
         eligibility: 4,
         delivery: 5,
       },
@@ -571,10 +602,10 @@ describe("comparing an applied batch", () => {
     ],
     [
       "a suppressed contact that lost its practice, which frees the shared channels",
-      `delete from public.contact_company_memberships where contact_id = ${contactOf("SYN-0002")};
-       update public.contacts set company_id = null where id = ${contactOf("SYN-0002")}`,
+      dropFirmLinks("SYN-0002"),
       [
         ["eligibility", 1],
+        ["links", 2],
         ["eligibility", 2],
       ],
     ],
@@ -616,6 +647,46 @@ describe("comparing an applied batch", () => {
        insert into public.contact_restrictions (contact_id, source, reason_code)
        values (${contactOf("SYN-0004")}, 'import', 'source_flag')`,
       [["batch", 4]],
+    ],
+    [
+      "a prospect traced to a source of another import",
+      `${copyResearchToForeignSource("SYN-0005")}; ${useForeignSource("SYN-0005", "master")}`,
+      [["batch", 4]],
+    ],
+    [
+      "a working row traced to a source of another import",
+      `${copyResearchToForeignSource("SYN-0001")}; ${useForeignSource("SYN-0001", "working")}`,
+      [["batch", 1]],
+    ],
+    [
+      "every lost link between an RCM firm and its practices",
+      "delete from public.rcm_practice_links",
+      [
+        ["links", 1],
+        ["links", 2],
+      ],
+    ],
+    [
+      "an RCM link moved to another firm",
+      `insert into public.companies (id, name, logo) values (901, 'Other RCM', '{}');
+       update public.rcm_practice_links set rcm_company_id = 901`,
+      [
+        ["links", 1],
+        ["links", 2],
+      ],
+    ],
+    [
+      "a lost link to a practice without channels",
+      dropFirmLinks("SYN-0003"),
+      [["links", 3]],
+    ],
+    [
+      "a firm link moved to another company",
+      `insert into public.companies (id, name, logo) values (901, 'Other Practice', '{}');
+       ${dropFirmLinks("SYN-0003")};
+       insert into public.contact_company_memberships (contact_id, company_id, role)
+       values (${contactOf("SYN-0003")}, 901, 'provider')`,
+      [["links", 3]],
     ],
   ])("flags %s by check and position", async (_, crmEdit, mismatches) => {
     await apply();
@@ -695,6 +766,16 @@ describe("comparing an applied batch", () => {
     const report = await compare();
 
     expect(report).toMatchObject({ ok: true, checked: { eligibility: 4 } });
+  });
+
+  it("flags a lost link to the RCM firm of an applied row beside a quarantined one", async () => {
+    await quarantineAlderWithOwnFirm();
+    await apply();
+    await database.exec("delete from public.rcm_practice_links");
+
+    const mismatches = await listMismatches();
+
+    expect(mismatches).toEqual([["links", 1]]);
   });
 
   it("flags a prospect whose contact was deleted", async () => {
@@ -838,6 +919,22 @@ describe("rehearsing the cutover", () => {
       ok: true,
       batchId: evidence.batchId,
     });
+  });
+
+  it("applies a batch whose practice has an RCM firm that only a quarantined row names", async () => {
+    await quarantineAlderWithOwnFirm();
+
+    const evidence = await rehearse(await capture());
+
+    expect(evidence).toMatchObject({
+      outcome: "applied",
+      checked: { links: 3 },
+      mismatches: [],
+    });
+    const { rows } = await database.query(
+      "select count(*)::int as batches from public.crm_import_batches",
+    );
+    expect(rows).toEqual([{ batches: 1 }]);
   });
 
   it("rolls back a mismatching batch and leaves every table at its restore point", async () => {
@@ -1172,6 +1269,14 @@ const NONLOCAL_VARIABLES = [
   ["PGSERVICE", "example"],
   ["SUPABASE_PROJECT_ID", "abcdefgh"],
   ["VITE_SUPABASE_URL", "https://abc.supabase.co"],
+  ["DB_HOSTNAME", "db.abc.supabase.co"],
+  ["DATABASE_HOSTNAME", "10.0.0.2"],
+  ["POSTGRES_HOSTNAME", "db.example.com"],
+  ["CRM_BASE_URL", "https://crm.example.com"],
+  ["API_URL", "https://abc.supabase.co"],
+  ["DIRECT_URL", "host=db.abc.supabase.co dbname=postgres"],
+  ["REPLICA", "dbname=postgres hostaddr = 10.0.0.2"],
+  ["REPLICA", "service=example"],
 ];
 
 describe("refusing a nonlocal target", () => {
@@ -1211,6 +1316,10 @@ describe("refusing a nonlocal target", () => {
       PGHOST: "/var/run/postgresql",
       VITE_SUPABASE_URL: "http://localhost:54341",
       HOMEPAGE: "https://example.com",
+      DB_HOSTNAME: "localhost",
+      CRM_BASE_URL: "http://127.0.0.1:5175",
+      API_URL: "http://localhost:54321",
+      GITHUB_API_URL: "https://api.github.com",
     };
 
     const point = await capture({
