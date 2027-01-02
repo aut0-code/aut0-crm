@@ -5,7 +5,7 @@ set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(51);
+select plan(71);
 
 create function pg_temp.attempt(p_role text, p_sql text, p_user_id uuid default null, p_app_metadata jsonb default '{}')
 returns text
@@ -69,7 +69,9 @@ from (values
   (-17, -17, 'needs_confirmation', true, '{"selected_contact_ids": [-171]}'),
   (-18, null, 'pending_review', false, '{"selected_contact_ids": [-181]}'),
   (-19, -19, 'open', true, '{"selected_contact_ids": [-191]}'),
-  (-20, -20, 'open', true, '{"selected_contact_ids": ["-201"]}')
+  (-20, -20, 'open', true, '{"selected_contact_ids": ["-201"]}'),
+  (-21, -21, 'open', true, '{"selected_contact_ids": [-211, -212, -213]}'),
+  (-22, -22, 'open', true, '{"selected_contact_ids": [-221, -222, -223]}')
 ) as listed(id, customer_id, status, is_linked, draft);
 insert into public.companies (id, name, logo, fixture_run_id)
 select id, 'Synthetic Practice ' || id, '{}', run_id from setup_case;
@@ -197,7 +199,9 @@ select is_empty(
   $$select role, helper.oid::regprocedure
     from pg_proc as helper, unnest(array['anon', 'authenticated', 'service_role']) as role
     where helper.pronamespace = 'crm_private'::regnamespace
-      and helper.proname in ('is_customer_setup_approver', 'invite_customer_setup_contact')
+      and helper.proname in (
+        'is_customer_setup_approver', 'deliver_customer_setup_invitation', 'invite_customer_setup_contact'
+      )
       and has_function_privilege(role, helper.oid, 'execute')$$,
   'no API role can call the private helpers'
 );
@@ -316,6 +320,121 @@ select is(
 );
 select is(
   pg_temp.calls(-12), '-123 succeeded 1 sent, -122 blocked 0 sent, -121 blocked 0 sent', 'a blocked person is never called'
+);
+
+select pg_temp.script('delayed', :'aut0_app_v1_invite_sent') from generate_series(1, 3);
+select is(
+  pg_temp.send('late-1', -21), '-213 pending #1, -212 pending #1, -211 pending #1', 'three unrestricted people are pending'
+);
+insert into crm_private.contact_merges (loser_id, winner_id) values (-212, -214);
+insert into public.contact_restrictions (contact_id, source, reason_code) values
+  (-211, 'manual', 'requested'), (-214, 'manual', 'legal');
+select is(
+  pg_temp.send('late-1', -21), '-213 pending #1 replayed, -212 pending #1 replayed, -211 pending #1 replayed',
+  'a replay after a restriction changes nothing'
+);
+select is(
+  pg_temp.send('late-2', -21), '-213 pending #1, -212 blocked #1 contact_restricted, -211 blocked #1 contact_restricted',
+  'a pending person restricted since the last send, or merged into a restricted person, is blocked'
+);
+select is(
+  pg_temp.calls(-21), '-213 pending 2 sent, -212 blocked 1 sent, -211 blocked 1 sent',
+  'only the unrestricted pending invitation is resent'
+);
+select is(
+  pg_temp.summary(-21),
+  jsonb_build_array(
+    pg_temp.entry(-213, 'pending'), pg_temp.entry(-212, 'blocked', 'contact_restricted'),
+    pg_temp.entry(-211, 'blocked', 'contact_restricted')
+  ),
+  'the summary lists the people blocked while pending'
+);
+
+create function pg_temp.select_people(p_setup_id bigint, p_contact_ids bigint[])
+returns void
+language sql
+as $$
+  update public.crm_customer_setups
+  set draft = jsonb_build_object('selected_contact_ids', p_contact_ids), version = 10
+  where id = p_setup_id;
+$$;
+
+update public.deals set stage = 'in-discussion', contact_ids = '{-221, -222, -223, -224}' where id = -22;
+update public.deals set stage = 'won', signed_on = current_date, signature_evidence = 'Synthetic signed agreement'
+where id = -22;
+select pg_temp.script('immediate', :'aut0_app_v1_invite_sent');
+select pg_temp.script('immediate', :'aut0_app_v1_invite_failed');
+select pg_temp.script('delayed', :'aut0_app_v1_invite_sent');
+select is(
+  pg_temp.send('moved-1', -22), '-223 succeeded #1, -222 failed #1 recipient_unavailable, -221 pending #1',
+  'the first customer has three outcomes'
+);
+update public.deals set company_id = -14 where id = -22;
+select is(
+  (select array[customer_id::text, status] from public.crm_customer_setups where id = -22), '{-14,open}',
+  'the deal moves to another confirmed customer'
+);
+select is(pg_temp.summary(-22), '[]', 'the next customer inherits no outcome');
+select is(
+  pg_temp.send('moved-1', -22), '22023 crm_customer_setup_conflict', 'a key does not replay for another customer'
+);
+select pg_temp.select_people(-22, '{-223, -222, -221}');
+select is(
+  pg_temp.summary(-22),
+  jsonb_build_array(pg_temp.entry(-223, 'not_sent'), pg_temp.entry(-222, 'not_sent'), pg_temp.entry(-221, 'not_sent')),
+  'people invited for the previous customer are not sent for the next one'
+);
+select pg_temp.select_people(-22, '{-224, -223}');
+select is(
+  pg_temp.send('moved-2', -22, 10), '22023 crm_setup_invitation_customer_changed',
+  'a person already invited for the previous customer is refused'
+);
+select pg_temp.select_people(-22, '{-224, -221}');
+select is(
+  pg_temp.send('moved-2', -22, 10), '22023 crm_setup_invitation_customer_changed',
+  'a person still pending for the previous customer is refused'
+);
+select pg_temp.select_people(-22, '{-222}');
+select is(
+  pg_temp.send('moved-2', -22, 2), '22023 crm_customer_setup_conflict',
+  'an invitation for the previous customer does not excuse an older version'
+);
+select is(
+  pg_temp.calls(-22), '-223 succeeded 1 sent, -222 failed 1 sent, -221 pending 1 sent',
+  'refused sends add no request and resend nothing'
+);
+select pg_temp.select_people(-22, '{-224, -222}');
+select pg_temp.script('immediate', :'aut0_app_v1_invite_sent') from generate_series(1, 2);
+select is(
+  pg_temp.send('moved-2', -22, 10), '-224 succeeded #1, -222 succeeded #2',
+  'people without a live invitation are invited for the next customer'
+);
+select is(
+  pg_temp.summary(-22),
+  jsonb_build_array(pg_temp.entry(-224, 'succeeded'), pg_temp.entry(-222, 'succeeded') || '{"attempt": 2}'),
+  'the summary lists only the outcomes of the next customer'
+);
+select is(
+  (select string_agg(concat_ws(' ', contact_id, attempt, customer_id), ', ' order by contact_id, attempt)
+    from public.crm_customer_setup_requests where setup_id = -22),
+  '-224 1 -14, -223 1 -22, -222 1 -22, -222 2 -14, -221 1 -22', 'each request keeps the customer it was sent for'
+);
+
+update public.deals set company_id = -22 where id = -22;
+select is(
+  pg_temp.send('moved-1', -22),
+  '-223 succeeded #1 replayed, -222 failed #1 recipient_unavailable replayed, -221 pending #1 replayed',
+  'a key replays again once the deal is back with its customer'
+);
+select pg_temp.select_people(-22, '{-223, -222, -221}');
+select is(
+  pg_temp.send('moved-3', -22, 10), '-223 succeeded #1, -222 failed #1 recipient_unavailable, -221 pending #1',
+  'a send for the returning customer resumes its own outcomes'
+);
+select is(
+  pg_temp.calls(-22),
+  '-224 succeeded 1 sent, -223 succeeded 1 sent, -222 failed 1 sent, -222 succeeded 1 sent, -221 pending 2 sent',
+  'only the pending invitation of the returning customer is resent'
 );
 
 select * from finish();

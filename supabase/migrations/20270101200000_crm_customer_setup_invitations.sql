@@ -17,35 +17,28 @@ CREATE OR REPLACE FUNCTION "crm_private"."is_customer_setup_approver"() RETURNS 
     );
 $$;
 
-CREATE OR REPLACE FUNCTION "crm_private"."invite_customer_setup_contact"("p_setup" "public"."crm_customer_setups", "p_contact_id" bigint, "p_attempt" integer, "p_sales_id" bigint) RETURNS "public"."crm_customer_setup_requests"
+-- Every send and resend goes through here, so a restriction added since the request was opened blocks it.
+CREATE OR REPLACE FUNCTION "crm_private"."deliver_customer_setup_invitation"("p_request" "public"."crm_customer_setup_requests") RETURNS "public"."crm_customer_setup_requests"
     LANGUAGE "plpgsql"
     SET "search_path" TO ''
     AS $$
 declare
-  v_is_restricted constant boolean := exists (
-    select 1
-    from crm_private.contact_merge_chain(p_contact_id) as merged(contact_id)
-    join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id
-  );
-  v_request public.crm_customer_setup_requests;
+  v_request public.crm_customer_setup_requests := p_request;
   v_response jsonb;
 begin
-  insert into public.crm_customer_setup_requests as request (
-    setup_id, customer_id, kind, contact_id, attempt, state, failure_code, settled_at,
-    requested_by_sales_id, fixture_run_id
-  ) values (
-    p_setup.id, p_setup.customer_id, 'invite', p_contact_id, p_attempt,
-    case when v_is_restricted then 'blocked' else 'pending' end,
-    case when v_is_restricted then 'contact_restricted' end,
-    case when v_is_restricted then now() end,
-    p_sales_id, p_setup.fixture_run_id
-  )
-  returning request.* into v_request;
-  if v_is_restricted then
+  if exists (
+    select 1
+    from crm_private.contact_merge_chain(p_request.contact_id) as merged(contact_id)
+    join public.contact_restrictions as restriction on restriction.contact_id = merged.contact_id
+  ) then
+    update public.crm_customer_setup_requests as request
+    set state = 'blocked', failure_code = 'contact_restricted', settled_at = now()
+    where request.id = p_request.id
+    returning request.* into v_request;
     return v_request;
   end if;
 
-  v_response := crm_private.call_aut0_app('invite', v_request.request_id, v_request.fixture_run_id);
+  v_response := crm_private.call_aut0_app('invite', p_request.request_id, p_request.fixture_run_id);
   if v_response is not null then
     select * into v_request from public.record_aut0_app_response(v_response);
   end if;
@@ -53,8 +46,26 @@ begin
 end;
 $$;
 
--- Returns the latest outcome of everyone invited from the setup. A new key resends a selected person's pending
--- invitation under its own id. A replayed key sends nothing.
+CREATE OR REPLACE FUNCTION "crm_private"."invite_customer_setup_contact"("p_setup" "public"."crm_customer_setups", "p_contact_id" bigint, "p_attempt" integer, "p_sales_id" bigint) RETURNS "public"."crm_customer_setup_requests"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_request public.crm_customer_setup_requests;
+begin
+  insert into public.crm_customer_setup_requests as request (
+    setup_id, customer_id, kind, contact_id, attempt, requested_by_sales_id, fixture_run_id
+  ) values (
+    p_setup.id, p_setup.customer_id, 'invite', p_contact_id, p_attempt, p_sales_id, p_setup.fixture_run_id
+  )
+  returning request.* into v_request;
+  return crm_private.deliver_customer_setup_invitation(v_request);
+end;
+$$;
+
+-- Returns the latest outcome of everyone invited from the setup for its current customer. A new key resends a selected
+-- person's pending invitation under its own id. A replayed key sends nothing, and replays only for the customer it
+-- invited people to.
 CREATE OR REPLACE FUNCTION "public"."send_customer_setup_invitations"("p_request_key" "text", "p_setup_id" bigint, "p_expected_version" integer) RETURNS TABLE("setup_id" bigint, "contact_id" bigint, "state" "text", "attempt" integer, "request_id" "uuid", "failure_code" "text", "settled_at" timestamp with time zone, "replayed" boolean)
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -66,10 +77,10 @@ declare
   v_app_org_id text;
   v_selection jsonb;
   v_selected_ids bigint[];
+  v_new_ids bigint[];
   v_sales_id bigint;
   v_contact_id bigint;
   v_request public.crm_customer_setup_requests;
-  v_response jsonb;
 begin
   if not crm_private.is_customer_setup_approver() then
     raise exception using
@@ -98,6 +109,10 @@ begin
   if not found then
     raise exception using
       errcode = '22023', message = 'customer setup not found', hint = 'crm_customer_setup_not_found';
+  end if;
+  if v_claim.replayed and v_claim.result_entity_id is distinct from v_setup.customer_id then
+    raise exception using
+      errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
   end if;
 
   if not v_claim.replayed then
@@ -139,15 +154,25 @@ begin
         errcode = '22023', message = 'a selected person does not belong to this customer',
         hint = 'crm_setup_invitation_not_candidate';
     end if;
-    if v_setup.version <> p_expected_version and exists (
+    v_new_ids := array(
       select unnest(v_selected_ids)
       except
       select request.contact_id
       from public.crm_customer_setup_requests as request
-      where request.setup_id = v_setup.id and request.kind = 'invite'
-    ) then
+      where request.setup_id = v_setup.id and request.kind = 'invite' and request.customer_id = v_setup.customer_id
+    );
+    if v_setup.version <> p_expected_version and v_new_ids <> '{}' then
       raise exception using
         errcode = '22023', message = 'customer setup changed since it was read', hint = 'crm_customer_setup_conflict';
+    end if;
+    if exists (
+      select from public.crm_customer_setup_requests as request
+      where request.setup_id = v_setup.id and request.kind = 'invite' and request.contact_id = any(v_new_ids)
+        and request.state in ('pending', 'succeeded')
+    ) then
+      raise exception using
+        errcode = '22023', message = 'a selected person was already invited for the previous customer of this setup',
+        hint = 'crm_setup_invitation_customer_changed';
     end if;
 
     select member.id into v_sales_id from public.sales as member where member.user_id = auth.uid();
@@ -155,21 +180,24 @@ begin
       select request.* into v_request
       from public.crm_customer_setup_requests as request
       where request.setup_id = v_setup.id and request.kind = 'invite' and request.contact_id = v_contact_id
+        and request.customer_id = v_setup.customer_id
       order by request.attempt desc
       limit 1
       for update;
       if not found then
-        perform crm_private.invite_customer_setup_contact(v_setup, v_contact_id, 1, v_sales_id);
+        -- Attempts are numbered per setup and person, whichever customer they were for.
+        perform crm_private.invite_customer_setup_contact(v_setup, v_contact_id, (
+          select coalesce(max(request.attempt), 0) + 1
+          from public.crm_customer_setup_requests as request
+          where request.setup_id = v_setup.id and request.kind = 'invite' and request.contact_id = v_contact_id
+        ), v_sales_id);
       elsif v_request.state = 'pending' then
-        v_response := crm_private.call_aut0_app('invite', v_request.request_id, v_request.fixture_run_id);
-        if v_response is not null then
-          perform public.record_aut0_app_response(v_response);
-        end if;
+        perform crm_private.deliver_customer_setup_invitation(v_request);
       end if;
     end loop;
 
     perform crm_private.complete_request_key(
-      'send_customer_setup_invitations', p_request_key, v_request_hash, 'crm_customer_setups', v_setup.id,
+      'send_customer_setup_invitations', p_request_key, v_request_hash, 'crm_customers', v_setup.customer_id,
       gen_random_uuid()
     );
   end if;
@@ -179,7 +207,7 @@ begin
     request.setup_id, request.contact_id, request.state, request.attempt, request.request_id, request.failure_code,
     request.settled_at, v_claim.replayed
   from public.crm_customer_setup_requests as request
-  where request.setup_id = v_setup.id and request.kind = 'invite'
+  where request.setup_id = v_setup.id and request.kind = 'invite' and request.customer_id = v_setup.customer_id
   order by request.contact_id, request.attempt desc;
 end;
 $$;
@@ -228,12 +256,14 @@ cross join lateral (
       end
     ) as selected(contact_id)
     union
-    select contact_id from public.crm_customer_setup_requests where setup_id = setup.id and kind = 'invite'
+    select contact_id from public.crm_customer_setup_requests
+    where setup_id = setup.id and customer_id = setup.customer_id and kind = 'invite'
   ) as person(contact_id)
   left join lateral (
     select request.state, request.attempt, request.failure_code, request.settled_at
     from public.crm_customer_setup_requests as request
-    where request.setup_id = setup.id and request.kind = 'invite' and request.contact_id = person.contact_id
+    where request.setup_id = setup.id and request.customer_id = setup.customer_id and request.kind = 'invite'
+      and request.contact_id = person.contact_id
     order by request.attempt desc
     limit 1
   ) as latest on true
@@ -242,6 +272,7 @@ cross join lateral (
 
 revoke all on function
   crm_private.is_customer_setup_approver(),
+  crm_private.deliver_customer_setup_invitation(public.crm_customer_setup_requests),
   crm_private.invite_customer_setup_contact(public.crm_customer_setups, bigint, integer, bigint)
 from public, anon, authenticated, service_role;
 

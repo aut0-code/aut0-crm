@@ -363,12 +363,14 @@ cross join lateral (
       end
     ) as selected(contact_id)
     union
-    select contact_id from public.crm_customer_setup_requests where setup_id = setup.id and kind = 'invite'
+    select contact_id from public.crm_customer_setup_requests
+    where setup_id = setup.id and customer_id = setup.customer_id and kind = 'invite'
   ) as person(contact_id)
   left join lateral (
     select request.state, request.attempt, request.failure_code, request.settled_at
     from public.crm_customer_setup_requests as request
-    where request.setup_id = setup.id and request.kind = 'invite' and request.contact_id = person.contact_id
+    where request.setup_id = setup.id and request.customer_id = setup.customer_id and request.kind = 'invite'
+      and request.contact_id = person.contact_id
     order by request.attempt desc
     limit 1
   ) as latest on true

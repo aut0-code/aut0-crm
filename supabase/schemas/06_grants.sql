@@ -87,6 +87,7 @@ grant execute on function public.execute_customer_setup(text, bigint, integer) t
 
 revoke all on function
   crm_private.is_customer_setup_approver(),
+  crm_private.deliver_customer_setup_invitation(public.crm_customer_setup_requests),
   crm_private.invite_customer_setup_contact(public.crm_customer_setups, bigint, integer, bigint)
 from public, anon, authenticated, service_role;
 
