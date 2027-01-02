@@ -2265,6 +2265,7 @@ declare
   v_is_applied boolean;
   v_outcome text;
   v_npi_holders bigint[];
+  v_quarantined jsonb := '[]';
 begin
   if jsonb_typeof(p_batch) is distinct from 'object'
     or (v_source ~ '^[a-z][a-z0-9_]{0,62}$' and v_digest ~ '^[0-9a-f]{64}$') is not true
@@ -2465,27 +2466,11 @@ begin
           having not bool_or(origin.source_id = v_prospect.source_id)
         )
       then
-        insert into public.contact_restrictions (contact_id, source, reason_code)
-        select person.id, 'import', 'source_flag'
-        from unnest(v_npi_holders || v_contact_id) as person(id)
-        where v_prospect.do_not_contact and person.id is not null
-        on conflict do nothing;
-
-        -- No contact is bound to carry the row's channels and practice, so a restricted row's trace denies them.
-        insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome, denied_company_id, denied_channels)
-        select v_batch.id, sheet, v_prospect.source_id, 'quarantined', denial.company_id, denial.channels
-        from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
-        left join (
-          select v_company_id, array(
-            select channel.kind || ':' || crm_private.channel_key(channel.kind, channel.value)
-            from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
-          )
-          where exists (
-            select 1 from public.contact_restrictions as restriction
-            where restriction.contact_id = any (v_npi_holders || v_contact_id)
-          )
-        ) as denial(company_id, channels) on true
-        where sheet is not null;
+        v_quarantined := v_quarantined || jsonb_build_array(to_jsonb(v_prospect) || jsonb_build_object(
+          'position', v_position,
+          'company_id', v_company_id,
+          'person_ids', array_remove(v_npi_holders || v_contact_id, null)
+        ));
         continue;
       end if;
 
@@ -2561,6 +2546,39 @@ begin
       insert into public.contact_restrictions (contact_id, source, reason_code)
       select v_contact_id, 'import', 'source_flag' where v_prospect.do_not_contact
       on conflict do nothing;
+    end loop;
+
+    -- Any row can restrict a quarantined row's people, so the denials wait until every restriction is stored.
+    insert into public.contact_restrictions (contact_id, source, reason_code)
+    select person.id, 'import', 'source_flag'
+    from jsonb_to_recordset(v_quarantined) as prospect(do_not_contact boolean, person_ids bigint[]),
+      unnest(prospect.person_ids) as person(id)
+    where prospect.do_not_contact
+    on conflict do nothing;
+
+    for v_prospect in
+      select *
+      from jsonb_to_recordset(v_quarantined) as prospect(
+        position integer, source_id text, company_id bigint, person_ids bigint[], in_working_sheet boolean, channels jsonb
+      )
+    loop
+      v_position := v_prospect.position;
+
+      -- No contact is bound to carry the row's channels and practice, so a restricted row's trace denies them.
+      insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome, denied_company_id, denied_channels)
+      select v_batch.id, sheet, v_prospect.source_id, 'quarantined', denial.company_id, denial.channels
+      from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
+      left join (
+        select v_prospect.company_id, array(
+          select channel.kind || ':' || crm_private.channel_key(channel.kind, channel.value)
+          from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
+        )
+        where exists (
+          select 1 from public.contact_restrictions as restriction
+          where restriction.contact_id = any (v_prospect.person_ids)
+        )
+      ) as denial(company_id, channels) on true
+      where sheet is not null;
     end loop;
   exception when data_exception or check_violation or not_null_violation then
     raise exception using

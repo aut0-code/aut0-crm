@@ -46,11 +46,20 @@ afterEach(async () => {
 const queryAll = async (sql: string) =>
   (await database.query<Record<string, unknown>>(sql)).rows;
 
-const addContact = (id: number, npi: string, fixtureRunId?: string) =>
+const addIdentifier = (id: number, npi: string) =>
   database.exec(`
-    insert into public.contacts (id, first_name, last_name, avatar, fixture_run_id)
-    values (${id}, 'Known', 'Contact', '{}', ${fixtureRunId ? `'${fixtureRunId}'` : "null"});
     insert into public.contact_identifiers (contact_id, type, value) values (${id}, 'npi', '${npi}')`);
+
+const addContact = async (id: number, npi?: string, fixtureRunId?: string) => {
+  await database.exec(`
+    insert into public.contacts (id, first_name, last_name, avatar, fixture_run_id)
+    values (${id}, 'Known', 'Contact', '{}', ${fixtureRunId ? `'${fixtureRunId}'` : "null"})`);
+  if (npi) await addIdentifier(id, npi);
+};
+
+const bindSource = (id: number, sourceId: string) =>
+  database.exec(`
+    insert into public.contact_sources (source, source_id, contact_id) values ('workbook', '${sourceId}', ${id})`);
 
 const restrictContact = (id: number) =>
   database.exec(`
@@ -353,6 +362,74 @@ describe("stale import batch (#305 f-4)", () => {
         expect(await listMismatches()).toEqual(["SYN-0001"]);
       },
     );
+
+    describe.each([
+      { order: "before", arrange: (prospects: unknown[]) => prospects },
+      {
+        order: "after",
+        arrange: (prospects: unknown[]) => prospects.toReversed(),
+      },
+    ])("with the row $order the restricting row", ({ arrange }) => {
+      it.each([
+        {
+          reason: "the restricting row matches the same contact",
+          bindings: { "SYN-0001": 901, "SYN-0003": 901 },
+          change: () => addContact(902, NPI),
+          outcomes: ["quarantined", "created", "matched"],
+        },
+        {
+          reason: "the restricting row matches the new NPI holder",
+          bindings: { "SYN-0003": 902 },
+          change: () => addIdentifier(902, NPI),
+          outcomes: ["quarantined", "created", "matched"],
+        },
+        {
+          reason: "the restricting row is quarantined too",
+          bindings: { "SYN-0001": 901, "SYN-0003": 901 },
+          change: async () => {
+            await addContact(902, NPI);
+            await database.exec(
+              "delete from public.contact_sources where source_id = 'SYN-0003'",
+            );
+          },
+          outcomes: ["quarantined", "created", "quarantined"],
+        },
+      ])(
+        "stay denied after an apply and a replay when $reason",
+        async ({ bindings, change, outcomes }) => {
+          for (const id of new Set(Object.values(bindings))) {
+            await addContact(id);
+          }
+          for (const [sourceId, id] of Object.entries(bindings)) {
+            await bindSource(id, sourceId);
+          }
+          const prepared = JSON.parse(
+            (await captureUnsentBatch({
+              ...SAME_DIRECT_EMAIL,
+              "SYN-0003": DO_NOT_CONTACT,
+            })) as string,
+          );
+          const batch = JSON.stringify({
+            ...prepared,
+            prospects: arrange(prepared.prospects),
+          });
+          await change();
+
+          await applyBatch(batch);
+          const applied = await readColleague();
+          await applyBatch(batch);
+
+          expect(
+            await queryAll(`
+              select outcome from public.crm_import_batch_rows
+              where sheet = 'master' and source_id <= 'SYN-0003' order by source_id`),
+          ).toEqual(outcomes.map((outcome) => ({ outcome })));
+          expect(applied).toEqual(channelsWith(false));
+          expect(await readColleague()).toEqual(channelsWith(false));
+          expect(await listMismatches()).toEqual(["SYN-0001"]);
+        },
+      );
+    });
 
     it("stay eligible when nothing restricts the row", async () => {
       const batch = await captureUnsentBatch(SAME_DIRECT_EMAIL);
