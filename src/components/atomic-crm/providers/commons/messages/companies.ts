@@ -57,6 +57,7 @@ const en = {
       status: "Status",
       deal: "Deal",
       attached: "Attached",
+      actions: "Actions",
     },
     types: {
       document: "Google Docs",
@@ -72,6 +73,15 @@ const en = {
       signed: "Signed",
     },
     load_error: "Files could not be loaded.",
+    remove: {
+      action: "Remove %{name} from the CRM",
+      title: "Remove from the CRM? The file stays in Google Drive.",
+      confirm: "Remove",
+      success: "Removed from the CRM. The file stays in Google Drive.",
+      already_removed: "This file was already removed from the CRM.",
+      forbidden: "You cannot remove files from the CRM.",
+      failed: "The file could not be removed. Try again.",
+    },
     empty: {
       title: "No files yet",
       description:
@@ -254,6 +264,7 @@ const fr = {
       status: "Statut",
       deal: "Affaire",
       attached: "Ajouté",
+      actions: "Actions",
     },
     types: {
       document: "Google Docs",
@@ -269,6 +280,15 @@ const fr = {
       signed: "Signé",
     },
     load_error: "Impossible de charger les fichiers.",
+    remove: {
+      action: "Retirer %{name} du CRM",
+      title: "Retirer du CRM ? Le fichier reste dans Google Drive.",
+      confirm: "Retirer",
+      success: "Retiré du CRM. Le fichier reste dans Google Drive.",
+      already_removed: "Ce fichier a déjà été retiré du CRM.",
+      forbidden: "Vous ne pouvez pas retirer de fichiers du CRM.",
+      failed: "Impossible de retirer le fichier. Réessayez.",
+    },
     empty: {
       title: "Aucun fichier pour le moment",
       description:

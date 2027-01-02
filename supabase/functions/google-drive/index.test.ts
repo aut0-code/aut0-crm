@@ -1347,10 +1347,14 @@ describe("crm_files", () => {
 
   const attemptSql = (sql: string) => attempt(() => database.exec(sql));
 
-  const become = async (role: string, userId?: string) => {
+  const become = async (
+    role: string,
+    userId?: string,
+    appMetadata?: Record<string, string>,
+  ) => {
     await database.exec("reset role");
     await query("select set_config('request.jwt.claims', $1, true)", [
-      JSON.stringify({ role, sub: userId }),
+      JSON.stringify({ role, sub: userId, app_metadata: appMetadata }),
     ]);
     await database.exec(`set local role ${role}`);
   };
@@ -1682,6 +1686,118 @@ describe("crm_files", () => {
         });
     },
   );
+
+  describe("remove_crm_file", () => {
+    const AS_RUNNER = {
+      actor: RUNNER,
+      account: "runner@example.invalid",
+      company: RUN_COMPANY,
+    };
+    const NOT_FOUND = { code: "P0002", hint: "crm_file_not_found" };
+    const remove = (id: unknown) => `select public.remove_crm_file(${id})`;
+
+    const storedFiles = async () => {
+      await database.exec("reset role");
+      return (await query("select id from public.crm_files order by id")).map(
+        ({ id }) => id,
+      );
+    };
+
+    it("removes only the link", async () => {
+      const file = await attach({ deal: DEAL, contact: CONTACT });
+      const kept = await attach({ fileId: "synthetic-file-2" });
+      await query(
+        `insert into public.crm_company_drive_folders
+           (company_id, google_file_id, owner_account_id, created_by_sales_id)
+         values ($1, 'synthetic-folder-1', $2, $3)`,
+        [COMPANY, await toAccountId(RILEY_EMAIL), await salesIdOf(RILEY)],
+      );
+      const neighbours = () =>
+        query(`
+          select
+            (select jsonb_agg(row order by row.id) from public.companies as row) as companies,
+            (select jsonb_agg(row order by row.id) from public.deals as row) as deals,
+            (select jsonb_agg(row order by row.id) from public.contacts as row) as contacts,
+            (select jsonb_agg(row order by row.id) from public.crm_company_drive_folders as row) as folders,
+            (select jsonb_agg(row order by row.account_id) from public.crm_google_accounts as row) as accounts
+        `);
+      const before = await neighbours();
+      expect(before[0].folders).toHaveLength(1);
+
+      await become("authenticated", SAM);
+      await database.exec(remove(file.id));
+
+      expect(await storedFiles()).toEqual([kept.id]);
+      expect(await neighbours()).toEqual(before);
+    });
+
+    it("refuses agents, disabled members and people outside the CRM", async () => {
+      const file = await attach();
+      await query(
+        "update public.sales set disabled = true where user_id = $1",
+        [DISABLED],
+      );
+      const expectRefused = async (
+        userId: string,
+        appMetadata?: Record<string, string>,
+      ) => {
+        await become("authenticated", userId, appMetadata);
+        expect(await attemptSql(remove(file.id))).toMatchObject({
+          code: "42501",
+          hint: "crm_file_actor_forbidden",
+        });
+      };
+
+      await expectRefused(AGENT);
+      await expectRefused(DISABLED);
+      await expectRefused(NON_MEMBER);
+      for (const key of ["actor_type", "crm_role"]) {
+        await expectRefused(SAM, { [key]: "agent" });
+        await database.exec("reset role");
+        await query(
+          "update auth.users set raw_app_meta_data = $1 where id = $2",
+          [{ [key]: "agent" }, RILEY],
+        );
+        await expectRefused(RILEY);
+      }
+
+      expect(await storedFiles()).toEqual([file.id]);
+    });
+
+    it("keeps fixture runs apart", async () => {
+      const file = await attach();
+      const runFile = await attach(AS_RUNNER);
+
+      await become("authenticated", RUNNER);
+      expect(await attemptSql(remove(file.id))).toMatchObject(NOT_FOUND);
+      await become("authenticated", SAM);
+      expect(await attemptSql(remove(runFile.id))).toMatchObject(NOT_FOUND);
+      expect(await storedFiles()).toEqual([file.id, runFile.id]);
+
+      await become("authenticated", RUNNER);
+      await database.exec(remove(runFile.id));
+      expect(await storedFiles()).toEqual([file.id]);
+    });
+
+    it("reports a missing or already removed file", async () => {
+      const file = await attach();
+      await become("authenticated", RILEY);
+      await database.exec(remove(file.id));
+
+      for (const id of [file.id, -1, null])
+        expect(await attemptSql(remove(id))).toMatchObject(NOT_FOUND);
+    });
+
+    it.each(["anon", "service_role"])("gives %s no access", async (role) => {
+      const file = await attach();
+      await become(role);
+
+      expect(await attemptSql(remove(file.id))).toMatchObject({
+        code: "42501",
+        message: "permission denied for function remove_crm_file",
+      });
+    });
+  });
 
   describe("merging contacts", () => {
     const move = (loser: number, winner: number) =>
