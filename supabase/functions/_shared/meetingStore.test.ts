@@ -1337,6 +1337,31 @@ describe("capture", () => {
         }
       },
     );
+
+    it("keeps a private meeting open until both accounts cancel after one restores an undated cancellation", async () => {
+      const hidden = { ...shared, organizer: COLLEAGUE, visibility: "private" };
+      await capture([event(hidden)]);
+      await capture([event(hidden)], FOUNDER);
+      const readStatus = async () => (await readRecord()).status;
+
+      await capture([{ id: "synthetic-event", status: "cancelled" }]);
+      const afterCancel = await readStatus();
+      await capture([event({ ...hidden, updated: "2026-01-06T10:00:00Z" })]);
+      const afterRestore = await readStatus();
+      await capture([cancelled("2026-01-07T10:00:00Z")], FOUNDER);
+      const afterOtherCancel = await readStatus();
+      await capture([cancelled("2026-01-08T10:00:00Z")]);
+
+      expect({ afterCancel, afterRestore, afterOtherCancel }).toEqual({
+        afterCancel: "confirmed",
+        afterRestore: "confirmed",
+        afterOtherCancel: "confirmed",
+      });
+      expect(await readRecord()).toMatchObject({
+        kind: "busy",
+        status: "cancelled",
+      });
+    });
   });
 
   it("keeps a private meeting cancelled when a guest's unchanged copy is replayed after its owner cancels", async () => {
