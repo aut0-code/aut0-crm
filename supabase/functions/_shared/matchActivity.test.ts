@@ -61,6 +61,14 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Sales June 09 3pm11",
   "Sales June 09, 2027\u00bd",
   "Sales June 09 \uff11\uff11 \uff11\uff19\uff19\uff10",
+  "Claim review #\uff19\uff19\uff18\uff18\uff17\uff17",
+  "Claim review #\u0669\u0669\u0668\u0668\u0667\u0667",
+  "Follow-up: Deck\u060c April 12",
+  "Follow-up: Deck\uff64 April 12",
+  "Sales June 09 99:30",
+  "Sales June 09 37pm",
+  "Demo June 1, 29:30",
+  "Demo June 1, 15pm",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -87,6 +95,8 @@ const SALES_SUBJECTS = [
   "Pricing review on April 12, 2027",
   "Demo June 1, 3pm PT",
   "Demo June 1 15:30 PT",
+  "Demo June 1, 12:30pm PT",
+  "Demo June 1 23:59 PT",
   "NeoBank pricing for 2027",
   "Subscription options for Q1",
   "Description of our options",

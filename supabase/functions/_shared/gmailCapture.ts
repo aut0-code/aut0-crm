@@ -50,9 +50,12 @@ const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies
 // April and June are also names, so a month needs its own day or year. It has none after a comma, as in
 // "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990", "April 12. 03. 1990"
 // or "June 09:30". Only years and clock times may be the next numbers, as in "April 12, 2027" or "June 1 3pm".
-const YEAR_OR_TIME = String.raw`[\s,]+((19|20)\d{2}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d)(?!\p{N})`;
+// Unicode has many commas and signs that look like one, so any non-ASCII sign but a dash counts as a comma.
+const COMMA = String.raw`(,|[^\p{ASCII}\p{L}\p{N}\p{Z}\p{Pd}])`;
+const CLOCK_TIME = String.raw`(0?[1-9]|1[0-2])(:[0-5]\d)?\s?[ap]\.?m|([01]?\d|2[0-3]):[0-5]\d(?!\s?[ap]\.?m)`;
+const YEAR_OR_TIME = String.raw`[\s,]+((19|20)\d{2}|${CLOCK_TIME})(?!\p{N})`;
 const OTHER_NUMBER = String.raw`(${YEAR_OR_TIME})*(?!${YEAR_OR_TIME})[^\p{L}\p{N}]*\p{N}`;
-const MONTH_DATE = String.raw`(?<![,\uFF0C\u3001][^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\s*[/:\p{Pd}]|${OTHER_NUMBER})`;
+const MONTH_DATE = String.raw`(?<!${COMMA}[^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\s*[/:\p{Pd}]|${OTHER_NUMBER})`;
 const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH_DATE}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
 const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
 const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;
@@ -212,7 +215,7 @@ const isSafeSubject = (text: string): boolean =>
   (SAFE_SUBJECT.test(text) ||
     (!PATIENT_MENTIONS.some((pattern) => pattern.test(text)) &&
       !mayNamePatient(text))) &&
-  !(DISPUTE_MENTION.test(text) && /\d/.test(text));
+  !(DISPUTE_MENTION.test(text) && /\p{N}/u.test(text));
 
 const readSubject = (message: GmailMessage): string | null => {
   const [raw] = headerValues(message, "subject");
