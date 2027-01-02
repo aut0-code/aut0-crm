@@ -531,7 +531,8 @@ async function prepare(
     SUMMARY_SQL,
     id,
   );
-  if (!("provider_ids" in operation) || !operation.provider_ids) {
+  // A replay cannot judge the people again: they may have changed since the first call, or be gone.
+  if (replayed || !("provider_ids" in operation) || !operation.provider_ids) {
     return { ...summary, replayed };
   }
   const { excluded, excluded_counts } = await previewPeople(
@@ -624,7 +625,7 @@ export const prepareCampaign: CampaignTool = {
 
 Changing the people, steps or messages of a submitted or approved campaign returns it to draft, so it needs approval again.
 
-Returns the campaign_id, status, steps and the version to pass as expected_version next. With provider_ids it also returns the audience: the person_id of everyone included, and who is left out and why. When replayed is true, an earlier call with this request_key already saved this, nothing was written again, and the answer shows the campaign as it is now.
+Returns the campaign_id, status, steps and the version to pass as expected_version next. With provider_ids it also returns the audience: the person_id of everyone included, and who is left out and why. When replayed is true, an earlier call with this request_key already saved this, nothing was written again, and the answer shows the campaign as it is now, without the audience. Read its people with read_campaign, and check who would be left out today with preview_campaign_audience.
 
 ${EXCLUSIONS_HELP}
 

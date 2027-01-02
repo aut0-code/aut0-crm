@@ -88,6 +88,7 @@ let logged: unknown[];
 let owner: number;
 let unconnected: number;
 let keyCount = 0;
+let contactCount = 950;
 
 const rowsOf = async (sql: string) =>
   (await database.query<Record<string, unknown>>(sql)).rows;
@@ -464,11 +465,12 @@ describe("prepare_campaign and read_campaign", () => {
 
   it("repeats a saved call without writing again, and refuses its key for other input", async () => {
     const input = creation();
-    const first = await prepare(input);
+    const { audience, ...first } = await prepare(input);
     const stored = await storedState();
 
     const second = await prepare(input);
 
+    expect(audience?.included).toHaveLength(2);
     expect(second).toEqual({ ...first, replayed: true });
     expect(await storedState()).toEqual(stored);
     expect(
@@ -477,6 +479,77 @@ describe("prepare_campaign and read_campaign", () => {
         request_key: input.request_key,
       }),
     ).toContain("This request_key was already used with other input.");
+  });
+
+  it.each([
+    [
+      "an included provider became restricted",
+      (included: number) => `
+        insert into public.contact_restrictions (contact_id, source, reason_code)
+        values (${included}, 'manual', 'requested')`,
+    ],
+    [
+      "a provider left out was deleted",
+      (_included: number, excluded: number) =>
+        `delete from public.contacts where id = ${excluded}`,
+    ],
+    [
+      "an included provider was merged into another",
+      (included: number) => `select public.merge_contacts(${included}, ${BO})`,
+    ],
+  ])(
+    "repeats saved calls that gave provider_ids after %s",
+    async (_case, changeSql) => {
+      const [included, excluded] = [(contactCount += 1), (contactCount += 1)];
+      await database.exec(`
+        ${addContact(included, `Included${included}`)}
+        insert into public.contacts (id, first_name) values (${excluded}, 'No address');`);
+      const provider_ids = [included, excluded];
+      const creating = creation({ provider_ids });
+      const created = await prepare(creating);
+      const revising = changeOf("revise_campaign", created, { provider_ids });
+      const revised = await prepare(revising);
+      for (const { audience } of [created, revised]) {
+        expect(audience).toMatchObject({
+          included: [{ provider_id: included }],
+          excluded: [{ provider_id: excluded, reason: "no_direct_address" }],
+        });
+      }
+      await database.exec(changeSql(included, excluded));
+      const stored = await storedState();
+
+      const replays = [await prepare(creating), await prepare(revising)];
+
+      const { campaign_id, status, version, steps } = await read(
+        created.campaign_id,
+      );
+      const current = { campaign_id, status, version, steps, replayed: true };
+      expect(replays).toEqual([current, current]);
+      expect(await storedState()).toEqual(stored);
+    },
+  );
+
+  it("repeats a saved call after a later one replaced the people, and judges them only for a new key", async () => {
+    const creating = creation();
+    const created = await prepare(creating);
+    const revised = await prepare(
+      changeOf("revise_campaign", created, { provider_ids: [BO] }),
+    );
+
+    const replay = await prepare(creating);
+
+    expect(replay).not.toHaveProperty("audience");
+    expect(replay).toMatchObject({ version: revised.version, replayed: true });
+    const rebuilt = await prepare(
+      changeOf("revise_campaign", replay, { provider_ids: [ADA, CY] }),
+    );
+    expect(rebuilt).toMatchObject({
+      replayed: false,
+      audience: {
+        included: [{ provider_id: ADA }],
+        excluded: [{ provider_id: CY, reason: "do_not_contact" }],
+      },
+    });
   });
 
   it("sends a complete campaign for approval, and names what a person must still set", async () => {
