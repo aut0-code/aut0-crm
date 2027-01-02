@@ -1,9 +1,13 @@
 import type { PGlite } from "@electric-sql/pglite";
 import type { Mock } from "vitest";
-import { toAccountId } from "../_shared/googleConsent.ts";
+import {
+  toAccountId,
+  type GoogleOAuthProvider,
+} from "../_shared/googleConsent.ts";
 import { TransportRejectedError } from "../_shared/outbox.ts";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleDelivery from "./index.ts";
+import type * as VaultConsentStore from "./vaultConsentStore.ts";
 
 const BIGINT_OID = 20;
 
@@ -15,7 +19,14 @@ const harness = vi.hoisted(() => ({
   beforeRead: null as (() => Promise<unknown> | void) | null,
 }));
 
-vi.mock("../_shared/db.ts", () => ({ db: {} }));
+vi.mock("../_shared/db.ts", () => ({
+  db: {
+    transaction: () => ({
+      execute: (work: (trx: unknown) => Promise<unknown>) =>
+        harness.database!.transaction(work),
+    }),
+  },
+}));
 vi.mock("../_vendor/esm/kysely.js", () => {
   type Fragment = { strings: readonly string[]; values: unknown[] };
   const isFragment = (value: unknown): value is Fragment =>
@@ -28,18 +39,27 @@ vi.mock("../_vendor/esm/kysely.js", () => {
         : `$${parameters.push(value)}`;
       return `${query}${compiled}${part}`;
     });
-  const execute = async (fragment: Fragment) => {
+  const execute = async (fragment: Fragment, executor: object) => {
+    const transaction = "query" in executor ? (executor as PGlite) : null;
     const values: unknown[] = [];
     const text = compile(fragment, values);
     harness.statements.push(text.trim());
     if (harness.failOn && text.includes(harness.failOn)) {
       throw new Error(`permission denied near ${values.join(" ")}`);
     }
-    if (/crm_outreach_drafts|vault\./.test(text)) await harness.beforeRead?.();
+    // PGlite holds a query outside an open transaction until it ends, so a hook
+    // that queries inside one would never return.
+    if (!transaction && /crm_outreach_drafts|vault\./.test(text)) {
+      await harness.beforeRead?.();
+    }
     // The deployed Postgres driver decodes every bigint as a BigInt.
-    const { rows } = await harness.database!.query(text, values, {
-      parsers: { [BIGINT_OID]: BigInt },
-    });
+    const { rows } = await (transaction ?? harness.database!).query(
+      text,
+      values,
+      {
+        parsers: { [BIGINT_OID]: BigInt },
+      },
+    );
     if (text.includes("claim_delivery_attempt")) await harness.afterClaim?.();
     return { rows };
   };
@@ -47,7 +67,7 @@ vi.mock("../_vendor/esm/kysely.js", () => {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
       values,
-      execute: () => execute({ strings, values }),
+      execute: (executor: object) => execute({ strings, values }, executor),
     }),
   };
 });
@@ -81,7 +101,7 @@ vi.mock("../_shared/authentication.ts", async () => {
       return next(req, id ? { id } : undefined);
     },
     PrincipalMiddleware:
-      (action: "approve") =>
+      (action: "approve" | "edit") =>
       (req: Request, user: { id: string } | undefined, next: Next) =>
         respondWithPrincipal(
           user ? { userId: user.id, client: "web" } : null,
@@ -140,6 +160,19 @@ const TEST_MODE_ENV: Record<string, string | undefined> = {
   GOOGLE_DESIGNATED_ACCOUNTS: ` Sales@Example.test, ${EVENTS}`,
 };
 
+const AUTHOR_INBOX = "person-4602@example.test";
+const APPROVER_INBOX = "person-4603@example.test";
+const SENDER_INBOX = "person-4604@example.test";
+const MERGE_WINNER = 4604;
+const LIVE_ENV: Record<string, string | undefined> = {
+  OUTREACH_DELIVERY_ENABLED: "true",
+  GOOGLE_DELIVERY_MODE: "live",
+  GOOGLE_CONNECT_MODE: "live",
+  GOOGLE_ALLOWED_DOMAINS: "example.test",
+  GOOGLE_OAUTH_CLIENT_ID: "synthetic-client",
+  GOOGLE_OAUTH_CLIENT_SECRET: "synthetic-secret",
+};
+
 const OUTREACH_TABLES = [
   "crm_delivery_attempts",
   "crm_outreach_approval_decisions",
@@ -158,6 +191,7 @@ type Handler = (req: Request) => Promise<Response>;
 
 let database: PGlite;
 let google: typeof GoogleDelivery;
+let vaultConsentStore: typeof VaultConsentStore;
 let deployed: Handler;
 let env: Record<string, string | undefined>;
 let exposed: string[];
@@ -165,6 +199,42 @@ let sendTestMessage: Mock<
   GoogleDelivery.GoogleDeliveryProvider["sendTestMessage"]
 >;
 const fetchSpy = vi.fn();
+const refreshGrant = vi.fn<GoogleOAuthProvider["refreshGrant"]>();
+
+type GmailRequest = { method: string; token: string | null; email: string };
+let gmailRequests: GmailRequest[];
+let gmailAnswers: number[];
+
+const decodeRaw = (raw: string) =>
+  atob(raw.replaceAll("-", "+").replaceAll("_", "/"));
+
+const fakeGmail: typeof fetch = async (input, init) => {
+  const url = new URL(String(input));
+  const method = init?.method ?? "GET";
+  const token = new Headers(init?.headers).get("authorization");
+  const email = init?.body ? decodeRaw(JSON.parse(String(init.body)).raw) : "";
+  gmailRequests.push({ method, token, email });
+  if (method === "POST") {
+    const status = gmailAnswers.shift() ?? 200;
+    const id = `gmail-${gmailRequests.length}`;
+    return Response.json(
+      status === 200 ? { id, threadId: `thread-${id}` } : {},
+      { status },
+    );
+  }
+  const id = url.pathname.split("/").at(-1);
+  return Response.json({
+    id,
+    threadId: `thread-${id}`,
+    internalDate: String(NOW.getTime()),
+    payload: {
+      headers: [{ name: "Message-ID", value: `<${id}@mail.example.test>` }],
+    },
+  });
+};
+
+const gmailSends = () =>
+  gmailRequests.filter(({ method }) => method === "POST");
 
 const query = async <Row>(text: string, values: unknown[] = []) =>
   (await database.query<Row>(text, values)).rows;
@@ -197,11 +267,18 @@ const recipient = (address: string, overrides: object = {}) => ({
 const prepare = async (
   recipients: object[],
   channel = "email",
+  senderAccountId?: string,
 ): Promise<Approved> => {
   const [draft] = await callAs<DraftRow>(
     TEAMMATE,
     "select * from public.create_outreach_draft($1)",
-    [JSON.stringify({ channel, recipients })],
+    [
+      JSON.stringify({
+        channel,
+        recipients,
+        sender_account_id: senderAccountId,
+      }),
+    ],
   );
   return {
     draftId: draft.draft_id,
@@ -309,6 +386,65 @@ const disconnect = async (email: string) => {
   );
 };
 
+const readSaleId = async (userId: string) => {
+  const [{ id }] = await query<{ id: number }>(
+    "select id from public.sales where user_id = $1",
+    [userId],
+  );
+  return id;
+};
+
+const connectInbox = async (userId: string, email: string) => {
+  const ownerSaleId = await readSaleId(userId);
+  await putConnection(email, { connectedByUserId: userId, ownerSaleId });
+  await putCredential(email);
+  await query(
+    `insert into public.crm_google_accounts
+       (account_id, account_email, owner_sales_id, capabilities, status, connected_at)
+     values ($1, $2, $3, $4, 'connected', $5)`,
+    [
+      await toAccountId(email),
+      email,
+      ownerSaleId,
+      [...READ_SCOPES, GMAIL_SEND],
+      NOW,
+    ],
+  );
+};
+
+const disconnectInbox = async (email: string) => {
+  await disconnect(email);
+  await query(
+    `update public.crm_google_accounts
+     set status = 'disconnected', capabilities = '{}', disconnected_at = $2
+     where account_email = $1`,
+    [email, NOW],
+  );
+};
+
+const mergeContact = (address: string) =>
+  query(
+    "insert into crm_private.contact_merges (loser_id, winner_id) values ($1, $2)",
+    [CONTACT_IDS[address], MERGE_WINNER],
+  );
+
+const approveLive = async (addresses: string[], from = AUTHOR_INBOX) => {
+  const draft = await prepare(
+    addresses.map((address) => recipient(address)),
+    "email",
+    await toAccountId(from),
+  );
+  await decide(draft, "approved");
+  return { ...draft, from, to: addresses };
+};
+
+const readRecipients = ({ body }: Answer) =>
+  body.data?.recipients as {
+    contactId: number;
+    state: string;
+    code?: string;
+  }[];
+
 const onReadsAfterClaim = (
   onRead: (position: number) => Promise<unknown> | void,
 ) => {
@@ -326,12 +462,15 @@ const onReadsAfterClaim = (
  * Commits `change` just before the last policy or grant read that precedes a
  * send. A trial send finds that read, so this holds for any order of reads.
  */
-const beforeLastRead = async (change: () => Promise<unknown>) => {
+const beforeLastRead = async (
+  change: () => Promise<unknown>,
+  sendTrial = async () => post(toRequest(await approve([recipient(EVENTS)]))),
+) => {
   let last = 0;
   onReadsAfterClaim((position) => {
     last = position;
   });
-  const trial = await post(toRequest(await approve([recipient(EVENTS)])));
+  const trial = await sendTrial();
   expect(trial.status).toBe(200);
   sendTestMessage.mockClear();
 
@@ -360,6 +499,11 @@ const createHandler = () =>
     provider: { sendTestMessage },
     now: () => NOW,
     timeoutMs: TIMEOUT_MS,
+    live: {
+      fetch: fakeGmail,
+      store: vaultConsentStore.createVaultConsentStore(),
+      provider: { refreshGrant } as unknown as GoogleOAuthProvider,
+    },
   });
 
 const post = async (
@@ -405,7 +549,10 @@ beforeAll(async () => {
   await database.exec(`
     alter table vault.secrets add column decrypted_secret text, add unique (name);
     create view vault.decrypted_secrets as select name, decrypted_secret from vault.secrets;
+    create or replace function vault.create_secret(text, text) returns uuid language sql
+      as $$ insert into vault.secrets (decrypted_secret, name) values ($1, $2) returning id $$;
     insert into public.fixture_runs (run_id) values ('synthetic-run');
+    insert into public.contacts (id, first_name) values (${MERGE_WINNER}, 'Synthetic');
   `);
   for (const [userId, metadata] of Object.entries(METADATA)) {
     await query(
@@ -432,6 +579,7 @@ beforeAll(async () => {
     },
   });
   google = await import("./index.ts");
+  vaultConsentStore = await import("./vaultConsentStore.ts");
 }, 120_000);
 
 afterAll(() => database?.close());
@@ -442,8 +590,11 @@ beforeEach(async () => {
     update public.crm_outreach_drafts set current_revision_id = null, current_revision_number = 0;
     ${OUTREACH_TABLES.map((table) => `delete from public.${table};`).join("\n")}
     delete from public.contact_restrictions;
+    delete from crm_private.contact_merges;
+    delete from public.crm_google_accounts;
     delete from vault.secrets;
     update public.contact_channels set retired_at = null;
+    update public.contact_channels set contact_id = ${CONTACT_IDS[EVENTS]} where contact_id = ${MERGE_WINNER};
     update public.contact_channels set value = '${OUTSIDER}' where contact_id = ${CONTACT_IDS[OUTSIDER]};
     update public.sales set disabled = false, fixture_run_id =
       case when user_id = '${RUN_APPROVER}' then 'synthetic-run' end;
@@ -463,6 +614,9 @@ beforeEach(async () => {
   harness.afterClaim = null;
   harness.beforeRead = null;
   fetchSpy.mockReset();
+  refreshGrant.mockReset();
+  gmailRequests = [];
+  gmailAnswers = [];
   sendTestMessage = vi.fn(async () => ({ messageId: MESSAGE_ID }));
   for (const method of ["log", "info", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation((...line) => {
@@ -1239,5 +1393,444 @@ describe("the delivery boundary", () => {
     expect(exposed.join("\n")).toContain(`"messageId":"${MESSAGE_ID}"`);
     expect(retry.body.code).toBe("reconciliation_required");
     expect(sendTestMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("live delivery", () => {
+  const postAsAuthor = (body: unknown) => post(body, { user: TEAMMATE });
+
+  beforeEach(async () => {
+    await connectInbox(TEAMMATE, AUTHOR_INBOX);
+    env = { ...LIVE_ENV };
+  });
+
+  it("sends a three-person draft as three single-recipient requests and retries only the rejected one", async () => {
+    const addresses = [SALES, EVENTS, OUTSIDER];
+    const request = await approveLive(addresses);
+    gmailAnswers = [200, 403, 200];
+
+    const first = await postAsAuthor(request);
+
+    expect(first.status).toBe(200);
+    expect(first.cacheControl).toBe("no-store");
+    expect(first.body.data).toMatchObject({
+      draftId: request.draftId,
+      revisionId: request.revisionId,
+      actorUserId: TEAMMATE,
+    });
+    expect(readRecipients(first)).toEqual([
+      expect.objectContaining({ contactId: 4601, state: "sent" }),
+      expect.objectContaining({
+        contactId: 4602,
+        state: "failed",
+        code: "transport_failed",
+      }),
+      expect.objectContaining({ contactId: 4603, state: "sent" }),
+    ]);
+    const emails = gmailSends().map(({ email }) => email);
+    expect(emails).toHaveLength(3);
+    addresses.forEach((address, index) => {
+      expect(emails[index].match(/^To:.*$/gm)).toEqual([
+        `To: Synthetic <${address}>`,
+      ]);
+      expect(emails[index]).not.toMatch(/^b?cc:/im);
+      for (const other of addresses.filter((item) => item !== address)) {
+        expect(emails[index]).not.toContain(other);
+      }
+    });
+    expect(await readAttempts()).toEqual([
+      { state: "sent", failure_code: null },
+      { state: "failed", failure_code: "gmail_forbidden" },
+      { state: "sent", failure_code: null },
+    ]);
+
+    gmailRequests = [];
+    const retry = await postAsAuthor(request);
+
+    expect(readRecipients(retry).map(({ state }) => state)).toEqual([
+      "already_sent",
+      "sent",
+      "already_sent",
+    ]);
+    expect(gmailSends()).toHaveLength(1);
+    expect(gmailSends()[0].email).toContain(`<${EVENTS}>`);
+    expect(
+      await query(
+        `select contact_id, state from public.crm_delivery_attempts
+         where state <> 'failed' order by contact_id`,
+      ),
+    ).toEqual([
+      { contact_id: 4601, state: "sent" },
+      { contact_id: 4602, state: "sent" },
+      { contact_id: 4603, state: "sent" },
+    ]);
+  });
+
+  it("logs one line for each recipient without content", async () => {
+    const request = await approveLive([SALES, EVENTS]);
+    gmailAnswers = [200, 403];
+
+    await postAsAuthor({ ...request, action: "send" });
+
+    const logged = exposed
+      .filter((line) => line.startsWith("google-delivery"))
+      .map((line) => JSON.parse(line.replace("google-delivery ", "")));
+    const shared = {
+      actorUserId: TEAMMATE,
+      occurredAt: NOW.toISOString(),
+      draftId: request.draftId,
+      revisionId: request.revisionId,
+      attemptId: expect.any(Number),
+    };
+    expect(logged).toEqual([
+      {
+        ...shared,
+        contactId: 4601,
+        messageId: expect.stringMatching(/^gmail-/),
+        outcome: "sent",
+      },
+      {
+        ...shared,
+        contactId: 4602,
+        code: "transport_failed",
+        outcome: "failed",
+      },
+    ]);
+  });
+
+  it("lets the approver send from their own inbox", async () => {
+    await connectInbox(APPROVER, APPROVER_INBOX);
+    const request = await approveLive([EVENTS], APPROVER_INBOX);
+
+    const answer = await post(request, { user: APPROVER });
+
+    expect(readRecipients(answer)).toEqual([
+      expect.objectContaining({ contactId: 4602, state: "sent" }),
+    ]);
+    expect(gmailSends()).toEqual([
+      expect.objectContaining({
+        token: `Bearer SYNTH-ACCESS-${APPROVER_INBOX}`,
+        email: expect.stringMatching(/^From:.*<?person-4603@example\.test>?/),
+      }),
+    ]);
+  });
+
+  it.each([
+    ["the approver uses the author's inbox", APPROVER, AUTHOR_INBOX],
+    ["the sender neither wrote nor approved it", SENDER, SENDER_INBOX],
+  ])("refuses when %s", async (_name, user, from) => {
+    await connectInbox(SENDER, SENDER_INBOX);
+    const request = await approveLive([EVENTS], from);
+
+    const answer = await post(request, { user });
+
+    expect(outcomeOf(answer)).toBe("403 sender_not_allowed");
+    expect(gmailRequests).toEqual([]);
+    await expectNothingClaimed();
+  });
+
+  it("refuses an inbox that the approved draft does not name", async () => {
+    await connectInbox(APPROVER, APPROVER_INBOX);
+    const request = await approveLive([EVENTS]);
+
+    const answer = await post(
+      { ...request, from: APPROVER_INBOX },
+      { user: APPROVER },
+    );
+
+    expect(outcomeOf(answer)).toBe("403 sender_not_allowed");
+    expect(gmailRequests).toEqual([]);
+    await expectNothingClaimed();
+  });
+
+  const restrictWinner = async () => {
+    await mergeContact(EVENTS);
+    await query(
+      `insert into public.contact_restrictions (contact_id, source, reason_code)
+       values ($1, 'manual', 'requested')`,
+      [MERGE_WINNER],
+    );
+  };
+
+  it.each([
+    ["do-not-contact is added", () => restrict(EVENTS), "recipient_suppressed"],
+    [
+      "do-not-contact is added to the merge winner",
+      restrictWinner,
+      "recipient_suppressed",
+    ],
+    ["the draft is edited", revise, "409 approval_stale"],
+    [
+      "the account is disconnected",
+      () => disconnectInbox(AUTHOR_INBOX),
+      "403 sender_not_allowed",
+    ],
+    [
+      "only the stored connection is disconnected",
+      async () =>
+        putConnection(AUTHOR_INBOX, {
+          ownerSaleId: await readSaleId(TEAMMATE),
+          status: "disconnected",
+          disconnectedAt: NOW.toISOString(),
+        }),
+      "409 connection_disconnected",
+    ],
+  ])(
+    "stops before any Gmail request when %s after the approval",
+    async (_name, change, denial) => {
+      const request = await approveLive([EVENTS]);
+      await change(request);
+
+      const answer = await postAsAuthor(request);
+
+      if (answer.status === 200) {
+        expect(readRecipients(answer)).toEqual([
+          { contactId: 4602, state: "denied", code: denial },
+        ]);
+      } else {
+        expect(outcomeOf(answer)).toBe(denial);
+      }
+      expect(gmailRequests).toEqual([]);
+      await expectNothingClaimed();
+    },
+  );
+
+  it.each([
+    ["do-not-contact is added", () => restrict(EVENTS), "recipient_suppressed"],
+    [
+      "do-not-contact is added to the merge winner",
+      restrictWinner,
+      "recipient_suppressed",
+    ],
+    ["the draft is edited", revise, "approval_stale"],
+    [
+      "the address is removed",
+      () => retireAddress(EVENTS),
+      "recipient_address_changed",
+    ],
+    [
+      "the account is disconnected",
+      () => disconnectInbox(AUTHOR_INBOX),
+      "grant_disconnected",
+    ],
+  ])(
+    "stops before any Gmail request when %s just before the last read",
+    async (_name, change, failureCode) => {
+      const request = await approveLive([EVENTS]);
+      await beforeLastRead(
+        () => change(request),
+        async () => postAsAuthor(await approveLive([EVENTS])),
+      );
+      gmailRequests = [];
+
+      const answer = await postAsAuthor(request);
+
+      expect(readRecipients(answer)).toEqual([
+        expect.objectContaining({
+          contactId: 4602,
+          state: "failed",
+          code: "transport_failed",
+        }),
+      ]);
+      expect(gmailRequests).toEqual([]);
+      expect(await readLastAttempt()).toEqual({
+        state: "failed",
+        failure_code: failureCode,
+      });
+    },
+  );
+
+  it("still sends after a merge moved the address to the winner", async () => {
+    const request = await approveLive([EVENTS]);
+    await mergeContact(EVENTS);
+    await query(
+      "update public.contact_channels set contact_id = $1 where contact_id = $2",
+      [MERGE_WINNER, CONTACT_IDS[EVENTS]],
+    );
+
+    const answer = await postAsAuthor(request);
+
+    expect(readRecipients(answer)[0].state).toBe("sent");
+  });
+
+  it("sends to the other recipients when one must not be contacted", async () => {
+    const request = await approveLive([SALES, EVENTS, OUTSIDER]);
+    await restrict(EVENTS);
+
+    const answer = await postAsAuthor(request);
+
+    expect(readRecipients(answer).map(({ state }) => state)).toEqual([
+      "sent",
+      "denied",
+      "sent",
+    ]);
+    expect(gmailSends()).toHaveLength(2);
+  });
+
+  it("does not send again when it is unknown whether Gmail accepted", async () => {
+    const request = await approveLive([EVENTS]);
+    gmailAnswers = [500];
+
+    const first = await postAsAuthor(request);
+    const retry = await postAsAuthor(request);
+
+    expect([first, retry].map((answer) => readRecipients(answer)[0])).toEqual([
+      expect.objectContaining({
+        state: "reconciling",
+        code: "delivery_unknown",
+      }),
+      expect.objectContaining({
+        state: "reconciling",
+        code: "reconciliation_required",
+      }),
+    ]);
+    expect(gmailSends()).toHaveLength(1);
+  });
+
+  it("reports the message ID when a sent message could not be recorded", async () => {
+    const request = await approveLive([EVENTS]);
+    harness.failOn = "settle_delivery_attempt";
+
+    const answer = await postAsAuthor(request);
+
+    expect(readRecipients(answer)).toEqual([
+      {
+        contactId: 4602,
+        state: "sent_unrecorded",
+        code: "sent_not_recorded",
+        attemptId: expect.any(Number),
+        messageId: expect.stringMatching(/^gmail-/),
+      },
+    ]);
+  });
+
+  describe("with an old token", () => {
+    // A refresh stores the new token, which the shared check forbids elsewhere.
+    afterEach(() => {
+      harness.statements = [];
+    });
+
+    it("stores a refreshed token and sends with it", async () => {
+      await putCredential(AUTHOR_INBOX, { expiresAt: NOW.toISOString() });
+      const grant = {
+        accessToken: "SYNTH-ACCESS-new",
+        refreshToken: "SYNTH-REFRESH-new",
+        expiresAt: LATER,
+      };
+      refreshGrant.mockResolvedValueOnce({ ok: true, grant });
+      const request = await approveLive([EVENTS]);
+
+      const answer = await postAsAuthor(request);
+
+      expect(readRecipients(answer)[0].state).toBe("sent");
+      expect(gmailSends().map(({ token }) => token)).toEqual([
+        "Bearer SYNTH-ACCESS-new",
+      ]);
+      const [stored] = await query<{ decrypted_secret: string }>(
+        "select decrypted_secret from vault.secrets where name = $1",
+        [`crm_google_credential:ref-${AUTHOR_INBOX}`],
+      );
+      expect(JSON.parse(stored.decrypted_secret)).toEqual(grant);
+    });
+
+    it("allows a retry when Gmail refused the token and no other is available", async () => {
+      const request = await approveLive([EVENTS]);
+      gmailAnswers = [401];
+      refreshGrant.mockResolvedValueOnce({
+        ok: false,
+        reason: "provider_error",
+      });
+
+      const first = await postAsAuthor(request);
+      const afterFirst = await readAttempts();
+      const retry = await postAsAuthor(request);
+
+      expect(readRecipients(first)[0].state).toBe("failed");
+      expect(afterFirst).toEqual([
+        { state: "failed", failure_code: "provider_unavailable" },
+      ]);
+      expect(readRecipients(retry)[0].state).toBe("sent");
+    });
+  });
+
+  it.each([
+    [
+      "delivery is off",
+      { OUTREACH_DELIVERY_ENABLED: undefined },
+      "403 delivery_disabled",
+    ],
+    [
+      "Google consent is simulated",
+      { GOOGLE_CONNECT_MODE: "test" },
+      "503 config_invalid",
+    ],
+    [
+      "no account may connect",
+      { GOOGLE_ALLOWED_DOMAINS: undefined },
+      "503 config_invalid",
+    ],
+    [
+      "the client secret is missing",
+      { GOOGLE_OAUTH_CLIENT_SECRET: undefined },
+      "503 config_invalid",
+    ],
+  ])(
+    "denies before reading anything when %s",
+    async (_name, change, denial) => {
+      const request = await approveLive([EVENTS]);
+      env = { ...env, ...change };
+
+      const answer = await postAsAuthor(request);
+
+      expect(outcomeOf(answer)).toBe(denial);
+      expect(harness.statements).toEqual([]);
+      expect(gmailRequests).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["CC", { cc: [OUTSIDER] }, "403 cc_not_allowed"],
+    ["BCC", { bcc: [OUTSIDER] }, "403 bcc_not_allowed"],
+    ["another action", { action: "reconcile" }, "400 invalid_input"],
+  ])("refuses a live request with %s", async (_name, overrides, denial) => {
+    const request = await approveLive([EVENTS]);
+
+    const answer = await postAsAuthor({ ...request, ...overrides });
+
+    expect(outcomeOf(answer)).toBe(denial);
+    expect(gmailRequests).toEqual([]);
+    await expectNothingClaimed();
+  });
+
+  it("test mode still refuses a member without approve", async () => {
+    const request = await approveLive([EVENTS]);
+    env = { ...LIVE_ENV, ...TEST_MODE_ENV };
+
+    const answer = await postAsAuthor(request);
+
+    expectDenied(answer, "403 approval_forbidden");
+    expect(gmailRequests).toEqual([]);
+    await expectNothingClaimed();
+  });
+
+  it("mode unset sends nothing even with live env present", async () => {
+    await connectInbox(APPROVER, APPROVER_INBOX);
+    const request = await approveLive([EVENTS], APPROVER_INBOX);
+    env = { ...LIVE_ENV, GOOGLE_DELIVERY_MODE: undefined };
+
+    const answers = [
+      await post(request, { user: APPROVER }),
+      await post(request, { user: TEAMMATE }),
+      await post(request, { user: APPROVER, handler: deployed }),
+    ];
+
+    expect(answers.map(outcomeOf)).toEqual([
+      "503 config_missing",
+      "403 approval_forbidden",
+      "503 config_missing",
+    ]);
+    expect(sendTestMessage).not.toHaveBeenCalled();
+    expect(gmailRequests).toEqual([]);
+    await expectNothingClaimed();
   });
 });
