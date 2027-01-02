@@ -180,9 +180,29 @@ const NoteEntry = ({ entry, regionRef, ...props }: TimelineEntryProps) => {
   );
 };
 
-const getBody = ({ entry_kind, summary }: TimelineEntryRecord): ReactNode => {
+export const EmailSummary = ({
+  subject,
+  summary,
+}: {
+  subject: string;
+  summary: string | null;
+}) => (
+  <>
+    <span className="font-medium text-foreground">{subject}</span>
+    {summary && `${/[.!?]$/.test(subject) ? "" : "."} ${summary}`}
+  </>
+);
+
+const getBody = ({
+  entry_kind,
+  subject,
+  summary,
+}: TimelineEntryRecord): ReactNode => {
   if (entry_kind === "deal_added") return null;
   if (entry_kind === "deal_note" && summary) return <NoteText text={summary} />;
+  if (entry_kind === "email" && subject) {
+    return <EmailSummary subject={subject} summary={summary} />;
+  }
   return summary;
 };
 

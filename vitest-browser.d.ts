@@ -10,7 +10,7 @@ declare module "vitest/internal/browser" {
     resetApprovals(): Promise<void>;
     restrictContact(contactId: number, reasonCode: string): Promise<void>;
     resetHeldReplies(
-      replies: { sourceEventId: string; summary: string }[],
+      replies: { sourceEventId: string; summary: string; subject?: string }[],
     ): Promise<void>;
     holdMeeting(summary: string): Promise<void>;
   }

@@ -5,7 +5,9 @@ import {
   buildItems,
   daysAfter,
   findSentinels,
+  HELD_SUBJECT,
   PASSWORD,
+  REPLY_SUBJECT,
   SALES_ACCOUNT,
   type ReplayAnswer,
 } from "../scripts/fixtures/googleReplay";
@@ -190,7 +192,7 @@ const readTimeline = async ({ marker }: Lane, contactIds: number[]) => {
   return unwrap(
     await member
       .from("contact_timeline")
-      .select("entry_kind, direction, summary, interest")
+      .select("entry_kind, direction, subject, summary, interest")
       .in("contact_id", contactIds)
       .in("entry_kind", ["email", "meeting"])
       .order("occurred_at"),
@@ -237,24 +239,28 @@ test("replays a thread, a meeting update and a shared address once each", async 
     {
       entry_kind: "email",
       direction: "outbound",
+      subject: null,
       summary: "Sent a sales email",
       interest: null,
     },
     {
       entry_kind: "email",
       direction: "inbound",
+      subject: REPLY_SUBJECT,
       summary: "Received a reply in a sales email thread",
       interest: null,
     },
     {
       entry_kind: "meeting",
       direction: "outbound",
+      subject: null,
       summary: expect.stringContaining(`Meeting accepted: ${firstDay} 14:00`),
       interest: "meeting_accepted",
     },
     {
       entry_kind: "meeting",
       direction: "outbound",
+      subject: null,
       summary: expect.stringContaining(`Meeting accepted: ${movedDay} 14:00`),
       interest: null,
     },
@@ -262,7 +268,11 @@ test("replays a thread, a meeting update and a shared address once each", async 
   expect(await readTimeline(lane, [jordanId])).toEqual(timeline);
   expect(await readTimeline(lane, doctorIds)).toEqual([]);
   expect(saved.queue).toEqual([
-    expect.objectContaining({ direction: "inbound", resolved_at: null }),
+    expect.objectContaining({
+      direction: "inbound",
+      subject: HELD_SUBJECT,
+      resolved_at: null,
+    }),
   ]);
   expect(saved.meetings).toEqual([
     expect.objectContaining({ status: "open" }),
@@ -273,12 +283,33 @@ test("replays a thread, a meeting update and a shared address once each", async 
   const held = section(page, "Needs a match").getByRole("listitem");
   const replies = section(page, "Replies").getByRole("listitem");
   await expect(held).toHaveCount(1);
-  await expect(held).toContainText("Received a sales email");
+  await expect(held).toContainText(`${HELD_SUBJECT}. Received a sales email`);
   await expect(replies).toHaveCount(1);
   await expect(replies).toContainText(`Jordan Capture-${lane.marker}`);
   await expect(replies).toContainText(
-    "Received a reply in a sales email thread",
+    `${REPLY_SUBJECT}. Received a reply in a sales email thread`,
   );
+  await page.goto(`/#/contacts/${jordanId}/show`);
+  const entries = page.locator("[data-region=timeline]").getByRole("listitem");
+  const withSubject = entries.filter({ hasText: REPLY_SUBJECT });
+  await expect(withSubject).toContainText(
+    `${REPLY_SUBJECT}. Received a reply in a sales email thread`,
+  );
+  await expect(withSubject.getByText(REPLY_SUBJECT, { exact: true })).toHaveCSS(
+    "font-weight",
+    "500",
+  );
+  await expect(
+    entries.getByText("Sent a sales email", { exact: true }),
+  ).toBeVisible();
+  expect(findSentinels(lane.marker, await page.content())).toEqual([]);
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
   await page.goto("/#/");
   await expect(page.getByText("2 replies to review")).toBeVisible();
   if (!isMobile) {
@@ -298,6 +329,7 @@ test("replays a thread, a meeting update and a shared address once each", async 
       ...timeline,
       expect.objectContaining({
         direction: "inbound",
+        subject: null,
         summary: "Received a sales email",
       }),
       expect.objectContaining({
