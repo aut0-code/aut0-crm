@@ -42,6 +42,45 @@ const REFUSALS_BY_HINT: Record<string, string> = {
     "The draft has a newer revision. Read it with read_outreach_draft, then revise its current_revision_id with a new request_key.",
   crm_draft_unchanged:
     "The draft already has exactly this content, so no new revision is needed.",
+  crm_campaign_invalid:
+    "The CRM does not accept this campaign content. Check each field and id, and remove patient or dispute details, quoted mail and unsubscribe text.",
+  crm_campaign_not_found:
+    "The campaign was not found, or you cannot access it.",
+  crm_campaign_status_invalid:
+    "The campaign's current status does not allow this. Read the campaign again to see its status.",
+  crm_campaign_agent_forbidden:
+    "An agent cannot start or resume a campaign, or change its inboxes or sending settings. A person does that in the CRM.",
+  crm_campaign_owner_required:
+    "A campaign needs an owner who is a teammate in the CRM.",
+  crm_campaign_account_invalid:
+    "A sending inbox of the campaign is unknown. A person sets the inboxes in the CRM.",
+  crm_campaign_limit_exceeded:
+    "The campaign is over its size limit. It holds at most 1000 people, 5 steps and 5000 messages.",
+  crm_campaign_person_not_found:
+    "The person is not in this campaign. Read the campaign again for its current people.",
+};
+
+interface DetailedRefusal {
+  detail: RegExp;
+  explain(detail?: string): string;
+}
+
+const DETAILED_REFUSALS_BY_HINT: Record<string, DetailedRefusal> = {
+  crm_campaign_version_stale: {
+    detail: /^[0-9a-f]{64}$/,
+    explain: (version) =>
+      `The campaign changed since it was read.${version ? ` Its current version is ${version}.` : ""} Read it again before you change it, then use that version with a new request_key.`,
+  },
+  crm_campaign_incomplete: {
+    detail: /^[a-z_]+(, [a-z_]+)*$/,
+    explain: (missing) =>
+      `The campaign is not ready for approval.${missing ? ` It still needs: ${missing}.` : ""} A person sets the inboxes and sending settings in the CRM.`,
+  },
+  crm_campaign_person_excluded: {
+    detail: /^[a-z_]{1,40}$/,
+    explain: (reason) =>
+      `This person cannot be in the campaign with that address${reason ? `: ${reason}` : ""}.`,
+  },
 };
 
 export function hintOf(error: unknown): string | undefined {
@@ -49,9 +88,20 @@ export function hintOf(error: unknown): string | undefined {
   return typeof hint === "string" ? hint : undefined;
 }
 
+export function detailOf(error: unknown): string | undefined {
+  const detail = (error as { detail?: unknown } | null)?.detail;
+  return typeof detail === "string" ? detail : undefined;
+}
+
 export function refusalOf(error: unknown): string | undefined {
   if (error instanceof RefusedRequest) return error.message;
-  return REFUSALS_BY_HINT[hintOf(error) ?? ""];
+  const hint = hintOf(error) ?? "";
+  const detailed = DETAILED_REFUSALS_BY_HINT[hint];
+  if (!detailed) return REFUSALS_BY_HINT[hint];
+  const detail = detailOf(error);
+  return detailed.explain(
+    detail !== undefined && detailed.detail.test(detail) ? detail : undefined,
+  );
 }
 
 export interface TaskResult {
