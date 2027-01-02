@@ -44,6 +44,10 @@ const SENSITIVE_SUBJECTS = [
 const UNLISTED_LABEL_SUBJECTS = [
   "3pm ESTPTSynthetic Person",
   "Biopsy results for Synthetic Person",
+  "Follow-up: Quick, Synthetic",
+  "Quick's MRI",
+  "Follow-up: Sales, Synthetic",
+  "Deck's MRI",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -268,7 +272,7 @@ describe("an email that names no single person", () => {
     expect(held).toMatchObject([{ subject: null, resolved_at: null }]);
     expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
     expect(JSON.stringify([held, logged, await queueItems()])).not.toMatch(
-      /Synthetic|Person|998877/,
+      /Synthetic|Person|998877|MRI/,
     );
   });
 
@@ -284,7 +288,7 @@ describe("an email that names no single person", () => {
         { logged: 0, already_logged: 1, held: 0 },
       ]);
       expect(logged).toMatchObject([{ subject: null, contact_id: JANE_ID }]);
-      expect(JSON.stringify(logged)).not.toMatch(/Synthetic|Person|998877/);
+      expect(JSON.stringify(logged)).not.toMatch(/Synthetic|Person|998877|MRI/);
     },
   );
 

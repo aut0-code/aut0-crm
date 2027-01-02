@@ -71,12 +71,16 @@ const PATIENT_MENTIONS = [
   ),
   /Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]/,
 ];
+// Organizations are known by form, never by being the only unlisted word, which may be a patient's name.
+const BRAND_NAME =
+  /(?<!\p{L})\p{Lu}\p{Ll}+(Bank|Care|Health|Labs|Soft|Tech)(['’]s)?(?!\p{L})/gu;
+const SPECIALTY_GROUP = String.raw`\p{L}+ology\s+(groups?|clinics?|practices?|centers?|departments?)`;
+const SALES_PHRASE = String.raw`e?claim\s+reviews?|prompt\s+payments?`;
+const REPEATED_LETTER = String.raw`(?<letter>\p{L})\k<letter>{9,}`;
 const KNOWN_WORD = new RegExp(
-  String.raw`(?<!\p{L})(${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(['’]s)?(?!\p{L})`,
+  String.raw`(?<!\p{L})(${SPECIALTY_GROUP}|${SALES_PHRASE}|${REPEATED_LETTER}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(?!\p{L})`,
   "giu",
 );
-const WORD = /\p{L}[\p{L}\p{M}]*(['’]s(?!\p{L}))?/gu;
-const LONE_NEW_WORD = /^(?!.*pt)[\p{Script=Latin}'’]+$/iu;
 const DISPUTE_MENTION =
   /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
@@ -190,15 +194,11 @@ const isExcluded = (message: GmailMessage): boolean =>
   );
 
 /**
- * A name cannot be told from other words, so one unknown word may stay, such as a practice's name.
- * Two may be a full name, or a clinical word and a surname. "PT" inside one may join a label to a name.
+ * A name cannot be told from other words, and a listed word may be a surname, as in "Quick, Jane".
+ * So any letter left outside the known words refuses the subject, also the "s" of "Quick's".
  */
-const mayNamePatient = (text: string): boolean => {
-  const unknown = text.replace(KNOWN_WORD, " ").match(WORD) ?? [];
-  return (
-    unknown.length > 1 || unknown.some((word) => !LONE_NEW_WORD.test(word))
-  );
-};
+const mayNamePatient = (text: string): boolean =>
+  /\p{L}/u.test(text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " "));
 
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&

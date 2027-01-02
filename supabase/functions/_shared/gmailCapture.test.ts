@@ -6,6 +6,7 @@ import {
   type EmailActivity,
   type GmailPage,
 } from "./gmailCapture.ts";
+import { SALES_WORD } from "./emailSubjectWords.ts";
 import { fillSubjects } from "./gmailCaptureStore.ts";
 import { toAccountId } from "./googleConsent.ts";
 import { createSqlSyncCursorStore, runGoogleSync } from "./googleSync.ts";
@@ -962,6 +963,19 @@ const UNLISTED_LABELS = [
   "Pricing call. Synthetic had knee pain",
   "Claim for Synthetic",
   "Demo for \u674e\u5c0f\u9f99",
+  "Follow-up: Quick, Synthetic",
+  "Quick's MRI",
+  "Quick\u2019s MRI",
+  "Follow-up: Sales, Synthetic",
+  "Deck's MRI",
+  "Call's review",
+  "Follow-up with Quick",
+  "MRI pricing for Sales",
+  "Call with Synthetic",
+  "Synthetic",
+  "Synthetic pricing for 2027",
+  "Synthetic's onboarding plan and next steps",
+  "Radiology group proposal for Synthetic",
 ];
 
 const SALES_SUBJECTS = [
@@ -1144,6 +1158,27 @@ describe("translateGmailPage", () => {
     );
 
     expect(activities).toMatchObject([{ subject: null }]);
+  });
+
+  it("leaves out a name that is also a listed sales word", async () => {
+    const subjects = (SALES_WORD.match(/[a-z]{2,}/g) ?? []).flatMap((word) => [
+      `Follow-up: ${word}, Synthetic`,
+      `${word}'s MRI`,
+      `${word}'s review`,
+      `MRI for ${word}`,
+    ]);
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toHaveLength(subjects.length);
+    expect(activities.filter(({ subject }) => subject !== null)).toEqual([]);
   });
 
   it("returns records that satisfy the sales summary contract", async () => {
