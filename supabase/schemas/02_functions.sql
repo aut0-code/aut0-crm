@@ -4131,3 +4131,536 @@ begin
   return query select v_deal.id, p_stage, false;
 end;
 $$;
+
+create or replace function crm_private.report_totals(p_run_id text)
+returns table (
+  report_mode text,
+  fixture_run_id text,
+  company_count bigint,
+  contact_count bigint,
+  deal_count bigint,
+  deal_amount bigint,
+  won_deal_count bigint,
+  won_deal_amount bigint,
+  contact_note_count bigint,
+  deal_note_count bigint,
+  task_count bigint,
+  open_task_count bigint,
+  activity_count bigint
+)
+language sql
+stable
+set search_path = ''
+as $$
+  with deal as (
+    select
+      count(*) as total,
+      coalesce(sum(d.amount), 0)::bigint as amount,
+      count(*) filter (where d.stage = 'won') as won_total,
+      coalesce(sum(d.amount) filter (where d.stage = 'won'), 0)::bigint as won_amount
+    from public.deals d
+    where d.fixture_run_id is not distinct from p_run_id
+  ),
+  task as (
+    select count(*) as total, count(*) filter (where t.done_date is null) as open_total
+    from public.tasks t
+    where t.fixture_run_id is not distinct from p_run_id
+  ),
+  company as (
+    select count(*) as total from public.companies c where c.fixture_run_id is not distinct from p_run_id
+  ),
+  contact as (
+    select count(*) as total from public.contacts c where c.fixture_run_id is not distinct from p_run_id
+  ),
+  contact_note as (
+    select count(*) as total from public.contact_notes n where n.fixture_run_id is not distinct from p_run_id
+  ),
+  deal_note as (
+    select count(*) as total from public.deal_notes n where n.fixture_run_id is not distinct from p_run_id
+  )
+  select
+    case when p_run_id is null then 'default' else 'test' end,
+    p_run_id,
+    company.total,
+    contact.total,
+    deal.total,
+    deal.amount,
+    deal.won_total,
+    deal.won_amount,
+    contact_note.total,
+    deal_note.total,
+    task.total,
+    task.open_total,
+    company.total + contact.total + deal.total + contact_note.total + deal_note.total
+  from company, contact, deal, contact_note, deal_note, task;
+$$;
+
+create or replace function crm_private.current_request_principal()
+returns text
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_role text := coalesce(nullif(current_setting('role', true), ''), 'none');
+  v_actor_id text;
+begin
+  if v_role = 'authenticated' and auth.uid() is not null and crm_private.is_crm_member() then
+    return 'user:' || auth.uid()::text;
+  end if;
+
+  if v_role = 'service_role' or (v_role = 'none' and session_user = 'postgres') then
+    v_actor_id := coalesce(nullif(current_setting('crm.audit_actor_id', true), ''), 'system');
+    if v_actor_id !~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$' then
+      raise exception using errcode = '22023', message = 'invalid crm.audit_actor_id';
+    end if;
+    return 'service:' || v_actor_id;
+  end if;
+
+  raise exception using errcode = '42501', message = 'unauthorized caller';
+end;
+$$;
+
+create or replace function crm_private.request_payload_hash(p_payload jsonb)
+returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_payload) is distinct from 'object' then
+    raise exception using errcode = '22023', message = 'invalid command payload';
+  end if;
+
+  return encode(extensions.digest(convert_to(p_payload::text, 'UTF8'), 'sha256'), 'hex');
+end;
+$$;
+
+create or replace function crm_private.claim_request_key(
+  p_operation text,
+  p_request_key text,
+  p_request_hash text
+)
+returns table (
+  replayed boolean,
+  result_entity_type text,
+  result_entity_id bigint,
+  correlation_id uuid
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_principal_id text := crm_private.current_request_principal();
+  v_claimed public.crm_request_keys;
+begin
+  if (
+    p_operation ~ '^[a-z][a-z0-9_]{1,63}$'
+    and p_request_key ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'
+    and p_request_hash ~ '^[0-9a-f]{64}$'
+  ) is not true then
+    raise exception using errcode = '22023', message = 'invalid request key';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(
+    jsonb_build_array('crm_request_key', v_principal_id, p_operation, p_request_key)::text, 0
+  ));
+
+  select keys.* into v_claimed
+  from public.crm_request_keys as keys
+  where keys.principal_id = v_principal_id
+    and keys.operation = p_operation
+    and keys.request_key = p_request_key;
+
+  if not found then
+    return query select false, null::text, null::bigint, null::uuid;
+    return;
+  end if;
+
+  if v_claimed.request_hash <> p_request_hash then
+    raise exception using
+      errcode = '23505',
+      message = 'request key conflict: input differs from original request',
+      hint = 'crm_request_key_conflict';
+  end if;
+
+  return query select
+    true, v_claimed.result_entity_type, v_claimed.result_entity_id, v_claimed.correlation_id;
+end;
+$$;
+
+create or replace function crm_private.complete_request_key(
+  p_operation text,
+  p_request_key text,
+  p_request_hash text,
+  p_result_entity_type text,
+  p_result_entity_id bigint,
+  p_correlation_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.crm_request_keys (
+    principal_id, operation, request_key, request_hash,
+    result_entity_type, result_entity_id, correlation_id
+  ) values (
+    crm_private.current_request_principal(), p_operation, p_request_key, p_request_hash,
+    p_result_entity_type, p_result_entity_id, p_correlation_id
+  );
+exception
+  when unique_violation then
+    raise exception using
+      errcode = '23505',
+      message = 'request key conflict: key already completed',
+      hint = 'crm_request_key_conflict';
+  when check_violation or not_null_violation then
+    raise exception using errcode = '22023', message = 'invalid request key result';
+end;
+$$;
+
+create or replace function crm_private.assert_command_payload(p_operation text, p_payload jsonb)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_required text[];
+  v_optional text[];
+begin
+  case p_operation
+    when 'create_contact' then
+      v_required := array['first_name'];
+      v_optional := array['last_name', 'title', 'company_id', 'status', 'background'];
+    when 'create_task' then
+      v_required := array['contact_id', 'text', 'due_date'];
+      v_optional := array['type', 'deal_id', 'sales_id'];
+    when 'reschedule_task' then
+      v_required := array['task_id', 'due_date'];
+      v_optional := '{}';
+    when 'complete_task' then
+      v_required := array['task_id'];
+      v_optional := '{}';
+    when 'update_contact' then
+      v_required := array['contact_id'];
+      v_optional := array['first_name', 'last_name', 'title', 'company_id', 'status', 'background'];
+    else
+      raise exception using errcode = '22023', message = 'invalid command operation';
+  end case;
+
+  if not p_payload ?& v_required
+    or (p_operation = 'update_contact' and not p_payload ?| v_optional)
+    or exists (
+      select 1
+      from jsonb_each(p_payload) as field
+      where field.key <> all (v_required || v_optional)
+        or not case
+          when jsonb_typeof(field.value) = 'null' then
+            field.key <> all (v_required || array['first_name'])
+          when field.key in ('contact_id', 'company_id', 'deal_id', 'sales_id', 'task_id') then
+            jsonb_typeof(field.value) = 'number' and field.value::text ~ '^[1-9][0-9]{0,17}$'
+          when field.key in ('first_name', 'text') then
+            jsonb_typeof(field.value) = 'string' and field.value #>> '{}' ~ '\S'
+          when field.key = 'due_date' then
+            jsonb_typeof(field.value) = 'string' and field.value #>> '{}'
+              ~ '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$'
+          else jsonb_typeof(field.value) = 'string'
+        end
+    )
+  then
+    raise exception using errcode = '22023', message = 'invalid command payload';
+  end if;
+
+  if p_payload ? 'due_date' then
+    begin
+      perform (p_payload ->> 'due_date')::timestamptz;
+    exception when data_exception then
+      raise exception using errcode = '22023', message = 'invalid command payload';
+    end;
+  end if;
+end;
+$$;
+
+create or replace function public.execute_crm_command(
+  p_request_key text,
+  p_operation text,
+  p_payload jsonb
+)
+returns table (
+  result_entity_type text,
+  result_entity_id bigint,
+  correlation_id uuid,
+  replayed boolean
+)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_prior_correlation text := coalesce(current_setting('crm.audit_correlation_id', true), '');
+  v_prior_reason text := coalesce(current_setting('crm.audit_reason', true), '');
+  v_prior_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_prior_sub text := coalesce(current_setting('request.jwt.claim.sub', true), '');
+  v_is_service boolean;
+  v_request_hash text;
+  v_claim record;
+  v_entity_type text;
+  v_entity_id bigint;
+  v_owner_id bigint;
+  v_correlation_id uuid := gen_random_uuid();
+begin
+  v_is_service := crm_private.current_request_principal() like 'service:%';
+  v_request_hash := crm_private.request_payload_hash(p_payload);
+
+  select * into v_claim
+  from crm_private.claim_request_key(p_operation, p_request_key, v_request_hash);
+  if v_claim.replayed then
+    return query select
+      v_claim.result_entity_type, v_claim.result_entity_id, v_claim.correlation_id, true;
+    return;
+  end if;
+  -- After the replay, so a request saved under an earlier payload rule can still be repeated.
+  perform crm_private.assert_command_payload(p_operation, p_payload);
+
+  perform set_config('crm.audit_correlation_id', v_correlation_id::text, true);
+  perform set_config('crm.audit_reason', case p_operation
+    when 'create_contact' then 'record_created'
+    when 'create_task' then 'followup_scheduled'
+    when 'reschedule_task' then 'followup_rescheduled'
+    when 'complete_task' then 'followup_completed'
+    when 'update_contact' then 'record_updated'
+  end, true);
+  -- The sales_id and fixture_run_id defaults read auth.uid() for every role, so
+  -- a stale JWT would stamp its user on a service write.
+  if v_is_service then
+    perform set_config('request.jwt.claims', '', true);
+    perform set_config('request.jwt.claim.sub', '', true);
+  end if;
+
+  case p_operation
+    when 'create_contact' then
+      v_entity_type := 'contacts';
+      insert into public.contacts (
+        first_name, last_name, title, company_id, status, background,
+        first_seen, last_seen, tags
+      ) values (
+        p_payload ->> 'first_name', p_payload ->> 'last_name', p_payload ->> 'title',
+        (p_payload ->> 'company_id')::bigint, p_payload ->> 'status', p_payload ->> 'background',
+        now(), now(), '{}'
+      ) returning id into v_entity_id;
+    when 'create_task' then
+      v_entity_type := 'tasks';
+      insert into public.tasks (contact_id, deal_id, sales_id, text, due_date, type) values (
+        (p_payload ->> 'contact_id')::bigint, (p_payload ->> 'deal_id')::bigint,
+        (p_payload ->> 'sales_id')::bigint, p_payload ->> 'text',
+        (p_payload ->> 'due_date')::timestamptz, coalesce(p_payload ->> 'type', 'none')
+      ) returning id, sales_id into v_entity_id, v_owner_id;
+      if not exists (select 1 from public.sales where id = v_owner_id and not disabled) then
+        raise exception using
+          errcode = '22023',
+          message = 'follow-up needs an active owner',
+          hint = 'crm_followup_owner_invalid';
+      end if;
+    when 'reschedule_task', 'complete_task' then
+      v_entity_type := 'tasks';
+      update public.tasks as task set
+        due_date = case when p_operation = 'reschedule_task' then (p_payload ->> 'due_date')::timestamptz else task.due_date end,
+        done_date = case when p_operation = 'complete_task' then now() end
+      where task.id = (p_payload ->> 'task_id')::bigint and task.done_date is null
+      returning task.id into v_entity_id;
+      if not found then
+        raise exception using
+          errcode = '22023',
+          message = 'open follow-up not found',
+          hint = 'crm_followup_not_open';
+      end if;
+    when 'update_contact' then
+      v_entity_type := 'contacts';
+      update public.contacts as contact set
+        first_name = case when p_payload ? 'first_name' then p_payload ->> 'first_name' else contact.first_name end,
+        last_name = case when p_payload ? 'last_name' then p_payload ->> 'last_name' else contact.last_name end,
+        title = case when p_payload ? 'title' then p_payload ->> 'title' else contact.title end,
+        company_id = case when p_payload ? 'company_id' then (p_payload ->> 'company_id')::bigint else contact.company_id end,
+        status = case when p_payload ? 'status' then p_payload ->> 'status' else contact.status end,
+        background = case when p_payload ? 'background' then p_payload ->> 'background' else contact.background end
+      where contact.id = (p_payload ->> 'contact_id')::bigint
+      returning contact.id into v_entity_id;
+      if not found then
+        raise exception using errcode = 'P0002', message = 'target contact not found';
+      end if;
+  end case;
+
+  perform set_config('crm.audit_correlation_id', v_prior_correlation, true);
+  perform set_config('crm.audit_reason', v_prior_reason, true);
+  if v_is_service then
+    perform set_config('request.jwt.claims', v_prior_claims, true);
+    perform set_config('request.jwt.claim.sub', v_prior_sub, true);
+  end if;
+
+  perform crm_private.complete_request_key(
+    p_operation, p_request_key, v_request_hash, v_entity_type, v_entity_id, v_correlation_id
+  );
+
+  return query select v_entity_type, v_entity_id, v_correlation_id, false;
+end;
+$$;
+
+create or replace function crm_private.claim_google_sync_stream(
+  p_account_id text,
+  p_source text,
+  p_lease_seconds integer
+)
+returns table (lease_id uuid, checkpoint text, page_token text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz;
+begin
+  if (p_account_id ~ '^[0-9a-f]{64}$' and p_source in ('gmail', 'calendar')) is not true then
+    raise exception using errcode = '22023', message = 'invalid sync stream';
+  end if;
+
+  insert into public.crm_google_sync_cursors (account_id, source)
+  values (p_account_id, p_source)
+  on conflict do nothing;
+
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
+
+  return query
+  update public.crm_google_sync_cursors as cursors set
+    status = 'running',
+    lease_id = gen_random_uuid(),
+    lease_expires_at = v_now + make_interval(secs => least(greatest(p_lease_seconds, 30), 900)),
+    updated_at = v_now
+  where cursors.account_id = p_account_id
+    and cursors.source = p_source
+    and (cursors.lease_id is null or cursors.lease_expires_at <= v_now)
+    and (cursors.next_attempt_at is null or cursors.next_attempt_at <= v_now)
+  returning cursors.lease_id, cursors.checkpoint, cursors.page_token;
+end;
+$$;
+
+create or replace function crm_private.advance_google_sync_cursor(
+  p_account_id text,
+  p_source text,
+  p_lease_id uuid,
+  p_page_token text,
+  p_checkpoint text,
+  p_is_run_complete boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz;
+begin
+  if p_is_run_complete is null
+    or (p_is_run_complete and p_checkpoint is null)
+    or (not p_is_run_complete and p_page_token is null)
+  then
+    raise exception using errcode = '22023', message = 'invalid sync cursor';
+  end if;
+
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
+
+  -- A leased row's updated_at is when the lease was last granted.
+  update public.crm_google_sync_cursors as cursors set
+    checkpoint = case when p_is_run_complete then p_checkpoint else cursors.checkpoint end,
+    page_token = case when p_is_run_complete then null else p_page_token end,
+    status = case when p_is_run_complete then 'idle' else 'running' end,
+    failure_count = 0,
+    next_attempt_at = null,
+    last_error_code = null,
+    lease_id = case when p_is_run_complete then null else cursors.lease_id end,
+    lease_expires_at = case
+      when p_is_run_complete then null
+      else v_now + (cursors.lease_expires_at - cursors.updated_at)
+    end,
+    last_synced_at = case when p_is_run_complete then v_now else cursors.last_synced_at end,
+    updated_at = v_now
+  where cursors.account_id = p_account_id
+    and cursors.source = p_source
+    and cursors.lease_id = p_lease_id
+    and cursors.lease_expires_at > v_now;
+
+  if not found then
+    raise exception using
+      errcode = '42501',
+      message = 'sync lease lost',
+      hint = 'crm_sync_lease_lost';
+  end if;
+exception
+  when check_violation then
+    raise exception using errcode = '22023', message = 'invalid sync cursor';
+end;
+$$;
+
+create or replace function crm_private.fail_google_sync_stream(
+  p_account_id text,
+  p_source text,
+  p_lease_id uuid,
+  p_error_code text,
+  p_retry_after_seconds integer,
+  p_should_reset_cursor boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_status text := case
+    when p_error_code in ('rate_limited', 'provider_unavailable', 'processing_failed') then 'backoff'
+    when p_error_code = 'cursor_expired' then 'resync_required'
+    when p_error_code in ('access_revoked', 'disconnected') then 'reconnect_required'
+  end;
+  v_now timestamptz;
+begin
+  if v_status is null then
+    raise exception using errcode = '22023', message = 'invalid sync error code';
+  end if;
+
+  perform 1 from public.crm_google_sync_cursors as cursors
+  where cursors.account_id = p_account_id and cursors.source = p_source
+  for update;
+  v_now := clock_timestamp();
+
+  update public.crm_google_sync_cursors as cursors set
+    checkpoint = case when p_should_reset_cursor then null else cursors.checkpoint end,
+    page_token = case when p_should_reset_cursor then null else cursors.page_token end,
+    status = v_status,
+    failure_count = cursors.failure_count + 1,
+    next_attempt_at = v_now + make_interval(
+      secs => least(greatest(coalesce(p_retry_after_seconds, 60), 1), 3600)
+    ),
+    last_error_code = p_error_code,
+    lease_id = null,
+    lease_expires_at = null,
+    updated_at = v_now
+  where cursors.account_id = p_account_id
+    and cursors.source = p_source
+    and cursors.lease_id = p_lease_id
+    and cursors.lease_expires_at > v_now;
+
+  if not found then
+    raise exception using
+      errcode = '42501',
+      message = 'sync lease lost',
+      hint = 'crm_sync_lease_lost';
+  end if;
+end;
+$$;

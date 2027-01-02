@@ -1144,3 +1144,79 @@ create index crm_customer_setup_requests_fixture_run_id_idx
   on public.crm_customer_setup_requests (fixture_run_id) where fixture_run_id is not null;
 create index aut0_app_simulator_run_operation_idx
   on crm_private.aut0_app_simulator (fixture_run_id, operation, id);
+
+create table public.rcm_practice_links (
+  rcm_company_id bigint references public.companies(id) on update cascade on delete cascade,
+  practice_company_id bigint references public.companies(id) on update cascade on delete cascade,
+  primary key (rcm_company_id, practice_company_id),
+  check (rcm_company_id <> practice_company_id)
+);
+
+create table public.crm_request_keys (
+  principal_id text not null
+    constraint crm_request_keys_principal_id_check
+    check (principal_id ~ '^(user:[0-9a-f-]{36}|service:[A-Za-z0-9][A-Za-z0-9._:@-]{0,63})$'),
+  operation text not null
+    constraint crm_request_keys_operation_check
+    check (operation ~ '^[a-z][a-z0-9_]{1,63}$'),
+  request_key text not null
+    constraint crm_request_keys_request_key_check
+    check (request_key ~ '^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$'),
+  request_hash text not null
+    constraint crm_request_keys_request_hash_check
+    check (request_hash ~ '^[0-9a-f]{64}$'),
+  result_entity_type text not null
+    constraint crm_request_keys_result_entity_type_check
+    check (result_entity_type in (
+      'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
+      'tasks', 'tags', 'sales', 'configuration', 'crm_activity_events',
+      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers'
+    )),
+  result_entity_id bigint not null,
+  correlation_id uuid not null,
+  created_at timestamptz not null default now(),
+  primary key (principal_id, operation, request_key)
+);
+
+create table public.crm_google_sync_cursors (
+  account_id text not null
+    constraint crm_google_sync_cursors_account_id_check
+    check (account_id ~ '^[0-9a-f]{64}$'),
+  source text not null
+    constraint crm_google_sync_cursors_source_check
+    check (source in ('gmail', 'calendar')),
+  checkpoint text
+    constraint crm_google_sync_cursors_checkpoint_check
+    check (checkpoint ~ '^[A-Za-z0-9._~+/=-]+$' and length(checkpoint) <= 1024),
+  page_token text
+    constraint crm_google_sync_cursors_page_token_check
+    check (page_token ~ '^[A-Za-z0-9._~+/=-]+$' and length(page_token) <= 1024),
+  status text not null default 'idle'
+    constraint crm_google_sync_cursors_status_check
+    check (status in ('idle', 'running', 'backoff', 'resync_required', 'reconnect_required')),
+  failure_count integer not null default 0
+    constraint crm_google_sync_cursors_failure_count_check
+    check (failure_count >= 0),
+  next_attempt_at timestamptz,
+  last_error_code text
+    constraint crm_google_sync_cursors_last_error_code_check
+    check (last_error_code in (
+      'cursor_expired', 'rate_limited', 'provider_unavailable',
+      'processing_failed', 'access_revoked', 'disconnected'
+    )),
+  lease_id uuid,
+  lease_expires_at timestamptz,
+  last_synced_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (account_id, source),
+  constraint crm_google_sync_cursors_lease_check check (
+    (status = 'running') = (lease_id is not null)
+    and (lease_id is null) = (lease_expires_at is null)
+  )
+);
+
+create index rcm_practice_links_practice_company_id_idx
+  on public.rcm_practice_links (practice_company_id);
+
+create index crm_request_keys_principal_created_idx
+  on public.crm_request_keys (principal_id, created_at desc);
