@@ -33,10 +33,16 @@ type RowContent = {
 
 const useFollowUpCounts = (): Subtitle => {
   const translate = useTranslate();
-  const { identity, isPending: isIdentityPending } = useGetIdentity();
+  const {
+    identity,
+    isPending: isIdentityPending,
+    isError: isIdentityError,
+  } = useGetIdentity();
   const { data, isError } = useOpenTasks();
 
-  if (isError || (!isIdentityPending && !identity)) return NO_LINE;
+  // A failed refresh keeps the cached identity.
+  if (isError || isIdentityError || (!isIdentityPending && !identity))
+    return NO_LINE;
   if (!data) return EMPTY_LINE;
   const dueDates = data
     .filter((task) => !isDone(task))

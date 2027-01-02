@@ -1,5 +1,11 @@
 import { Form, maxLength, required, useTranslate } from "ra-core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useWatch, type FieldValues } from "react-hook-form";
 
 import { SelectInput } from "@/components/admin/select-input";
@@ -26,9 +32,13 @@ import {
   type OutreachStatus,
 } from "./OutreachDraftPreview";
 import { useSaveDraft, type DraftContent } from "./useOutreachDrafts";
+import { useSteadyDialogHeight } from "./useSteadyDialogHeight";
 
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_BODY_LENGTH = { email: 4000, text: 1000 };
+
+// Stays in place over the dialog's bottom padding when the fields scroll.
+const STICKY_FOOTER_CLASS = "sticky -bottom-6 -mt-2 -mb-6 bg-card pt-2 pb-6";
 
 type DraftFormValues = { address: string; subject?: string; body?: string };
 
@@ -95,12 +105,14 @@ const getDefaultAddress = (channels: OutreachChannel[]) =>
   );
 
 export const OutreachDraftEditor = ({
+  dialogRef,
   contact,
   status,
   draft,
   saved,
   onSaved,
 }: {
+  dialogRef: RefObject<HTMLElement | null>;
   contact: Contact;
   status: OutreachStatus;
   draft: OutreachDraft | null;
@@ -113,6 +125,8 @@ export const OutreachDraftEditor = ({
   const [content, setContent] = useState<DraftContent>(
     () => saved ?? { ...getDefaultAddress(channels), subject: "", body: "" },
   );
+
+  useSteadyDialogHeight(dialogRef, status, isReviewing);
 
   return isReviewing ? (
     <ReviewStep
@@ -283,7 +297,7 @@ const DraftFields = ({
         validate={validateBody[channel]}
         helperText={false}
       />
-      <DialogFooter>
+      <DialogFooter className={STICKY_FOOTER_CLASS}>
         <Button type="submit" disabled={isMissing} focusableWhenDisabled>
           {translate("resources.contacts.outreach.drafts.review")}
         </Button>
@@ -337,7 +351,7 @@ const ReviewStep = ({
           {translate(getDraftErrorKey(error))}
         </p>
       )}
-      <DialogFooter>
+      <DialogFooter className={STICKY_FOOTER_CLASS}>
         <Button
           type="button"
           variant="outline"
