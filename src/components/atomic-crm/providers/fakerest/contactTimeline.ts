@@ -31,6 +31,7 @@ const buildEntry = (
   draft_id: null,
   deal_id: null,
   event_id: null,
+  subject: null,
   ...entry,
   actor_sales_id: entry.actor_sales_id ?? null,
 });

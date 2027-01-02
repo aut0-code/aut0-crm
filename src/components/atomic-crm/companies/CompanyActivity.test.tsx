@@ -105,6 +105,7 @@ const buildEntry = (
   deal_id: null,
   event_id: null,
   inbox_address: null,
+  subject: null,
   ...overrides,
 });
 const by = (id: Identifier) =>
@@ -583,6 +584,7 @@ describe("CompanyActivity", () => {
           ...entry,
           note_id: entry.entry_kind === "note" ? null : entry.note_id,
           summary: entry.summary && `${entry.summary} ${"unbroken".repeat(40)}`,
+          subject: entry.entry_kind === "email" ? "unbroken".repeat(25) : null,
         })),
       );
       await expect.poll(() => items().elements().length).toBe(9);

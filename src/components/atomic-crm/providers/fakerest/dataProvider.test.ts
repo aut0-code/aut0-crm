@@ -568,6 +568,7 @@ describe("fakerest dataProvider", () => {
         draft_id: null,
         deal_id: null,
         event_id: null,
+        subject: null,
       };
       expect(total).toBe(3);
       expect(data).toEqual([
@@ -864,6 +865,7 @@ describe("fakerest dataProvider", () => {
           draft_id: null,
           deal_id: null,
           event_id,
+          subject: null,
         },
       ]);
     });
@@ -1287,6 +1289,7 @@ describe("fakerest dataProvider", () => {
         deal_id: null,
         event_id: null,
         inbox_address: null,
+        subject: null,
       } as const;
       const expected: CompanyTimelineEntry[] = [
         {

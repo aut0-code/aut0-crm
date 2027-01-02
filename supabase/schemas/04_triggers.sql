@@ -176,6 +176,10 @@ create or replace trigger reconcile_customer_setups
     after insert or update or delete on public.rcm_practice_links
     for each row execute function crm_private.reconcile_changed_account();
 
+create or replace trigger protect_researched_source
+    before delete on public.contact_sources
+    for each row execute function crm_private.protect_researched_source();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();

@@ -548,12 +548,29 @@ begin
 end;
 $$;
 
+-- Research goes only with its contact: that cascade runs after the contact row is gone.
+CREATE OR REPLACE FUNCTION "crm_private"."protect_researched_source"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+begin
+  if exists (select 1 from public.contact_research_snapshots where contact_source_id = old.id)
+    and exists (select 1 from public.contacts where id = old.contact_id) then
+    raise exception 'Cannot delete a source that has research' using errcode = '42501';
+  end if;
+  return old;
+end;
+$$;
+
 CREATE OR REPLACE FUNCTION "crm_private"."set_contact_source_scope"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
     AS $$
 begin
   new.fixture_run_id := (select fixture_run_id from public.contacts where id = new.contact_id);
+  if tg_op = 'UPDATE' and old.fixture_run_id is distinct from new.fixture_run_id then
+    raise exception 'Cannot change fixture_run_id' using errcode = '42501';
+  end if;
   return new;
 end;
 $$;
