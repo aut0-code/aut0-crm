@@ -5,10 +5,20 @@ import {
   UserMiddleware,
 } from "../_shared/authentication.ts";
 import { captureCalendarPage } from "../_shared/calendarCapture.ts";
+import {
+  calendarAccess,
+  createCalendarReader,
+} from "../_shared/calendarReader.ts";
 import { corsHeaders, OptionsMiddleware } from "../_shared/cors.ts";
 import { CompiledQuery, db } from "../_shared/db.ts";
 import { captureGmailPage } from "../_shared/gmailCapture.ts";
-import { parseAccountEmail, toAccountId } from "../_shared/googleConsent.ts";
+import { createGmailReader, gmailAccess } from "../_shared/gmailReader.ts";
+import {
+  parseAccountEmail,
+  toAccountId,
+  type GoogleConnectConfig,
+} from "../_shared/googleConsent.ts";
+import { createVaultConsentStore } from "../_shared/googleConsentStore.ts";
 import {
   createSqlSyncCursorStore,
   runGoogleSync,
@@ -23,14 +33,14 @@ import {
   holdForReview,
   holdMeetingForReview,
 } from "../_shared/matchActivity.ts";
-import type { HumanPrincipal } from "../_shared/principal.ts";
+import type { HumanPrincipal, PrincipalAction } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
+import { createLiveGoogleProvider } from "../google-connect/liveProvider.ts";
 
 const MAX_BODY_LENGTH = 1024;
 const LEASE_SECONDS = 300;
 const MAX_PAGES_PER_RUN = 10;
 const CONNECTION_SECRET = "crm_google_connection:";
-const REPLAY_LABEL = { mode: "replay", isLive: false } as const;
 
 const GOOGLE_SYNC_ERRORS = {
   sync_disabled: [404, "Google sync is not enabled"],
@@ -57,25 +67,13 @@ const refuse = (code: GoogleSyncErrorCode) => {
 
 export type GoogleSyncHandlerDeps = {
   getEnv: (name: string) => string | undefined;
+  /** Serves a replay. A live run reads Google through `fetch`. */
   reader: GoogleSyncReader;
+  fetch?: typeof globalThis.fetch;
   now: () => Date;
 };
 
 type GetEnv = GoogleSyncHandlerDeps["getEnv"];
-
-const refuseUnlessReplay = (getEnv: GetEnv): Response | null => {
-  const mode = getEnv("GOOGLE_SYNC_MODE")?.trim();
-  if (!mode) return refuse("sync_disabled");
-  return mode === "replay" ? null : refuse("config_invalid");
-};
-
-const labelReplay = async (response: Response): Promise<Response> => {
-  const body = await response.json();
-  return new Response(JSON.stringify({ ...body, ...REPLAY_LABEL }), {
-    status: response.status,
-    headers: response.headers,
-  });
-};
 
 const bodySchema = z.strictObject({ action: z.literal("run").optional() });
 
@@ -89,26 +87,52 @@ const assertRunRequest = async (req: Request) => {
   }
 };
 
-type ServerConfig = { accounts: string[]; selection: SyncSelection };
+const readList = (getEnv: GetEnv, name: string): string[] =>
+  (getEnv(name) ?? "").split(",").map((entry) => entry.trim());
 
-const loadServerConfig = (getEnv: GetEnv): ServerConfig => {
-  const readList = (name: string) =>
-    (getEnv(name) ?? "").split(",").map((entry) => entry.trim());
-  const accounts = readList("GOOGLE_DESIGNATED_ACCOUNTS")
-    .map(parseAccountEmail)
-    .map((email) => {
-      if (!email) throw new GoogleSyncError("config_invalid");
-      return email;
-    });
-  const labelIds = readList("GOOGLE_SYNC_GMAIL_LABEL_IDS");
+const parseAccounts = (entries: string[]): string[] => {
+  const accounts = entries.map((entry) => {
+    const email = parseAccountEmail(entry);
+    if (!email) throw new GoogleSyncError("config_invalid");
+    return email;
+  });
+  return [...new Set(accounts)];
+};
+
+const loadSelection = (getEnv: GetEnv): SyncSelection => {
+  const labelIds = readList(getEnv, "GOOGLE_SYNC_GMAIL_LABEL_IDS");
   const query = getEnv("GOOGLE_SYNC_GMAIL_QUERY")?.trim() || undefined;
   const calendarId = getEnv("GOOGLE_SYNC_CALENDAR_ID")?.trim();
   if (!labelIds.every(Boolean) || !calendarId) {
     throw new GoogleSyncError("config_invalid");
   }
+  return { gmail: { labelIds, query }, calendar: { calendarId } };
+};
+
+const loadConsentConfig = (getEnv: GetEnv): GoogleConnectConfig => {
+  const readOptionalList = (name: string) =>
+    readList(getEnv, name).filter(Boolean);
+  const designatedAccounts = parseAccounts(
+    readOptionalList("GOOGLE_DESIGNATED_ACCOUNTS"),
+  );
+  const allowedDomains = readOptionalList("GOOGLE_ALLOWED_DOMAINS").map(
+    (domain) => domain.toLowerCase(),
+  );
+  const clientId = getEnv("GOOGLE_OAUTH_CLIENT_ID")?.trim();
+  if (
+    designatedAccounts.length + allowedDomains.length === 0 ||
+    !allowedDomains.every((domain) => parseAccountEmail(`x@${domain}`)) ||
+    !clientId ||
+    !getEnv("GOOGLE_OAUTH_CLIENT_SECRET")?.trim()
+  ) {
+    throw new GoogleSyncError("config_invalid");
+  }
   return {
-    accounts: [...new Set(accounts)],
-    selection: { gmail: { labelIds, query }, calendar: { calendarId } },
+    designatedAccounts,
+    allowedDomains,
+    clientId,
+    allowedRedirectUris: [],
+    authorizationEndpoint: "",
   };
 };
 
@@ -173,9 +197,13 @@ export const readerBySource = (
   },
 });
 
-const runReplay = ({ getEnv, reader }: GoogleSyncHandlerDeps) => {
-  const { accounts, selection } = loadServerConfig(getEnv);
-  return runGoogleSync(
+const syncAccounts = (
+  accounts: string[],
+  selection: SyncSelection,
+  reader: GoogleSyncReader,
+  internalAccounts = accounts,
+): Promise<SyncReport[]> =>
+  runGoogleSync(
     {
       accounts,
       selection,
@@ -191,10 +219,101 @@ const runReplay = ({ getEnv, reader }: GoogleSyncHandlerDeps) => {
       },
       reader,
       access,
-      sink: createCaptureSink(accounts),
+      sink: createCaptureSink(internalAccounts),
       cursors,
     },
   );
+
+const runReplay = async ({
+  getEnv,
+  reader,
+}: GoogleSyncHandlerDeps): Promise<SyncReport[]> => {
+  const accounts = parseAccounts(
+    readList(getEnv, "GOOGLE_DESIGNATED_ACCOUNTS"),
+  );
+  return syncAccounts(accounts, loadSelection(getEnv), reader);
+};
+
+const listConnectedAccounts = async (ownerSaleId: number) => {
+  const { rows } = await query(
+    "select account_email from crm_private.list_google_sync_accounts($1)",
+    [ownerSaleId],
+  );
+  return (rows as { account_email: string }[]).map(
+    ({ account_email }) => account_email,
+  );
+};
+
+const runLive = async (
+  { getEnv, now, fetch = globalThis.fetch }: GoogleSyncHandlerDeps,
+  { saleId }: HumanPrincipal,
+): Promise<SyncReport[]> => {
+  const config = loadConsentConfig(getEnv);
+  const selection = loadSelection(getEnv);
+  const consentDeps = {
+    config,
+    store: createVaultConsentStore(),
+    provider: createLiveGoogleProvider({ fetch, getEnv, now }),
+    now,
+  };
+  const reader = readerBySource({
+    gmail: createGmailReader({
+      getAccess: gmailAccess(consentDeps),
+      fetch,
+      now,
+    }),
+    calendar: createCalendarReader({
+      getAccess: calendarAccess(consentDeps),
+      fetch,
+      now,
+    }),
+  });
+  const accounts = await listConnectedAccounts(saleId);
+  return syncAccounts(accounts, selection, reader, [
+    ...new Set([...accounts, ...config.designatedAccounts]),
+  ]);
+};
+
+type SyncMode = {
+  label: { mode: string; isLive: boolean };
+  requiredAction: PrincipalAction;
+  agentRefusal: "approval_forbidden" | "human_required";
+  run: (
+    deps: GoogleSyncHandlerDeps,
+    principal: HumanPrincipal,
+  ) => Promise<SyncReport[]>;
+};
+
+const SYNC_MODES = new Map<string, SyncMode>([
+  [
+    "replay",
+    {
+      label: { mode: "replay", isLive: false },
+      requiredAction: "approve",
+      agentRefusal: "approval_forbidden",
+      run: runReplay,
+    },
+  ],
+  [
+    "live",
+    {
+      label: { mode: "live", isLive: true },
+      requiredAction: "edit",
+      agentRefusal: "human_required",
+      run: runLive,
+    },
+  ],
+]);
+
+const labelResponse = async (
+  response: Response,
+  label: SyncMode["label"],
+): Promise<Response> => {
+  const body = await response.json();
+  return new Response(JSON.stringify({ ...body, ...label }), {
+    status: response.status,
+    headers: response.headers,
+  });
 };
 
 const countOutcomes = (reports: SyncReport[]) =>
@@ -208,33 +327,31 @@ const countOutcomes = (reports: SyncReport[]) =>
 
 const respond = async (
   req: Request,
-  { userId }: HumanPrincipal,
+  principal: HumanPrincipal,
+  { label, run }: SyncMode,
   deps: GoogleSyncHandlerDeps,
 ): Promise<Response> => {
   const log = (outcome: object) =>
     JSON.stringify({
-      actorUserId: userId,
+      actorUserId: principal.userId,
       occurredAt: deps.now().toISOString(),
-      ...REPLAY_LABEL,
+      ...label,
       ...outcome,
     });
   try {
     await assertRunRequest(req);
-    const reports = await runReplay(deps);
+    const reports = await run(deps, principal);
     console.warn(
       "google-sync",
       log({ outcome: "ran", reports: countOutcomes(reports) }),
     );
-    return new Response(
-      JSON.stringify({ data: { ...REPLAY_LABEL, reports } }),
-      {
-        headers: {
-          "Content-Type": "application/json",
-          "Cache-Control": "no-store",
-          ...corsHeaders,
-        },
+    return new Response(JSON.stringify({ data: { ...label, reports } }), {
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders,
       },
-    );
+    });
   } catch (error) {
     const code =
       error instanceof GoogleSyncError ? error.code : "internal_error";
@@ -243,20 +360,24 @@ const respond = async (
   }
 };
 
-const respondToApprover = (req: Request, deps: GoogleSyncHandlerDeps) =>
+const respondToCaller = (
+  req: Request,
+  mode: SyncMode,
+  deps: GoogleSyncHandlerDeps,
+) =>
   AuthMiddleware(req, (req) =>
     UserMiddleware(req, async (req, user) => {
       if (req.method !== "POST") {
         return createErrorResponse(405, "Method Not Allowed");
       }
-      return PrincipalMiddleware("approve")(
+      return PrincipalMiddleware(mode.requiredAction)(
         req,
         user,
         async (req, principal) =>
           principal.kind === "human"
-            ? respond(req, principal, deps)
+            ? respond(req, principal, mode, deps)
             : createErrorResponse(403, "Only people can run a sync", {
-                code: "approval_forbidden",
+                code: mode.agentRefusal,
               }),
       );
     }),
@@ -265,12 +386,13 @@ const respondToApprover = (req: Request, deps: GoogleSyncHandlerDeps) =>
 export const createGoogleSyncHandler =
   (deps: GoogleSyncHandlerDeps) =>
   async (req: Request): Promise<Response> =>
-    OptionsMiddleware(
-      req,
-      async (req) =>
-        refuseUnlessReplay(deps.getEnv) ??
-        labelReplay(await respondToApprover(req, deps)),
-    );
+    OptionsMiddleware(req, async (req) => {
+      const name = deps.getEnv("GOOGLE_SYNC_MODE")?.trim();
+      if (!name) return refuse("sync_disabled");
+      const mode = SYNC_MODES.get(name);
+      if (!mode) return refuse("config_invalid");
+      return labelResponse(await respondToCaller(req, mode, deps), mode.label);
+    });
 
 Deno.serve(
   createGoogleSyncHandler({
