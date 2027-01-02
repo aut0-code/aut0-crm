@@ -1,17 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import {
   type Connection,
@@ -26,6 +14,9 @@ import {
 const RUN = "synthetic-alpha";
 const OTHER_RUN = "synthetic-beta";
 const ORDINARY_USER = "00000000-0000-4000-8000-000000000001";
+// Linux refuses one argument over 128 KiB, and macOS refuses 1 MiB of arguments.
+const LARGER_THAN_ANY_ARGUMENT = 2 * 1024 * 1024;
+const CLI_TIMEOUT_MS = 30_000;
 
 const AUTH_AND_HTTP_STUBS = `
   alter table auth.users
@@ -492,32 +483,19 @@ describe("inputs", () => {
 });
 
 describe("the Supabase CLI connection", () => {
-  const ECHO_STDIN = `#!/usr/bin/env node
-const sql = require("node:fs").readFileSync(0, "utf8");
-process.stdout.write(JSON.stringify({ rows: [{ sql }] }));
-`;
-  let binDirectory: string;
+  it(
+    "hands over a statement too large for a command argument",
+    async () => {
+      const { query } = connectWithSupabaseCli(
+        "postgresql://postgres:postgres@127.0.0.1:1/postgres?sslmode=disable",
+      );
+      const statement = `select '${"x".repeat(LARGER_THAN_ANY_ARGUMENT)}'`;
 
-  beforeEach(() => {
-    binDirectory = mkdtempSync(path.join(tmpdir(), "fake-npx-"));
-    writeFileSync(path.join(binDirectory, "npx"), ECHO_STDIN, { mode: 0o755 });
-    vi.stubEnv("PATH", `${binDirectory}${path.delimiter}${process.env.PATH}`);
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    rmSync(binDirectory, { recursive: true });
-  });
-
-  it("delivers a statement longer than Linux allows in one argument", async () => {
-    const maxArgumentBytes = 128 * 1024;
-    const sql = `select '${"x".repeat(maxArgumentBytes)}'`;
-    const cli = connectWithSupabaseCli(
-      localDatabaseUrl("http://127.0.0.1:54341"),
-    );
-
-    const { rows } = await cli.query(sql);
-
-    expect(rows).toEqual([{ sql }]);
-  });
+      // Nothing listens on port 1, so only a CLI that started and read the statement reports this.
+      await expect(query(statement)).rejects.toThrow(
+        /failed to connect to postgres/,
+      );
+    },
+    CLI_TIMEOUT_MS,
+  );
 });

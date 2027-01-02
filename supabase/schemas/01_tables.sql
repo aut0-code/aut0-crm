@@ -1202,10 +1202,10 @@ create table public.crm_google_sync_cursors (
     check (source in ('gmail', 'calendar')),
   checkpoint text
     constraint crm_google_sync_cursors_checkpoint_check
-    check (checkpoint ~ '^[A-Za-z0-9._~+/=-]+$' and length(checkpoint) <= 1024),
+    check (checkpoint ~ '^[A-Za-z0-9._~+/=-]+$' and length(checkpoint) <= 1089),
   page_token text
     constraint crm_google_sync_cursors_page_token_check
-    check (page_token ~ '^[A-Za-z0-9._~+/=-]+$' and length(page_token) <= 1024),
+    check (page_token ~ '^[A-Za-z0-9._~+/=-]+$' and length(page_token) <= 1089),
   status text not null default 'idle'
     constraint crm_google_sync_cursors_status_check
     check (status in ('idle', 'running', 'backoff', 'resync_required', 'reconnect_required')),

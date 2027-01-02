@@ -181,3 +181,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.unsubscribe]
 verify_jwt = false
+[functions.assistant]
+verify_jwt = false

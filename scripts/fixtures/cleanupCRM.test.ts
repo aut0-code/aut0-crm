@@ -26,6 +26,8 @@ const STRAY_USER = "00000000-0000-4000-8000-000000000002";
 const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
+  "crm_private.calendar_write_requests": 0,
+  "crm_private.calendar_meeting_links": 0,
   "public.crm_meeting_guests": 0,
   "public.crm_meetings": 0,
   "crm_private.campaign_unsubscribe_tokens": 0,
@@ -214,7 +216,18 @@ const ADD_MEETING = `
   insert into public.crm_meeting_guests (meeting_id, contact_id, response, fixture_run_id)
   select id, ${contactOf(RUN)}, 'accepted', '${RUN}' from public.crm_meetings where fixture_run_id = '${RUN}';
 `;
+const ADD_CALENDAR_WRITE = `
+  insert into crm_private.calendar_meeting_links (meeting_key, account_id, google_event_id, fixture_run_id)
+  select '${"a".repeat(32)}', account_id, 'synthetic0event', '${RUN}' from public.crm_google_accounts where fixture_run_id = '${RUN}';
+  insert into crm_private.calendar_write_requests
+    (owner_sales_id, account_id, action, request_id, request_hash, google_event_id, meeting_id, state, fixture_run_id)
+  select meeting.owner_sales_id, account.account_id, 'create', 'request-1', '${"b".repeat(64)}', 'synthetic0event', meeting.id, 'pending', '${RUN}'
+  from public.crm_meetings as meeting join public.crm_google_accounts as account using (fixture_run_id)
+  where fixture_run_id = '${RUN}';
+`;
 const MEETING_COUNTS = {
+  "crm_private.calendar_write_requests": 1,
+  "crm_private.calendar_meeting_links": 1,
   "public.crm_meeting_guests": 1,
   "public.crm_meetings": 1,
 };
@@ -369,6 +382,7 @@ describe("previewCleanup", () => {
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
+      ${ADD_CALENDAR_WRITE}
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -802,6 +816,7 @@ describe("clearRun", () => {
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
+      ${ADD_CALENDAR_WRITE}
       select crm_private.claim_assistant_request(${memberOf(RUN)}, 'email_draft', 1);
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id

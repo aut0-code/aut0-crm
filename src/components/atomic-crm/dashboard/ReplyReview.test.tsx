@@ -3,7 +3,9 @@ import { commands, page, userEvent } from "vitest/browser";
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { buildCompany, buildContact, StoryWrapper } from "@/test/StoryWrapper";
+import { RecordTimeline } from "../activity/RecordTimeline";
 import { i18nProvider } from "../providers/commons/i18nProvider";
+import type { ContactTimelineEntry } from "../types";
 import { Dashboard } from "./Dashboard";
 import { MobileDashboard } from "./MobileDashboard";
 import { ReplyReview } from "./ReplyReview";
@@ -63,6 +65,8 @@ const DATABASE_START_MS = 120_000;
 const GROUP_REPLY = "Asked how onboarding works";
 const OTHER_REPLY = "Wants to talk next week";
 const ROUTINE_REPLY = "Thanked us for the update";
+const GROUP_SUBJECT = "Onboarding questions";
+const GROUP_TEXT = `${GROUP_SUBJECT}. ${GROUP_REPLY}`;
 
 const VIEWPORTS = [
   { surface: "desktop", width: 1280, height: 800 },
@@ -152,6 +156,40 @@ const readOutboundCounts = () =>
      where recipient.contact_id = ${DEVON}`,
   );
 
+const openJordansTimeline = async () => {
+  const { body } = await commands.requestCrm(
+    TAYLOR,
+    `/rest/v1/contact_timeline?contact_id=eq.${JORDAN}&event_id=not.is.null`,
+    null,
+  );
+  const data = body as ContactTimelineEntry[];
+  const jordan = buildContact({
+    id: JORDAN,
+    first_name: "Jordan",
+    last_name: "Prospect",
+  });
+  return render(
+    <StoryWrapper
+      dataProvider={{
+        getList: async (): Promise<any> => ({ data, total: data.length }),
+        getMany: async (): Promise<any> => ({
+          data: data.map(({ event_id, contact_id }) => ({
+            id: event_id,
+            contact_id,
+          })),
+        }),
+      }}
+    >
+      <RecordTimeline subject={{ kind: "contact", record: jordan }} />
+    </StoryWrapper>,
+  );
+};
+
+const expectNoSidewaysScroll = () => {
+  const { scrollWidth, clientWidth } = document.documentElement;
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+};
+
 const region = (name: string) =>
   page.getByRole("region", { name, exact: true });
 const button = (name: string) =>
@@ -162,7 +200,7 @@ const row = (section: string, summary: string) =>
 const openMatch = (summary: string) =>
   row("Needs a match", summary).getByRole("button", { name: "Match" }).click();
 
-const choose = async (field: string, option: string) => {
+const choose = async (field: string, option: string | RegExp) => {
   await page.getByRole("combobox", { name: new RegExp(`^${field}`) }).click();
   await page.getByRole("option", { name: option }).click();
 };
@@ -215,6 +253,64 @@ describe.each(VIEWPORTS)("ReplyReview on $surface", ({ width, height }) => {
     expect(await commands.readSavedRows("select id from public.deals")).toEqual(
       [],
     );
+  });
+
+  it("shows the subject of a held email before its summary, and keeps it on the matched contact", async () => {
+    await commands.resetHeldReplies([
+      {
+        sourceEventId: "reply-1",
+        summary: GROUP_REPLY,
+        subject: GROUP_SUBJECT,
+      },
+      { sourceEventId: "reply-2", summary: OTHER_REPLY },
+    ]);
+    await page.viewport(width, height);
+    const review = await open();
+    const expectSubjectIn = async (section: string) => {
+      const reply = row(section, GROUP_TEXT);
+      await expect
+        .element(reply.getByText(GROUP_SUBJECT, { exact: true }))
+        .toHaveStyle({ fontWeight: "500" });
+    };
+
+    await expectSubjectIn("Needs a match");
+    await expect
+      .element(
+        row("Needs a match", GROUP_TEXT).getByRole("button", { name: "Match" }),
+      )
+      .toHaveAccessibleDescription(GROUP_TEXT);
+    await expect
+      .element(
+        row("Needs a match", OTHER_REPLY).getByRole("button", {
+          name: "Match",
+        }),
+      )
+      .toHaveAccessibleDescription(OTHER_REPLY);
+    expectNoSidewaysScroll();
+
+    await openMatch(GROUP_REPLY);
+    await button("Person").click();
+    await choose("Person", /Jordan Prospect/);
+    await page.getByLabelText(/^Reason/).fill("Jordan signed the message");
+    await button("Save match").click();
+    await expectSubjectIn("Recently matched");
+    await expectSubjectIn("Replies");
+
+    const reply = row("Replies", GROUP_TEXT);
+    await reply.getByRole("button", { name: "Mark interested" }).click();
+    await expect
+      .element(reply.getByRole("link", { name: "Agreement" }))
+      .toBeVisible();
+    await expectSubjectIn("Replies");
+    await review.unmount();
+
+    await openJordansTimeline();
+    const entry = page.getByRole("listitem");
+    await expect.element(entry).toMatchTextContent(GROUP_TEXT);
+    await expect
+      .element(entry.getByText(GROUP_SUBJECT, { exact: true }))
+      .toHaveStyle({ fontWeight: "500" });
+    expectNoSidewaysScroll();
   });
 
   it("opens one initial agreement when the first response is lost", async () => {
