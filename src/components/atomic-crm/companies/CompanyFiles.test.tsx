@@ -18,11 +18,11 @@ const { google, serveFiles, serveFolder } = vi.hoisted(() => {
   return {
     google: {
       address: "olive@example.invalid",
-      connect: vi.fn<() => Response>(),
+      connect: vi.fn<() => Response | Promise<Response>>(),
       drive: vi.fn<(command: Record<string, unknown>) => Response>(),
     },
     serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>(),
-    serveFolder: vi.fn<() => Response>(),
+    serveFolder: vi.fn<() => Response | Promise<Response>>(),
   };
 });
 vi.mock("../providers/supabase/supabase", async () => {
@@ -350,10 +350,18 @@ describe("CompanyFiles", () => {
       screen.getByRole("button", { name: "Attach from Drive" });
     const createButton = (screen: Screen) =>
       screen.getByRole("button", { name: "Create folder" });
+    const noFolder = (screen: Screen) =>
+      screen.getByText("This company has no Drive folder yet.");
     const openFolder = (screen: Screen) =>
       screen.getByRole("link", { name: "Open in Drive" });
 
-    const fakeGoogle = (answer: PickerAnswer, { failedLoads = 0 } = {}) => {
+    const openPicker = () =>
+      page.getByRole("dialog", { name: "Synthetic Google picker" });
+    const returnToPage = () =>
+      window.dispatchEvent(new Event("visibilitychange"));
+
+    /** Without an answer, the picker stays open. */
+    const fakeGoogle = (answer?: PickerAnswer, { failedLoads = 0 } = {}) => {
       const settings: Record<string, unknown> = {};
       let failuresLeft = failedLoads;
 
@@ -375,10 +383,20 @@ describe("CompanyFiles", () => {
           this.callback = callback;
           return this;
         };
-        build = () => ({
-          setVisible: () => this.callback(answer),
-          dispose: () => {},
-        });
+        build = () => {
+          const overlay = document.createElement("div");
+          overlay.role = "dialog";
+          overlay.ariaLabel = "Synthetic Google picker";
+          overlay.textContent = "Synthetic picker";
+          return {
+            setVisible: (isVisible: boolean) => {
+              if (!isVisible) return;
+              document.body.append(overlay);
+              if (answer) this.callback(answer);
+            },
+            dispose: () => overlay.remove(),
+          };
+        };
       }
 
       const append = document.head.append.bind(document.head);
@@ -517,6 +535,20 @@ describe("CompanyFiles", () => {
       );
     });
 
+    it("closes an open picker when the person leaves the Files tab", async () => {
+      fakeGoogle();
+      serveConnections({ accountEmail: google.address });
+      serveDrive(() => Response.json({ data: {} }));
+      const screen = await renderFiles();
+      await attachButton(screen).click();
+      await expect.element(openPicker()).toBeVisible();
+
+      await screen.getByRole("button", { name: "Overview" }).click();
+
+      await expect.element(attachButton(screen)).not.toBeInTheDocument();
+      await expect.element(openPicker()).not.toBeInTheDocument();
+    });
+
     it.each([
       {
         code: "file_unavailable",
@@ -605,6 +637,22 @@ describe("CompanyFiles", () => {
         .toBeVisible();
     });
 
+    it("keeps Open in Drive when only the Drive connection cannot be checked", async () => {
+      serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+      google.connect.mockImplementation(() => refuse(500, "storage_error"));
+
+      const screen = await renderFiles();
+
+      await expect
+        .element(
+          screen.getByText(
+            "Your Google Drive connection could not be checked.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(openFolder(screen)).toBeVisible();
+    });
+
     it("offers Retry, not a missing connection, when the Drive connection cannot be checked", async () => {
       google.connect.mockImplementation(() => refuse(500, "storage_error"));
       const screen = await renderFiles();
@@ -624,6 +672,101 @@ describe("CompanyFiles", () => {
 
       await expect.element(attachButton(screen)).toBeVisible();
     });
+
+    it.each([
+      { before: "connected", accountEmail: google.address },
+      { before: "not connected", accountEmail: "olive.former@example.invalid" },
+    ])(
+      "replaces a $before Drive with Retry when a later check fails",
+      async ({ before, accountEmail }) => {
+        serveConnections({ accountEmail });
+        const screen = await renderFiles();
+        const notConnected = screen.getByText("Google Drive is not connected.");
+        await expect
+          .element(before === "connected" ? attachButton(screen) : notConnected)
+          .toBeVisible();
+        google.connect.mockImplementation(() => refuse(500, "storage_error"));
+
+        returnToPage();
+
+        const message = screen.getByText(
+          "Your Google Drive connection could not be checked.",
+        );
+        await expect.element(message).toBeVisible();
+        await expect.element(attachButton(screen)).not.toBeInTheDocument();
+        await expect.element(createButton(screen)).not.toBeInTheDocument();
+        await expect.element(notConnected).not.toBeInTheDocument();
+        await expect.element(noFolder(screen)).not.toBeInTheDocument();
+        serveConnections({ accountEmail: google.address });
+        await screen.getByRole("button", { name: "Retry" }).click();
+        await expect.element(attachButton(screen)).toBeVisible();
+        await expect.element(message).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      { slow: "connection", server: google.connect },
+      { slow: "folder", server: serveFolder },
+    ])(
+      "shows only a full-width skeleton while the $slow loads",
+      async ({ server }) => {
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const answer = server.getMockImplementation()!;
+        server.mockImplementation(async () => {
+          await gate;
+          return answer();
+        });
+        const screen = await renderFiles();
+        const notConnected = screen.getByText("Google Drive is not connected.");
+        // Until the files show, their list has a skeleton of its own.
+        await expect.element(screen.getByText("No files yet")).toBeVisible();
+
+        const skeleton = screen.getByRole("status", { name: "Loading..." });
+        await expect.element(skeleton).toBeVisible();
+
+        await expect.element(noFolder(screen)).not.toBeInTheDocument();
+        await expect.element(notConnected).not.toBeInTheDocument();
+        const widthOf = (element: Element) =>
+          element.getBoundingClientRect().width;
+        const bar = skeleton.element().querySelector(".h-3")!;
+        expect(widthOf(skeleton.element())).toBe(
+          widthOf(skeleton.element().parentElement!),
+        );
+        expect(widthOf(bar)).toBeGreaterThan(100);
+        release();
+        await expect.element(noFolder(screen)).toBeVisible();
+        await expect.element(notConnected).toBeVisible();
+        await expect.element(skeleton).not.toBeInTheDocument();
+      },
+    );
+
+    it(
+      "replaces an existing folder with Retry when it cannot be loaded again",
+      { timeout: QUERY_RETRIES_TIMEOUT_MS * 2 },
+      async () => {
+        serveConnections({ accountEmail: google.address });
+        serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+        const screen = await renderFiles();
+        await expect.element(openFolder(screen)).toBeVisible();
+        serveFolder.mockImplementation(() => refuse(500, "raw"));
+
+        returnToPage();
+
+        await expect
+          .element(screen.getByText("The Drive folder could not be loaded."), {
+            timeout: QUERY_RETRIES_TIMEOUT_MS,
+          })
+          .toBeVisible();
+        await expect.element(openFolder(screen)).not.toBeInTheDocument();
+        await expect
+          .element(screen.getByText(/^The CRM sees only this folder/))
+          .not.toBeInTheDocument();
+        serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+        await screen.getByRole("button", { name: "Retry" }).click();
+        await expect.element(openFolder(screen)).toBeVisible();
+      },
+    );
 
     it(
       "shows Retry when the Drive folder cannot be loaded",

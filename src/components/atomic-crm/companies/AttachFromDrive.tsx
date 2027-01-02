@@ -1,7 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Folder } from "lucide-react";
 import { useLocaleState, useNotify, useTranslate } from "ra-core";
-import { useId, useRef, useState, type FormEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -47,7 +54,11 @@ export const AttachFromDrive = ({
   const [locale = "en"] = useLocaleState();
   const rejectExpiredSession = useRejectExpiredSession();
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const openPickerRef = useRef<AbortController>(null);
   const [file, setFile] = useState<PickedFile | null>(null);
+
+  // Google draws the picker outside this component, so it would stay open.
+  useEffect(() => () => openPickerRef.current?.abort(), []);
 
   const pick = useMutation({
     networkMode: "always",
@@ -59,7 +70,13 @@ export const AttachFromDrive = ({
       ]);
       const hasLeftPage = !buttonRef.current;
       if (hasLeftPage) return null;
-      return openGooglePicker(picker, { ...pickerConfig, accessToken, locale });
+      openPickerRef.current = new AbortController();
+      return openGooglePicker(picker, {
+        ...pickerConfig,
+        accessToken,
+        locale,
+        signal: openPickerRef.current.signal,
+      });
     },
     onSuccess: (picked) => {
       if (picked) setFile(picked);

@@ -19,8 +19,9 @@ export const useOwnDrive = (): OwnDrive => {
   const { data, error, refetch } = usePersonalConnections(hasGoogle);
 
   if (!hasGoogle || isTurnedOff(error)) return { status: "not_connected" };
-  if (!data)
-    return error ? { status: "error", refetch } : { status: "loading" };
+  // After a failed read, the last result may be out of date.
+  if (error) return { status: "error", refetch };
+  if (!data) return { status: "loading" };
   const isConnected = DRIVE_SERVICES.every(
     (service) => getServiceStatus(data.connection, service) === "connected",
   );

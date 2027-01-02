@@ -33,9 +33,12 @@ export const DriveFolderCard = ({
     isPending,
     refetch,
   } = useCompanyDriveFolder(company.id);
-  const isCreated = folder?.status === "created";
-  const isMissing = !isPending && !isError && !isCreated;
-  const link = folder?.web_view_link;
+  const hasFailed = isError || drive.status === "error";
+  const isCreated = !isError && folder?.status === "created";
+  const isLoading =
+    !hasFailed && !isCreated && (isPending || drive.status === "loading");
+  const isMissing = !hasFailed && !isCreated && !isLoading;
+  const link = isCreated && folder.web_view_link;
 
   return (
     <SectionCard
@@ -60,9 +63,7 @@ export const DriveFolderCard = ({
         tabIndex={-1}
         className="mt-3 flex flex-col items-start gap-3 outline-none"
       >
-        {(isPending || drive.status === "loading") && (
-          <CardSkeleton label={translate("crm.common.loading")} />
-        )}
+        {isLoading && <CardSkeleton label={translate("crm.common.loading")} />}
         {isError && (
           <CardLoadFailure
             message={translate("crm.companies.files.drive.folder.load_error")}
@@ -85,7 +86,7 @@ export const DriveFolderCard = ({
             onCreated={focusContent}
           />
         )}
-        {drive.status === "not_connected" && (
+        {(isCreated || isMissing) && drive.status === "not_connected" && (
           <p>
             <span>{translate("crm.companies.files.drive.not_connected")}</span>{" "}
             <GoogleSettingsLink />

@@ -68,7 +68,7 @@ export const loadGooglePicker = async (): Promise<GooglePicker> => {
   return window.google.picker;
 };
 
-/** Resolves with null when the person closes the picker. */
+/** Resolves with null when the person closes the picker or the signal aborts. */
 export const openGooglePicker = (
   { Action, DocsView, PickerBuilder }: GooglePicker,
   {
@@ -76,7 +76,12 @@ export const openGooglePicker = (
     projectNumber,
     accessToken,
     locale,
-  }: PickerConfig & { accessToken: string; locale: string },
+    signal,
+  }: PickerConfig & {
+    accessToken: string;
+    locale: string;
+    signal: AbortSignal;
+  },
 ): Promise<PickedFile | null> =>
   new Promise((resolve, reject) => {
     const picker = new PickerBuilder()
@@ -87,13 +92,21 @@ export const openGooglePicker = (
       .setAppId(projectNumber)
       .setLocale(locale)
       .setCallback(({ action, docs }) => {
+        if (signal.aborted) return;
         if (action === Action.PICKED) resolve(docs?.[0] ?? null);
         else if (action === Action.CANCEL) resolve(null);
         else if (action === Action.ERROR) {
           reject(new Error("The Google picker failed"));
         } else return;
+        signal.removeEventListener("abort", close);
         picker.dispose();
       })
       .build();
+    const close = () => {
+      picker.setVisible(false);
+      picker.dispose();
+      resolve(null);
+    };
+    signal.addEventListener("abort", close);
     picker.setVisible(true);
   });
