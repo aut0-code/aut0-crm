@@ -4,8 +4,9 @@
 
 - `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactShowMobile.tsx`, `ResearchPanel.tsx`, `useContactOutreach.ts`
 - `src/components/atomic-crm/contacts/ContactTasksList.tsx`
-- `src/components/atomic-crm/tasks/Task.tsx`, `TasksListByDueDate.tsx`, `useFollowUps.ts`
+- `src/components/atomic-crm/tasks/Task.tsx`, `useFollowUps.ts`
 - `src/components/atomic-crm/providers/supabase/provider-profile.ts`
+- `e2e/provider-profile.spec.ts`
 
 ## How to get to it
 
@@ -76,16 +77,16 @@ Run every step at 1280×800 and 390×844. At 1280×800, open `http://127.0.0.1:<
 
 ### Follow-ups
 
-Steps 9 to 14 complete the seeded follow-up. Run the seed again before you repeat them at the other viewport. On desktop, use the **Follow-ups** card of the contact page. On mobile, open `http://127.0.0.1:<app_port>/#/contacts/<id>/show?tab=tasks`, or press the tasks tab.
+Steps 9 to 14 complete the seeded follow-up. Run the seed again before you repeat them at the other viewport. Both sizes use the same **Follow-ups** card. On desktop, it is in the right column of the contact page. On mobile, open `http://127.0.0.1:<app_port>/#/contacts/<id>/show?tab=tasks`, or press the **Follow-ups** tab.
 
-9. Open Avery. The seeded follow-up shows its due date, in orange on desktop and under **Overdue** on mobile. Read who it is assigned to: on desktop, select its description, and the first line of the menu is `Assigned to` and the operator's name. On mobile, the line is on the row. There is one such line for the follow-up.
-10. Schedule a second follow-up due tomorrow: **Add follow-up** on desktop, **Create** then **Task** on mobile. It appears once, with the operator's name and its due date.
-11. Reschedule the second follow-up: open its actions, choose **Edit**, set a later **Due date** and save. On desktop, wait for the toast to close, because the change is saved then. In the network log, the change is a `POST` to `/rest/v1/rpc/execute_crm_command` with `reschedule_task`, and no `PATCH` to `/rest/v1/tasks` has a `due_date`. Reload: the later date is still there. Then edit the **Description** and the **Due date** together and save. This time there is no command: one `PATCH` to `/rest/v1/tasks` has both, so they are saved or refused together.
+9. Open Avery. The seeded follow-up shows its due date in orange. Select its description to open its actions menu. The first line is `Assigned to` and the operator's name, and there is one such line.
+10. Schedule a second follow-up due tomorrow: **Add follow-up** on the card, or **Create** then **Task** in the bottom bar on mobile. It appears once, with its due date, and its menu names the operator.
+11. Reschedule the second follow-up: open its menu, choose **Edit**, set a later **Due date** and save. On desktop, wait for the toast to close, because the change is saved then. In the network log, the change is a `POST` to `/rest/v1/rpc/execute_crm_command` with `reschedule_task`, and no `PATCH` to `/rest/v1/tasks` has a `due_date`. Reload: the later date is still there. Then edit the **Description** and the **Due date** together and save. This time there is no command: one `PATCH` to `/rest/v1/tasks` has both, so they are saved or refused together.
 12. Open Today. The seeded follow-up is under **Overdue**. Go back to Avery.
-13. Select the checkbox of each follow-up and close each toast. The change is saved when the toast closes, as `complete_task`. Both are struck through, and their checkboxes are checked and cannot be changed. On mobile, they are under **Completed** and there is no **Overdue** group. On desktop, their due dates are not orange. Their actions menus offer only **Delete**.
+13. Select the checkbox of each follow-up and close each toast. The change is saved when the toast closes, as `complete_task`. Both are struck through, and their checkboxes are checked and cannot be changed. Their due dates are not orange. Their menus still name the operator and offer only **Delete**.
 14. Reload. For five minutes after completion, both stay in the list as in step 13, with the same due dates and operator. After that they are gone. Open Today: neither is listed.
 15. Seed again and open the new Avery in two tabs. Complete the follow-up in the first tab and close the toast. In the second tab, without a reload, choose **Postpone to tomorrow**. The app says `This follow-up is already completed, so nothing was saved.` and the list then shows it completed, with its earlier due date.
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the card after steps 1, 3, 4, 5, 6 and 7, and of the follow-ups after steps 9, 11, 13, 14 and 15, the marker and the tested commit. Discard the lane.
+Keep sanitized desktop and mobile screenshots of the card after steps 1, 3, 4, 5, 6 and 7, and of the follow-ups after steps 9, 11, 13, 14 and 15, the marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/provider-profile.spec.ts` in a separate test instance from the observation session. `npx playwright test --project=provider-edit --no-deps provider-profile` runs that spec alone.
