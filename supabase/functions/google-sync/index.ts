@@ -107,7 +107,7 @@ const loadServerConfig = (getEnv: GetEnv): ServerConfig => {
     throw new GoogleSyncError("config_invalid");
   }
   return {
-    accounts,
+    accounts: [...new Set(accounts)],
     selection: { gmail: { labelIds, query }, calendar: { calendarId } },
   };
 };
