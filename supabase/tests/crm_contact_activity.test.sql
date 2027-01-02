@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(69);
+select plan(71);
 
 create function pg_temp.run_as(p_role text, p_uid uuid, p_sql text)
 returns jsonb
@@ -191,6 +191,18 @@ select is(
   pg_temp.log_as('ann', 'call-7', pg_temp.activity('{"summary": "Demo at 2 PT Tue afternoon (01/12/2027)"}')) -> 'replayed',
   'false',
   'a summary with a short weekday and a time of day before the date is accepted'
+);
+
+select is(
+  pg_temp.log_as('ann', 'call-8', pg_temp.activity('{"summary": "Demo at 2 PT Tue after lunch (01/12/2027)"}')) -> 'replayed',
+  'false',
+  'a summary with a short weekday and a mealtime before the date is accepted'
+);
+
+select is(
+  pg_temp.log_as('ann', 'call-9', pg_temp.activity('{"summary": "Demo at 12 PT Tue noon (01/12/2027)"}')) -> 'replayed',
+  'false',
+  'a summary with a short weekday and noon before the date is accepted'
 );
 
 create temporary table fixture_text as

@@ -28,8 +28,9 @@ const PAST_DATE = buildFullDate(
 // unless one of them is a work word. In brackets, or after the date, only the first word counts, because a surname
 // can be a work word. Event words are not surnames, so one may also come later in brackets, or second after the
 // date. Plurals are listed one by one, because some, such as "Weeks", are surnames. A short weekday is not a name
-// either when the date comes next, or a time of day and then the date, a work word or an event word. "Sun" is also
-// a surname, so it needs a clock time before "PT".
+// either when the date comes next, or a time of day and then the date, a work word or an event word. After a clock
+// time and "PT", a topic word counts like a time of day, and a link word may come next. "Sun" is also a surname, so
+// it always needs that clock time.
 const ANY_DATE = buildFullDate(String.raw`(19|20)\d{2}`, String.raw`\d{2}`);
 const EVENT_WORD = `
   demo follow-up go-live kickoff launch meeting meetings migration onboarding review reviews rollout
@@ -58,8 +59,12 @@ const WORK_WORD = `
   .join("|");
 const NAME_GAP = String.raw`[\s.,;|/\u2013\u2014-]*\s`;
 const WEEKDAY_GAP = String.raw`[\s.,;([\u2013\u2014-]+`;
-const TIME_OF_DAY = String.raw`((in\s+the\s+)?((early|mid|late)[\s-]+)?(morning|afternoon|evening|night)|at\s+(noon|midnight)|[ap]\.?m)`;
-const SHORT_WEEKDAY = String.raw`(mon|tues?|wed|thu(rs?)?|fri|sat|sun(?<=\d(\s*[ap]\.?m\.?)?\s*pt${NAME_GAP}sun))${WEEKDAY_GAP}((${TIME_OF_DAY}${WEEKDAY_GAP})?((the\s+)?\d|${MONTH}(?![a-z]))|${TIME_OF_DAY}${WEEKDAY_GAP}(${WORK_WORD}|${EVENT_WORD})(?![a-z]))`;
+const TIME_OF_DAY = String.raw`(((early|mid|late|later|just|right|shortly|soon|first\s+thing)[\s-]+)?((in|at|after|before|around|about|by|over|during|until|till|from|past)\s+)?(the\s+)?((early|mid|late)[\s-]+)?(morning|afternoon|evening|night|noon|mid-?day|midnight|lunch([\s-]?time)?|breakfast|dinner|((business|office)\s+)?hours|close\s+of\s+business|cob|eod|end\s+of\s+(the\s+)?day)(\s+[ecmp][sd]?t)?|[ap]\.?m|tonight|first\s+thing|(this|next)\s+week)`;
+const LINK_WORD = "(after|at|before|by|in|on|until|via|with|w/)";
+const TOPIC_WORD = String.raw`(about|for|booked|canceled|confirmed|moved|postponed|rescheduled|scheduled)(\s+the)?`;
+const AFTER_CLOCK_TIME = String.raw`(?<=\d(\s*[ap]\.?m\.?)?\s*pt${NAME_GAP}[a-z]+(${WEEKDAY_GAP})?)`;
+const WEEKDAY_DETAIL = String.raw`(${TIME_OF_DAY}|${AFTER_CLOCK_TIME}${TOPIC_WORD})${WEEKDAY_GAP}`;
+const SHORT_WEEKDAY = String.raw`(mon|tues?|wed|thu(rs?)?|fri|sat|sun${AFTER_CLOCK_TIME})${WEEKDAY_GAP}((${WEEKDAY_DETAIL})?((the\s+)?\d|${MONTH}(?![a-z]))|${WEEKDAY_DETAIL}(${WORK_WORD}|${EVENT_WORD})(?![a-z])|${AFTER_CLOCK_TIME}(?!${TIME_OF_DAY})${LINK_WORD}(?![a-z]))`;
 const buildNameStart = (maxWords: number, maxEventWords = maxWords): string =>
   String.raw`(?!([^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(${WORK_WORD})(?![a-z]))(?!([^\s\d]+\s+){0,${maxEventWords - 1}}[^\s\da-z]*(${EVENT_WORD})(?![a-z]))(?!${SHORT_WEEKDAY})[^\s\d.,;()[|/\u2013\u2014-]`;
 

@@ -294,8 +294,16 @@ as $$
         ', E' \n'), '\s+', '|', 'g'),
         '[\s.,;|/\u2013\u2014-]*\s',
         '[\s.,;([\u2013\u2014-]+',
-        '((in\s+the\s+)?((early|mid|late)[\s-]+)?(morning|afternoon|evening|night)|at\s+(noon|midnight)|[ap]\.?m)'
-      )) as part(month, day, event_word, work_word, name_gap, weekday_gap, time_of_day)
+        '(((early|mid|late|later|just|right|shortly|soon|first\s+thing)[\s-]+)?((in|at|after|before|around|about|by|over|during|until|till|from|past)\s+)?(the\s+)?((early|mid|late)[\s-]+)?(morning|afternoon|evening|night|noon|mid-?day|midnight|lunch([\s-]?time)?|breakfast|dinner|((business|office)\s+)?hours|close\s+of\s+business|cob|eod|end\s+of\s+(the\s+)?day)(\s+[ecmp][sd]?t)?|[ap]\.?m|tonight|first\s+thing|(this|next)\s+week)',
+        '(after|at|before|by|in|on|until|via|with|w/)',
+        '(about|for|booked|canceled|confirmed|moved|postponed|rescheduled|scheduled)(\s+the)?',
+        '(?<=\d(\s*[ap]\.?m\.?)?\s*pt[\s.,;|/\u2013\u2014-]*\s[a-z]+[\s.,;([\u2013\u2014-]*)'
+      )) as part(
+        month, day, event_word, work_word, name_gap, weekday_gap, time_of_day, link_word, topic_word, after_clock_time
+      )
+      cross join lateral (values (
+        '(' || part.time_of_day || '|' || part.after_clock_time || part.topic_word || ')' || part.weekday_gap
+      )) as weekday(detail)
       cross join lateral (values (
         '(?<!\d)(' || part.day || '[\s.,/-]+(of\s+)?(\d{1,2}|' || part.month || ')[\s.,/-]+<year>'
         || '|' || part.month || '[\s.,/-]+' || part.day || '[\s.,/-]+<year>'
@@ -303,9 +311,10 @@ as $$
         || '|\d{1,2}[./-]\d{1,2}[./-]<short_year>)(?!\d)',
         '(?!([^\s\d]+\s+){0,<last_word>}[^\s\da-z]*(' || part.work_word || ')(?![a-z]))'
         || '(?!([^\s\d]+\s+){0,<last_event_word>}[^\s\da-z]*(' || part.event_word || ')(?![a-z]))'
-        || '(?!(mon|tues?|wed|thu(rs?)?|fri|sat|sun(?<=\d(\s*[ap]\.?m\.?)?\s*pt' || part.name_gap || 'sun))'
-        || part.weekday_gap || '((' || part.time_of_day || part.weekday_gap || ')?((the\s+)?\d|' || part.month || '(?![a-z]))|'
-        || part.time_of_day || part.weekday_gap || '(' || part.work_word || '|' || part.event_word || ')(?![a-z])))'
+        || '(?!(mon|tues?|wed|thu(rs?)?|fri|sat|sun' || part.after_clock_time || ')' || part.weekday_gap
+        || '((' || weekday.detail || ')?((the\s+)?\d|' || part.month || '(?![a-z]))|'
+        || weekday.detail || '(' || part.work_word || '|' || part.event_word || ')(?![a-z])|'
+        || part.after_clock_time || '(?!' || part.time_of_day || ')' || part.link_word || '(?![a-z])))'
         || '[^\s\d.,;()[|/\u2013\u2014-]'
       )) as template(full_date, name_start)
       -- Anywhere near a patient, a full date up to 2024 is read as a birth date. Later ones can be scheduling
@@ -314,8 +323,9 @@ as $$
       -- or after the date, only the first word counts, because a surname can be a work word. Event words are
       -- not surnames, so one may also come later in brackets, or second after the date. Plurals are listed one
       -- by one, because some, such as "Weeks", are surnames. A short weekday is not a name either when the date
-      -- comes next, or a time of day and then the date, a work word or an event word. "Sun" is also a surname,
-      -- so it needs a clock time before "PT".
+      -- comes next, or a time of day and then the date, a work word or an event word. After a clock time and
+      -- "PT", a topic word counts like a time of day, and a link word may come next. "Sun" is also a surname,
+      -- so it always needs that clock time.
       cross join lateral (values (
         replace(replace(template.full_date, '<year>', '(19\d{2}|20[01]\d|202[0-4])'), '<short_year>', '([013-9]\d|2[0-4])'),
         replace(replace(template.full_date, '<year>', '(19|20)\d{2}'), '<short_year>', '\d{2}')
