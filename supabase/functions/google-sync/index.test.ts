@@ -2585,8 +2585,9 @@ describe("a live run", () => {
   );
 
   it("a run that reaches 90 seconds pauses, and the next run continues from the stored page without loss or duplicates", async () => {
-    const PAGE_SIZE = 50;
+    const PAGE_SIZE = 2;
     const { gmail, calendar, messageId } = await connect(SECOND);
+    gmail.limitPages(PAGE_SIZE);
     const messageIds = [
       messageId,
       ...gmail.deliver(["INBOX"], RECEIVED_AT, 2 * PAGE_SIZE),
