@@ -1799,6 +1799,166 @@ describe("crm_files", () => {
     });
   });
 
+  describe("set_crm_file_agreement", () => {
+    const FORBIDDEN = { code: "42501", hint: "crm_file_actor_forbidden" };
+    const NOT_FOUND = { code: "P0002", hint: "crm_file_not_found" };
+    const set = (id: unknown, state: string | null) =>
+      `select public.set_crm_file_agreement(${id}, ${state === null ? "null" : `'${state}'`})`;
+
+    const agreementOf = async (id: unknown) => {
+      await database.exec("reset role");
+      const [agreement] = await query(
+        `select agreement_state, agreement_set_by_sales_id, agreement_set_at
+         from public.crm_files where id = $1`,
+        [id],
+      );
+      return agreement;
+    };
+
+    const UNSET = {
+      agreement_state: "none",
+      agreement_set_by_sales_id: null,
+      agreement_set_at: null,
+    };
+
+    it("records who set each state and clears both when none", async () => {
+      const file = await attach();
+      const samId = await salesIdOf(SAM);
+
+      for (const state of ["draft", "waiting", "signed"]) {
+        await become("authenticated", SAM);
+        await database.exec(set(file.id, state));
+        expect(await agreementOf(file.id)).toEqual({
+          agreement_state: state,
+          agreement_set_by_sales_id: samId,
+          agreement_set_at: expect.any(Date),
+        });
+      }
+
+      const signed = await agreementOf(file.id);
+      await become("authenticated", RILEY);
+      await database.exec(set(file.id, "signed"));
+      expect(await agreementOf(file.id)).toEqual(signed);
+
+      await become("authenticated", RILEY);
+      await database.exec(set(file.id, "none"));
+      expect(await agreementOf(file.id)).toEqual(UNSET);
+    });
+
+    it("leaves the deal, its stage and the other files unchanged", async () => {
+      await query(
+        "update public.deals set stage = 'in-discussion' where id = $1",
+        [DEAL],
+      );
+      const file = await attach({ deal: DEAL });
+      const other = await attach({ fileId: "synthetic-file-2", deal: DEAL });
+      const deals = () =>
+        query(
+          "select jsonb_agg(deal order by deal.id) as rows from public.deals as deal",
+        );
+      const before = await deals();
+
+      await become("authenticated", SAM);
+      await database.exec(set(file.id, "signed"));
+
+      expect(await agreementOf(file.id)).toMatchObject({
+        agreement_state: "signed",
+      });
+      expect(await agreementOf(other.id)).toEqual(UNSET);
+      expect(await deals()).toEqual(before);
+      expect(
+        await query("select stage from public.deals where id = $1", [DEAL]),
+      ).toEqual([{ stage: "in-discussion" }]);
+    });
+
+    it("refuses agents, disabled members and people outside the CRM", async () => {
+      const file = await attach();
+      await query(
+        "update public.sales set disabled = true where user_id = $1",
+        [DISABLED],
+      );
+      const expectRefused = async (
+        userId: string,
+        appMetadata?: Record<string, string>,
+      ) => {
+        await become("authenticated", userId, appMetadata);
+        expect(await attemptSql(set(file.id, "signed"))).toMatchObject(
+          FORBIDDEN,
+        );
+      };
+
+      await expectRefused(AGENT);
+      await expectRefused(DISABLED);
+      await expectRefused(NON_MEMBER);
+      for (const key of ["actor_type", "crm_role"]) {
+        await expectRefused(SAM, { [key]: "agent" });
+        await database.exec("reset role");
+        await query(
+          "update auth.users set raw_app_meta_data = $1 where id = $2",
+          [{ [key]: "agent" }, RILEY],
+        );
+        await expectRefused(RILEY);
+      }
+
+      expect(await agreementOf(file.id)).toEqual(UNSET);
+    });
+
+    it("keeps fixture runs apart", async () => {
+      const file = await attach();
+      const runFile = await attach({
+        actor: RUNNER,
+        account: "runner@example.invalid",
+        company: RUN_COMPANY,
+      });
+
+      await become("authenticated", RUNNER);
+      expect(await attemptSql(set(file.id, "signed"))).toMatchObject(NOT_FOUND);
+      await become("authenticated", SAM);
+      expect(await attemptSql(set(runFile.id, "signed"))).toMatchObject(
+        NOT_FOUND,
+      );
+      expect(await agreementOf(file.id)).toEqual(UNSET);
+      expect(await agreementOf(runFile.id)).toEqual(UNSET);
+
+      await become("authenticated", RUNNER);
+      await database.exec(set(runFile.id, "signed"));
+      expect(await agreementOf(runFile.id)).toMatchObject({
+        agreement_state: "signed",
+        agreement_set_by_sales_id: await salesIdOf(RUNNER),
+      });
+    });
+
+    it("refuses an unknown state", async () => {
+      const file = await attach();
+      await become("authenticated", RILEY);
+
+      for (const state of ["won", "", "Signed", null])
+        expect(await attemptSql(set(file.id, state))).toMatchObject({
+          code: "22023",
+          hint: "crm_file_agreement_invalid",
+        });
+
+      expect(await agreementOf(file.id)).toEqual(UNSET);
+    });
+
+    it("reports a missing file", async () => {
+      await become("authenticated", RILEY);
+
+      for (const id of [-1, null])
+        expect(await attemptSql(set(id, "signed"))).toMatchObject(NOT_FOUND);
+    });
+
+    it.each(["anon", "service_role"])("gives %s no access", async (role) => {
+      const file = await attach();
+      await become(role);
+
+      expect(await attemptSql(set(file.id, "signed"))).toMatchObject({
+        code: "42501",
+        message: "permission denied for function set_crm_file_agreement",
+      });
+    });
+  });
+
   describe("merging contacts", () => {
     const move = (loser: number, winner: number) =>
       `select crm_private.move_crm_files(${loser}, ${winner})`;

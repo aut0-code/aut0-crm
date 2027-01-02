@@ -1,6 +1,6 @@
 import { HttpError, type Identifier } from "ra-core";
 
-import type { CrmFile } from "../../types";
+import type { CrmFile, CrmFileAgreementState } from "../../types";
 import { readRows } from "./account-roster";
 import { getSupabaseClient } from "./supabase";
 
@@ -24,13 +24,35 @@ export const removeCrmFile = async (fileId: Identifier): Promise<void> => {
   if (error) throw new HttpError(error.message, status, error);
 };
 
+export const setCrmFileAgreement = async (
+  fileId: Identifier,
+  state: CrmFileAgreementState,
+): Promise<void> => {
+  const { error, status } = await getSupabaseClient().rpc(
+    "set_crm_file_agreement",
+    { p_file_id: fileId, p_state: state },
+  );
+  if (error) throw new HttpError(error.message, status, error);
+};
+
 const REMOVE_ERROR_KEYS = {
   crm_file_actor_forbidden: "forbidden",
   crm_file_not_found: "already_removed",
 } as const;
 
-export const getRemoveFileErrorKey = (error: unknown) => {
-  const hint: unknown =
-    error instanceof HttpError ? error.body?.hint : undefined;
-  return REMOVE_ERROR_KEYS[hint as keyof typeof REMOVE_ERROR_KEYS] ?? "failed";
-};
+const AGREEMENT_ERROR_KEYS = {
+  crm_file_actor_forbidden: "forbidden",
+  crm_file_not_found: "not_found",
+} as const;
+
+const getErrorHint = (error: unknown): unknown =>
+  error instanceof HttpError ? error.body?.hint : undefined;
+
+export const getRemoveFileErrorKey = (error: unknown) =>
+  REMOVE_ERROR_KEYS[getErrorHint(error) as keyof typeof REMOVE_ERROR_KEYS] ??
+  "failed";
+
+export const getAgreementErrorKey = (error: unknown) =>
+  AGREEMENT_ERROR_KEYS[
+    getErrorHint(error) as keyof typeof AGREEMENT_ERROR_KEYS
+  ] ?? "failed";

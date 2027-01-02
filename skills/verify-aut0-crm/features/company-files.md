@@ -1,13 +1,13 @@
 # Company files
 
-A teammate opens the Files tab of a company, reads which Google Drive files are attached to it, opens one in Google and removes one from the CRM. The CRM keeps only links, so removing a file leaves it in Google Drive. Attaching a file and creating a folder are not part of this journey yet.
+A teammate opens the Files tab of a company, reads which Google Drive files are attached to it, opens one in Google, sets the agreement state of one and removes one from the CRM. The CRM keeps only links, so removing a file leaves it in Google Drive. A signed agreement suggests marking its deal won and never moves the deal. Attaching a file and creating a folder are not part of this journey yet.
 
 ## Source paths
 
 - `src/components/atomic-crm/companies/CompanyFiles.tsx`, `useCompanyFiles.ts`, `CompanyShow.tsx`
 - `src/components/atomic-crm/providers/supabase/files.ts`
 - `src/components/atomic-crm/providers/commons/messages/companies.ts`
-- `public.crm_files`, its read policy and `public.remove_crm_file` in `supabase/schemas/13_files.sql`
+- `public.crm_files`, its read policy, `public.remove_crm_file` and `public.set_crm_file_agreement` in `supabase/schemas/13_files.sql`
 
 ## How to get to it
 
@@ -29,7 +29,7 @@ const marker = crypto.randomUUID().slice(0, 8);
 const { id: sales_id } = await run(db.from("sales").select("id").eq("email", OPERATOR_EMAIL).single());
 const harbor = await add("companies", { name: `Harbor ${marker}`, sales_id });
 const empty = await add("companies", { name: `Empty ${marker}`, sales_id });
-const deal = await add("deals", { name: `Harbor pilot ${marker}`, company_id: harbor.id, contact_ids: [], stage: "initial", sales_id, index: 0 });
+const deal = await add("deals", { name: `Harbor pilot ${marker}`, company_id: harbor.id, contact_ids: [], stage: "in-discussion", sales_id, index: 0 });
 console.log({ marker, harbor: harbor.id, empty: empty.id, deal: deal.id });
 SEED
 ```
@@ -76,19 +76,38 @@ Run the steps at 1280×800 and at 390×844, in the light and the dark theme, sig
 2. Open `http://127.0.0.1:<app_port>/#/companies/<harbor>/show/files`. The selected tab reads `Files 3`. The rows match the independent read, newest first:
    - `Harbor agreement`, `Google Docs`, `Waiting for signature`, the deal `Harbor pilot <marker>` and `Today`
    - `Signed copy`, `PDF`, `Signed`, no deal and `Yesterday`
-   - `Fee summary`, `Google Sheets`, no status, no deal and a date
+   - `Fee summary`, `Google Sheets`, `No agreement`, no deal and a date
 
-   At 1280 px the columns are File, Status, Deal and Attached, then a button that removes the file. At 390 px the deal and the date are under the file's type, and the button stays.
+   At 1280 px the columns are File, Status, Deal and Attached, then a button that removes the file. At 390 px the deal and the date are under the file's type, and the button stays. The page shows no **Mark won** link: `Signed copy` is signed but has no deal.
 3. Read each file link from the page, without opening it. Its `href` is the `web_view_link` of the independent read and starts with `https://docs.google.com/`. It has `target="_blank"` and `rel="noopener noreferrer"`.
 4. Press the deal's name. Its deal opens in the CRM. Go back.
-5. Block requests to `/rest/v1/crm_files` in the browser and reload. After a few seconds, the page says `Files could not be loaded.` with **Retry**, and does not say `No files yet`. Unblock them and press **Retry** with the keyboard: the three rows come back, and Tab moves to the first file.
-6. Press **Remove Fee summary from the CRM**. A dialog asks `Remove from the CRM? The file stays in Google Drive.` Press **Cancel** with the keyboard. The dialog closes, the focus is back on the pressed button and the tab still reads `Files 3`.
-7. Press **Remove Fee summary from the CRM** again, then **Remove**. The notice reads `Removed from the CRM. The file stays in Google Drive.` The `Fee summary` row is gone and the tab reads `Files 2`.
-8. Reload the page. It still shows only `Harbor agreement` and `Signed copy`, and the tab reads `Files 2`.
-9. Run the independent read again: Harbor has two files, without `Fee summary`. Then run the removal read below.
-10. On every page above and in the dialog, all text is readable and nothing scrolls sideways.
+5. Move to **Agreement state for Harbor agreement: Waiting for signature** with Tab and press Enter. A menu lists `No agreement`, `Draft`, `Waiting for signature` and `Signed`, with a check on `Waiting for signature`. Choose **Signed** with the arrow keys and Enter. The menu closes and the focus is back on its button.
+6. The `Harbor agreement` row reads `Signed`. Above the table, a suggestion reads `Agreement signed for Harbor pilot <marker>. Mark the deal won when you are ready.` Its **Mark won** link has an `href` that ends in `/deals/<deal>/show`. There is one suggestion.
+7. Reload the page. The row still reads `Signed` and the suggestion is still there. Run the agreement read below.
+8. Press **Mark won**. The sheet of `Harbor pilot <marker>` opens and shows the deal in In discussion. Change nothing and go back.
+9. Block requests to `/rest/v1/crm_files` in the browser and reload. After a few seconds, the page says `Files could not be loaded.` with **Retry**, and does not say `No files yet`. Unblock them and press **Retry** with the keyboard: the three rows and the suggestion come back, and Tab moves to **Mark won**, then to the first file.
+10. Press **Remove Fee summary from the CRM**. A dialog asks `Remove from the CRM? The file stays in Google Drive.` Press **Cancel** with the keyboard. The dialog closes, the focus is back on the pressed button and the tab still reads `Files 3`.
+11. Press **Remove Fee summary from the CRM** again, then **Remove**. The notice reads `Removed from the CRM. The file stays in Google Drive.` The `Fee summary` row is gone and the tab reads `Files 2`.
+12. Reload the page. It still shows only `Harbor agreement` and `Signed copy`, and the tab reads `Files 2`.
+13. Run the independent read again: Harbor has two files, without `Fee summary`. Then run the removal read below.
+14. On every page above and in the dialog, all text is readable and nothing scrolls sideways.
 
-The steps remove a file, so seed a new marker before each further size or theme, or run steps 6 to 9 once and only open and cancel the dialog in the others.
+The steps change an agreement and remove a file. Seed a new marker before each further size or theme. Or set `Harbor agreement` back to `Waiting for signature` from its menu, which removes the suggestion, and repeat only steps 5 to 8, then open and cancel the dialog.
+
+This is the agreement read. The file is signed by a person and the deal has not moved (`signed`, `t`, `in-discussion`), and only signed-in people may call the function (`f`, `f`, `t`):
+
+```sh
+docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'AGREEMENT'
+select file.agreement_state, file.agreement_set_by_sales_id is not null as has_setter, deal.stage,
+  has_function_privilege('anon', 'public.set_crm_file_agreement(bigint, text)', 'execute') as anon,
+  has_function_privilege('service_role', 'public.set_crm_file_agreement(bigint, text)', 'execute') as service_role,
+  has_function_privilege('authenticated', 'public.set_crm_file_agreement(bigint, text)', 'execute') as authenticated
+from public.crm_files as file
+join public.deals as deal on deal.id = file.deal_id
+join public.companies as company on company.id = file.company_id
+where company.name = 'Harbor ' || :'marker' and file.name = 'Harbor agreement';
+AGREEMENT
+```
 
 This is the removal read. The company, the deal and the Google account are still there (`1`, `1`, `1`), and only signed-in people may call the function (`f`, `f`, `t`):
 
@@ -108,7 +127,7 @@ Never open a file link: the lane sends nothing to Google.
 
 ## Teardown and evidence
 
-Keep sanitized screenshots of the empty state and of the three files at both sizes and in both themes, and one of the failed load, the dialog and the list after the removal. Also keep the link attributes, both independent reads, the removal read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
+Keep sanitized screenshots of the empty state and of the three files at both sizes and in both themes, and one of the failed load, the open agreement menu, the suggestion, the dialog and the list after the removal. Also keep the link attributes, both independent reads, the agreement read, the removal read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
 
 ```sh
 docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'CLEAN'
