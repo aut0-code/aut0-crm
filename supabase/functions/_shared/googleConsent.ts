@@ -282,7 +282,7 @@ const requireHuman = (principal: Principal): HumanPrincipal => {
 };
 
 const isOwnAddress = async (
-  tx: GrantReader,
+  tx: Pick<GrantReader, "ownedAddresses">,
   saleId: number,
   accountEmail: string,
   config: GoogleConnectConfig,
@@ -652,20 +652,15 @@ export const completeConnection = async (
   }
 };
 
-const requireReadable = async (
-  tx: GrantReader,
+export const isReadableAccount = async (
+  tx: Pick<GrantReader, "ownedAddresses">,
   accountEmail: string,
   ownerSaleId: number | undefined,
   config: GoogleConnectConfig,
-) => {
-  if (config.designatedAccounts.includes(accountEmail)) return;
-  if (
-    ownerSaleId === undefined ||
-    !(await isOwnAddress(tx, ownerSaleId, accountEmail, config))
-  ) {
-    throw new GoogleConsentError("account_not_designated");
-  }
-};
+): Promise<boolean> =>
+  config.designatedAccounts.includes(accountEmail) ||
+  (ownerSaleId !== undefined &&
+    (await isOwnAddress(tx, ownerSaleId, accountEmail, config)));
 
 type OpenedGrant = { connection: ConnectedRecord; grant: GoogleGrant };
 
@@ -684,7 +679,9 @@ const checkGrant = async (
   const connection = await tx.get("connection", accountId);
   if (!connection) throw new GoogleConsentError("connection_missing");
   const { accountEmail, ownerSaleId } = connection;
-  await requireReadable(tx, accountEmail, ownerSaleId, config);
+  if (!(await isReadableAccount(tx, accountEmail, ownerSaleId, config))) {
+    throw new GoogleConsentError("account_not_designated");
+  }
   if (connection.status === "disconnected") {
     throw new GoogleConsentError("connection_disconnected");
   }
