@@ -100,7 +100,7 @@ type GuestRow = {
   is_do_not_contact: boolean;
   email: string | null;
   has_restricted_email: boolean;
-  has_office_email: boolean;
+  has_shared_email: boolean;
 };
 
 const GUEST_CHANNELS_SQL = `
@@ -114,19 +114,18 @@ const GUEST_CHANNELS_SQL = `
     from public.contact_outreach_eligibility as channel
     where channel.contact_id = any ($1::bigint[]) and channel.kind = 'email'
   ),
-  office as materialized (
-    select lower(btrim(entry.value)) as address
-    from public.contact_channel_entries as entry
-    join public.companies as company on company.id = entry.company_id
-    where entry.kind = 'email'
-      and entry.retired_at is null
-      and company.fixture_run_id is not distinct from $2::text
+  shared_address as materialized (
+    select matched.email as address
+    from public.email_reply_matches as matched
+    where matched.email = any (array(select listed_email.address from listed_email))
+      and matched.contact_id is null
+      and matched.fixture_run_id is not distinct from $2::text
   ),
   candidate as (
     select
       listed_email.*,
       listed_email.scope = 'shared'
-        or listed_email.address in (select office.address from office) as is_office
+        or listed_email.address in (select shared_address.address from shared_address) as is_shared
     from listed_email
   )
   select
@@ -140,12 +139,12 @@ const GUEST_CHANNELS_SQL = `
     ) as is_do_not_contact,
     min(candidate.address collate "C") filter (
       where candidate.is_eligible
-        and not candidate.is_office
+        and not candidate.is_shared
         and length(candidate.address) <= 254
         and candidate.address ~ '^[^[:space:]@,;<>]+@[^[:space:]@,;<>]+\\.[^[:space:]@,;<>]+$'
     ) as email,
     coalesce(bool_or(candidate.denial = 'channel_restricted'), false) as has_restricted_email,
-    coalesce(bool_or(candidate.is_office), false) as has_office_email
+    coalesce(bool_or(candidate.is_shared), false) as has_shared_email
   from unnest($1::bigint[]) with ordinality as guest(id, position)
   left join candidate on candidate.contact_id = guest.id
   group by guest.id, guest.position
@@ -164,7 +163,7 @@ const toGuestEmail = (
       throw new CalendarWriteError("guest_channel_restricted");
     }
     throw new CalendarWriteError(
-      row.has_office_email
+      row.has_shared_email
         ? "guest_shared_address_not_allowed"
         : "guest_no_direct_email",
     );

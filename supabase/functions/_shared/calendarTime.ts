@@ -117,11 +117,19 @@ export const resolveMeetingWindow = (input: {
   return { start, end };
 };
 
-/** The first instant of an all-day date in the time zone. */
-export const toDayStart = (date: string, timeZone: string): string => {
-  const localAsUtcMs = toLocalAsUtcMs(`${date}T00:00:00`);
+/**
+ * The instant of a local time that Google sent. One that the clocks skip moves
+ * forward by the skipped time, and one that they repeat is the chosen occurrence.
+ */
+export const toInstant = (
+  local: string,
+  timeZone: string,
+  occurrence: "first" | "last" = "first",
+): string => {
+  const localAsUtcMs = toLocalAsUtcMs(local);
   const { matches, nearby } = findOffsets(localAsUtcMs, timeZone);
-  // Where the clocks skip midnight, the day starts as they move forward.
-  const offset = matches.length ? Math.max(...matches) : Math.min(...nearby);
+  const offsets = matches.length ? matches : [Math.min(...nearby)];
+  const offset =
+    occurrence === "first" ? Math.max(...offsets) : Math.min(...offsets);
   return new Date(localAsUtcMs - offset * MINUTE_MS).toISOString();
 };

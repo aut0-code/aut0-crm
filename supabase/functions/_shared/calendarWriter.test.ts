@@ -455,6 +455,75 @@ describe("with the database", () => {
       });
     });
 
+    describe("with a mailbox that two contacts share", () => {
+      const FIRST = 41;
+      const SECOND = 42;
+      const MAILBOX = "frontdesk@example.invalid";
+
+      beforeEach(async () => {
+        await database.exec(`
+          insert into public.companies (id, name) overriding system value
+          values (21, 'Synthetic Shared Practice');
+          insert into public.contacts (id, last_name, company_id, email_jsonb) overriding system value
+          values (${FIRST}, 'First', 21, '[]'), (${SECOND}, 'Second', 21, '[]');
+          insert into public.contact_channels (contact_id, kind, value)
+          values (${FIRST}, 'email', '${MAILBOX}'), (${SECOND}, 'email', 'FRONTDESK@example.invalid');
+        `);
+      });
+
+      it.each<[string, CalendarWriteMode]>([
+        ["live", LIVE],
+        ["test", { mode: "test", allowlist: [MAILBOX, "x@example.invalid"] }],
+      ])("refuses both contacts in %s mode", async (_name, mode) => {
+        for (const id of [FIRST, SECOND]) {
+          await expect(resolve([id], mode)).rejects.toMatchObject({
+            code: "guest_shared_address_not_allowed",
+          });
+        }
+      });
+
+      it("refuses it when one contact has it on the record instead", async () => {
+        await database.exec(`
+          delete from public.contact_channels where contact_id = ${SECOND};
+          update public.contacts set email_jsonb = '[{"email": "${MAILBOX}"}]' where id = ${SECOND};
+        `);
+
+        await expect(resolve([FIRST])).rejects.toMatchObject({
+          code: "guest_shared_address_not_allowed",
+        });
+      });
+
+      it("still refuses it after the other contact's entry is retired", async () => {
+        await database.exec(
+          `update public.contact_channels set retired_at = now() where contact_id = ${SECOND}`,
+        );
+
+        await expect(resolve([FIRST])).rejects.toMatchObject({
+          code: "guest_shared_address_not_allowed",
+        });
+      });
+
+      it("picks the address that only the guest has", async () => {
+        await database.exec(
+          `insert into public.contact_channels (contact_id, kind, value) values (${FIRST}, 'email', 'unique@example.invalid')`,
+        );
+
+        expect(await resolve([FIRST])).toEqual([
+          { contactId: FIRST, email: "unique@example.invalid" },
+        ]);
+      });
+    });
+
+    it("allows an address that only a contact of another fixture run also has", async () => {
+      await database.exec(
+        `update public.contacts set email_jsonb = '[{"email": "direct@example.invalid"}]' where id = ${IN_RUN}`,
+      );
+
+      expect(await resolve([DIRECT])).toEqual([
+        { contactId: DIRECT, email: "direct@example.invalid" },
+      ]);
+    });
+
     it("allows only allowlisted guests in test mode", async () => {
       expect(await resolve([DIRECT], TEST)).toEqual([
         { contactId: DIRECT, email: "direct@example.invalid" },

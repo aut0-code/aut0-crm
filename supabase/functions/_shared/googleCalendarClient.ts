@@ -1,6 +1,6 @@
 import { z } from "../_vendor/esm/zod.js";
-import { isQuotaError } from "./calendarReader.ts";
-import { toDayStart, type MeetingWindow } from "./calendarTime.ts";
+import { isQuotaError, UTC_OFFSET_SUFFIX } from "./calendarReader.ts";
+import { toInstant, type MeetingWindow } from "./calendarTime.ts";
 import {
   CalendarWriteError,
   type CalendarWriteErrorCode,
@@ -54,8 +54,9 @@ const freeBusySchema = z.object({
   }),
 });
 const busyTimeSchema = z.object({
-  dateTime: instantSchema.optional(),
+  dateTime: z.iso.datetime({ offset: true, local: true }).optional(),
   date: z.iso.date().optional(),
+  timeZone: z.string().optional(),
 });
 const busyPageSchema = z.object({
   timeZone: z.string().optional(),
@@ -246,13 +247,20 @@ const readEvent = (
 
 const toBusyTime = (
   time: z.infer<typeof busyTimeSchema> | undefined,
-  timeZone: string | undefined,
+  calendarTimeZone: string | undefined,
+  occurrence: "first" | "last",
 ): string => {
-  if (time?.dateTime) return time.dateTime;
-  // A time that cannot be read must not look free.
-  if (!time?.date || !timeZone)
-    throw new CalendarWriteError("calendar_unavailable");
-  return toDayStart(time.date, timeZone);
+  const { dateTime, date, timeZone = calendarTimeZone } = time ?? {};
+  if (dateTime && UTC_OFFSET_SUFFIX.test(dateTime)) return dateTime;
+  try {
+    if (dateTime && timeZone) return toInstant(dateTime, timeZone, occurrence);
+    if (date && calendarTimeZone) {
+      return toInstant(`${date}T00:00:00`, calendarTimeZone);
+    }
+  } catch {
+    // Falls through: a time that cannot be read must not look free.
+  }
+  throw new CalendarWriteError("calendar_unavailable");
 };
 
 /**
@@ -339,8 +347,9 @@ export const createGoogleCalendarClient = (deps: GoogleCalendarClientDeps) => {
                 status !== "cancelled" && transparency !== "transparent",
             )
             .map(({ start, end }) => ({
-              start: toBusyTime(start, timeZone),
-              end: toBusyTime(end, timeZone),
+              start: toBusyTime(start, timeZone, "first"),
+              // The last one, so that no part of a repeated hour looks free.
+              end: toBusyTime(end, timeZone, "last"),
             })),
         );
         if (!nextPageToken) return intervals;

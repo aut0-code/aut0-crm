@@ -214,6 +214,73 @@ describe("availability", () => {
     },
   );
 
+  it.each([
+    {
+      name: "in the zone of the event",
+      calendarZone: "America/New_York",
+      start: { dateTime: "2027-03-04T09:00:00", timeZone: "Asia/Tokyo" },
+      end: { dateTime: "2027-03-04T09:30:00", timeZone: "Asia/Tokyo" },
+      busy: ["2027-03-04T00:00:00.000Z", "2027-03-04T00:30:00.000Z"],
+    },
+    {
+      name: "with a different zone for each bound",
+      calendarZone: "UTC",
+      start: { dateTime: "2027-03-04T09:00:00", timeZone: "America/New_York" },
+      end: { dateTime: "2027-03-04T09:00:00", timeZone: "America/Los_Angeles" },
+      busy: ["2027-03-04T14:00:00.000Z", "2027-03-04T17:00:00.000Z"],
+    },
+    {
+      name: "in the zone of the calendar when the event names none",
+      calendarZone: "Asia/Tokyo",
+      start: { dateTime: "2027-03-04T09:00:00" },
+      end: { dateTime: "2027-03-04T09:30:00" },
+      busy: ["2027-03-04T00:00:00.000Z", "2027-03-04T00:30:00.000Z"],
+    },
+    {
+      name: "across the hour that the clocks skip",
+      calendarZone: "UTC",
+      start: { dateTime: "2027-03-14T01:30:00", timeZone: "America/New_York" },
+      end: { dateTime: "2027-03-14T02:30:00", timeZone: "America/New_York" },
+      busy: ["2027-03-14T06:30:00.000Z", "2027-03-14T07:30:00.000Z"],
+    },
+    {
+      // 01:45 before the clocks go back, then 01:15 after it.
+      name: "as busy for all of a repeated hour that it could mean",
+      calendarZone: "UTC",
+      start: { dateTime: "2027-11-07T01:45:00", timeZone: "America/New_York" },
+      end: { dateTime: "2027-11-07T01:15:00", timeZone: "America/New_York" },
+      busy: ["2027-11-07T05:45:00.000Z", "2027-11-07T06:15:00.000Z"],
+    },
+  ])(
+    "reads local times $name",
+    async ({ calendarZone, start, end, busy: [busyStart, busyEnd] }) => {
+      const { client } = connect(
+        Response.json({
+          timeZone: calendarZone,
+          items: [withPrivateFields({ start, end })],
+        }),
+      );
+
+      expect(await client.listBusyIntervals(ACCOUNT_ID, RANGE)).toEqual([
+        { start: busyStart, end: busyEnd },
+      ]);
+    },
+  );
+
+  it.each([
+    ["no zone", {}],
+    ["an unknown zone", { timeZone: "Mars/Olympus" }],
+  ])("is unavailable when a local time has %s", async (_case, zone) => {
+    const time = { dateTime: "2027-03-04T09:00:00", ...zone };
+    const { client } = connect(
+      Response.json({ items: [{ start: time, end: time }] }),
+    );
+
+    await expect(
+      client.listBusyIntervals(ACCOUNT_ID, RANGE),
+    ).rejects.toMatchObject({ code: "calendar_unavailable" });
+  });
+
   it("does not report free time when Google's answer is incomplete", async () => {
     const calendarError = { errors: [{ reason: "notFound" }], busy: [] };
     const freeBusy = connect(
