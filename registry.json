@@ -1599,11 +1599,19 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/useOwnDrive.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/useCompanyRoster.ts",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/companies/useCompanyFiles.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/useCompanyDriveFolder.ts",
           "type": "registry:component"
         },
         {
@@ -1627,6 +1635,14 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/companies/googlePicker.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/googleFileLink.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/companies/getTranslatedCompanySizeLabel.ts",
           "type": "registry:component"
         },
@@ -1644,6 +1660,14 @@
         },
         {
           "path": "src/components/atomic-crm/companies/FreeTextSelect.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/DriveNotice.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/DriveFolderCard.tsx",
           "type": "registry:component"
         },
         {
@@ -1728,6 +1752,10 @@
         },
         {
           "path": "src/components/atomic-crm/companies/AutocompleteCompanyInput.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/companies/AttachFromDrive.tsx",
           "type": "registry:component"
         },
         {

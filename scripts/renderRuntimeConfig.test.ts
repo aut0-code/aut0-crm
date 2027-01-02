@@ -29,6 +29,18 @@ describe("renderRuntimeConfig", () => {
     });
   });
 
+  it("exposes the Google file picker settings as text", () => {
+    expect(
+      loadConfig({
+        VITE_GOOGLE_PICKER_API_KEY: "synthetic-picker-key",
+        VITE_GOOGLE_CLOUD_PROJECT_NUMBER: "123456789012",
+      }),
+    ).toEqual({
+      googlePickerApiKey: "synthetic-picker-key",
+      googleCloudProjectNumber: "123456789012",
+    });
+  });
+
   it("never writes other environment variables, which may be secrets", () => {
     const script = renderRuntimeConfig({
       VITE_SUPABASE_URL: "https://acme.supabase.co",

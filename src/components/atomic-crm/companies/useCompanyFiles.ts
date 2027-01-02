@@ -11,7 +11,7 @@ import { isSupabaseBackend, useRejectExpiredSession } from "./useAccountLinks";
 
 const MAX_DEMO_FILES = 1000;
 
-const getCompanyFilesKey = (companyId: Identifier) => [
+export const getCompanyFilesKey = (companyId: Identifier) => [
   "company-files",
   String(companyId),
 ];

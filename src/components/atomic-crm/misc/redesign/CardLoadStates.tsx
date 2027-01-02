@@ -9,7 +9,7 @@ import { ListSkeleton } from "./ListSkeleton";
 export const CardSkeleton = ({ label }: { label: string }) => {
   const oneSecondHasPassed = useTimeout(1000);
   if (!oneSecondHasPassed) return null;
-  return <ListSkeleton aria-label={label} className="border-0 p-0" />;
+  return <ListSkeleton aria-label={label} className="w-full border-0 p-0" />;
 };
 
 export const CardLoadFailure = ({

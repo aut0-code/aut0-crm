@@ -20,8 +20,13 @@ import { StatusChip, type ChipMeaning } from "../misc/redesign/StatusChip";
 import { TableShell } from "../misc/redesign/TableShell";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
 import type { Company, CrmFile, CrmFileAgreementState, Deal } from "../types";
+import { AttachFromDrive } from "./AttachFromDrive";
 import { RetryBanner } from "./CompanyRoster";
+import { DriveFolderCard } from "./DriveFolderCard";
+import { isGoogleFileLink } from "./googleFileLink";
+import { getPickerConfig } from "./googlePicker";
 import { useCompanyFiles, useRemoveCompanyFile } from "./useCompanyFiles";
+import { useOwnDrive } from "./useOwnDrive";
 
 type FileType = { label: string; tone: ChipTone; icon: LucideIcon };
 
@@ -63,11 +68,6 @@ const AGREEMENT_MEANINGS: Record<
   signed: "approved",
 };
 
-const GOOGLE_FILE_ORIGINS = [
-  "https://docs.google.com",
-  "https://drive.google.com",
-];
-
 const COLUMNS = [
   { id: "file" },
   { id: "status", width: "25%" },
@@ -77,14 +77,35 @@ const COLUMNS = [
 ];
 
 const NARROW_COLUMNS = cn(
-  "@max-2xl:[&_:is(th,td):is(:nth-child(3),:nth-child(4))]:hidden",
-  "@max-2xl:[&_thead_th:nth-child(2)]:w-[38%]!",
+  "@max-xl:[&_:is(th,td):is(:nth-child(3),:nth-child(4))]:hidden",
+  "@max-xl:[&_thead_th:nth-child(2)]:w-[38%]!",
 );
 
-const isGoogleFileLink = (url: string) =>
-  URL.canParse(url) && GOOGLE_FILE_ORIGINS.includes(new URL(url).origin);
-
 export const CompanyFiles = ({ company }: { company: Company }) => {
+  const drive = useOwnDrive();
+  const pickerConfig = getPickerConfig();
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      {pickerConfig && drive.status === "connected" && (
+        <AttachFromDrive
+          key={company.id}
+          company={company}
+          accountEmail={drive.accountEmail}
+          pickerConfig={pickerConfig}
+        />
+      )}
+      <div className="flex flex-wrap items-start gap-6">
+        <FileList company={company} />
+        <div className="min-w-0 flex-[1_1_300px]">
+          <DriveFolderCard key={company.id} company={company} drive={drive} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const FileList = ({ company }: { company: Company }) => {
   const translate = useTranslate();
   const containerRef = useRef<HTMLDivElement>(null);
   const {
@@ -98,7 +119,7 @@ export const CompanyFiles = ({ company }: { company: Company }) => {
     <div
       ref={containerRef}
       tabIndex={-1}
-      className="@container flex min-w-0 flex-col gap-3"
+      className="@container flex min-w-0 flex-[3_1_520px] flex-col gap-3"
     >
       {isError && (
         <RetryBanner
@@ -216,7 +237,7 @@ const FileRow = ({
             <span className="text-[13.5px] text-muted-foreground">
               {translate(`crm.companies.files.types.${label}`)}
             </span>
-            <div className="hidden flex-col items-start text-[13.5px] text-foreground-soft @max-2xl:flex">
+            <div className="hidden flex-col items-start text-[13.5px] text-foreground-soft @max-xl:flex">
               {deal && <DealLink deal={deal} />}
               <span>{attachedDate}</span>
             </div>
