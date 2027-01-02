@@ -1727,11 +1727,23 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/campaigns/campaignDraft.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/campaigns/CampaignRows.tsx",
           "type": "registry:component"
         },
         {
           "path": "src/components/atomic-crm/campaigns/CampaignList.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/campaigns/CampaignForm.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/campaigns/CampaignBuilder.tsx",
           "type": "registry:component"
         },
         {

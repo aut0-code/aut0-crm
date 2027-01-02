@@ -1,6 +1,16 @@
 import { HttpError } from "ra-core";
 
-import { fetchCampaign, fetchCampaignSummaries } from "./campaigns";
+import {
+  assertCampaignVersion,
+  buildCampaignPeople,
+  fetchCampaign,
+  fetchCampaignSummaries,
+  getCampaignErrorKey,
+  previewCampaignPeople,
+  readAudienceFilter,
+  saveCampaign,
+  writeAudienceFilter,
+} from "./campaigns";
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
 
@@ -197,5 +207,151 @@ describe("fetchCampaign", () => {
     });
 
     expect(await fetchCampaign(404)).toBeNull();
+  });
+});
+
+const readSentBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
+
+const COUNTS = {
+  do_not_contact: 1,
+  no_direct_address: 0,
+  shared_address: 0,
+  contacted_recently: 0,
+  in_running_campaign: 0,
+  closed_deal: 0,
+  duplicate_address: 0,
+};
+
+describe("audience filter", () => {
+  it.each([{}, { q: "anesthesia" }])(
+    "reads the bare filter %o as contact filters, and saves it in an envelope",
+    (contacts) => {
+      const audience = readAudienceFilter(contacts);
+
+      expect(audience).toEqual({
+        contacts,
+        selectedContactIds: null,
+        extra: {},
+      });
+      expect(writeAudienceFilter(audience)).toEqual({ v: 1, contacts });
+    },
+  );
+
+  it("keeps the envelope keys that it does not know", () => {
+    const saved = {
+      v: 1,
+      contacts: { q: "anesthesia" },
+      selectedContactIds: [3, 4],
+      steps: [{ day: 1 }],
+    };
+
+    expect(writeAudienceFilter(readAudienceFilter(saved))).toEqual(saved);
+  });
+
+  it("ignores values that are not contact ids or filters", () => {
+    expect(
+      readAudienceFilter({
+        v: 1,
+        contacts: null,
+        selectedContactIds: [3, 3, "4", -1, 1.5, "x", null],
+      }),
+    ).toEqual({ contacts: {}, selectedContactIds: [3, 4], extra: {} });
+    expect(readAudienceFilter(null).contacts).toEqual({});
+  });
+});
+
+describe("campaign functions", () => {
+  it("previews people with the server's own verdicts", async () => {
+    answerWith({
+      preview_campaign_people: () =>
+        Response.json({
+          included: [
+            { contact_id: 3, chosen_address: "jordan@example.invalid" },
+          ],
+          excluded: [{ contact_id: 4, reason: "do_not_contact" }],
+          excluded_counts: COUNTS,
+        }),
+    });
+
+    const preview = await previewCampaignPeople([3, 4], 7);
+
+    expect(readSentBody()).toEqual({
+      p_contact_ids: [3, 4],
+      p_campaign_id: 7,
+    });
+    expect(preview).toEqual({
+      included: [{ contactId: 3, chosenAddress: "jordan@example.invalid" }],
+      excluded: [{ contactId: 4, reason: "do_not_contact" }],
+      excludedCounts: COUNTS,
+    });
+  });
+
+  it("creates a campaign without an id, and sends only the settings that change", async () => {
+    answerWith({ save_campaign: () => Response.json(7) });
+
+    expect(await saveCampaign({ name: "New", audienceFilter: { v: 1 } })).toBe(
+      7,
+    );
+    expect(readSentBody()).toEqual({
+      p_campaign: { name: "New", audience_filter: { v: 1 } },
+    });
+
+    fetchMock.mockClear();
+    await saveCampaign({ id: 7, name: "Renamed" });
+    expect(readSentBody()).toEqual({ p_campaign: { id: 7, name: "Renamed" } });
+  });
+
+  it("builds the people of a campaign", async () => {
+    answerWith({
+      build_campaign_people: () =>
+        Response.json({
+          campaign_id: 7,
+          included: [
+            {
+              person_id: 30,
+              contact_id: 3,
+              chosen_address: "jordan@example.invalid",
+              assigned_account_id: null,
+            },
+          ],
+          excluded: COUNTS,
+        }),
+    });
+
+    const built = await buildCampaignPeople(7, [3, 4]);
+
+    expect(readSentBody()).toEqual({
+      p_campaign_id: 7,
+      p_contact_ids: [3, 4],
+    });
+    expect(built).toEqual({
+      included: [
+        {
+          personId: 30,
+          contactId: 3,
+          chosenAddress: "jordan@example.invalid",
+          assignedAccountId: null,
+        },
+      ],
+      excludedCounts: COUNTS,
+    });
+  });
+
+  it.each([
+    ["crm_campaign_version_stale", "stale"],
+    ["crm_campaign_limit_exceeded", "limit"],
+    ["something_new", "save"],
+  ])("explains a refusal with the hint %s as %s", async (hint, key) => {
+    answerWith({
+      assert_campaign_version: () =>
+        Response.json({ code: "22023", hint, message: "" }, { status: 400 }),
+    });
+
+    const failure = await assertCampaignVersion(7, "v1").catch(
+      (error) => error,
+    );
+
+    expect(failure).toMatchObject({ status: 400 });
+    expect(getCampaignErrorKey(failure)).toBe(`crm.campaigns.errors.${key}`);
   });
 });

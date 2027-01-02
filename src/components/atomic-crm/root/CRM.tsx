@@ -13,6 +13,10 @@ import { ForgotPasswordPage } from "@/components/supabase/forgot-password-page";
 import { SetPasswordPage } from "@/components/supabase/set-password-page";
 import { OAuthConsentPage } from "@/components/supabase/oauth-consent-page";
 
+import {
+  CampaignBuilder,
+  CampaignBuilderMobile,
+} from "../campaigns/CampaignBuilder";
 import { CampaignList, CampaignListMobile } from "../campaigns/CampaignList";
 import companies from "../companies";
 import contacts from "../contacts";
@@ -326,6 +330,11 @@ const DesktopAdmin = (
         </Route>
         <Route path={ReplyReview.path} element={<ReplyReview />} />
         <Route path={CampaignList.path} element={<CampaignList />} />
+        <Route
+          path={CampaignBuilder.createPath}
+          element={<CampaignBuilder />}
+        />
+        <Route path={CampaignBuilder.path} element={<CampaignBuilder />} />
       </CustomRoutes>
       <Resource name="deals" {...deals} />
       <Resource name="contacts" {...contacts} />
@@ -392,6 +401,10 @@ const MobileAdmin = ({
           <Route
             path={CampaignListMobile.path}
             element={<CampaignListMobile />}
+          />
+          <Route
+            path={CampaignBuilder.createPath}
+            element={<CampaignBuilderMobile />}
           />
         </CustomRoutes>
         <Resource

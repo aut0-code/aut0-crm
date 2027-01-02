@@ -1,13 +1,14 @@
 # Campaigns
 
-A teammate opens the campaign list, sees the state of each campaign and who prepared it, and narrows it with the tabs. Nothing in this journey sends mail.
+A teammate opens the campaign list, sees the state of each campaign and who prepared it, and narrows it with the tabs. On a wide screen they also start a draft, from the list or from selected contacts. Nothing in this journey sends mail.
 
 ## Source paths
 
-- `src/components/atomic-crm/campaigns/CampaignList.tsx`, `CampaignRows.tsx`
+- `src/components/atomic-crm/campaigns/CampaignList.tsx`, `CampaignRows.tsx`, `CampaignBuilder.tsx`, `CampaignForm.tsx`, `campaignDraft.ts`
+- **Start a campaign** in `src/components/atomic-crm/contacts/ContactSelectionBar.tsx`
 - `src/components/atomic-crm/providers/supabase/campaigns.ts`
 - `src/components/atomic-crm/providers/commons/messages/campaigns.ts`
-- `#/campaigns` in `src/components/atomic-crm/root/CRM.tsx`
+- `#/campaigns`, `#/campaigns/create` and `#/campaigns/:id` in `src/components/atomic-crm/root/CRM.tsx`
 - `public.save_campaign`, `public.build_campaign_people`, `public.set_campaign_steps`, `public.set_campaign_messages` and `public.submit_campaign` in `supabase/schemas/14_campaigns.sql`
 
 ## How to get to it
@@ -105,8 +106,25 @@ Run the steps at 1280×800, then seed again and repeat them at 390×844, each ti
 5. On mobile, press **New campaign**. The page says `Use a wider screen to build a campaign.` and stays on the list.
 6. Switch between the light and the dark theme. All text stays readable, and nothing scrolls sideways. The page has no What is working or Sending health card and does not mention AI.
 
-The builder and the page of one campaign are not part of this journey yet. Until they exist, **New campaign** at 1280 px and a campaign's name open `Not Found`.
+### Start a draft
+
+Continue at 1280×800 as Riley, after step 6.
+
+7. Press **New campaign**. The page at `#/campaigns/create` has the title `New campaign` and the breadcrumb `Campaigns > New campaign`. Press **Save draft** without a name: the page says `Enter a campaign name.` and the name field has the focus.
+8. Type `From list <marker>` and reload before saving. The name is still there, and the independent read below does not list it. Using only the keyboard, move to **Save draft**, which shows its focus, and press Enter. The address becomes `#/campaigns/<id>`. Reload: the name is still there.
+9. Open `#/contacts`, select `Jordan Prospect-<marker>` and `Morgan Prospect-<marker>`, and press **Start a campaign** in the selection bar. The builder says `2 selected contacts`. Name the campaign `From contacts <marker>` and press **Save draft**.
+10. Change that name, block requests to `/rest/v1/rpc/save_campaign` and press **Save draft**. The page says `The campaign could not be saved.` and keeps the new name, also after a reload. Unblock the requests and save: the name is saved.
+11. Open `#/campaigns/999999999`. The page says `Campaign not found` and links to all campaigns.
+12. Repeat steps 7 and 9 in the other theme, without saving. All text stays readable, the focus is visible and nothing scrolls sideways. There is no **Send for approval**, no preview and no mention of AI.
+
+At 390×844, open `#/campaigns/create`. The page says `Use a wider screen to build a campaign.`, has no form, and links to all campaigns. The page of one campaign is not on phones yet, so a campaign's name opens `Not Found` there.
+
+This is the independent read after step 9. Both campaigns are `draft`. `From list <marker>` has 0 people. `From contacts <marker>` has 2 people, and its `audience_filter` holds their two contact ids:
+
+```sh
+docker exec supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -c "select id, name, status, audience_filter, (select count(*) from public.crm_campaign_people where campaign_id = campaign.id) as people from public.crm_campaigns as campaign where name like 'From % <marker>' order by id"
+```
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the empty state, the two campaigns in both themes, one tab and the failed load. Capture the viewport only. Also keep the independent read, the fixture marker and the tested commit. Delete `test-results/campaigns-seed.json` and discard the lane.
+Keep sanitized desktop and mobile screenshots of the empty state, the two campaigns in both themes, one tab, the failed load, the builder with two selected contacts in both themes and the phone notice. Capture the viewport only. Also keep the independent reads, the fixture marker and the tested commit. Delete `test-results/campaigns-seed.json` and discard the lane.
