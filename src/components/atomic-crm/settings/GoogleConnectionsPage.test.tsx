@@ -24,6 +24,7 @@ const SIZES = [DESKTOP, MOBILE];
 
 const PAGE_HASH = "#/settings/google";
 const OWN = "olive@example.invalid";
+const FORMER = "olive.former@example.invalid";
 const SHARED = "sales@example.invalid";
 const SCOPES = {
   gmail: [
@@ -57,6 +58,7 @@ type Action = "list" | "start" | "callback" | "disconnect";
 let connections: ReturnType<typeof buildConnection>[];
 let refusals: Partial<Record<Action, { status: number; code?: string }>>;
 let starts: Record<string, unknown>[];
+let disconnects: string[];
 let listGate: Promise<void>;
 
 const reply = (status: number, body: unknown) =>
@@ -84,7 +86,12 @@ const fakeGoogleConnect = async (init?: RequestInit) => {
       connections = [buildConnection()];
       return reply(200, { data: { connection: connections[0] } });
     default:
-      connections = [buildConnection({ status: "disconnected", scopes: [] })];
+      disconnects.push(body.accountEmail);
+      connections = connections.map((connection) =>
+        connection.accountEmail === body.accountEmail
+          ? { ...connection, status: "disconnected", scopes: [] }
+          : connection,
+      );
       return reply(200, { data: { providerRevocation: "confirmed" } });
   }
 };
@@ -182,6 +189,18 @@ const expectStatuses = async (
   }
 };
 
+const confirmDisconnect = async (
+  screen: RenderResult,
+  button: string,
+  account: string,
+) => {
+  await screen.getByRole("button", { name: button }).click();
+  await screen
+    .getByRole("dialog", { name: `Disconnect ${account}?` })
+    .getByRole("button", { name: "Disconnect" })
+    .click();
+};
+
 const expectNoSidewaysScroll = () =>
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
     window.innerWidth,
@@ -191,6 +210,7 @@ beforeEach(() => {
   connections = [];
   refusals = {};
   starts = [];
+  disconnects = [];
   listGate = Promise.resolve();
   logout.mockClear();
   signInAsMember();
@@ -277,6 +297,115 @@ it("shows Calendar as connected without Gmail", async () => {
   const screen = await renderPage();
 
   await expectStatuses(screen, ["Not connected", "Connected", "Not connected"]);
+});
+
+it.each([
+  {
+    access: "Gmail and Calendar read",
+    scopes: [SCOPES.gmail[0], SCOPES.calendar[0]],
+    statuses: ["Partly connected", "Partly connected", "Not connected"],
+    limit: "Can read email, but not send it.",
+  },
+  {
+    access: "Gmail read",
+    scopes: [SCOPES.gmail[0]],
+    statuses: ["Partly connected", "Not connected", "Not connected"],
+    limit: "Can read email, but not send it.",
+  },
+  {
+    access: "Gmail send",
+    scopes: [SCOPES.gmail[1]],
+    statuses: ["Partly connected", "Not connected", "Not connected"],
+    limit: "Can send email, but not read it.",
+  },
+])(
+  "shows $access access alone and disconnects it without asking Google for more",
+  async ({ scopes, statuses, limit }) => {
+    connections = [buildConnection({ scopes })];
+    const screen = await renderPage(MOBILE);
+    await expectStatuses(screen, statuses);
+    await expect.element(card(screen, "Gmail")).toMatchTextContent(OWN);
+    await expect.element(card(screen, "Gmail")).toMatchTextContent(limit);
+    expectNoSidewaysScroll();
+
+    await confirmDisconnect(screen, "Disconnect Gmail", OWN);
+
+    await expectStatuses(screen, Array(3).fill("Not connected"));
+    await expect
+      .element(screen.getByRole("heading", { name: "Google connections" }))
+      .toHaveFocus();
+    expect(disconnects).toEqual([OWN]);
+    expect(starts).toEqual([]);
+  },
+);
+
+it("asks for the whole service when access is only partial", async () => {
+  connections = [buildConnection({ scopes: [SCOPES.gmail[0]] })];
+  const screen = await renderPage();
+
+  await leaveForGoogle(screen, "Connect Gmail");
+
+  expect(starts).toMatchObject([
+    { accountEmail: OWN, capabilities: ["read_mail", "send_mail"] },
+  ]);
+});
+
+it.each([
+  { state: "disconnected", overrides: { status: "disconnected", scopes: [] } },
+  { state: "still connected", overrides: {} },
+  {
+    state: "waiting for a reconnect",
+    overrides: {
+      status: "reconnect_needed",
+      scopes: [],
+      reconnectReason: "provider_revoked",
+    },
+  },
+])(
+  "connects the current address when a former one is $state",
+  async ({ overrides }) => {
+    connections = [buildConnection({ accountEmail: FORMER, ...overrides })];
+    const screen = await renderPage();
+    await expectStatuses(screen, Array(3).fill("Not connected"));
+
+    await leaveForGoogle(screen, "Connect Gmail");
+
+    expect(starts).toMatchObject([{ accountEmail: OWN }]);
+  },
+);
+
+it("lets the owner disconnect a former address and keep the current one", async () => {
+  connections = [
+    buildConnection({ accountEmail: FORMER, scopes: SCOPES.calendar }),
+    buildConnection(),
+  ];
+  const screen = await renderPage(MOBILE);
+  await expectStatuses(screen, ["Connected", "Not connected", "Not connected"]);
+  await expect
+    .element(card(screen, FORMER))
+    .toMatchTextContent(/Connected.*Google Calendar/);
+  expectNoSidewaysScroll();
+
+  await confirmDisconnect(screen, `Disconnect ${FORMER}`, FORMER);
+
+  await expect.element(card(screen, FORMER)).not.toBeInTheDocument();
+  await expectStatuses(screen, ["Connected", "Not connected", "Not connected"]);
+  await expect
+    .element(screen.getByRole("heading", { name: "Google connections" }))
+    .toHaveFocus();
+  expect(disconnects).toEqual([FORMER]);
+});
+
+it("explains a refused disconnect of a former address on its card", async () => {
+  connections = [buildConnection({ accountEmail: FORMER })];
+  refusals = { disconnect: { status: 500 } };
+  const screen = await renderPage();
+
+  await confirmDisconnect(screen, `Disconnect ${FORMER}`, FORMER);
+
+  await expect
+    .element(card(screen, FORMER).getByRole("alert"))
+    .toHaveTextContent("The account was not disconnected. Try again.");
 });
 
 it("does not present a shared account that an approver connected as their own", async () => {

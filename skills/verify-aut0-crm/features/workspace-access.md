@@ -2,7 +2,7 @@
 
 ## Source paths
 
-- `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `GoogleConnectionsPage.tsx`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
+- `src/components/atomic-crm/settings/AccessSettings.tsx`, `GoogleConnections.tsx`, `GoogleConnectionsPage.tsx`, `GoogleConnectionCard.tsx`, `googleServices.ts`, `SettingsPage.tsx`, `SettingsPageMobile.tsx`
 - `src/components/atomic-crm/login/googleConsentReturn.ts`
 - `src/components/atomic-crm/providers/supabase/workspace-access.ts`
 - `supabase/functions/users/index.ts`, `roster.ts`

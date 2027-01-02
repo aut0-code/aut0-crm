@@ -155,6 +155,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/settings/googleServices.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/settings/SettingsTags.tsx",
           "type": "registry:component"
         },
@@ -188,6 +192,10 @@
         },
         {
           "path": "src/components/atomic-crm/settings/GoogleConnections.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/settings/GoogleConnectionCard.tsx",
           "type": "registry:component"
         },
         {

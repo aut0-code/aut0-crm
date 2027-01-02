@@ -19,6 +19,14 @@ const en = {
     description:
       "Creates a folder for each company. Opens only that folder and files you attach.",
   },
+  only: {
+    read_mail: "Can read email, but not send it.",
+    send_mail: "Can send email, but not read it.",
+    read_calendar: "Can read calendars, but not change events.",
+    write_calendar: "Can change events, but not read whole calendars.",
+  },
+  other_account:
+    "You connected this account, but it is not the address you sign in with.",
   disconnect_title: "Disconnect %{account}?",
   disconnect_content:
     "Gmail, Google Calendar and Google Drive all stop working in the CRM for this account.",
@@ -43,6 +51,15 @@ const fr = {
     description:
       "Crée un dossier pour chaque entreprise. N’ouvre que ce dossier et les fichiers que vous joignez.",
   },
+  only: {
+    read_mail: "Peut lire les e-mails, mais pas en envoyer.",
+    send_mail: "Peut envoyer des e-mails, mais pas les lire.",
+    read_calendar: "Peut lire les agendas, mais pas modifier les événements.",
+    write_calendar:
+      "Peut modifier les événements, mais pas lire les agendas entiers.",
+  },
+  other_account:
+    "Vous avez connecté ce compte, mais ce n’est pas l’adresse avec laquelle vous vous connectez.",
   disconnect_title: "Déconnecter %{account} ?",
   disconnect_content:
     "Gmail, Google Agenda et Google Drive cesseront tous de fonctionner dans le CRM pour ce compte.",

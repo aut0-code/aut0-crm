@@ -1,14 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CalendarDays,
-  Folder,
-  Mail,
-  RotateCcw,
-  Unlink,
-  type LucideIcon,
-} from "lucide-react";
+import { CircleUserRound, RotateCcw, Unlink } from "lucide-react";
 import { HttpError, useNotify, useTranslate } from "ra-core";
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import { Confirm } from "@/components/admin/confirm";
 import { Button } from "@/components/ui/button";
@@ -26,82 +19,59 @@ import { MobileTitle } from "../misc/MobileTitle";
 import { AlertBanner } from "../misc/redesign/AlertBanner";
 import { ListSkeleton } from "../misc/redesign/ListSkeleton";
 import { PageTitle } from "../misc/redesign/PageTitle";
-import { StatusChip } from "../misc/redesign/StatusChip";
 import {
   disconnectGoogleConnection,
   fetchOwnGoogleAddress,
   fetchOwnGoogleConnections,
   formatGoogleConnectError,
-  GOOGLE_CAPABILITY_SCOPES,
   startGoogleConnection,
-  type GoogleCapability,
   type GoogleConnection,
 } from "../providers/supabase/workspace-access";
+import {
+  GoogleConnectionCard,
+  type GoogleCardAction,
+} from "./GoogleConnectionCard";
 import {
   ChangeError,
   CONNECTIONS_QUERY_KEY,
   PRIVATE_QUERY_OPTIONS,
-  STATUS_MEANINGS,
   useConsentReturn,
   useTranslateGoogle,
 } from "./GoogleConnections";
+import {
+  getGrantedCapabilities,
+  getServiceStatus,
+  isOtherAccount,
+  SERVICES,
+  type GoogleService,
+  type OtherAccount,
+  type ServiceStatus,
+} from "./googleServices";
 
 const PAGE_PATH = "/settings/google";
 const TITLE = "crm.settings.sections.google_connections";
 
-type GoogleService = {
-  name: "gmail" | "calendar" | "drive";
-  Icon: LucideIcon;
-  capabilities: readonly GoogleCapability[];
-};
-
-const SERVICES: readonly GoogleService[] = [
-  { name: "gmail", Icon: Mail, capabilities: ["read_mail", "send_mail"] },
-  {
-    name: "calendar",
-    Icon: CalendarDays,
-    capabilities: ["read_calendar", "write_calendar"],
-  },
-  { name: "drive", Icon: Folder, capabilities: ["files"] },
-];
-
-type ServiceStatus = "connected" | "reconnect_needed" | "not_connected";
-
-// The server lists no scopes once an account needs reconnecting, so every
-// service then offers it.
-const getServiceStatus = (
-  connection: GoogleConnection | undefined,
-  { capabilities }: GoogleService,
-): ServiceStatus => {
-  if (connection?.status === "reconnect_needed") return "reconnect_needed";
-  const isGranted = capabilities.every((capability) =>
-    connection?.scopes.includes(GOOGLE_CAPABILITY_SCOPES[capability]),
-  );
-  return connection?.status === "connected" && isGranted
-    ? "connected"
-    : "not_connected";
-};
-
-/** An approver also owns the shared accounts they connected. Those are not personal. */
-const findPersonalConnection = (
-  connections: GoogleConnection[],
-  address: string,
-) =>
-  connections.find(({ accountEmail }) => accountEmail === address) ??
-  connections.find(({ isDesignated }) => !isDesignated);
-
-const usePersonalConnection = (enabled: boolean) => {
+const usePersonalConnections = (enabled: boolean) => {
   const rejectExpiredSession = useRejectExpiredSession();
   return useQuery({
     ...PRIVATE_QUERY_OPTIONS,
     queryKey: [...CONNECTIONS_QUERY_KEY, "own"],
     queryFn: async () => {
-      const [connections, address] = await Promise.all([
+      const [connections, accountEmail] = await Promise.all([
         fetchOwnGoogleConnections().catch(rejectExpiredSession),
         fetchOwnGoogleAddress(),
       ]);
-      const connection = findPersonalConnection(connections, address);
-      return { connection, accountEmail: connection?.accountEmail ?? address };
+      return {
+        accountEmail,
+        connection: connections.find(
+          (connection) => connection.accountEmail === accountEmail,
+        ),
+        // The server may refuse a new grant for a former address, so these can
+        // only be disconnected.
+        otherAccounts: connections.filter((connection) =>
+          isOtherAccount(connection, accountEmail),
+        ),
+      };
     },
     enabled,
   });
@@ -178,7 +148,7 @@ const PersonalServices = ({ headingRef }: ServicesProps) => {
   const translate = useTranslateGoogle();
   const { isCompleting, error: consentError } = useConsentReturn(headingRef);
   const { data, error, isPending, refetch } =
-    usePersonalConnection(!isCompleting);
+    usePersonalConnections(!isCompleting);
 
   if (isTurnedOff(error)) return <TurnedOff />;
 
@@ -201,7 +171,22 @@ const PersonalServices = ({ headingRef }: ServicesProps) => {
           }}
         />
       )}
-      {!error && data && <ServiceCards {...data} />}
+      {!error && data && (
+        <>
+          <ServiceCards
+            connection={data.connection}
+            accountEmail={data.accountEmail}
+            headingRef={headingRef}
+          />
+          {data.otherAccounts.map((account) => (
+            <OtherAccountCard
+              key={account.accountId}
+              account={account}
+              headingRef={headingRef}
+            />
+          ))}
+        </>
+      )}
     </div>
   );
 };
@@ -257,14 +242,19 @@ const useStartConsent = (accountEmail: string) => {
   return { start, openConsent };
 };
 
-const useDisconnect = (accountEmail: string) => {
+const useDisconnect = (
+  accountEmail: string,
+  headingRef: ServicesProps["headingRef"],
+) => {
   const notify = useNotify();
   const queryClient = useQueryClient();
   const rejectExpiredSession = useRejectExpiredSession();
   return useMutation({
-    mutationFn: (_service: GoogleService) =>
+    mutationFn: (_service?: GoogleService) =>
       disconnectGoogleConnection(accountEmail).catch(rejectExpiredSession),
-    onSuccess: ({ isRevocationUnconfirmed }) =>
+    onSuccess: ({ isRevocationUnconfirmed }) => {
+      // The pressed button is about to go away.
+      headingRef.current?.focus();
       notify(
         isRevocationUnconfirmed
           ? "crm.settings.google.disconnect_unconfirmed"
@@ -273,49 +263,93 @@ const useDisconnect = (accountEmail: string) => {
           type: isRevocationUnconfirmed ? "warning" : "info",
           messageArgs: { account: accountEmail },
         },
-      ),
+      );
+    },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY }),
   });
 };
 
+const ACTIONS: Record<ServiceStatus, GoogleCardAction["name"][]> = {
+  connected: ["disconnect"],
+  partly_connected: ["connect", "disconnect"],
+  reconnect_needed: ["reconnect"],
+  not_connected: ["connect"],
+};
+
+const DisconnectConfirm = ({
+  accountEmail,
+  isOpen,
+  onClose,
+  onConfirm,
+}: {
+  accountEmail: string;
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) => (
+  <Confirm
+    isOpen={isOpen}
+    title="crm.google_connections.disconnect_title"
+    content="crm.google_connections.disconnect_content"
+    confirm="crm.settings.google.disconnect"
+    confirmColor="warning"
+    ConfirmIcon={Unlink}
+    translateOptions={{ account: accountEmail }}
+    onClose={onClose}
+    onConfirm={() => {
+      onConfirm();
+      onClose();
+    }}
+  />
+);
+
 const ServiceCards = ({
   connection,
   accountEmail,
-}: {
+  headingRef,
+}: ServicesProps & {
   connection: GoogleConnection | undefined;
   accountEmail: string;
 }) => {
-  const translate = useTranslateGoogle();
+  const translate = useTranslate();
   const { start, openConsent } = useStartConsent(accountEmail);
-  const disconnect = useDisconnect(accountEmail);
+  const disconnect = useDisconnect(accountEmail, headingRef);
   const [serviceToDisconnect, setServiceToDisconnect] =
     useState<GoogleService | null>(null);
-  const isChanging = start.isPending || disconnect.isPending;
 
   return (
     <>
       {SERVICES.map((service) => {
+        const { name, Icon } = service;
         const status = getServiceStatus(connection, service);
+        const press = (action: GoogleCardAction["name"]) => {
+          start.reset();
+          disconnect.reset();
+          if (action === "disconnect") setServiceToDisconnect(service);
+          else openConsent(service);
+        };
         return (
-          <ServiceCard
-            key={service.name}
-            service={service}
+          <GoogleConnectionCard
+            key={name}
+            Icon={Icon}
+            title={translate(`crm.google_connections.${name}.title`)}
             status={status}
+            description={translate(
+              `crm.google_connections.${name}.description`,
+            )}
             detail={
-              status === "connected"
-                ? accountEmail
-                : status === "reconnect_needed" &&
-                  connection?.reconnectReason &&
-                  translate(`reconnect_reasons.${connection.reconnectReason}`)
+              <ServiceDetail
+                connection={connection}
+                service={service}
+                status={status}
+              />
             }
-            isChanging={isChanging}
-            onPress={() => {
-              start.reset();
-              disconnect.reset();
-              if (status === "connected") setServiceToDisconnect(service);
-              else openConsent(service);
-            }}
+            actions={ACTIONS[status].map((action) => ({
+              name: action,
+              onPress: () => press(action),
+            }))}
+            isChanging={start.isPending || disconnect.isPending}
           >
             {start.error && start.variables === service && (
               <ChangeError error={start.error} fallbackKey="start" />
@@ -323,97 +357,97 @@ const ServiceCards = ({
             {disconnect.error && disconnect.variables === service && (
               <ChangeError error={disconnect.error} fallbackKey="disconnect" />
             )}
-          </ServiceCard>
+          </GoogleConnectionCard>
         );
       })}
-      <Confirm
+      <DisconnectConfirm
+        accountEmail={accountEmail}
         isOpen={serviceToDisconnect !== null}
-        title="crm.google_connections.disconnect_title"
-        content="crm.google_connections.disconnect_content"
-        confirm="crm.settings.google.disconnect"
-        confirmColor="warning"
-        ConfirmIcon={Unlink}
-        translateOptions={{ account: accountEmail }}
         onClose={() => setServiceToDisconnect(null)}
         onConfirm={() => {
           if (serviceToDisconnect) disconnect.mutate(serviceToDisconnect);
-          setServiceToDisconnect(null);
         }}
       />
     </>
   );
 };
 
-const ACTIONS = {
-  connected: "disconnect",
-  reconnect_needed: "reconnect",
-  not_connected: "connect",
-} as const;
-
-const ServiceCard = ({
-  service: { name, Icon },
+const ServiceDetail = ({
+  connection,
+  service,
   status,
-  detail,
-  isChanging,
-  onPress,
-  children,
 }: {
+  connection: GoogleConnection | undefined;
   service: GoogleService;
   status: ServiceStatus;
-  detail: ReactNode;
-  isChanging: boolean;
-  onPress: () => void;
-  children: ReactNode;
 }) => {
   const translate = useTranslate();
-  const translateGoogle = useTranslateGoogle();
-  const headingId = useId();
-  const title = translate(`crm.google_connections.${name}.title`);
-  const action = ACTIONS[status];
+  if (!connection || status === "not_connected") return null;
+  const { accountEmail, reconnectReason } = connection;
+  if (status === "reconnect_needed") {
+    return (
+      reconnectReason &&
+      translate(`crm.settings.google.reconnect_reasons.${reconnectReason}`)
+    );
+  }
+  return (
+    <>
+      <p>{accountEmail}</p>
+      {status === "partly_connected" &&
+        getGrantedCapabilities(connection, service).map((capability) => (
+          <p key={capability}>
+            {translate(`crm.google_connections.only.${capability}`)}
+          </p>
+        ))}
+    </>
+  );
+};
+
+const OtherAccountCard = ({
+  account,
+  headingRef,
+}: ServicesProps & { account: OtherAccount }) => {
+  const translate = useTranslate();
+  const { accountEmail, status, reconnectReason } = account;
+  const disconnect = useDisconnect(accountEmail, headingRef);
+  const [isConfirming, setIsConfirming] = useState(false);
+  const services = SERVICES.filter(
+    (service) => getGrantedCapabilities(account, service).length > 0,
+  ).map(({ name }) => translate(`crm.google_connections.${name}.title`));
 
   return (
-    <section
-      aria-labelledby={headingId}
-      className="flex flex-wrap items-start gap-4 rounded-xl border bg-card p-5 text-[14.5px] leading-[1.45] text-card-foreground"
+    <GoogleConnectionCard
+      Icon={CircleUserRound}
+      title={accountEmail}
+      status={status}
+      description={translate("crm.google_connections.other_account")}
+      detail={
+        reconnectReason
+          ? translate(
+              `crm.settings.google.reconnect_reasons.${reconnectReason}`,
+            )
+          : services.join(", ")
+      }
+      actions={[
+        {
+          name: "disconnect",
+          onPress: () => {
+            disconnect.reset();
+            setIsConfirming(true);
+          },
+        },
+      ]}
+      isChanging={disconnect.isPending}
     >
-      <span
-        aria-hidden
-        className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-chip-blue-border bg-chip-blue-bg text-chip-blue-fg"
-      >
-        <Icon className="size-[21px] stroke-[1.75]" />
-      </span>
-      <div className="flex min-w-0 flex-[1_1_200px] flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h2 id={headingId} className="text-[18px] font-semibold">
-            {title}
-          </h2>
-          <StatusChip
-            meaning={STATUS_MEANINGS[status]}
-            label={translateGoogle(`status.${status}`)}
-          />
-        </div>
-        <p className="text-foreground-soft">
-          {translate(`crm.google_connections.${name}.description`)}
-        </p>
-        {detail && (
-          <p className="text-[13px] wrap-anywhere text-muted-foreground">
-            {detail}
-          </p>
-        )}
-      </div>
-      <Button
-        type="button"
-        variant={status === "connected" ? "secondary" : "default"}
-        aria-label={translateGoogle(`${action}_account`, {
-          account: title,
-        })}
-        disabled={isChanging}
-        focusableWhenDisabled
-        onClick={onPress}
-      >
-        {translateGoogle(action)}
-      </Button>
-      {children}
-    </section>
+      {disconnect.error && (
+        <ChangeError error={disconnect.error} fallbackKey="disconnect" />
+      )}
+      <DisconnectConfirm
+        accountEmail={accountEmail}
+        isOpen={isConfirming}
+        onClose={() => setIsConfirming(false)}
+        onConfirm={() => disconnect.mutate(undefined)}
+      />
+    </GoogleConnectionCard>
   );
 };
