@@ -7,7 +7,7 @@ export type CopyStatus = "open" | "cancelled" | "private" | "deferred";
 
 type CopyKeys = { meeting: string; account: string };
 
-type MeetingCopy = {
+export type MeetingCopy = {
   account: string;
   status: CopyStatus;
   /** Epoch milliseconds, or 0 when unknown. */
@@ -18,12 +18,18 @@ type MeetingCopy = {
    */
   privateVersion: number | null;
   undatedClosures: readonly CopyStatus[];
+  /** A private copy keeps its status when it is cancelled. */
+  isCancelled: boolean;
 };
 
 /** Google can omit the change time of a cancelled event, so `version` can be null. */
-type CopyChange = { status: CopyStatus; version: number | null };
+type CopyChange = {
+  status: CopyStatus;
+  version: number | null;
+  isCancelled: boolean;
+};
 
-type RecordedCopies = {
+export type RecordedCopies = {
   copies: readonly MeetingCopy[];
   isNewVersion: boolean;
 };
@@ -33,7 +39,7 @@ const loadCopies = async (
   query: Query,
 ): Promise<MeetingCopy[]> => {
   const { rows } = await query(
-    `select account_key, status, version, private_version, undated_closures
+    `select account_key, status, version, private_version, undated_closures, is_cancelled
      from public.crm_calendar_copies where meeting_key = $1
      order by account_key`,
     [meetingKey],
@@ -45,14 +51,23 @@ const loadCopies = async (
       version: number | bigint;
       private_version: number | bigint | null;
       undated_closures: CopyStatus[];
+      is_cancelled: boolean;
     }[]
   ).map(
-    ({ account_key, status, version, private_version, undated_closures }) => ({
+    ({
+      account_key,
+      status,
+      version,
+      private_version,
+      undated_closures,
+      is_cancelled,
+    }) => ({
       account: account_key,
       status,
       version: Number(version),
       privateVersion: private_version === null ? null : Number(private_version),
       undatedClosures: undated_closures,
+      isCancelled: is_cancelled,
     }),
   );
 };
@@ -72,7 +87,7 @@ const isStale = (
 const applyChange = (
   known: MeetingCopy | undefined,
   account: string,
-  { status, version }: CopyChange,
+  { status, version, isCancelled }: CopyChange,
 ): MeetingCopy => {
   const undatedClosures = known?.undatedClosures ?? [];
   const newVersion = version ?? known?.version ?? 0;
@@ -87,6 +102,9 @@ const applyChange = (
     privateVersion: isPrivate ? privateSince : null,
     undatedClosures:
       version === null ? [...undatedClosures, status] : undatedClosures,
+    // A change of the same version cannot undo a cancellation.
+    isCancelled:
+      isCancelled || (known?.version === newVersion && known.isCancelled),
   };
 };
 
@@ -108,12 +126,12 @@ export const recordCopy = async (
   const copy = applyChange(known, account, change);
   await query(
     `insert into public.crm_calendar_copies
-       (meeting_key, account_key, status, version, private_version, undated_closures)
-     values ($1, $2, $3, $4, $5, $6::text[])
+       (meeting_key, account_key, status, version, private_version, undated_closures, is_cancelled)
+     values ($1, $2, $3, $4, $5, $6::text[], $7)
      on conflict (meeting_key, account_key) do update
      set status = excluded.status, version = excluded.version,
        private_version = excluded.private_version,
-       undated_closures = excluded.undated_closures`,
+       undated_closures = excluded.undated_closures, is_cancelled = excluded.is_cancelled`,
     [
       meeting,
       account,
@@ -121,6 +139,7 @@ export const recordCopy = async (
       copy.version,
       copy.privateVersion,
       copy.undatedClosures,
+      copy.isCancelled,
     ],
   );
   return {
