@@ -69,6 +69,19 @@ describe("birth dates in a sales summary", () => {
     "pt Pat Sample 01/02/2031",
     "01/02/2026, patient Pat Sample",
     "(2025-01-02) Patient Pat Sample called about billing",
+    "Patient Pat Weeks (01/02/2026)",
+    "Patient Pat Billings (01/02/2026)",
+    "Patient Weeks, Pat (01/02/2026)",
+    "Patient Billings, Pat [1/2/26]",
+    "Patient Pat Weeks 01/02/2026",
+    "Patient Pat Billings, January 2, 2026",
+    "01/02/2026, patient Pat Weeks",
+    "(01/02/2026) patient Pat Billings",
+    "01/02/2026, patient Pat Billing",
+    "Patient Pat Billing (01/02/2026)",
+    "Patient Pat Care [01/02/2026]",
+    "Patient Pat Q. Friday ( January 2, 2026 )",
+    "Pt Sam Sessions (01/02/2026)",
   ])("refuses %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: false,
@@ -105,6 +118,11 @@ describe("birth dates in a sales summary", () => {
     "Moved the demo with Summit PT to 01/12/2027",
     "On 01/12/2027 patient intake goes live",
     "Demo moved to 01/12/2027. Patient volume is up",
+    "Patient meetings (01/12/2027)",
+    "Patient reminders [01/12/2027]",
+    "01/12/2027: patient meetings resume",
+    "Patient payments review moved to 01/12/2027",
+    "Patient Pat Weeks asked for a demo",
   ])("accepts %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: true,

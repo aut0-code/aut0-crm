@@ -25,6 +25,9 @@ as $$
           software start started statement step success sunday support survey system team thursday
           to today tomorrow training tuesday until update visit volume walkthrough wants wednesday
           week with workflow
+          appointments calls clinics contracts enrollments estimates forms intakes invoices meetings payments
+          portals programs referrals registrations reminders renewals reports reviews statements surveys
+          systems trainings updates visits workflows
         ', E' \n'), '\s+', '|', 'g')
       )) as part(month, day, work_word)
       cross join lateral (values (
@@ -32,11 +35,13 @@ as $$
         || '|' || part.month || '[\s.,/-]+' || part.day || '[\s.,/-]+<year>'
         || '|<year>([./-]\d{1,2}[./-]|[\s.,/-]+' || part.month || '[\s.,/-]+)' || part.day
         || '|\d{1,2}[./-]\d{1,2}[./-]<short_year>)(?!\d)',
-        '(?!([^\s\d]+\s+){0,<last_word>}[^\s\da-z]*(' || part.work_word || ')s?(?![a-z]))[^\s\d.,;()\[-]'
+        '(?!([^\s\d]+\s+){0,<last_word>}[^\s\da-z]*(' || part.work_word || ')(?![a-z]))[^\s\d.,;()\[-]'
       )) as template(full_date, name_start)
       -- Anywhere near a patient, a full date up to 2024 is read as a birth date. Later ones can be scheduling
       -- dates, and so can two-digit years from 25 to 29. Right next to "patient" and a name, a full date of any
-      -- year is read as a birth date. Words are read as a name unless one of them is a work word.
+      -- year is read as a birth date. Words are read as a name unless one of them is a work word. In brackets, or
+      -- after the date, only the first word counts, because a surname can be a work word. Plurals are listed one
+      -- by one, because some, such as "Weeks", are surnames.
       cross join lateral (values (
         replace(replace(template.full_date, '<year>', '(19\d{2}|20[01]\d|202[0-4])'), '<short_year>', '([013-9]\d|2[0-4])'),
         replace(replace(template.full_date, '<year>', '(19|20)\d{2}'), '<short_year>', '\d{2}')
@@ -53,7 +58,9 @@ as $$
         dates.past_date || '.{0,80}(?<![a-z])(patient|pt)(?![a-z])',
         '(?<![a-z])(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '5')
         || '[^\s\d]*(\s+[^\s\d]+){0,5}\s*' || dates.any_date,
-        dates.any_date || '[\s.,;:)\]-]+(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '1'),
+        '(?<![a-z])(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '0')
+        || '[^\s\d]*(\s+[^\s\d]+){0,5}\s*[(\[]\s*' || dates.any_date,
+        dates.any_date || '[\s.,;:)\]-]+(patient|pt)(?![a-z])[\s.,;-]*\s' || replace(template.name_start, '<last_word>', '0'),
         '(?<![a-z])(ICD[- ]?(9|10)(-(CM|PCS))?|diagnosis|dx)( codes?)?(\s*[:#=]\s*\S|\s+[a-z]\d{2})',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)([\s_-]*[:#=]\s*|[\s_-]+(id|no\.?|number|code|case|ref(erence)?)(?![a-z])[\s:#=]*)\S{0,40}\d',
         '(?<![a-z])(claim|dispute|appeal|idr|arbitration|eob|denial)[\s_-]+([a-z]{1,5}-?)?\d{4}',
@@ -65,11 +72,11 @@ as $$
         'data:[^,\s]{0,100};base64,',
         '\S\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])',
         '(?<![a-z])((see|find) attached(?![a-z])|attachments?\s*:)',
-        '(?n)^[ \t]*>',
-        '(?<![a-z])On\s.{1,200}\swrote:',
+        '(?n)^[ \t\v\f\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]*>',
+        '(?<![a-z])On[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff].{1,200}[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]wrote:',
         '--[ \t]*original message|forwarded message',
         'unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification'
       ]) as forbidden(pattern)
-      where p_summary ~* forbidden.pattern
+      where translate(p_summary, E'\r\u2028\u2029', E'\n\n\n') ~* forbidden.pattern
     );
 $$;

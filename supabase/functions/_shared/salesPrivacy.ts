@@ -175,7 +175,8 @@ const PAST_DATE = buildFullDate(
   String.raw`(?:[013-9]\d|2[0-4])`,
 );
 // Right next to "patient" and a name, a full date of any year is read as a birth date. Words are read as a name
-// unless one of them is a work word.
+// unless one of them is a work word. In brackets, or after the date, only the first word counts, because a surname
+// can be a work word. Plurals are listed one by one, because some, such as "Weeks", are surnames.
 const ANY_DATE = buildFullDate(String.raw`(?:19|20)\d{2}`, String.raw`\d{2}`);
 const WORK_WORD = `
   about access after agreed agreement appointment asked at balance before begin billing booked by
@@ -188,12 +189,15 @@ const WORK_WORD = `
   review rollout said satisfaction saturday scheduled scheduling service session signed since
   software start started statement step success sunday support survey system team thursday to today
   tomorrow training tuesday until update visit volume walkthrough wants wednesday week with workflow
+  appointments calls clinics contracts enrollments estimates forms intakes invoices meetings payments
+  portals programs referrals registrations reminders renewals reports reviews statements surveys
+  systems trainings updates visits workflows
 `
   .trim()
   .split(/\s+/)
   .join("|");
 const buildNameStart = (maxWords: number): string =>
-  String.raw`(?!(?:[^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(?:${WORK_WORD})s?(?![a-z]))[^\s\d.,;()\[-]`;
+  String.raw`(?!(?:[^\s\d]+\s+){0,${maxWords - 1}}[^\s\da-z]*(?:${WORK_WORD})(?![a-z]))[^\s\d.,;()\[-]`;
 
 const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
   {
@@ -222,7 +226,11 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
         "i",
       ),
       new RegExp(
-        String.raw`${ANY_DATE}[\s.,;:)\]-]+(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(2)}`,
+        String.raw`(?<![a-z])(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(1)}[^\s\d]*(?:\s+[^\s\d]+){0,5}\s*[(\[]\s*${ANY_DATE}`,
+        "i",
+      ),
+      new RegExp(
+        String.raw`${ANY_DATE}[\s.,;:)\]-]+(?:patient|pt)(?![a-z])[\s.,;-]*\s${buildNameStart(1)}`,
         "i",
       ),
       /(?<![a-z])(?:ICD[- ]?(?:9|10)(?:-(?:CM|PCS))?|diagnosis|dx)(?: codes?)?(?:\s*[:#=]\s*\S|\s+[a-z]\d{2})/i,
