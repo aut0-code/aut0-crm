@@ -211,7 +211,8 @@ const drafts = [
   await prepare("Shared work", inboxOf(avery)),
 ];
 const { draft_id, revision_id } = drafts[3];
-await run(asTaylor.rpc("revise_outreach_draft", { p_draft_id: draft_id, p_expected_revision_id: revision_id, p_recipients: write("Shared work") }));
+const p_recipients = write("Shared work").map((recipient) => ({ ...recipient, body: "This is the second synthetic version." }));
+await run(asTaylor.rpc("revise_outreach_draft", { p_draft_id: draft_id, p_expected_revision_id: revision_id, p_recipients }));
 console.log(JSON.stringify(drafts, null, 2));
 OWN
 ```
