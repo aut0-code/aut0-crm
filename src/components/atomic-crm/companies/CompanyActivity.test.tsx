@@ -431,14 +431,20 @@ describe("CompanyActivity", () => {
     },
   );
 
-  it("names and links the contact who sent a text", async () => {
-    await openActivityTab([buildEntry({ ...REPLY, entry_kind: "text" })]);
+  it.each([
+    ["Lena Ortiz replied by text", REPLY],
+    ["Lena Ortiz texted", { ...REPLY, ...by(RILEY) }],
+  ])(
+    "names and links the contact who sent a text: %s",
+    async (title, reply) => {
+      await openActivityTab([buildEntry({ ...reply, entry_kind: "text" })]);
 
-    await expect.poll(readTitles).toEqual(["Lena Ortiz replied by text"]);
-    await expect
-      .element(items().getByRole("link", { name: "Lena Ortiz" }))
-      .toHaveAttribute("href", "/contacts/1/show");
-  });
+      await expect.poll(readTitles).toEqual([title]);
+      await expect
+        .element(items().getByRole("link", { name: "Lena Ortiz" }))
+        .toHaveAttribute("href", "/contacts/1/show");
+    },
+  );
 
   it.each([
     ["a reply", REPLY],

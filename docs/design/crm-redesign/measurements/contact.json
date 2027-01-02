@@ -69,6 +69,8 @@
 {"region":"note-composer","tag":"svg","box":[281.64,195,16,16],"icon":"StickyNote","color":"#1a2e45"},
 {"region":"note-composer","tag":"button","box":[361.67,182,85.61,44],"text":"Log a call","font":"500 15px/normal","color":"#52525b","gap":"7px"},
 {"region":"note-composer","tag":"svg","box":[361.67,195,16,16],"icon":"PhoneCall","color":"#52525b"},
+{"region":"note-composer","tag":"button","box":[471.28,182,89.08,44],"text":"Log a text","font":"500 15px/normal","color":"#52525b","gap":"7px"},
+{"region":"note-composer","tag":"svg","box":[471.28,195,16,16],"icon":"MessageSquare","color":"#52525b"},
 {"region":"note-composer","tag":"span","box":[281.64,242,34,34],"text":"RC","font":"600 12px/17.4px","color":"#046c4e","background":"#d3f1e7","radius":"50%"},
 {"region":"note-composer","tag":"textarea","box":[327.64,242,601.61,64],"label":"Add a note","text":"Add a note","font":"400 15px/normal","color":"#1a2e45","padding":"8px 0px"},
 {"region":"note-composer","tag":"button","box":[327.64,316,112.64,36],"text":"Status: Hot","font":"400 14px/normal","color":"#1a2e45","background":"#ffffff","border":"1px #d4d4d8","radius":"8px","padding":"0px 11px","gap":"6px"},

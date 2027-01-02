@@ -353,6 +353,10 @@ describe("RecordTimeline", () => {
     ["Jane Synthetic replied by email", { event_id: JANES_EVENT }],
     ["Someone replied by email", { event_id: EVENT_WITHOUT_CONTACT }],
     ["Lena Ortiz replied by text", { entry_kind: "text" }],
+    [
+      "Lena Ortiz texted",
+      { entry_kind: "text", actor_kind: "person", actor_sales_id: 0 },
+    ],
     ["Lena Ortiz called", { entry_kind: "call" }],
     [
       "Riley Chen received a call",
