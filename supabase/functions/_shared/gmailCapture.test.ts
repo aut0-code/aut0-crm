@@ -6,6 +6,8 @@ import {
   type EmailActivity,
   type GmailPage,
 } from "./gmailCapture.ts";
+import { SALES_WORD } from "./emailSubjectWords.ts";
+import { fillSubjects } from "./gmailCaptureStore.ts";
 import { toAccountId } from "./googleConsent.ts";
 import { createSqlSyncCursorStore, runGoogleSync } from "./googleSync.ts";
 import { validateSalesSummary } from "./salesPrivacy.ts";
@@ -34,6 +36,7 @@ type Fields = {
   messageId?: string | null;
   at?: string;
   labelIds?: string[];
+  subject?: string;
   headers?: { name: string; value: string }[];
 };
 
@@ -45,6 +48,7 @@ const message = ({
   messageId = `<${id}@mail.example.test>`,
   at = "2026-01-05T10:00:00.000Z",
   labelIds = ["INBOX", "Label_sales"],
+  subject = `${MARKER} claim #998877`,
   headers = [],
 }: Fields = {}) => ({
   id,
@@ -58,7 +62,7 @@ const message = ({
       { name: "To", value: to },
       ...(cc ? [{ name: "Cc", value: cc }] : []),
       ...(messageId ? [{ name: "Message-ID", value: messageId }] : []),
-      { name: "Subject", value: `${MARKER} claim #998877` },
+      { name: "Subject", value: subject },
       ...headers,
     ],
     body: { data: `${MARKER} body, patient: Synthetic Person` },
@@ -174,6 +178,18 @@ const OUTBOUND = message({
   labelIds: ["SENT", "Label_sales"],
   headers: [{ name: "In-Reply-To", value: "<18c1@mail.example.test>" }],
 });
+const withSubject = (
+  email: ReturnType<typeof message>,
+  subject: string,
+): ReturnType<typeof message> => ({
+  ...email,
+  payload: {
+    ...email.payload,
+    headers: email.payload.headers.map((header) =>
+      header.name === "Subject" ? { ...header, value: subject } : header,
+    ),
+  },
+});
 const UNRELATED = message({ id: "18c0000000000003", from: STRANGER });
 const THREAD = [INBOUND, OUTBOUND, INBOUND, UNRELATED];
 
@@ -204,8 +220,15 @@ const EXPECTED_TIMELINE = [
 
 describe("captureGmailPage", () => {
   it("keeps one activity per eligible message of a thread, also when it is replayed", async () => {
-    const first = await capture(THREAD);
-    const second = await capture(THREAD);
+    const withSubjects = (inbound: string, outbound: string) => [
+      withSubject(INBOUND, inbound),
+      withSubject(OUTBOUND, outbound),
+      withSubject(INBOUND, inbound),
+      UNRELATED,
+    ];
+
+    const first = await capture(withSubjects("Pricing", "Re: Pricing"));
+    const second = await capture(withSubjects("Changed", "Re: Changed"));
 
     expect(first.report).toEqual({
       logged: 2,
@@ -214,7 +237,10 @@ describe("captureGmailPage", () => {
       skipped: { duplicate: 1, unrelated: 1, invalid: 0 },
     });
     expect(second.report).toMatchObject({ logged: 0, already_logged: 2 });
-    expect(await storedActivities()).toMatchObject(EXPECTED_TIMELINE);
+    expect(await storedActivities()).toMatchObject([
+      { ...EXPECTED_TIMELINE[0], subject: "Pricing" },
+      { ...EXPECTED_TIMELINE[1], subject: "Re: Pricing" },
+    ]);
   });
 
   it("keeps one activity when two designated accounts hold the same message", async () => {
@@ -225,6 +251,7 @@ describe("captureGmailPage", () => {
       to: JANE,
       cc: FOUNDER,
       labelIds: ["SENT"],
+      subject: "Pricing",
       messageId,
     });
     const received = message({
@@ -233,6 +260,7 @@ describe("captureGmailPage", () => {
       to: JANE,
       cc: FOUNDER,
       at: "2026-01-05T10:00:07.000Z",
+      subject: "[External] Pricing",
       messageId,
     });
 
@@ -241,7 +269,7 @@ describe("captureGmailPage", () => {
 
     expect(report).toMatchObject({ logged: 0, already_logged: 1 });
     expect(await storedActivities()).toMatchObject([
-      { direction: "outbound", contact_id: JANE_ID },
+      { direction: "outbound", contact_id: JANE_ID, subject: "Pricing" },
     ]);
   });
 
@@ -462,7 +490,11 @@ describe("captureGmailPage", () => {
     });
 
     const reviewAs = (contactId: number, held: EmailActivity) => {
-      const { participant_ids: _participants, ...event } = held;
+      const {
+        participant_ids: _participants,
+        subject: _subject,
+        ...event
+      } = held;
       return query("select public.log_crm_activity($1::text::jsonb)", [
         JSON.stringify({
           ...event,
@@ -680,6 +712,7 @@ describe("captureGmailPage", () => {
     expect(held).toEqual([
       {
         source_event_id: expect.stringMatching(/^[0-9a-f]{64}$/),
+        subject: null,
         direction: "inbound",
         occurred_at: "2026-01-05T10:00:00.000Z",
         summary: "Received a sales email",
@@ -832,7 +865,465 @@ describe("captureGmailPage", () => {
   });
 });
 
+const UNLABELLED_DETAILS = [
+  "Patient full name: Synthetic Person",
+  "Patient Synthetic Person",
+  "Synthetic Person, your patient",
+  "Patients Synthetic and Person",
+  "Pt Synthetic Person",
+  "Room 12 Pt Synthetic Person",
+  "01/02/2027 Pt Synthetic Person",
+  "Visit at 3pm Pt Synthetic Person",
+  "Visit at 15:30 (Pt Synthetic Person)",
+  "Inpatient name: Synthetic Person",
+  "Outpatient name: Synthetic Person",
+  "Outpatient full name: Synthetic Person",
+  "InpatientName: Synthetic Person",
+  "Inpatient: Synthetic Person",
+  "Outpatient Synthetic Person",
+  "Outpatient surgery Synthetic Person",
+  "Synthetic Person, inpatient",
+  "Outpatient billing, name: Synthetic Person",
+  "Outpt name: Synthetic Person",
+  "PtName: Synthetic Person",
+  "3pm Pt on file, full name: Synthetic Person",
+  "3pm Pt on file: Synthetic Person",
+  "Visit 3:30 p.m. Pt today Synthetic Person",
+  "Full name: Synthetic Person",
+  "Full name: Synthetic Person, demo 3pm PT",
+  "Inpatient services rendered to Synthetic Person",
+  "Inpatient and outpatient billing for Synthetic Person",
+  "Outpatient billing for Synthetic Person",
+  "Outpatient billing Synthetic Person",
+  "3pmPt on file: Synthetic Person",
+  "3pm P.T. on file: Synthetic Person",
+  "3pmpt on file Synthetic Person",
+  "3 p.m.P.T. on file Synthetic Person",
+  "3pm P. T. Synthetic Person",
+  "Room 12 P/T Synthetic Person",
+  "NewPt Synthetic Person",
+  "NewP.T. Synthetic Person",
+  "PtSynthetic Person",
+  "PTSynthetic Person",
+  "3pm NEWPT on file: Synthetic Person",
+  "3pm newpt on file: Synthetic Person",
+  "Synthetic Person, NEWPT",
+  "Synthetic Person is ourpt",
+  "ESTPTS Synthetic and Person",
+  "newp.t. Synthetic Person",
+  "NEWP/T Synthetic Person",
+  "newptname Synthetic Person",
+  "3pmNEWPT Synthetic Person",
+  "NEWPTSYNTHETIC Person",
+  "PTSYNTHETIC Person",
+  "ptsynthetic Person",
+  "outptsynthetic Person",
+  "3pmPTSYNTHETIC Person",
+  "3pm OURPTSynthetic Person",
+  "3pm ourptSynthetic Person",
+  "3pm OURPTSYNTHETIC Person",
+  "3pm ourptsynthetic Person",
+  "3pm OurPtSynthetic Person",
+  "Synthetic Person is our 3pm Pt",
+  "Synthetic Person, demo 3pm PT",
+  "Re: Synthetic Person's outpatient billing",
+  "Synthetic Person inpatient and outpatient services",
+  "The claim number is 998877",
+  "Claims 998877 and 998878",
+  "998877 is the disputed claim",
+  "Appeal for 99-88-77",
+  "CLM 998877",
+  "eClaim number 998877",
+  "998877 is the eClaim",
+  "e-Claim 99-88-77",
+  "eCLM 998877",
+  "3pmClaim 99-88-77",
+  "eAppeal 99-88-77",
+  "eEOB 99-88-77",
+  "myEOB 99-88-77",
+  "E.O.B. 99-88-77",
+  "eIDR 99-88-77",
+  "I.D.R. 99-88-77",
+];
+
+// Only the capture screen refuses these, not crm_private.is_email_subject.
+const UNLISTED_LABELS = [
+  "3pm ESTPTSynthetic Person",
+  "3pm estptsynthetic",
+  "3pm CURRENTPTSYNTHETIC",
+  "ESTPT_Synthetic",
+  "Biopsy results for Synthetic Person",
+  "Biopsy results for Synthetic",
+  "Synthetic's MRI",
+  "Re: Synthetic Person",
+  "SYNTHETIC PERSON",
+  "Follow-up: Person, Synthetic",
+  "Surgery for S. Person",
+  "Billing call about Synthetic-Person",
+  "Pricing call. Synthetic had knee pain",
+  "Claim for Synthetic",
+  "Demo for \u674e\u5c0f\u9f99",
+  "Follow-up: Quick, Synthetic",
+  "Quick's MRI",
+  "Quick\u2019s MRI",
+  "Follow-up: Sales, Synthetic",
+  "Deck's MRI",
+  "Call's review",
+  "Follow-up with Quick",
+  "MRI pricing for Sales",
+  "Call with Synthetic",
+  "Synthetic",
+  "Synthetic pricing for 2027",
+  "Synthetic's onboarding plan and next steps",
+  "Radiology group proposal for Synthetic",
+  "Follow-up: Deck, April 12/31/1990",
+  "Follow-up: Sales, June 09:30",
+  "Sales June 09:30",
+  "Sales June 0930",
+  "Deck April 12-31-1990",
+  "Deck April 12\u201331\u20131990",
+  "Deck April 12.31.1990",
+  "Deck April 12 / 31 / 1990",
+  "Deck April 1990-12-31",
+  "Follow-up: Deck, April 12",
+  "Follow-up: Deck, April 1990",
+  "Follow-up: Deck,June 12 at 3pm",
+  "Follow-up: Deck, (May 12)",
+  "Follow-up: Deck\uff0c May 12",
+  "Outpatient billing, April 12",
+  "Demo June 32",
+  "Demo June 0",
+  "Follow-up: Deck April 12. 03. 1990",
+  "Sales June 09. 11. 1990",
+  "Sales June 09 11 1990",
+  "Sales June 09, 11, 1990",
+  "Sales June 09 11:30 03",
+  "Sales June 09, 2027 03",
+  "Sales June 09 3pm 11",
+  "Sales June 09 3pm11",
+  "Sales June 09, 2027\u00bd",
+  "Sales June 09 \uff11\uff11 \uff11\uff19\uff19\uff10",
+  "Claim review #\uff19\uff19\uff18\uff18\uff17\uff17",
+  "Claim review #\u0669\u0669\u0668\u0668\u0667\u0667",
+  "Follow-up: Deck\u060c April 12",
+  "Follow-up: Deck\uff64 April 12",
+  "Sales June 09 99:30",
+  "Sales June 09 37pm",
+  "Demo June 1, 29:30",
+  "Demo June 1, 15pm",
+  "Claim reviews \u2468\u2467\u2466",
+  "Follow-up: Deck\ufe10 April 12",
+  "Follow-up: Deck\u201a April 12",
+  "Follow-up: Deck\u2019 April 12",
+  "Demo June 1, 24:30",
+  "Demo June 1, 13pm",
+  "Demo June 1, 0pm",
+  "Demo June 1, 15:30pm",
+  "Demo June 2027 37pm",
+  "Sales Synthetic Person",
+  "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ",
+  "ⓟⓣ 12 demo",
+  "Pricing callⓈ",
+  "Sales ⅭⅠⅤⅠⅭ",
+  "Sales ㋿ ㈱",
+  "Sales ⼩⿓",
+  "Sales ⺅⺡",
+  "Sales ₳₦₦₳",
+  "Sales ⠚⠁⠝⠑",
+  "Sales \u25cc\u036b\u0363\u0364",
+  "Sales 🆂🅰🅼",
+  "Sales ２０２７",
+  "Sales ②⓪②⑦",
+  "Demo 🎉",
+  "Demo 🎉 next week → pricing",
+  "Demo 👩🏽‍💻 ✔️ 1️⃣ • Q1 … “pricing” – €500",
+  "NeoSoft® onboarding",
+  "Sales 𝟚𝟘𝟚𝟟",
+  "Sales ２",
+  "Sales q²",
+  "Sales \u212a",
+  "Ｄｅｍｏ at 3pm PT",
+  "Demo\u200b at 3pm PT",
+  "Pric\u0456ng call",
+  "Pricing\u0301 call",
+  "Pricing caf\u00e9",
+];
+
+const SALES_SUBJECTS = [
+  "Pricing for claim reviews",
+  "Outpatient billing in 2027",
+  "Re: Inpatient and outpatient billing",
+  "Outpatient billing call at 3:30pm",
+  "Demo at 3pm PT",
+  "Demo Tuesday 3:30 p.m. (PT)",
+  "Demo 15:30 PT on Tuesday",
+  "3pm PT demo",
+  "Call 3pm PT / 6pm ET",
+  "Outpatient billing demo on 01/12/2027 at 3 p.m. PT",
+  "Fwd: RE: Demo at 3pm P.T.",
+  "Intro call with your outpatient billing team",
+  "eClaim reviews",
+  "Attempt 2: receipt for the ChatGPT script",
+  "ATTEMPT 2: RECEIPT FOR THE CHATGPT SCRIPT",
+  "CPT codes and prompt payment",
+  "Concept deck for your billing dept",
+  "PTO policy and PTAN setup",
+  "Our PTO policy",
+  "Description of our options",
+  "Pricing review on 12 Sept",
+  "Demo on June 1",
+  "Demo June 31 at 3pm PT",
+  "Pricing review on April 12, 2027",
+  "Demo June 1, 3pm PT",
+  "Demo June 1 15:30 PT",
+  "Demo June 1, 12:30pm PT",
+  "Demo June 1 23:59 PT",
+  "Demo June 1, 09:30 am",
+  "Demo \u2013 June 1",
+  "Outpatient billing for May 2027.",
+  "NeoBank pricing for 2027",
+  "NeoBank's onboarding plan and next steps",
+  "Radiology group proposal",
+  "NeoBank\u2019s onboarding plan \u2014 next steps",
+  "Demo & pricing: 50% discount, $500/month [Q1] #2 @ 3pm",
+];
+
+describe("email subject", () => {
+  it("stores the Subject header of a captured email and none of its body", async () => {
+    const { report } = await capture([message({ subject: "Pricing call" })]);
+
+    const rows = await storedActivities();
+    expect(report.logged).toBe(1);
+    expect(rows).toMatchObject([
+      { subject: "Pricing call", summary: "Received a sales email" },
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/SYNTH-SENSITIVE|MRN|patient/i);
+  });
+
+  it.each<[string, string, string | null]>([
+    ["a patient name", "Patient name: Synthetic Person", null],
+    ["a claim number", "Claim #998877", null],
+    ...UNLABELLED_DETAILS.map((subject): [string, string, null] => [
+      `"${subject}"`,
+      subject,
+      null,
+    ]),
+    ...UNLISTED_LABELS.map((subject): [string, string, null] => [
+      `"${subject}"`,
+      subject,
+      null,
+    ]),
+    ["a claim number past the cut", `Claim ${"a".repeat(210)} 998877`, null],
+    ...SALES_SUBJECTS.map((subject): [string, string, string] => [
+      `"${subject}"`,
+      subject,
+      subject,
+    ]),
+    [
+      "a patient name past the cut",
+      `${"a".repeat(210)} Patient name: Synthetic Person`,
+      null,
+    ],
+    ["an injected header line", "Hello\r\nFrom: Synthetic Person", null],
+    ["a control character", "Synthetic\u0000Person", null],
+    ["half of a character pair", "Synthetic Person \ud83d", null],
+    ["a folded line", "Quarterly\r\n review", "Quarterly review"],
+    ["a line separator", "Quarterly\u2028review", "Quarterly review"],
+    ["a no-break space", "Quarterly\u00a0review", "Quarterly review"],
+    ["full-width punctuation", "Demo\uff1a pricing", "Demo: pricing"],
+    ["more than 200 characters", "a".repeat(250), "a".repeat(200)],
+    ["an emoji past the cut", `${"a".repeat(210)} 🎉`, null],
+  ])(
+    "logs the email when its subject has %s",
+    async (_case, subject, stored) => {
+      const logs = (["debug", "error", "info", "log", "warn"] as const).map(
+        (method) => vi.spyOn(console, method).mockImplementation(() => {}),
+      );
+
+      const { report } = await capture([message({ subject })]);
+
+      const logged = logs.flatMap((log) => log.mock.calls);
+      vi.restoreAllMocks();
+      const rows = await storedActivities();
+      expect(report.logged).toBe(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].subject).toBe(stored);
+      expect(JSON.stringify([rows, report])).not.toMatch(
+        /Synthetic|Person|998877/,
+      );
+      expect(logged).toEqual([]);
+    },
+  );
+
+  it("screens a long subject of safe words without delay", async () => {
+    const subject = `3pm PT ${"1/2 3 p.m. ".repeat(2_000)}Synthetic Person`;
+
+    const { report } = await capture([message({ subject })]);
+
+    expect(report.logged).toBe(1);
+    expect(await storedActivities()).toMatchObject([{ subject: null }]);
+  });
+
+  it("fills the subject of an event captured before subjects were stored", async () => {
+    const email = message({ subject: "Pricing call" });
+    await capture([email]);
+    await database.exec("update public.crm_activity_events set subject = null");
+    const [before] = await storedActivities();
+
+    const { report } = await capture([email]);
+
+    expect(report).toMatchObject({ logged: 0, already_logged: 1 });
+    expect(before.subject).toBeNull();
+    expect(await storedActivities()).toEqual([
+      { ...before, subject: "Pricing call" },
+    ]);
+  });
+
+  it("leaves out a subject that only the database refuses", async () => {
+    await capture([message()]);
+    const [{ source_event_id }] = await storedActivities();
+
+    await fillSubjects(
+      [
+        {
+          source_event_id: String(source_event_id),
+          subject: "Patient name: Synthetic Person",
+        },
+      ],
+      query,
+    );
+
+    expect(await storedActivities()).toMatchObject([{ subject: null }]);
+  });
+
+  it.each([
+    ["a line feed", "email", "Pricing\ncall"],
+    ["a carriage return", "email", "Pricing\rcall"],
+    ["a next-line character", "email", "Pricing\u0085call"],
+    ["a paragraph separator", "email", "Pricing\u2029call"],
+    ["201 characters", "email", "a".repeat(201)],
+    ["a patient name", "email", "Patient name: x"],
+    ...UNLABELLED_DETAILS.map((subject): [string, string, string] => [
+      `"${subject}"`,
+      "email",
+      subject,
+    ]),
+    ["no visible text", "email", " "],
+    ["a channel other than email", "note", "Pricing call"],
+  ])("refuses a stored subject with %s", async (_case, channel, subject) => {
+    await capture([message()]);
+
+    await expect(
+      database.query(
+        "update public.crm_activity_events set channel = $1, subject = $2",
+        [channel, subject],
+      ),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_activity_events_email_subject_check",
+    });
+  });
+});
+
 describe("translateGmailPage", () => {
+  it.each([
+    "3pm OurPtSynthetic Person",
+    ...UNLISTED_LABELS,
+    ..."in out new old our my your his her their the am pm"
+      .split(" ")
+      .flatMap((label) => [
+        `3pm ${label}ptsynthetic Person`,
+        `3pm ${label.toUpperCase()}PTSYNTHETIC Person`,
+        `3pm ${label}ptSynthetic Person`,
+        `3pm ${label.toUpperCase()}PTSynthetic Person`,
+      ]),
+  ])("leaves out %j before it reaches the database", async (subject) => {
+    const { activities } = await translateGmailPage(
+      await pageOf([message({ subject })]),
+      query,
+    );
+
+    expect(activities).toMatchObject([{ subject: null }]);
+  });
+
+  it.each([
+    ["parenthesized", 0x249c],
+    ["circled capital", 0x24b6],
+    ["circled small", 0x24d0],
+    ["parenthesized capital", 0x1f110],
+    ["squared", 0x1f130],
+    ["negative circled", 0x1f150],
+    ["negative squared", 0x1f170],
+    ["flag", 0x1f1e6],
+    ["fullwidth", 0xff41],
+    ["bold", 0x1d41a],
+    ["invisible tag", 0xe0061],
+  ])("leaves out a name in %s letters", async (_case, firstLetter) => {
+    const name = Array.from("syntheticperson", (letter) =>
+      String.fromCodePoint(
+        firstLetter + letter.charCodeAt(0) - "a".charCodeAt(0),
+      ),
+    );
+    const subjects = [`Sales ${name.join("")}`, `Sales ${name.join(" ")}`];
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toMatchObject([{ subject: null }, { subject: null }]);
+  });
+
+  it("leaves out a month that may be a given name", async () => {
+    const months =
+      "January February March April May June July August September October November December".split(
+        " ",
+      );
+    const subjects = months.flatMap((month) => [
+      `Follow-up: Deck, ${month} 12/31/1990`,
+      `Follow-up: Sales, ${month} 09:30`,
+      `Follow-up: Sales, ${month} 12`,
+      `Sales ${month} 09:30`,
+    ]);
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toHaveLength(subjects.length);
+    expect(activities.filter(({ subject }) => subject !== null)).toEqual([]);
+  });
+
+  it("leaves out a name that is also a listed sales word", async () => {
+    const subjects = (SALES_WORD.match(/[a-z]{2,}/g) ?? []).flatMap((word) => [
+      `Follow-up: ${word}, Synthetic`,
+      `${word}'s MRI`,
+      `${word}'s review`,
+      `MRI for ${word}`,
+    ]);
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toHaveLength(subjects.length);
+    expect(activities.filter(({ subject }) => subject !== null)).toEqual([]);
+  });
+
   it("returns records that satisfy the sales summary contract", async () => {
     const { activities } = await translateGmailPage(
       await pageOf(THREAD),

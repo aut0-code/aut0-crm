@@ -19,7 +19,7 @@ The command converts the exports, then runs the result through the import's real
 - `exceptions` counts what the converter flagged in each source file.
 - `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
 
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect and a private reference to every [summary](#sales-summaries), [specialty](#specialties) and [source](#sources-that-wait-for-review) that waits for review.
+`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect, a [`review` list](#review) and a private reference to every [summary](#sales-summaries), [specialty](#specialties) and [source](#sources-that-wait-for-review) that waits for review.
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
@@ -31,7 +31,7 @@ A summary, and a specialty or source that is not on a reviewed list, is left bla
 | --- | --- | --- |
 | Any `profile_summary` | Sales Profile is blank, and it counts as `summary_pending_review`. See [Sales summaries](#sales-summaries). | `summaryPendingReview` |
 | A `specialty` that is not [known](#specialties) | Specialty is blank, and it counts as `specialty_pending_review`. | `specialtyPendingReview` |
-| A `research_source` that is not [reviewed](#research-sources) | Research Source is blank, and it counts as `source_pending_review`. | `sourcePendingReview` |
+| A `research_source` that is not [reviewed](#research-sources) | The source is left out of Research Source, and it counts as `source_pending_review`. The [other sources](#combined-values) of the prospect stay. | `sourcePendingReview` |
 
 **A sensitive cell comes first.** If the [screen](#sensitive-text) finds one, the prospect is held as `sensitive_text`. It is not in `master.csv`, its working rows are held as `held_prospect`, its firm links are not written, and it gets no reference. It is never accepted with only a blank field.
 
@@ -42,7 +42,7 @@ A summary, and a specialty or source that is not on a reviewed list, is left bla
 
 ### Proof
 
-The `i1-default-blank-e2e` tests put generated sentences in the three fields of one synthetic workbook. They follow it through the conversion, both CSV files, the resolver, the import and its replay in a local test database:
+The `i1-default-blank-e2e` tests put generated sentences in the summary, the specialty and the source of both files of one synthetic workbook. They follow it through the conversion, both CSV files, the resolver, the import and its replay in a local test database:
 
 ```sh
 npx vitest run --project scripts scripts/import/providerExports.test.ts -t "i1-default-blank-e2e" --maxWorkers=2
@@ -52,7 +52,7 @@ Each sentence has a canary, which must be in no output, evidence, log or databas
 
 ## Columns
 
-This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
+This is version 2 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
 
 | File | Column | Becomes | Decision |
 | --- | --- | --- | --- |
@@ -65,19 +65,28 @@ This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/p
 | | `lead_score` | Research Score | |
 | | `do_not_contact` | Do Not Contact | Yes or No. Blank means unknown, not No. |
 | | `phone`, `email` | Practice Phone, Practice Email | The export does not say whom they reach, so they never count as direct. |
-| | `research_source` | Research Source | Only a [reviewed source](#research-sources), without the query and fragment of its links. Any other is left blank and flagged. |
+| | `research_source` | Research Source | Only a [reviewed source](#research-sources), without the query and fragment of its links. Any other is left out and flagged. [Combined](#combined-values) with the sources of the profiles. |
 | | `notes` | *left out* | Unreviewed text can hold case details. |
 | `working_list.csv` | `rank` | Working Priority | |
 | | `Do we know them?` | Known Relationship | Yes or No. Blank means unknown, not No. |
-| | `Did we reach out to them?` | *left out* | It has no date, channel or outcome. |
-| `sales_profiles.csv` | `profile_summary` | Sales Profile, *always blank* | Read, screened and compared, but [never written](#sales-summaries). |
-| | `research_source` | *left out* | Research Source describes the prospect row. |
+| | `Did we reach out to them?` | *review* | Never written, because it has no date, channel or outcome. Any answer is [flagged](#review) as `undated_outreach`. |
+| `sales_profiles.csv` | `profile_summary` | Sales Profile, *always blank* | Read and screened, but [never written](#sales-summaries). |
+| | `research_source` | Research Source | The same checks as in `prospects.csv`, and [combined](#combined-values) with that source. |
 | `prospect_firm_links.csv` | `firm_name` | RCM Firm | Only an [organization name](#practices-firms-and-places). A [missing-value label](#missing-value-labels) counts as blank. |
 | | `relationship_type` | *checked* | Must be `RCM`. Never written. |
 | `npi_quarantine.csv` | `npi` | *matched* | Finds the prospect by NPI, by its digits only. |
 | | `quarantine_reason` | *left out* | Free text about an identity problem. |
 
 Practice Zip, Direct Email, Direct Phone and the three Last Outreach columns have no source, so they stay blank.
+
+### Combined values
+
+One ID can have several rows in `sales_profiles.csv`, and a source in both files:
+
+- **Research Source** has every different [reviewed source](#research-sources) of the ID, joined by ` | `, as in `Synthetic directory | Synthetic registry`. A source that fails the check is left out. If none is left, Research Source is blank.
+- **Sales Profile** is always blank. The [reference](#sales-summaries) to the summaries covers all of them, joined the same way. Their length makes no difference.
+
+The values are in code unit order, so the order of the rows makes no difference. Values that differ only in upper and lower case are the same, and the first one is used. This does not apply to a word with a digit, `/`, `_` or `=`, because the case of a link or document ID can matter.
 
 ### Missing-value labels
 
@@ -112,11 +121,11 @@ A held prospect is in neither output file, and neither are its working rows. The
 | --- | --- |
 | `ambiguous_name` | The name is not two plain words, or one is a [title, credential, placeholder or organization word](#names). |
 | `ambiguous_practice` | `facility_name` and `group_name` differ. |
-| `multiple_facts` | One ID has different profiles, RCM firms or answers to `Do we know them?`, or its rows have different specialties and one of them is not [known](#specialties). Profiles that differ only in upper and lower case are the same, except in a word with a digit, `/`, `_` or `=`, because the case of a link or document ID can matter. |
+| `multiple_facts` | One ID has different RCM firms or answers to `Do we know them?`, or its rows have different specialties and one of them is not [known](#specialties). Different summaries and sources are [combined](#combined-values) instead. |
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
-| `sensitive_text` | A cell that would be written looks like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
+| `sensitive_text` | A cell that would be written, or several summaries or sources of one ID together, look like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
 | `unreviewed_text` | The `facility_name`, `group_name`, `city` or `state`, or the `firm_name` of an `RCM` link, does not have the [form of a name](#practices-firms-and-places). This usually [stops the import](#when-validation-stops-the-import), but a [`Yes` can still be written](#a-yes-with-unreviewed-text). A prospect that is held as `sensitive_text` never gets this code. |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
 | `held_namesake` | The prospect's RCM firm, or its practice without a city and state, has the practice name of a held prospect, and no prospect that is kept confirms that place. The held one may show that the name exists at two places. |
@@ -129,13 +138,23 @@ The other codes only count. They hold nothing:
 | --- | --- |
 | `summary_pending_review` | The resolver accepts the prospect with a blank Sales Profile, because its `profile_summary` waits for [review](#sales-summaries). Counted once per ID, under `prospects`. |
 | `specialty_pending_review` | The resolver accepts the prospect with a blank Specialty, because its `specialty` is not [known](#specialties). Counted once per ID, under `prospects`. |
-| `source_pending_review` | The resolver accepts the prospect with a blank Research Source, because its `research_source` in `prospects.csv` is not a [reviewed source](#research-sources). Counted once for each ID and value, under `prospects`. |
+| `source_pending_review` | The resolver accepts the prospect, but a `research_source` of it in `prospects.csv` or `sales_profiles.csv` is not a [reviewed source](#research-sources) and is left out. Counted once for each ID and value, under `prospects`. |
+| `undated_outreach`, `unlinked_source` | A source row that somebody should look at. See [Review](#review). |
 | `missing_key` | The row has no `prospect_id`. In `npi_quarantine.csv`, it has no NPI either. |
 | `orphan_row` | The row matches no prospect. |
 | `excluded_value:<column>` | A populated cell in a column that is left out. |
 | `missing_value_label:<column>` | A [label](#missing-value-labels) that was read as blank. |
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
+
+### Review
+
+`convertProviderExports` returns a `review` list with the `file`, the `row` and the `codes` of each flagged row, never an ID or a cell value. It is private, so the command prints only the counts.
+
+| Code | Meaning |
+| --- | --- |
+| `undated_outreach` | A row of `working_list.csv` has an answer to `Did we reach out to them?`, also if its prospect is held. Find the date, channel and outcome before you record it as an outreach. |
+| `unlinked_source` | A row of `sales_profiles.csv` has a summary or a reviewed source, but its own source is not the whole Research Source of its prospect. The output no longer shows which source belongs to which summary, or that a summary has none. Look at the row before you use its summary. A row of a held prospect is not flagged. |
 
 ### Sales summaries
 
@@ -145,7 +164,7 @@ No `profile_summary` is copied to the output, whatever it says. The [screen](#se
 
 - `prospectId`: the `prospect_id` to look up in the private `sales_profiles.csv`.
 - `field`: always `profile_summary`.
-- `digest`: the SHA-256 of the value, with each run of spaces and line breaks as one space and none at the ends. If the summaries of one ID differ only in case, it covers the first in code unit order.
+- `digest`: the SHA-256 of the summary, with each run of spaces and line breaks as one space and none at the ends. If the ID has several summaries, it covers all of them, [combined](#combined-values).
 
 The import does not trust a workbook either. `applyImport` and the database function `apply_import_batch` store a blank Sales Profile even if they are given one. The comparison after the import reports a stored profile as a mismatch, unless a [manual research edit](import-runbook.md#outcomes) of the profile overrides it. Only an approval record may supply a summary, and there is none yet.
 
@@ -226,7 +245,7 @@ Upper and lower case count the same, and one part of a hyphenated word is enough
 
 ### Sensitive text
 
-The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded, except [split links](#split-links). A sensitive cell in any row of an ID holds the prospect. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
+The screen reads every cell that would be written, in all five files, before and after line breaks are removed and with its links decoded, except [split links](#split-links). A sensitive cell in any row of an ID holds the prospect. If an ID has several summaries or several sources, the screen also reads them together, and each two of them in both orders, so `On Tuesday` in one row and `someone wrote:` in another hold it. The sources can be in any rows of the ID in `prospects.csv` and `sales_profiles.csv`. Values that are the [same](#combined-values), such as two that differ only in upper and lower case, are not read as a pair. A sensitive working row without a prospect is held alone. A cell is held if any of these is true:
 
 - `findTextReasons` in `supabase/functions/_shared/salesPrivacy.ts` finds something. `save_prospect` uses the same rules.
 - A label before `:`, `=` or `#` names a patient or dispute field, such as `Patient First Name:`. A business label such as `Dispute volume:` is held too. The colon in `https://` does not make a label of the text before it. Inside a link, the label includes the path, so `/idr/report?page=2` is held.
@@ -253,7 +272,7 @@ A few split links hold the cell as `sensitive_text` even if the same whole link 
 - an invisible character inside `ical`, `embed` or a query key that gives access, such as `token`.
 - a Gmail search for a mail field, or the title of a Google Calendar template.
 
-Put such a link on one line with a space after it and convert again. Any other split link in a `research_source` is left blank and [flagged](#sources-that-wait-for-review).
+Put such a link on one line with a space after it and convert again. Any other split link in a `research_source` is left out and [flagged](#sources-that-wait-for-review).
 
 ### Research sources
 
@@ -267,7 +286,7 @@ A `research_source` is a link, a short name or both. `readSourceReference` in `s
 
 The output has each link as its scheme, host and decoded path. `/report/7?page=2` becomes `/report/7`, and `/report/A%2BB` becomes `/report/A+B`.
 
-`SOURCE_LINKS` has only the fictional host of the fixtures, so **every link in a real export is left blank and flagged** until a reviewed change adds its host. To add one, give the exact host and a path pattern that matches the whole path and only report IDs. Do not allow hyphens, or pluses between longer words, unless the publisher needs them, because they can join a note. Put a space after a link, because punctuation there counts as part of it.
+`SOURCE_LINKS` has only the fictional host of the fixtures, so **every link in a real export is left out and flagged** until a reviewed change adds its host. To add one, give the exact host and a path pattern that matches the whole path and only report IDs. Do not allow hyphens, or pluses between longer words, unless the publisher needs them, because they can join a note. Put a space after a link, because punctuation there counts as part of it.
 
 The name can have at most 80 characters, without its links. It is split at commas, semicolons, brackets, spaced dashes and sentences, and each part must be one of these:
 
@@ -281,11 +300,11 @@ One word that is not on the lists fails the source, whatever it means. So a real
 
 #### Sources that wait for review
 
-A prospect whose source fails keeps its other fields and gets a blank Research Source, also if only one part of the source fails. It counts as `source_pending_review` if the resolver accepts it. A prospect that is held for any reason, such as `sensitive_text` in this or another cell, stays held with its working rows and gets no reference.
+A source fails as a whole, also if only one part of it does, and is left out of Research Source. The prospect keeps its other fields and its [other sources](#combined-values) from either file, or a blank Research Source if it has none. It counts as `source_pending_review` if the resolver accepts it. A prospect that is held for any reason, such as `sensitive_text` in this or another cell, stays held with its working rows and gets no reference.
 
 `convertProviderExports` returns one entry in `sourcePendingReview` for each accepted ID and failed value. It is private, so the command does not print it. It has only:
 
-- `prospectId`: the `prospect_id` to look up in the private `prospects.csv`.
+- `prospectId`: the `prospect_id` to look up in the private `prospects.csv` and `sales_profiles.csv`.
 - `field`: always `research_source`.
 - `digest`: the SHA-256 of the cell exactly as it is in the export, spaces and line breaks included, with every line break as LF.
 
@@ -299,4 +318,5 @@ A prospect whose source fails keeps its other fields and gets a blank Research S
 - `unverifiable_channel` also holds every prospect of a health system that lists one central number for several practices. Correct the export and convert again to release them.
 - A phone without an area code, or with an extension, does not match the same phone written without that difference.
 - A direct phone or email needs a source column that says so, and the exports have none.
-- Combining several facts, reconciliation by source row and suppression across files are later steps of this work.
+- The screen reads several summaries together in code unit order and two at a time. A sensitive sentence that is split over three or more rows in another order is not found. No summary is written in any case.
+- Combining RCM firms, reconciliation by source row and suppression across files are later steps of this work.

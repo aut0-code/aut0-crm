@@ -1,6 +1,8 @@
 import { z } from "../_vendor/esm/zod.js";
+import { SALES_WORD } from "./emailSubjectWords.ts";
 import {
   addParticipants,
+  fillSubjects,
   holdParticipants,
   loadMessageStates,
   lockCapture,
@@ -12,6 +14,8 @@ import {
 } from "./gmailCaptureStore.ts";
 import { sha256Hex, type SyncEvent, type SyncStream } from "./googleSync.ts";
 import {
+  findTextReasons,
+  hasVisibleText,
   MAX_FUTURE_SKEW_MS,
   type Direction,
   type ParticipantRef,
@@ -35,6 +39,61 @@ const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\.)*"|\((?:[^()\\]|\\.)*\)/g;
 const GROUP_LABEL = /^[^@<>]*:/;
 const MAILBOX = /^(?:[^<>]*<([^<>]*)>|([^<>]*))$/;
 const ADDRESS = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
+
+const MAX_SUBJECT_LENGTH = 200;
+// The only characters of a subject after NFKC normalization: ASCII, the en and em dash, the curly apostrophe
+// and the line breaks and tabs that are then cleaned to a space.
+const PLAIN_TEXT = /^[ -~\u2013\u2014\u2019\t\r\n\u2028\u2029]*$/;
+// Keep the patterns below in sync with crm_private.is_email_subject in supabase/schemas/01_tables.sql.
+// Only this screen also limits the words outside SALES_WORD and the form of MONTH_DATE.
+// A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
+// only the words below.
+const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
+// April and June are also names, so a month needs its own day or year. It has none after a comma, as in
+// "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990", "April 12. 03. 1990"
+// or "June 09:30". Only years and clock times may be the next numbers, as in "April 12, 2027" or "June 1 3pm".
+// The curly apostrophe looks like a comma, so it counts as one.
+const COMMA = String.raw`[,\u2019]`;
+const CLOCK_TIME = String.raw`(0?[1-9]|1[0-2])(:[0-5]\d)?\s?[ap]\.?m|([01]?\d|2[0-3]):[0-5]\d(?!\s?[ap]\.?m)`;
+const YEAR_OR_TIME = String.raw`[\s,]+((19|20)\d{2}|${CLOCK_TIME})(?!\p{N})`;
+const OTHER_NUMBER = String.raw`(${YEAR_OR_TIME})*(?!${YEAR_OR_TIME})[^\p{L}\p{N}]*\p{N}`;
+const MONTH_DATE = String.raw`(?<!${COMMA}[^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\s*[/:\p{Pd}]|${OTHER_NUMBER})`;
+const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH_DATE}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
+const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
+const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;
+const SAFE_PHRASE = `(${INPATIENT_TERM}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD})`;
+const SAFE_SEPARATOR = String.raw`[\s().,;!?/|&+-]`;
+const SAFE_SUBJECT = new RegExp(
+  String.raw`^(\s*(re|fwd?)\s*:)*${SAFE_SEPARATOR}*${SAFE_PHRASE}(${SAFE_SEPARATOR}+${SAFE_PHRASE})*${SAFE_SEPARATOR}*$`,
+  "iu",
+);
+const WORD_ENDING_IN_PT = String.raw`accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt`;
+const WORD_STARTING_WITH_PT = "pt(o|a|an|p|sd|osis)";
+const PT_LABEL_PREFIX = "in|out|new|old|our|my|your|his|her|their|the|[ap]m";
+const PATIENT_MENTIONS = [
+  /patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])/i,
+  new RegExp(
+    String.raw`(?<![a-z])(?!(${WORD_ENDING_IN_PT})s?(?![a-z]))[a-z]+p([._/-]\s?)?t(s|s?names?)?(?![a-z])`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`(?<![a-z])(?!${WORD_STARTING_WITH_PT}(?![a-z]))(${PT_LABEL_PREFIX})?pt[a-z]`,
+    "i",
+  ),
+  /Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]/,
+];
+// Organizations are known by form, never by being the only unlisted word, which may be a patient's name.
+const BRAND_NAME =
+  /(?<!\p{L})\p{Lu}\p{Ll}+(Bank|Care|Health|Labs|Soft|Tech)(['’]s)?(?!\p{L})/gu;
+const SPECIALTY_GROUP = String.raw`\p{L}+ology\s+(groups?|clinics?|practices?|centers?|departments?)`;
+const SALES_PHRASE = String.raw`e?claim\s+reviews?|prompt\s+payments?`;
+const REPEATED_LETTER = String.raw`(?<letter>\p{L})\k<letter>{9,}`;
+const KNOWN_WORD = new RegExp(
+  String.raw`(?<!\p{L})(${SPECIALTY_GROUP}|${SALES_PHRASE}|${REPEATED_LETTER}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(?!\p{L})`,
+  "giu",
+);
+const DISPUTE_MENTION =
+  /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
 const SUMMARIES = {
   inbound: {
@@ -64,6 +123,7 @@ type GmailMessage = z.infer<typeof gmailHeadersOnlySchema>;
 
 type Envelope = Pick<SalesSummaryRecord, "occurred_at" | "source_url"> & {
   source_event_id: string;
+  subject: string | null;
   copyKey: string;
   isSent: boolean;
   isReply: boolean;
@@ -94,6 +154,7 @@ export type GmailPage = {
  */
 export type EmailActivity = SalesSummaryRecord & {
   source_event_id: string;
+  subject: string | null;
   contact_id: number | null;
 };
 
@@ -101,7 +162,7 @@ export type EmailActivity = SalesSummaryRecord & {
  * Must store the activities through `query`, once per `source_event_id`: the
  * sync cursor moves past them. A held message is delivered again only when a new
  * copy of it arrives. It then lists every participant known so far, which must
- * replace those of the stored item.
+ * replace those of the stored item. Capture itself stores the subjects.
  */
 export type HoldForReview = (
   activities: readonly EmailActivity[],
@@ -143,6 +204,41 @@ const isExcluded = (message: GmailMessage): boolean =>
     BULK_PRECEDENCE.test(value),
   );
 
+/**
+ * A name cannot be told from other words, and a listed word may be a surname, as in "Quick, Jane".
+ * So any letter left outside the known words refuses the subject, also the "s" of "Quick's".
+ */
+const mayNamePatient = (text: string): boolean =>
+  /\p{L}/u.test(text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " "));
+
+const isSafeSubject = (text: string): boolean =>
+  hasVisibleText(text) &&
+  findTextReasons(text).length === 0 &&
+  (SAFE_SUBJECT.test(text) ||
+    (!PATIENT_MENTIONS.some((pattern) => pattern.test(text)) &&
+      !mayNamePatient(text))) &&
+  !(DISPUTE_MENTION.test(text) && /\p{N}/u.test(text));
+
+const lettersAndDigits = (text: string): string =>
+  text.replace(/[^A-Za-z0-9]/g, "");
+
+/** Returns null for a text with other characters, or with letters or digits in a look-alike form. */
+const toPlainText = (raw: string): string | null => {
+  const text = raw.normalize("NFKC");
+  return PLAIN_TEXT.test(text) &&
+    lettersAndDigits(text) === lettersAndDigits(raw)
+    ? text
+    : null;
+};
+
+const readSubject = (message: GmailMessage): string | null => {
+  const [raw] = headerValues(message, "subject");
+  const text = raw ? toPlainText(raw) : null;
+  if (text === null || !isSafeSubject(text)) return null;
+  const subject = text.replace(/\s+/g, " ").slice(0, MAX_SUBJECT_LENGTH).trim();
+  return isSafeSubject(subject) ? subject : null;
+};
+
 const readEnvelope = async (
   { eventKey, payload }: SyncEvent,
   accountId: string,
@@ -157,6 +253,7 @@ const readEnvelope = async (
   const [messageId] = headerValues(message, "message-id");
   return {
     source_event_id: messageId ? await sha256Hex(messageId) : eventKey,
+    subject: readSubject(message),
     copyKey: await sha256Hex(`${accountId}:${message.id}`),
     occurred_at: new Date(message.internalDate).toISOString(),
     source_url: `${MESSAGE_URL_PREFIX}${message.id}`,
@@ -282,8 +379,9 @@ const mergeParticipants = (
 const mergeCopies = (copies: MessageCopy[]): EmailActivity => {
   const [first, ...others] = copies.map(({ activity }) => activity);
   return others.reduce(
-    (merged, { contact_id, participant_ids }) => ({
+    (merged, { subject, contact_id, participant_ids }) => ({
       ...merged,
+      subject: merged.subject ?? subject,
       contact_id: merged.contact_id === contact_id ? contact_id : null,
       participant_ids: mergeParticipants(
         merged.participant_ids,
@@ -343,7 +441,7 @@ const readMessages = async (
   };
 };
 
-/** Turns each eligible message into one activity that holds none of its text or addresses. */
+/** Turns each eligible message into one activity that holds its screened subject but no other text or address. */
 export const translateGmailPage = async (
   page: GmailPage,
   query: Query,
@@ -415,6 +513,7 @@ const capturePage = async (
   }
   const unresolved = outcomes.filter((outcome) => typeof outcome !== "string");
   if (unresolved.length > 0) await holdForReview(unresolved, query);
+  await fillSubjects(messages.map(mergeCopies), query);
   const countOf = (name: "logged" | "already_logged" | "held") =>
     outcomes.filter((outcome) => outcome === name).length;
   return {
