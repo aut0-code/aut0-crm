@@ -3,7 +3,7 @@ import { isSalesSummary } from "../../../src/components/atomic-crm/companies/ven
 import { applyMigrations, createTestDatabase } from "../mcp/testDatabase.ts";
 import { findTextReasons } from "./salesPrivacy.ts";
 
-const MIGRATION = "20270102050000_crm_birth_date_text.sql";
+const MIGRATION = "20270102070000_crm_birth_date_text.sql";
 const SCHEDULING_NOTES_SAVED_EARLIER = [
   "Demo at 2 PT Tue afternoon (01/12/2027)",
   "Demo at 2 PT Tue after lunch (01/12/2027)",
@@ -131,6 +131,8 @@ describe("birth dates in a sales summary", () => {
     "Patient Sun Noon (01/02/2026)",
     "Patient Thu rescheduled (01/02/2026)",
     "Patient Thu with Jane (01/02/2026)",
+    // Known limit: after a short weekday the rule cannot tell "via Teams" from a name.
+    "Demo at 2 PT Tue after lunch via Teams (01/12/2027)",
   ])("refuses %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: false,
@@ -221,6 +223,7 @@ describe("birth dates in a sales summary", () => {
     "Demo at 2 PT Tue confirmed (01/12/2027)",
     "Demo at 2 PT Tue, confirmed with Jane (01/12/2027)",
     "Demo at 2 PT Sun for the billing team (01/10/2027)",
+    "Demo at 2 PT Tuesday after lunch via Teams (01/12/2027)",
   ])("accepts %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: true,
