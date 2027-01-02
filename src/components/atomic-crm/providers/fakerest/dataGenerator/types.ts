@@ -3,6 +3,8 @@ import type {
   Contact,
   ContactNote,
   CrmActivityEvent,
+  CrmCompanyDriveFolder,
+  CrmFile,
   Deal,
   DealNote,
   Sale,
@@ -16,6 +18,8 @@ export interface Db {
   contacts: Contact[];
   contact_notes: ContactNote[];
   crm_activity_events: CrmActivityEvent[];
+  crm_company_drive_folders: CrmCompanyDriveFolder[];
+  crm_files: CrmFile[];
   deals: Deal[];
   deal_notes: DealNote[];
   sales: Sale[];

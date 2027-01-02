@@ -43,7 +43,10 @@ const checkError: AuthProvider["checkError"] = async ({ status }) => {
   if (status === 401) throw new Error("The session has ended");
 };
 
-const saveCall = async ({ isReadRefused = false } = {}) => {
+const saveCall = async ({
+  isReadRefused = false,
+  hasFollowUp = false,
+} = {}) => {
   const logout = vi.fn(async () => undefined);
   const dataProvider = createDataProvider({
     db: createCrmDb({
@@ -71,6 +74,9 @@ const saveCall = async ({ isReadRefused = false } = {}) => {
   const summary = page.getByRole("textbox", { name: "What happened" });
   const readReceipts = recordReceipts();
   await summary.fill(SUMMARY);
+  if (hasFollowUp) {
+    await page.getByRole("checkbox", { name: "Add a follow-up" }).click();
+  }
   await page.getByRole("button", { name: "Save call" }).click();
   return { summary, logout, readReceipts };
 };
@@ -150,5 +156,17 @@ describe("the answer to a saved call", () => {
 
     await expect.poll(readReceipts).toEqual([FAILED]);
     await expect.element(summary).toHaveValue(SUMMARY);
+  });
+
+  it("keeps the form and confirms nothing when the answer has no follow-up", async () => {
+    answerWith([{ event_id: EARLIER_CALL.id, task_id: null, replayed: false }]);
+
+    const { summary, readReceipts } = await saveCall({ hasFollowUp: true });
+
+    await expect.poll(readReceipts).toEqual([FAILED]);
+    await expect.element(summary).toHaveValue(SUMMARY);
+    await expect
+      .element(page.getByRole("textbox", { name: "Follow-up" }))
+      .toHaveValue("Follow up with Ada Lovelace");
   });
 });

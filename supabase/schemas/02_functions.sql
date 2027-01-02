@@ -3907,6 +3907,136 @@ begin
 end;
 $$;
 
+CREATE OR REPLACE FUNCTION "crm_private"."apply_aut0_app_progress"("p_response" "jsonb", "p_expected_customer_id" bigint DEFAULT NULL::bigint) RETURNS TABLE("customer_id" bigint, "app_org_id" "text", "app_progress_seq" bigint, "applied" boolean)
+    LANGUAGE "plpgsql"
+    SET "search_path" TO ''
+    AS $$
+declare
+  v_org_id constant text := p_response ->> 'org_id';
+  v_sequence bigint;
+  v_customer public.crm_customers;
+begin
+  if (
+    crm_private.is_aut0_app_response(p_response)
+    and p_response ->> 'operation' = 'progress' and p_response ->> 'result' = 'succeeded'
+  ) is not true then
+    raise exception using
+      errcode = '22023', message = 'invalid aut0-app progress', hint = 'crm_aut0_app_contract';
+  end if;
+  v_sequence := (p_response ->> 'sequence')::bigint;
+
+  if p_expected_customer_id is null then
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.app_org_id = v_org_id
+    for update;
+    if not found then
+      raise exception using
+        errcode = '22023', message = 'aut0-app org is not linked to a customer', hint = 'crm_aut0_app_org_unknown';
+    end if;
+  else
+    select customer.* into v_customer
+    from public.crm_customers as customer
+    where customer.id = p_expected_customer_id
+    for update;
+    if v_customer.app_org_id is distinct from v_org_id then
+      raise exception using
+        errcode = '22023', message = 'aut0-app progress is for another org', hint = 'crm_aut0_app_org_conflict';
+    end if;
+  end if;
+
+  if v_sequence <= v_customer.app_progress_seq then
+    return query select v_customer.id, v_customer.app_org_id, v_customer.app_progress_seq, false;
+    return;
+  end if;
+
+  perform
+  from public.crm_customer_setups as setup
+  where setup.customer_id = v_customer.id
+  order by setup.id
+  for update;
+  perform
+  from public.crm_customer_setup_requests as request
+  where request.customer_id = v_customer.id and request.kind = 'invite' and request.state = 'succeeded'
+  order by request.id
+  for update;
+
+  update public.crm_customers as customer
+  set app_progress_seq = v_sequence, updated_at = now()
+  where customer.id = v_customer.id;
+
+  update public.crm_customer_setup_requests as request
+  set accepted_at = merged.accepted_at, onboarded_at = merged.onboarded_at, first_used_at = merged.first_used_at
+  from (
+    select
+      invite.id,
+      least(invite.accepted_at, case when person.accepted_at >= invite.requested_at then person.accepted_at end)
+        as accepted_at,
+      least(invite.onboarded_at, case when person.onboarded_at >= invite.requested_at then person.onboarded_at end)
+        as onboarded_at,
+      least(invite.first_used_at, case when person.first_used_at >= invite.requested_at then person.first_used_at end)
+        as first_used_at
+    from jsonb_to_recordset(p_response -> 'progress') as person(
+      contact_id bigint, accepted_at timestamptz, onboarded_at timestamptz, first_used_at timestamptz
+    )
+    join public.crm_customer_setup_requests as invite on invite.contact_id = person.contact_id
+    where invite.customer_id = v_customer.id and invite.kind = 'invite' and invite.state = 'succeeded'
+  ) as merged
+  where request.id = merged.id
+    and (request.accepted_at, request.onboarded_at, request.first_used_at)
+      is distinct from (merged.accepted_at, merged.onboarded_at, merged.first_used_at);
+
+  update public.crm_customer_setups as setup
+  set invited_at = reached.invited_at, accepted_at = reached.accepted_at, onboarded_on = reached.onboarded_on,
+    first_used_on = reached.first_used_on, updated_at = now()
+  from (
+    select
+      invited.id,
+      least(invited.invited_at, min(invite.settled_at)) as invited_at,
+      least(invited.accepted_at, min(invite.accepted_at)) as accepted_at,
+      least(invited.onboarded_on, min((invite.onboarded_at at time zone 'UTC')::date)) as onboarded_on,
+      least(invited.first_used_on, min((invite.first_used_at at time zone 'UTC')::date)) as first_used_on
+    from public.crm_customer_setups as invited
+    join public.crm_customer_setup_requests as invite
+      on invite.setup_id = invited.id and invite.customer_id = invited.customer_id
+    where invited.customer_id = v_customer.id and invite.kind = 'invite' and invite.state = 'succeeded'
+    group by invited.id
+  ) as reached
+  where setup.id = reached.id
+    and (setup.invited_at, setup.accepted_at, setup.onboarded_on, setup.first_used_on)
+      is distinct from (reached.invited_at, reached.accepted_at, reached.onboarded_on, reached.first_used_on);
+
+  return query select v_customer.id, v_customer.app_org_id, v_sequence, true;
+end;
+$$;
+
+CREATE OR REPLACE FUNCTION "public"."record_aut0_app_progress"("p_response" "jsonb") RETURNS TABLE("customer_id" bigint, "app_org_id" "text", "app_progress_seq" bigint, "applied" boolean)
+    LANGUAGE "sql" SECURITY DEFINER
+    SET "search_path" TO ''
+    AS $$
+  select progress.customer_id, progress.app_org_id, progress.app_progress_seq, progress.applied
+  from crm_private.apply_aut0_app_progress(p_response) as progress;
+$$;
+
+CREATE OR REPLACE FUNCTION "crm_private"."derive_customer_setup_milestones"() RETURNS "trigger"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO ''
+    AS $$
+begin
+  select
+    min(invite.settled_at),
+    min(invite.accepted_at),
+    min((invite.onboarded_at at time zone 'UTC')::date),
+    min((invite.first_used_at at time zone 'UTC')::date)
+  into new.invited_at, new.accepted_at, new.onboarded_on, new.first_used_on
+  from public.crm_customer_setup_requests as invite
+  join public.crm_customers as customer on customer.id = invite.customer_id
+  where invite.setup_id = new.id and invite.customer_id = new.customer_id and invite.kind = 'invite'
+    and invite.state = 'succeeded' and customer.app_progress_seq > 0;
+  return new;
+end;
+$$;
+
 -- SECURITY DEFINER: members cannot write customers or requests. Each call returns the customer's current link,
 -- and a pending request is resent under its own id. A key names the customer it linked, and replays only for it.
 CREATE OR REPLACE FUNCTION "public"."execute_customer_setup"("p_request_key" "text", "p_setup_id" bigint, "p_expected_version" integer) RETURNS TABLE("setup_id" bigint, "customer_id" bigint, "link_state" "text", "app_org_id" "text", "request_id" "uuid", "replayed" boolean)

@@ -1,18 +1,38 @@
 import { z } from "../_vendor/esm/zod.js";
-import type { MeetingWindow } from "./calendarTime.ts";
+import {
+  claimChange,
+  type ClaimedChange,
+  type LinkedMeeting,
+} from "./calendarChangeClaim.ts";
+import { resolveMeetingWindow, type MeetingWindow } from "./calendarTime.ts";
 import { CalendarWriteError } from "./calendarWriteError.ts";
+import {
+  LOST_ANSWER,
+  requestIdSchema,
+  settleFailureOfLatestClaim,
+  settleSuccess,
+  storeGoogleEvent,
+  toNoAccess,
+  WRITE_ERRORS,
+  type Failure,
+  type StoredMeetingView,
+  type WriteAccount,
+} from "./calendarWriteStore.ts";
 import type {
   BusyInterval,
   GoogleCalendarClient,
+  GoogleCalendarEvent,
   TimeRange,
 } from "./googleCalendarClient.ts";
 import { GOOGLE_CAPABILITIES } from "./googleCapabilities.ts";
 import { parseAccountEmail } from "./googleConsent.ts";
 import { sha256Hex, type GoogleSyncSink } from "./googleSync.ts";
+import { eventTimeSchema } from "./meetingStore.ts";
 import type { HumanPrincipal } from "./principal.ts";
 
 export * from "./calendarTime.ts";
 export * from "./calendarWriteError.ts";
+export type { StoredMeetingView } from "./calendarWriteStore.ts";
 export * from "./googleCalendarClient.ts";
 
 type Query = Parameters<GoogleSyncSink["processPage"]>[2];
@@ -72,6 +92,7 @@ export type CalendarWriteRequest = {
   addMeet?: boolean;
   meetingId?: number;
   expectedVersion?: number;
+  expectedEtag?: string;
 };
 
 const sortUnique = (ids: readonly number[]): number[] =>
@@ -86,6 +107,7 @@ export const hashCalendarRequest = ({
   addMeet = false,
   meetingId,
   expectedVersion,
+  expectedEtag,
 }: CalendarWriteRequest): Promise<string> =>
   sha256Hex(
     JSON.stringify([
@@ -98,6 +120,7 @@ export const hashCalendarRequest = ({
       addMeet,
       meetingId ?? null,
       expectedVersion ?? null,
+      expectedEtag ?? null,
     ]),
   );
 
@@ -342,4 +365,326 @@ export const checkAvailability = async (
     ),
   ]);
   return { caller, teammates };
+};
+
+const cancelMeetingSchema = z.object({
+  requestId: requestIdSchema,
+  meetingId: z.int().positive(),
+  expectedVersion: z.int().nonnegative(),
+  expectedEtag: z.string().min(1).max(256).optional(),
+});
+const moveMeetingSchema = cancelMeetingSchema.extend({
+  start: z.string(),
+  end: z.string(),
+  timeZone: z.string(),
+});
+
+export type CancelMeetingInput = z.infer<typeof cancelMeetingSchema>;
+export type MoveMeetingInput = z.infer<typeof moveMeetingSchema>;
+
+export type ChangeMeetingResult =
+  /** The meeting is null when its record was deleted after it was changed. */
+  | { outcome: "succeeded"; meeting: StoredMeetingView | null }
+  /** The meeting is no longer the one that the person saw, so Google was not changed. */
+  | { outcome: "conflict"; current: StoredMeetingView | null }
+  /** Google's answer was lost. The same request checks the event before it tries again. */
+  | { outcome: "unknown" };
+
+export type ChangeRequest = CancelMeetingInput &
+  ({ action: "move"; window: MeetingWindow } | { action: "cancel" });
+
+const parseChangeInput = <T>(schema: z.ZodType<T>, input: unknown): T => {
+  const { data } = schema.safeParse(input);
+  if (!data) throw new CalendarWriteError("invalid_request");
+  return data;
+};
+
+const eventDetailsSchema = z.object({
+  organizer: z.object({ email: z.string(), self: z.boolean().optional() }),
+  attendees: z
+    .array(
+      z.object({
+        email: z.string(),
+        self: z.boolean().optional(),
+        resource: z.boolean().optional(),
+      }),
+    )
+    .default([]),
+  attendeesOmitted: z.literal(false).optional(),
+});
+const eventWindowSchema = z.object({
+  start: eventTimeSchema,
+  end: eventTimeSchema,
+});
+
+const hasOnlyAllowedGuests = (
+  event: GoogleCalendarEvent,
+  { accountEmail }: WriteAccount,
+  { allowlist }: CalendarWriteMode,
+): boolean => {
+  if (!allowlist) return true;
+  const { data } = eventDetailsSchema.safeParse(event);
+  return (
+    data !== undefined &&
+    data.attendees.every(({ resource }) => !resource) &&
+    [data.organizer, ...data.attendees]
+      .filter(({ self }) => !self)
+      .map(({ email }) => email.trim().toLowerCase())
+      .every((email) => email === accountEmail || allowlist.includes(email))
+  );
+};
+
+/**
+ * A teammate's copy of the event can give the stored meeting a later version than the
+ * caller's own copy has, so only a later copy is a change that the person did not see.
+ */
+const hasDrifted = (
+  event: GoogleCalendarEvent,
+  { expectedVersion, expectedEtag }: ChangeRequest,
+): boolean =>
+  event.status === "cancelled" ||
+  !(Date.parse(event.updated ?? "") <= expectedVersion) ||
+  (expectedEtag !== undefined && event.etag !== expectedEtag);
+
+const hasWindow = (
+  event: GoogleCalendarEvent,
+  window: MeetingWindow,
+): boolean => {
+  const { data } = eventWindowSchema.safeParse(event);
+  return (["start", "end"] as const).every((edge) => {
+    const time = data?.[edge];
+    return (
+      time !== undefined &&
+      "dateTime" in time &&
+      time.timeZone === window[edge].timeZone &&
+      Date.parse(time.dateTime) === window[edge].utcMs
+    );
+  });
+};
+
+const isAlreadyDone = (
+  event: GoogleCalendarEvent | null,
+  request: ChangeRequest,
+): boolean => {
+  const isGone = event === null || event.status === "cancelled";
+  return request.action === "cancel"
+    ? isGone
+    : !isGone && hasWindow(event, request.window);
+};
+
+type EventRead = { event: GoogleCalendarEvent | null } | Failure;
+
+const readCurrentEvent = async (
+  calendar: GoogleCalendarClient,
+  { account: { accountId }, googleEventId }: LinkedMeeting,
+  stateOnFailure: Failure["state"],
+): Promise<EventRead> => {
+  const result = await calendar
+    .getEvent(accountId, googleEventId)
+    .catch(toNoAccess);
+  switch (result.outcome) {
+    case "found":
+      return { event: result.event };
+    case "not_found":
+      return { event: null };
+    case "unknown":
+      return stateOnFailure === "unknown"
+        ? LOST_ANSWER
+        : {
+            state: stateOnFailure,
+            failureCode: "google_unknown",
+            error: new CalendarWriteError("calendar_unavailable"),
+          };
+    case "rejected":
+      return {
+        state: stateOnFailure,
+        failureCode: result.failureCode,
+        error: new CalendarWriteError(WRITE_ERRORS[result.failureCode]),
+      };
+    case "no_access":
+      return {
+        state: stateOnFailure,
+        failureCode: result.outcome,
+        error: result.error,
+      };
+  }
+};
+
+type ChangeAttempt =
+  | {
+      outcome: "succeeded" | "conflict";
+      event: GoogleCalendarEvent | null;
+    }
+  | Failure;
+
+const sendChange = (
+  calendar: GoogleCalendarClient,
+  { account: { accountId }, googleEventId }: LinkedMeeting,
+  etag: string,
+  request: ChangeRequest,
+) =>
+  request.action === "move"
+    ? calendar.patchEvent(accountId, googleEventId, etag, request.window)
+    : calendar.deleteEvent(accountId, googleEventId, etag);
+
+const attemptChange = async (
+  { mayHaveLanded, target }: ClaimedChange,
+  request: ChangeRequest,
+  mode: CalendarWriteMode,
+  calendar: GoogleCalendarClient,
+): Promise<ChangeAttempt> => {
+  const hasLanded = (event: GoogleCalendarEvent | null): boolean =>
+    mayHaveLanded && isAlreadyDone(event, request);
+  const settleChanged = (event: GoogleCalendarEvent | null): ChangeAttempt => ({
+    outcome: hasLanded(event) ? "succeeded" : "conflict",
+    event,
+  });
+
+  const before = await readCurrentEvent(
+    calendar,
+    target,
+    mayHaveLanded ? "unknown" : "failed",
+  );
+  if ("state" in before) return before;
+  const { event } = before;
+  if (event === null || hasLanded(event) || hasDrifted(event, request)) {
+    return settleChanged(event);
+  }
+  if (!hasOnlyAllowedGuests(event, target.account, mode)) {
+    return {
+      state: "failed",
+      failureCode: "guest_not_allowlisted",
+      error: new CalendarWriteError("guest_not_allowlisted"),
+    };
+  }
+
+  const result = await sendChange(calendar, target, event.etag, request).catch(
+    toNoAccess,
+  );
+  switch (result.outcome) {
+    case "updated":
+      return { outcome: "succeeded", event: result.event };
+    case "deleted": {
+      const after = await readCurrentEvent(calendar, target, "unknown");
+      if ("state" in after) return after;
+      return isAlreadyDone(after.event, request)
+        ? { outcome: "succeeded", event: after.event }
+        : LOST_ANSWER;
+    }
+    case "precondition_failed":
+    case "not_found": {
+      const current = await readCurrentEvent(
+        calendar,
+        target,
+        mayHaveLanded ? "unknown" : "failed",
+      );
+      return "state" in current ? current : settleChanged(current.event);
+    }
+    case "unknown":
+      return LOST_ANSWER;
+    case "rejected":
+      return {
+        state: "failed",
+        failureCode: result.failureCode,
+        error: new CalendarWriteError(WRITE_ERRORS[result.failureCode]),
+      };
+    case "no_access":
+      return {
+        state: "failed",
+        failureCode: result.outcome,
+        error: result.error,
+      };
+  }
+};
+
+const VERSION_CONFLICT: Failure = {
+  state: "failed",
+  failureCode: "version_conflict",
+  error: null,
+};
+
+// If this fails, the claim stays pending, so that a later call reads the event from Google again.
+const storeChangedMeeting = (
+  { outcome, event }: Extract<ChangeAttempt, { outcome: string }>,
+  { claim, target: { account, googleEventId } }: ClaimedChange,
+  actor: CalendarActor,
+  deps: CalendarWriterDeps,
+): Promise<ChangeMeetingResult> =>
+  deps.transaction(async (query) => {
+    const inTransaction = { ...deps, query };
+    const meeting = await storeGoogleEvent(
+      event ?? { id: googleEventId, status: "cancelled" },
+      actor,
+      account,
+      inTransaction,
+    );
+    if (outcome === "conflict") {
+      await settleFailureOfLatestClaim(claim, VERSION_CONFLICT, inTransaction);
+      return { outcome, current: meeting };
+    }
+    await settleSuccess(claim, googleEventId, meeting, inTransaction);
+    return { outcome, meeting };
+  });
+
+const changeMeeting = async (
+  actor: CalendarActor,
+  mode: CalendarWriteMode,
+  request: ChangeRequest,
+  deps: CalendarWriterDeps,
+): Promise<ChangeMeetingResult> => {
+  const claimed = await claimChange(
+    actor,
+    request,
+    await hashCalendarRequest(request),
+    deps,
+  );
+  if ("outcome" in claimed) return claimed;
+  const attempt = await attemptChange(
+    claimed,
+    request,
+    mode,
+    deps.calendarFor("write_calendar"),
+  );
+  if ("outcome" in attempt) {
+    return storeChangedMeeting(attempt, claimed, actor, deps);
+  }
+  await settleFailureOfLatestClaim(claimed.claim, attempt, deps);
+  if (attempt.error !== null) throw attempt.error;
+  return { outcome: "unknown" };
+};
+
+/**
+ * Moves the caller's own meeting and tells its guests. Changes nothing in Google when
+ * the event is no longer the version that the person saw, and returns the current one.
+ */
+export const moveMeeting = async (
+  actor: unknown,
+  input: unknown,
+  deps: CalendarWriterDeps,
+): Promise<ChangeMeetingResult> => {
+  const caller = requireHumanActor(actor);
+  const mode = parseCalendarWriteMode(deps.getEnv);
+  const { start, end, timeZone, ...fields } = parseChangeInput(
+    moveMeetingSchema,
+    input,
+  );
+  const window = resolveMeetingWindow({ start, end, timeZone });
+  return changeMeeting(
+    caller,
+    mode,
+    { ...fields, action: "move", window },
+    deps,
+  );
+};
+
+/** Cancels the caller's own meeting under the same rules as `moveMeeting`. */
+export const cancelMeeting = async (
+  actor: unknown,
+  input: unknown,
+  deps: CalendarWriterDeps,
+): Promise<ChangeMeetingResult> => {
+  const caller = requireHumanActor(actor);
+  const mode = parseCalendarWriteMode(deps.getEnv);
+  const fields = parseChangeInput(cancelMeetingSchema, input);
+  return changeMeeting(caller, mode, { ...fields, action: "cancel" }, deps);
 };

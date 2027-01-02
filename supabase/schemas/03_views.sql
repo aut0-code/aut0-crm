@@ -345,7 +345,12 @@ select
   customer.name_confirmed_at as customer_name_confirmed_at,
   candidates.contact_ids as candidate_contact_ids,
   candidates.contacts as candidate_contacts,
-  invitations.entries as invitations
+  invitations.entries as invitations,
+  customer.app_org_id,
+  customer.app_linked_at,
+  customer.app_progress_seq,
+  setup.accepted_at,
+  invitation_progress.entries as invitation_progress
 from public.crm_customer_setups as setup
 join public.deals as deal on deal.id = setup.deal_id
 left join public.crm_customers as customer on customer.id = setup.customer_id
@@ -394,7 +399,18 @@ cross join lateral (
     limit 1
   ) as latest on true
   where person.contact_id is not null
-) as invitations;
+) as invitations
+cross join lateral (
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'contact_id', request.contact_id,
+    'accepted_at', request.accepted_at,
+    'onboarded_at', request.onboarded_at,
+    'first_used_at', request.first_used_at
+  ) order by request.contact_id), '[]') as entries
+  from public.crm_customer_setup_requests as request
+  where request.setup_id = setup.id and request.customer_id = setup.customer_id and request.kind = 'invite'
+    and request.state = 'succeeded'
+) as invitation_progress;
 
 create or replace view public.contact_timeline with (security_invoker = on) as
 select

@@ -1,5 +1,6 @@
 import { z } from "../_vendor/esm/zod.js";
 import {
+  cancelOpenCopies,
   recordCopy,
   type CopyStatus,
   type MeetingCopy,
@@ -146,6 +147,8 @@ export type CalendarPage = {
   designatedAccounts: readonly string[];
   /** The accounts whose own calendars are synced. Defaults to `designatedAccounts`. */
   syncedCalendars?: readonly string[];
+  /** The stream's account organizes the events, so cancelling one ends it for every account. */
+  isOrganizer?: boolean;
 };
 
 type Outcome =
@@ -848,7 +851,11 @@ const captureEvent = async (
     query,
   );
   if (!recorded) return { outcome: "unchanged", interest: 0 };
-  const { copies } = recorded;
+  const isCancelledForAll =
+    page.isOrganizer && event.data.status === "cancelled";
+  const copies = isCancelledForAll
+    ? await cancelOpenCopies(keys.meeting, recorded.copies, version, query)
+    : recorded.copies;
   const openCopies = copies.filter((copy) => copy.status === "open");
   const newestOpenVersion = Math.max(
     0,

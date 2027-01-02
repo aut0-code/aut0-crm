@@ -50,6 +50,7 @@
 {"region":"tabs","tag":"button","box":[353.69,181,71.97,44],"text":"Contacts 4","font":"500 15px/normal","color":"#52525b"},
 {"region":"tabs","tag":"button","box":[449.66,181,48.86,44],"text":"Deals 2","font":"500 15px/normal","color":"#52525b"},
 {"region":"tabs","tag":"button","box":[522.52,181,51.08,44],"text":"Activity","font":"500 15px/normal","color":"#52525b"},
+{"region":"tabs","tag":"button","box":[597.59,181,42.77,44],"text":"Files 0","font":"500 15px/normal","color":"#52525b"},
 {"region":"contacts","tag":"table","box":[264.64,249,681.61,300],"label":"Contacts at Summit Ortho","background":"#ffffff","border":"1px #e4e4e7","radius":"12px"},
 {"region":"contacts","tag":"th","box":[265.64,250,285.42,42],"text":"Name","font":"500 13px/18.85px","color":"#5f6875","background":"#f4f5f7","padding":"0px 14px"},
 {"region":"contacts","tag":"th","box":[551.06,250,149.5,42],"text":"Reach","font":"500 13px/18.85px","color":"#5f6875","background":"#f4f5f7","padding":"0px 14px"},

@@ -162,6 +162,11 @@ create or replace trigger keep_customer_setup_followup
     before delete on public.contacts
     for each row execute function crm_private.keep_customer_setup_followup();
 
+create or replace trigger derive_customer_setup_milestones
+    before update of customer_id on public.crm_customer_setups
+    for each row when (old.customer_id is distinct from new.customer_id)
+    execute function crm_private.derive_customer_setup_milestones();
+
 create or replace trigger reconcile_customer_setup
     after update on public.deals
     for each row
