@@ -14,13 +14,17 @@ import {
 import type { HumanPrincipal, Principal } from "../_shared/principal.ts";
 import { findTextReasons, hasVisibleText } from "../_shared/salesPrivacy.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
-import { sql } from "../_vendor/esm/kysely.js";
+import { type RawBuilder, sql } from "../_vendor/esm/kysely.js";
 import { z } from "../_vendor/esm/zod.js";
 
 const MAX_BODY_LENGTH = 1024;
 const MAX_LINK_LENGTH = 1200;
 const REQUEST_TIMEOUT_MS = 10_000;
-const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files/";
+const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
+const FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
+const DEFAULT_FOLDER_NAME = "Folder";
+const MAX_FOLDER_NAME_LENGTH = 200;
+const LINE_OR_CONTROL_CHAR = /[\p{Cc}\u2028\u2029]/u;
 const FILE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const FILE_LINK = /^https:\/\/(docs|drive)\.google\.com\/[^\s\p{Cc}\\]+$/u;
 // The extensions that crm_private.attach_crm_file removes when they fit the file type.
@@ -33,6 +37,10 @@ const GOOGLE_DRIVE_ERRORS = {
   file_unavailable: [404, "You cannot open this Google Drive file"],
   link_refused: [422, "This file has no Google Drive link"],
   company_not_found: [404, "The company was not found"],
+  folder_pending: [
+    409,
+    "Another teammate is already creating this company's Drive folder",
+  ],
   internal_error: [500, "The Drive request could not be processed"],
 } as const satisfies Record<string, readonly [number, string]>;
 
@@ -71,9 +79,16 @@ const attachSchema = z.strictObject({
   contact_id: recordIdSchema.optional(),
 });
 
+const createFolderSchema = z.strictObject({
+  action: z.literal("create_folder"),
+  account_email: z.string(),
+  company_id: recordIdSchema,
+});
+
 const commandSchema = z.discriminatedUnion("action", [
   pickerTokenSchema,
   attachSchema,
+  createFolderSchema,
 ]);
 
 const driveFileSchema = z.object({
@@ -84,8 +99,24 @@ const driveFileSchema = z.object({
   trashed: z.boolean(),
 });
 
+const DRIVE_FILE_PARAMS = {
+  fields: Object.keys(driveFileSchema.shape).join(","),
+  supportsAllDrives: "true",
+};
+
+const generatedIdsSchema = z.object({
+  ids: z.array(z.string().regex(FILE_ID)).min(1),
+});
+
 type AttachCommand = z.infer<typeof attachSchema>;
+type CreateFolderCommand = z.infer<typeof createFolderSchema>;
 type DriveFile = z.infer<typeof driveFileSchema> & { webViewLink: string };
+
+type CompanyFolder = {
+  google_file_id: string;
+  owner_account_id: string;
+  status: "pending" | "created";
+};
 
 const parseCommand = async (req: Request) => {
   const text = await req.text();
@@ -104,62 +135,81 @@ type GoogleDriveDeps = {
   fetch: typeof fetch;
 };
 
-const requestFile = async (
-  fileId: string,
+type DriveRequest = {
+  path?: string;
+  params: Record<string, string>;
+  body?: object;
+};
+type DriveResponse = { status: number; body: string };
+type DriveSession = {
+  accountId: string;
+  send: (request: DriveRequest) => Promise<DriveResponse>;
+};
+
+const requestDrive = async (
+  { path = "", params, body }: DriveRequest,
   accessToken: string,
   { fetch }: GoogleDriveDeps,
-): Promise<{ status: number; body: string }> => {
-  const url = new URL(fileId, DRIVE_FILES_URL);
-  url.search = new URLSearchParams({
-    fields: Object.keys(driveFileSchema.shape).join(","),
-    supportsAllDrives: "true",
-  }).toString();
+): Promise<DriveResponse> => {
+  const headers = { Authorization: `Bearer ${accessToken}` };
   try {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await fetch(
+      `${DRIVE_FILES_URL}${path}?${new URLSearchParams(params)}`,
+      {
+        ...(body
+          ? {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }
+          : { headers }),
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+    );
     return { status: response.status, body: await response.text() };
   } catch {
     throw new GoogleConsentError("provider_error");
   }
 };
 
-const parseFile = (body: string) => {
+const openDriveSession = async (
+  person: HumanPrincipal,
+  accountEmail: string,
+  deps: GoogleDriveDeps,
+): Promise<DriveSession> => {
+  const consentDeps = deps.getConsentDeps();
+  const getAccess = (rejectedAccessToken?: string) =>
+    getOwnGoogleAccess(person, accountEmail, "files", consentDeps, {
+      rejectedAccessToken,
+    });
+
+  let access = await getAccess();
+  let hasRefreshed = false;
+  return {
+    accountId: access.accountId,
+    send: async (request) => {
+      const response = await requestDrive(request, access.accessToken, deps);
+      if (response.status !== 401 || hasRefreshed) return response;
+      hasRefreshed = true;
+      access = await getAccess(access.accessToken);
+      return requestDrive(request, access.accessToken, deps);
+    },
+  };
+};
+
+const readDriveFile = ({ send }: DriveSession, fileId: string) =>
+  send({ path: `/${fileId}`, params: DRIVE_FILE_PARAMS });
+
+const parseAnswer = <T>(schema: z.ZodType<T>, body: string): T => {
   try {
-    return driveFileSchema.parse(JSON.parse(body));
+    return schema.parse(JSON.parse(body));
   } catch {
     throw new GoogleConsentError("provider_error");
   }
 };
 
-const readPickedFile = async (
-  person: HumanPrincipal,
-  { account_email, file_id }: AttachCommand,
-  deps: GoogleDriveDeps,
-): Promise<{ accountId: string; file: DriveFile }> => {
-  const consentDeps = deps.getConsentDeps();
-  const getAccess = (rejectedAccessToken?: string) =>
-    getOwnGoogleAccess(person, account_email, "files", consentDeps, {
-      rejectedAccessToken,
-    });
-
-  const { accountId, accessToken } = await getAccess();
-  let response = await requestFile(file_id, accessToken, deps);
-  if (response.status === 401) {
-    const refreshed = await getAccess(accessToken);
-    response = await requestFile(file_id, refreshed.accessToken, deps);
-  }
-  if (response.status === 403 || response.status === 404) {
-    throw new GoogleDriveError("file_unavailable");
-  }
-  if (response.status !== 200) throw new GoogleConsentError("provider_error");
-
-  const { webViewLink, ...file } = parseFile(response.body);
-  if (file.trashed || file.id !== file_id) {
-    throw new GoogleDriveError("file_unavailable");
-  }
+const requireDriveLink = (webViewLink: string | undefined): string => {
   if (
     !webViewLink ||
     webViewLink.length > MAX_LINK_LENGTH ||
@@ -167,7 +217,24 @@ const readPickedFile = async (
   ) {
     throw new GoogleDriveError("link_refused");
   }
-  return { accountId, file: { ...file, webViewLink } };
+  return webViewLink;
+};
+
+const readPickedFile = async (
+  session: DriveSession,
+  fileId: string,
+): Promise<DriveFile> => {
+  const response = await readDriveFile(session, fileId);
+  if (response.status === 403 || response.status === 404) {
+    throw new GoogleDriveError("file_unavailable");
+  }
+  if (response.status !== 200) throw new GoogleConsentError("provider_error");
+
+  const file = parseAnswer(driveFileSchema, response.body);
+  if (file.trashed || file.id !== fileId) {
+    throw new GoogleDriveError("file_unavailable");
+  }
+  return { ...file, webViewLink: requireDriveLink(file.webViewLink) };
 };
 
 const toStoreError = (error: unknown): Error => {
@@ -181,8 +248,21 @@ const toStoreError = (error: unknown): Error => {
       return new GoogleDriveError("invalid_input");
     case "crm_file_account_forbidden":
       return new GoogleConsentError("capability_missing");
+    case "crm_folder_pending_other_account":
+      return new GoogleDriveError("folder_pending");
     default:
       return new GoogleDriveError("internal_error");
+  }
+};
+
+const runStoreQuery = async <T>(query: RawBuilder<T>): Promise<T> => {
+  try {
+    const { rows } = await db
+      .transaction()
+      .execute((trx) => query.execute(trx));
+    return rows[0];
+  } catch (error) {
+    throw toStoreError(error);
   }
 };
 
@@ -200,22 +280,108 @@ const attachFile = async (
   command: AttachCommand,
   deps: GoogleDriveDeps,
 ): Promise<object> => {
-  const { accountId, file } = await readPickedFile(person, command, deps);
+  const session = await openDriveSession(person, command.account_email, deps);
+  const file = await readPickedFile(session, command.file_id);
   const { company_id, deal_id = null, contact_id = null } = command;
-  try {
-    const { rows } = await db.transaction().execute((trx) =>
-      sql<{ file: object }>`
-        select to_jsonb(attached) - 'fixture_run_id' as file
-        from crm_private.attach_crm_file(
-          ${person.saleId}, ${accountId}, ${company_id}, ${deal_id}, ${contact_id},
-          ${file.id}, ${toStorableName(file.name)}, ${file.mimeType}, ${file.webViewLink}
-        ) as attached
-      `.execute(trx),
-    );
-    return rows[0].file;
-  } catch (error) {
-    throw toStoreError(error);
+  const stored = await runStoreQuery(sql<{ file: object }>`
+    select to_jsonb(attached) - 'fixture_run_id' as file
+    from crm_private.attach_crm_file(
+      ${person.saleId}, ${session.accountId}, ${company_id}, ${deal_id}, ${contact_id},
+      ${file.id}, ${toStorableName(file.name)}, ${file.mimeType}, ${file.webViewLink}
+    ) as attached
+  `);
+  return stored.file;
+};
+
+const toFolderName = (companyName: string): string => {
+  const name = companyName.trim();
+  return name.length <= MAX_FOLDER_NAME_LENGTH &&
+    !LINE_OR_CONTROL_CHAR.test(name) &&
+    hasVisibleText(name) &&
+    findTextReasons(name).length === 0
+    ? name
+    : DEFAULT_FOLDER_NAME;
+};
+
+const generateFolderId = async ({ send }: DriveSession): Promise<string> => {
+  const response = await send({
+    path: "/generateIds",
+    params: { count: "1", space: "drive" },
+  });
+  if (response.status !== 200) throw new GoogleConsentError("provider_error");
+  return parseAnswer(generatedIdsSchema, response.body).ids[0];
+};
+
+const ensureDriveFolder = async (
+  session: DriveSession,
+  folderId: string,
+  name: string,
+): Promise<string> => {
+  const created = await session.send({
+    params: DRIVE_FILE_PARAMS,
+    body: { id: folderId, name, mimeType: FOLDER_MIME_TYPE },
+  });
+  const response =
+    created.status === 409 ? await readDriveFile(session, folderId) : created;
+  if (response.status !== 200) throw new GoogleConsentError("provider_error");
+
+  const folder = parseAnswer(driveFileSchema, response.body);
+  if (
+    folder.id !== folderId ||
+    folder.trashed ||
+    folder.mimeType !== FOLDER_MIME_TYPE
+  ) {
+    throw new GoogleConsentError("provider_error");
   }
+  return requireDriveLink(folder.webViewLink);
+};
+
+const createFolder = async (
+  person: HumanPrincipal,
+  { account_email, company_id }: CreateFolderCommand,
+  deps: GoogleDriveDeps,
+): Promise<CompanyFolder> => {
+  const session = await openDriveSession(person, account_email, deps);
+  const { saleId } = person;
+  const { accountId } = session;
+
+  const { context } = await runStoreQuery(sql<{
+    context: { company_name: string; folder: CompanyFolder | null };
+  }>`
+    select crm_private.get_company_drive_folder_context(
+      ${saleId}, ${accountId}, ${company_id}
+    ) as context
+  `);
+
+  const reserveFolder = async () => {
+    const folderId = await generateFolderId(session);
+    const reserved = await runStoreQuery(sql<{ folder: CompanyFolder }>`
+      select to_jsonb(reserved) - 'fixture_run_id' as folder
+      from crm_private.reserve_company_drive_folder(
+        ${saleId}, ${accountId}, ${company_id}, ${folderId}
+      ) as reserved
+    `);
+    return reserved.folder;
+  };
+  const folder = context.folder ?? (await reserveFolder());
+  if (folder.status === "created") return folder;
+  if (folder.owner_account_id !== accountId) {
+    throw new GoogleDriveError("folder_pending");
+  }
+
+  const folderId = folder.google_file_id;
+  const webViewLink = await ensureDriveFolder(
+    session,
+    folderId,
+    toFolderName(context.company_name),
+  );
+  const completed = await runStoreQuery(sql<{ folder: CompanyFolder }>`
+    select to_jsonb(completed) - 'fixture_run_id' as folder
+    from crm_private.complete_company_drive_folder(
+      ${saleId}, ${accountId}, ${company_id}, ${folderId}, ${webViewLink}
+    ) as completed
+  `);
+  return completed.folder;
 };
 
 const runCommand = async (
@@ -234,6 +400,8 @@ const runCommand = async (
       );
     case "attach":
       return attachFile(principal, command, deps);
+    case "create_folder":
+      return createFolder(principal, command, deps);
   }
 };
 

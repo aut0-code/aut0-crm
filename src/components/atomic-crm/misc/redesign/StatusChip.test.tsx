@@ -15,6 +15,9 @@ const CHIPS = [
   { meaning: "pending", label: "Pending", tone: "violet", icon: "clock" },
   { meaning: "approved", label: "Approved", tone: "green", icon: "check" },
   { meaning: "rejected", label: "Rejected", tone: "grey", icon: "x" },
+  { meaning: "draft", label: "Draft", tone: "grey", icon: "pencil" },
+  { meaning: "running", label: "Running", tone: "blue", icon: "send" },
+  { meaning: "paused", label: "Paused", tone: "orange", icon: "pause" },
   { meaning: "interested", label: "Interested", tone: "blue", icon: "reply" },
   {
     meaning: "meeting-accepted",
