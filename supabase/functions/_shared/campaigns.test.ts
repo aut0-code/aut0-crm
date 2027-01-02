@@ -868,17 +868,50 @@ describe("campaign lifecycle", () => {
     }
   });
 
-  it("refuses a start by an agent account marked only by its CRM role and by a service caller acting for an agent", async () => {
-    await database.exec(`
-      ${seedStatus("approved")}
-      update auth.users set raw_app_meta_data = '{"crm_role": "agent"}' where id = '${MEMBER}'`);
-
-    await become("authenticated", MEMBER);
-    expect(await failureOf(act("start"))).toEqual(AGENT_FORBIDDEN);
-
+  const MARKED_BY_ROLE = `update auth.users set raw_app_meta_data = '{"crm_role": "agent"}' where id = '${MEMBER}';`;
+  const becomeServiceAgent = async () => {
     await become("service_role");
     await database.exec("set local crm.audit_actor_type = 'agent'");
-    expect(await failureOf(act("start"))).toEqual(AGENT_FORBIDDEN);
+  };
+
+  it.each([
+    ["an agent session", "", () => become("authenticated", MEMBER, AGENT)],
+    [
+      "an agent account marked only by its CRM role",
+      MARKED_BY_ROLE,
+      () => become("authenticated", MEMBER),
+    ],
+    ["a service caller acting for an agent", "", becomeServiceAgent],
+  ])(
+    "%s can neither start nor resume a campaign, whatever its status",
+    async (_caller, setup, becomeAgent) => {
+      await database.exec(setup);
+
+      for (const status of STATUSES)
+        for (const action of ["start", "resume"]) {
+          await database.exec(`reset role; ${seedStatus(status)}`);
+          await becomeAgent();
+          expect({
+            status,
+            action,
+            failure: await failureOf(act(action)),
+          }).toEqual({ status, action, failure: AGENT_FORBIDDEN });
+          expect((await campaignState()).status).toBe(status);
+        }
+    },
+  );
+
+  it("names the status problem to a human who starts or resumes a draft, and hides another run's campaign from an agent", async () => {
+    await database.exec(seedStatus("draft"));
+
+    await become("authenticated", MEMBER);
+    for (const action of ["start", "resume"])
+      expect(await failureOf(act(action))).toEqual(STATUS_INVALID);
+
+    await become("authenticated", MEMBER, AGENT);
+    expect(await failureOf(act("pause"))).toEqual(STATUS_INVALID);
+    for (const action of ["start", "resume"])
+      expect(await failureOf(act(action, RUN_CAMPAIGN))).toEqual(NOT_FOUND);
   });
 
   it("a human starts, pauses, resumes and finishes a campaign, and an agent may pause and withdraw", async () => {
@@ -1281,6 +1314,82 @@ describe("campaign lifecycle", () => {
       });
     }
   });
+
+  it.each([
+    [
+      "an agent session",
+      "",
+      () => become("authenticated", MEMBER, AGENT),
+      { actor_type: "agent", actor_id: MEMBER },
+    ],
+    [
+      "an agent account marked only by its CRM role",
+      MARKED_BY_ROLE,
+      () => become("authenticated", MEMBER),
+      { actor_type: "agent", actor_id: MEMBER },
+    ],
+    [
+      "a service caller acting for an agent",
+      "",
+      becomeServiceAgent,
+      { actor_type: "agent", actor_id: "system" },
+    ],
+  ])(
+    "%s can describe a campaign but not set its inboxes or sending settings",
+    async (_caller, setup, becomeAgent, preparer) => {
+      await database.exec(`${APPROVED} ${setup}`);
+      const savedCampaigns = async () => {
+        await database.exec("reset role");
+        return rowsOf("select * from public.crm_campaigns order by id");
+      };
+      const before = await savedCampaigns();
+      await becomeAgent();
+
+      for (const setting of [
+        { sending_account_ids: [inboxId(SECOND_INBOX)] },
+        { sending_account_ids: [] },
+        { start_date: "2027-03-01" },
+        { daily_new_people: 30 },
+        { daily_new_people: 20 },
+        { daily_new_people: "many" },
+        { sending_start_hour: 8 },
+        { sending_end_hour: 18 },
+        { time_zone: "Europe/Paris" },
+        { time_zone: "Mars/Olympus" },
+        { postal_address: "2 Synthetic Way" },
+        { unsubscribe_line: null },
+      ])
+        for (const target of [
+          { id: CAMPAIGN, name: "Renamed" },
+          { name: "New", audience_filter: {} },
+        ]) {
+          const settings = { ...target, ...setting };
+          expect({
+            settings,
+            failure: await failureOf(save(settings)),
+          }).toEqual({ settings, failure: AGENT_FORBIDDEN });
+        }
+      expect(await savedCampaigns()).toEqual(before);
+
+      await becomeAgent();
+      await database.exec(
+        save({ id: CAMPAIGN, name: "Renamed", goal: "Book a call" }),
+      );
+      const [renamed] = await savedCampaigns();
+      expect(renamed).toEqual({
+        ...before[0],
+        name: "Renamed",
+        goal: "Book a call",
+        updated_at: expect.any(Date),
+      });
+      expect(
+        await rowsOf(
+          `select actor_type, actor_id from public.crm_campaign_preparers
+           where campaign_id = ${CAMPAIGN} and actor_type <> 'human'`,
+        ),
+      ).toEqual([preparer]);
+    },
+  );
 
   it("a submitted campaign keeps its whole schedule, and a draft can clear it", async () => {
     await database.exec(APPROVED);
@@ -2106,6 +2215,118 @@ describe("campaign lifecycle", () => {
     expect(await campaignState()).toEqual({
       ...NEEDS_APPROVAL,
       status: "rejected",
+    });
+  });
+
+  describe("versions", () => {
+    const readVersion = async (campaign = CAMPAIGN) =>
+      (
+        await rowsOf(`select public.campaign_version(${campaign}) as version`)
+      )[0].version as string;
+    const assertVersion = (version: string | null, campaign = CAMPAIGN) =>
+      `select public.assert_campaign_version(${campaign}, ${version === null ? "null" : `'${version}'`});`;
+
+    it("refuses a version that any change made stale and gives the current one", async () => {
+      await database.exec(TWO_STEP_CAMPAIGN);
+      await become("authenticated", MEMBER);
+      let seen = await readVersion();
+      expect(seen).toMatch(/^[0-9a-f]{64}$/);
+
+      for (const change of [
+        save({ id: CAMPAIGN, name: "Renamed" }),
+        save({ id: CAMPAIGN, sending_end_hour: 18 }),
+        setMessages([message({ body: "Changed" })]),
+        setAddress("desk@example.test"),
+        submit,
+        act("withdraw"),
+        remove(CAMPAIGN),
+      ]) {
+        expect(await failureOf(assertVersion(seen))).toBeNull();
+
+        await database.exec(change);
+
+        const current = await readVersion();
+        expect({
+          change,
+          failure: await failureOf(assertVersion(seen)),
+        }).toEqual({
+          change,
+          failure: {
+            code: "40001",
+            hint: "crm_campaign_version_stale",
+            detail: current,
+          },
+        });
+        expect(current).not.toBe(seen);
+        seen = current;
+      }
+    });
+
+    it("keeps the version across repeated saves, session time zones and read-only reads", async () => {
+      await become("authenticated", MEMBER);
+      await database.exec(save({ id: CAMPAIGN, name: "Renamed" }));
+      const version = await readVersion();
+
+      await database.exec("reset role; savepoint later");
+      await database.exec(
+        `update public.crm_campaigns set updated_at = now() + interval '1 hour' where id = ${CAMPAIGN};
+         set local time zone 'Asia/Tokyo'`,
+      );
+      await become("authenticated", MEMBER);
+      expect(await readVersion()).toBe(version);
+
+      await database.exec("set transaction read only");
+      expect(await readVersion()).toBe(version);
+    });
+
+    it("refuses a missing version, a campaign outside the scope and a caller who is not signed in", async () => {
+      await become("authenticated", MEMBER);
+      for (const missing of [null, "", " "])
+        expect(await failureOf(assertVersion(missing))).toEqual(INVALID);
+      for (const call of [
+        `select public.campaign_version(${RUN_CAMPAIGN})`,
+        assertVersion(HASH, RUN_CAMPAIGN),
+      ])
+        expect({ call, failure: await failureOf(call) }).toEqual({
+          call,
+          failure: NOT_FOUND,
+        });
+
+      for (const [role, userId] of [["anon"], ["authenticated", NON_MEMBER]]) {
+        await become(role, userId);
+        for (const call of [
+          `select public.campaign_version(${CAMPAIGN})`,
+          assertVersion(HASH),
+        ])
+          expect({ role, call, code: await codeOf(call) }).toEqual({
+            role,
+            call,
+            code: "42501",
+          });
+      }
+    });
+
+    it("a request key keeps the campaign it made", async () => {
+      await become("authenticated", MEMBER);
+      const claim = () =>
+        rowsOf(`
+          select replayed, result_entity_type, result_entity_id
+          from crm_private.claim_request_key('save_campaign', 'synthetic-key', '${HASH}')`);
+      const complete = (entityType: string) =>
+        `select crm_private.complete_request_key(
+          'save_campaign', 'synthetic-key', '${HASH}', '${entityType}', ${CAMPAIGN}, gen_random_uuid());`;
+      expect((await claim())[0].replayed).toBe(false);
+      expect(await codeOf(complete("campaigns"))).toBe("22023");
+
+      await database.exec(complete("crm_campaigns"));
+
+      expect(await claim()).toEqual([
+        {
+          replayed: true,
+          result_entity_type: "crm_campaigns",
+          result_entity_id: CAMPAIGN,
+        },
+      ]);
     });
   });
 });
