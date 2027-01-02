@@ -16,17 +16,18 @@ What a client may do comes from the CRM account it signs in with, not from the c
 }
 ```
 
-| `crm_scopes`                | Tools                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `["crm:read"]`              | `find_prospects`, `read_timeline`, `list_tasks`, `display_task_list`, `read_outreach_draft`                  |
-| `["crm:read", "crm:edit"]`  | The same, and `save_prospect`, `log_activity`, `manage_opportunity`, `prepare_outreach`, `complete_task`     |
+| `crm_scopes`                | Tools                                                                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `["crm:read"]`              | `find_prospects`, `read_timeline`, `list_tasks`, `display_task_list`, `read_outreach_draft`, `preview_campaign_audience`, `read_campaign`                 |
+| `["crm:read", "crm:edit"]`  | The same, and `save_prospect`, `log_activity`, `manage_opportunity`, `prepare_outreach`, `prepare_campaign`, `complete_task`                              |
 
 - Start with `crm:read`. Add `crm:edit` only to a client that must write.
 - `crm:edit` alone cannot connect.
 - No scope approves or sends outreach. There is no tool for it, and the database refuses an agent account. A designated human approver decides in the CRM.
+- No scope approves, starts, resumes or sends a campaign, or changes its inboxes or sending settings. There is no tool for it, and the database refuses an agent account. A person does it in the CRM.
 - Do not connect an agent with a teammate's account: it would get that person's rights.
 
-IDs belong to the CRM, not to the client. A provider, deal, activity, task or draft has the same ID for every client that may read it.
+IDs belong to the CRM, not to the client. A provider, deal, activity, task, draft or campaign has the same ID for every client that may read it.
 
 ## Connect Grok
 
@@ -75,6 +76,7 @@ The [user guide](../doc/src/content/docs/users/mcp-server.mdx) covers Claude.ai 
 ## Working rules for both
 
 - Choose a `request_key` for each write. After a timeout, send the same key and input again: `replayed: true` means the first call had saved it.
+- To change a campaign, pass the `version` you last read as `expected_version`. If someone changed the campaign since, the call is refused and names the current version: read the campaign again, then use a new `request_key`.
 - When `find_prospects` returns `ambiguous: true`, ask the user. A shared office address never tells which doctor it reached.
 - One deal is one possible agreement. To put a second doctor on it, log their interest, then use `link_participant` with their own deal as `from_deal_id`.
 
@@ -91,7 +93,7 @@ It loads the committed MCP function on a throwaway in-process Postgres with the 
 
 1. The Grok-family client (`crm:read`, `crm:edit`) lists the tools, finds two doctors who share an office, logs the same interest twice, puts both doctors on one agreement, logs a call with a follow-up, and prepares a draft.
 2. The Claude-family client (`crm:read`) reads the same IDs and gets no edit tool.
-3. Both try to approve the draft, through MCP and directly in the database. Both are refused.
+3. Both try to approve the draft, through MCP and directly in the database. Both are refused. Neither gets a tool that approves, starts or sends a campaign, or changes its inboxes or sending settings.
 4. The run copies the database and reads the records and counts there with plain SQL, without MCP.
 5. A synthetic human approver approves the same revision, which shows that step 3 was refused because of who asked. No delivery is recorded.
 

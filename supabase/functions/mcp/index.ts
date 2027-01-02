@@ -30,12 +30,7 @@ import {
 import { renderTaskListHtml, TASK_LIST_UI_URI } from "./taskListUi.ts";
 import { errorMessage, logToolError, toolError } from "./toolErrors.ts";
 import { completeTask } from "./tools/completeTask.ts";
-import { findProspects } from "./tools/findProspects.ts";
-import { logActivity } from "./tools/logActivity.ts";
-import { manageOpportunity } from "./tools/manageOpportunity.ts";
-import { prepareOutreach, readOutreachDraft } from "./tools/prepareOutreach.ts";
-import { readTimeline } from "./tools/readTimeline.ts";
-import { saveProspect } from "./tools/saveProspect.ts";
+import { CRM_TOOLS } from "./tools/index.ts";
 
 const CRM_BASE_URL = (Deno.env.get("CRM_BASE_URL") ?? "").replace(/\/$/, "");
 
@@ -214,18 +209,7 @@ Each task should include at least: id (required), text, type, due_date, done_dat
   },
 };
 
-const TOOLS: McpTool[] = [
-  listTasks,
-  displayTaskList,
-  completeTask,
-  findProspects,
-  saveProspect,
-  logActivity,
-  manageOpportunity,
-  prepareOutreach,
-  readOutreachDraft,
-  readTimeline,
-];
+const TOOLS: McpTool[] = [listTasks, displayTaskList, ...CRM_TOOLS];
 
 // --- MCP Server Factory ---
 

@@ -9,13 +9,7 @@ import {
   type CrmTool,
   type ToolAction,
 } from "./registry.ts";
-import { completeTask } from "./tools/completeTask.ts";
-import { findProspects } from "./tools/findProspects.ts";
-import { logActivity } from "./tools/logActivity.ts";
-import { manageOpportunity } from "./tools/manageOpportunity.ts";
-import { prepareOutreach, readOutreachDraft } from "./tools/prepareOutreach.ts";
-import { readTimeline } from "./tools/readTimeline.ts";
-import { saveProspect } from "./tools/saveProspect.ts";
+import { CRM_TOOLS } from "./tools/index.ts";
 
 type Handler = () => string;
 
@@ -44,14 +38,17 @@ const TOOLS = [
 ];
 
 const ALL_CRM_TOOLS = [
+  "complete_task",
   "find_prospects",
   "save_prospect",
   "log_activity",
   "manage_opportunity",
   "prepare_outreach",
   "read_outreach_draft",
+  "preview_campaign_audience",
+  "prepare_campaign",
+  "read_campaign",
   "read_timeline",
-  "complete_task",
 ];
 
 const createPrincipal = (
@@ -96,7 +93,7 @@ const register = (tools: TestTool[], principal: Principal) => {
 
 describe("MCP tool registry", () => {
   it("identifies the catalog that no longer has SQL tools", () => {
-    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.5.0"]);
+    expect([SERVER_NAME, CATALOG_VERSION]).toEqual(["aut0-crm", "2.6.0"]);
   });
 
   it.each([
@@ -137,37 +134,33 @@ describe("MCP tool registry", () => {
     [
       "a read-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:read"] }),
-      ["find_prospects", "read_outreach_draft", "read_timeline"],
+      [
+        "find_prospects",
+        "read_outreach_draft",
+        "preview_campaign_audience",
+        "read_campaign",
+        "read_timeline",
+      ],
     ],
     [
       "an edit-only agent",
       createPrincipal({ kind: "agent", scopes: ["crm:edit"] }),
       [
+        "complete_task",
         "save_prospect",
         "log_activity",
         "manage_opportunity",
         "prepare_outreach",
-        "complete_task",
+        "prepare_campaign",
       ],
     ],
   ])("offers %s the CRM tools they may use", (_label, principal, names) => {
     const server = { registerTool: vi.fn() };
 
-    registerCrmTools(
-      server as never,
-      [
-        findProspects,
-        saveProspect,
-        logActivity,
-        manageOpportunity,
-        prepareOutreach,
-        readOutreachDraft,
-        readTimeline,
-        completeTask,
-      ],
-      principal,
-      { postgres: {} as never, userId: principal.userId },
-    );
+    registerCrmTools(server as never, CRM_TOOLS, principal, {
+      postgres: {} as never,
+      userId: principal.userId,
+    });
 
     expect(server.registerTool.mock.calls.map(([name]) => name)).toEqual(names);
   });
