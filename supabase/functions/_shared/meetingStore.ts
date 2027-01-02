@@ -64,7 +64,8 @@ type Schedule = {
   startsAt: number;
   endsAt: number;
   timeZone: string | null;
-  status: "confirmed" | "tentative" | "cancelled";
+  /** The event's own status, which a cancelled meeting gets back when it opens again. */
+  openStatus: "confirmed" | "tentative";
 };
 
 type Content = {
@@ -80,10 +81,11 @@ type MeetingRecord = {
   ownerId: number;
   version: number;
   schedule: Schedule;
+  isCancelled: boolean;
   content: Content | null;
 };
 
-type StoredRecord = Omit<MeetingRecord, "content"> & {
+type StoredRecord = Omit<MeetingRecord, "content" | "isCancelled"> & {
   guests: readonly GuestRow[];
 };
 
@@ -130,7 +132,7 @@ const readSchedule = (payload: unknown): Schedule | null => {
     endsAt: Math.max(startsAt, toEpoch(event.end)),
     timeZone:
       "date" in event.start ? null : toStoredTimeZone(event.start.timeZone),
-    status: event.status === "tentative" ? "tentative" : "confirmed",
+    openStatus: event.status === "tentative" ? "tentative" : "confirmed",
   };
 };
 
@@ -162,8 +164,8 @@ const loadRecord = async (
   query: Query,
 ): Promise<StoredRecord | null> => {
   const { rows } = await query(
-    `select owner_sales_id::float8 as "ownerId", source_version::float8 as version, status,
-       time_zone as "timeZone",
+    `select owner_sales_id::float8 as "ownerId", source_version::float8 as version,
+       open_status as "openStatus", time_zone as "timeZone",
        (extract(epoch from starts_at) * 1000)::float8 as "startsAt",
        (extract(epoch from ends_at) * 1000)::float8 as "endsAt",
        (
@@ -231,20 +233,27 @@ const pickOwner = (
     : stored.ownerId;
 };
 
-/** A busy block loses the outcome, because it can have none. */
+/** Leaves the outcome alone, because a person entered it. */
 const saveRecord = async (
-  { meetingKey, ownerId, version, schedule, content }: MeetingRecord,
+  {
+    meetingKey,
+    ownerId,
+    version,
+    schedule,
+    isCancelled,
+    content,
+  }: MeetingRecord,
   query: Query,
 ): Promise<number> => {
   const { rows } = await query(
-    `insert into public.crm_meetings as stored (
+    `insert into public.crm_meetings (
        fixture_run_id, meeting_key, owner_sales_id, source_version, starts_at, ends_at, time_zone, is_all_day,
-       status, kind, title, meet_url, calendar_url, organizer_side
+       status, kind, title, meet_url, calendar_url, organizer_side, open_status
      ) values (
        crm_private.current_fixture_run_id(), $1, $2::bigint, $3::bigint,
        to_timestamp($4::float8 / 1000), to_timestamp($5::float8 / 1000), $6::text, $6::text is null, $7, $8,
        case when $9::text is null or crm_private.is_sales_summary($9::text) then $9::text else $10 end,
-       $11, $12, $13
+       $11, $12, $13, $14
      )
      on conflict on constraint crm_meetings_meeting_key_key do update
      set owner_sales_id = excluded.owner_sales_id, source_version = excluded.source_version,
@@ -252,11 +261,7 @@ const saveRecord = async (
        is_all_day = excluded.is_all_day, status = excluded.status,
        kind = excluded.kind, title = excluded.title, meet_url = excluded.meet_url,
        calendar_url = excluded.calendar_url, organizer_side = excluded.organizer_side,
-       outcome = case when excluded.kind <> 'busy' then stored.outcome end,
-       outcome_note = case when excluded.kind <> 'busy' then stored.outcome_note end,
-       outcome_sales_id = case when excluded.kind <> 'busy' then stored.outcome_sales_id end,
-       outcome_at = case when excluded.kind <> 'busy' then stored.outcome_at end,
-       updated_at = now()
+       open_status = excluded.open_status, updated_at = now()
      returning id::float8 as id`,
     [
       meetingKey,
@@ -265,29 +270,26 @@ const saveRecord = async (
       schedule.startsAt,
       schedule.endsAt,
       schedule.timeZone,
-      schedule.status,
+      isCancelled ? "cancelled" : schedule.openStatus,
       content?.kind ?? "busy",
       content?.title ?? null,
       UNTITLED,
       content?.meetUrl ?? null,
       content?.calendarUrl ?? null,
       content?.organizerSide ?? null,
+      schedule.openStatus,
     ],
   );
   return (rows as { id: number }[])[0].id;
 };
 
 /** Another account's older copy can show that a cancelled meeting still takes place. */
-const reopenRecord = (
-  meetingKey: string,
-  status: Schedule["status"],
-  query: Query,
-) =>
+const reopenRecord = (meetingKey: string, query: Query) =>
   query(
-    `update public.crm_meetings set status = $2, updated_at = now()
+    `update public.crm_meetings set status = open_status, updated_at = now()
      where meeting_key = $1 and status = 'cancelled'
        and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
-    [meetingKey, status],
+    [meetingKey],
   );
 
 /** Stores the copy that capture chose as the meeting's current one. */
@@ -300,7 +302,7 @@ export const storeMeeting = async (
   if (!schedule) return;
   const stored = await loadRecord(meetingKey, query);
   if (stored && version < stored.version) {
-    await reopenRecord(meetingKey, schedule.status, query);
+    await reopenRecord(meetingKey, query);
     return;
   }
   const accountOwners = await loadAccountOwners(copies, query);
@@ -333,7 +335,7 @@ export const storeMeeting = async (
           organizerSide: meeting.isOurs ? "ours" : "theirs",
         };
   const meetingId = await saveRecord(
-    { meetingKey, ownerId, version, schedule, content },
+    { meetingKey, ownerId, version, schedule, isCancelled: false, content },
     query,
   );
   await saveGuestRows(meetingId, rows, query);
@@ -374,19 +376,13 @@ const closePrivateMeeting = async (
     : (stored?.ownerId ?? null);
   if (!schedule || ownerId === null) return;
 
-  const openStatus =
-    schedule.status === "cancelled" ? "confirmed" : schedule.status;
   const meetingId = await saveRecord(
     {
       meetingKey,
       ownerId,
       version: Math.max(isCurrent ? (version ?? 0) : 0, stored?.version ?? 0),
-      schedule: {
-        ...schedule,
-        status: hasEnded(ownerId, copies, accountOwners)
-          ? "cancelled"
-          : openStatus,
-      },
+      schedule,
+      isCancelled: hasEnded(ownerId, copies, accountOwners),
       content: null,
     },
     query,

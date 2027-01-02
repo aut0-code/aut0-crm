@@ -58,7 +58,7 @@ type KnownGuests = {
 };
 
 type MeetingGuests = {
-  /** Expired when only guests whose address was deleted are left. */
+  /** Expired when a replay shows only guests whose address was deleted. */
   kind: "prospect" | "unknown_guest" | "busy" | "expired";
   rows: readonly GuestRow[];
 };
@@ -187,12 +187,16 @@ export const updateMeetingGuests = async (
   const contacts = guests.flatMap(({ contactId, response }) =>
     contactId === null || !response ? [] : [{ id: contactId, response }],
   );
-  const unknown = guests.filter(
-    ({ key, contactId }) =>
-      contactId === null &&
-      !expired.some((entry) => entry.key === key && entry.version >= version),
-  );
   const emails = await mapEmails(meetingKey, stored, listed);
+  const isReplayed = ({ key }: KnownGuest) =>
+    expired.some((entry) => entry.key === key && entry.version >= version);
+  // A deleted address is not missing, and only a newer version that lists it brings it back.
+  const isDeleted = ({ key }: KnownGuest) =>
+    !emails.has(key) && expired.some((entry) => entry.key === key);
+  const unknown = guests.filter(
+    (guest) =>
+      guest.contactId === null && !isReplayed(guest) && !isDeleted(guest),
+  );
   const addresses = unknown.flatMap(({ key, response }): GuestRow[] => {
     const email = emails.get(key);
     return email && response
@@ -204,7 +208,7 @@ export const updateMeetingGuests = async (
     return { kind: "busy", rows: [] };
   }
   if (contacts.length + addresses.length === 0) {
-    return { kind: "expired", rows: [] };
+    return { kind: guests.every(isReplayed) ? "expired" : "busy", rows: [] };
   }
   const teammates = toPersonRows(
     "sales_id",

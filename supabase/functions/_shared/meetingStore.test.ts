@@ -833,8 +833,8 @@ describe("capture", () => {
       meet_url: null,
       calendar_url: null,
       organizer_side: null,
-      outcome: null,
-      outcome_note: null,
+      outcome: "went_well",
+      outcome_note: "Wants pricing",
       status: "confirmed",
       starts_at: new Date("2027-03-10T14:00:00Z"),
     });
@@ -1257,6 +1257,40 @@ describe("capture", () => {
       });
     });
 
+    it.each<[string, Fields, string]>([
+      ["a tentative", { status: "tentative" }, "tentative"],
+      ["a confirmed", {}, "confirmed"],
+      [
+        "a tentative private",
+        { status: "tentative", visibility: "private" },
+        "tentative",
+      ],
+      ["a confirmed private", { visibility: "private" }, "confirmed"],
+    ])(
+      "opens a cancelled record again with the status of %s newest move",
+      async (_label, fields, status) => {
+        const organizer = COLLEAGUE;
+        const older = event({
+          ...shared,
+          organizer,
+          status: status === "tentative" ? "confirmed" : "tentative",
+        });
+        await capture([older]);
+        await capture([moved({ organizer, ...fields })]);
+        await capture([cancelled("2026-01-07T10:00:00Z")]);
+        const afterCancel = await readRecord();
+
+        await capture([older], FOUNDER);
+
+        expect(afterCancel).toMatchObject({ status: "cancelled" });
+        expect(await readRecord()).toMatchObject({
+          status,
+          starts_at: MOVED_TO,
+          source_version: Date.parse("2026-01-06T10:00:00Z"),
+        });
+      },
+    );
+
     it.each<[string, object]>([
       ["a dated", cancelled("2026-01-07T10:00:00Z")],
       ["an undated", { status: "cancelled" }],
@@ -1354,6 +1388,145 @@ describe("capture", () => {
       await capture([event(alone)], FOUNDER);
 
       expect(await readMeetings()).toEqual([]);
+    });
+
+    it("leaves only a busy block at the new time once the contact leaves and an expired guest is left", async () => {
+      const organizer = COLLEAGUE;
+      await capture([event({ organizer })]);
+      await capture(
+        [event({ organizer, guests: { [STRANGER]: "accepted" } })],
+        FOUNDER,
+      );
+      await expireAddresses();
+
+      await capture([
+        event({
+          organizer,
+          guests: { [SALES]: "accepted" },
+          day: "2027-03-10",
+          updated: "2026-01-06T10:00:00Z",
+        }),
+      ]);
+
+      expect(await readRecord()).toMatchObject({
+        kind: "busy",
+        title: null,
+        starts_at: new Date("2027-03-10T14:00:00Z"),
+      });
+      expect(await readGuests()).toEqual([]);
+    });
+
+    describe("with an outcome", () => {
+      const OUTCOME = {
+        outcome: "went_well",
+        outcome_note: "Wants pricing first.",
+      };
+      const JANE_ONLY = { [SALES]: "accepted", [JANE]: "accepted" };
+      const newer = (fields: Fields) =>
+        event({ organizer: JANE, updated: "2026-01-06T10:00:00Z", ...fields });
+
+      beforeEach(async () => {
+        await capture([
+          event({
+            organizer: JANE,
+            guests: { ...JANE_ONLY, [STRANGER]: "accepted" },
+          }),
+        ]);
+        await expireAddresses();
+        await capture([]);
+        const { id } = await readRecord();
+        await become("authenticated", TEAMMATE);
+        await database.query(
+          "select public.set_meeting_outcome($1, 'went_well', 'Wants pricing first.')",
+          [id],
+        );
+        await database.exec("reset role");
+      });
+
+      it.each<[string, Fields, string]>([
+        [
+          "an incomplete list",
+          { guests: JANE_ONLY, attendeesOmitted: true },
+          SALES,
+        ],
+        ["a complete list", { guests: JANE_ONLY }, SALES],
+        ["another account's complete list", { guests: JANE_ONLY }, FOUNDER],
+      ])(
+        "keeps the prospect when %s of a newer version names only the contact",
+        async (_label, fields, account) => {
+          await capture([newer({ day: "2027-03-10", ...fields })], account);
+
+          expect(await readRecord()).toMatchObject({
+            ...OUTCOME,
+            kind: "prospect",
+            starts_at: new Date("2027-03-10T14:00:00Z"),
+          });
+          expect(await readGuests()).toMatchObject([
+            { contact_id: JANE_ID, response: "accepted" },
+            { sales_id: salesId },
+          ]);
+
+          await capture([
+            newer({ guests: JANE_ONLY, updated: "2026-01-07T10:00:00Z" }),
+          ]);
+
+          expect(await readRecord()).toMatchObject({
+            ...OUTCOME,
+            kind: "prospect",
+          });
+        },
+      );
+
+      it("still hides a newer version that names a guest whose address the record cannot hold", async () => {
+        await capture([
+          newer({
+            guests: { ...JANE_ONLY, "visitor@localhost": "accepted" },
+            attendeesOmitted: true,
+          }),
+        ]);
+
+        expect(await readRecord()).toMatchObject({ kind: "busy", title: null });
+        expect(await readAs(TEAMMATE)).toEqual({ meetings: 0, emails: [] });
+      });
+
+      it("keeps an address that came back owner-only when a later incomplete list leaves it out", async () => {
+        await capture([
+          newer({ guests: { ...JANE_ONLY, [STRANGER]: "accepted" } }),
+        ]);
+
+        await capture([
+          newer({
+            guests: JANE_ONLY,
+            attendeesOmitted: true,
+            updated: "2026-01-07T10:00:00Z",
+          }),
+        ]);
+
+        expect(await readRecord()).toMatchObject({ kind: "unknown_guest" });
+        expect(await readAs(TEAMMATE)).toEqual({ meetings: 0, emails: [] });
+      });
+
+      it.each<[string, Fields]>([
+        ["private", { visibility: "private" }],
+        ["internal", { organizer: SALES, guests: { [COLLEAGUE]: "accepted" } }],
+      ])(
+        "keeps the outcome while a newer version is %s and once it is public again",
+        async (_label, fields) => {
+          await capture([newer(fields)]);
+          const whileBusy = await readRecord();
+          const seenByTeammate = await readAs(TEAMMATE);
+          await capture([
+            newer({ guests: JANE_ONLY, updated: "2026-01-07T10:00:00Z" }),
+          ]);
+
+          expect(whileBusy).toMatchObject({ ...OUTCOME, kind: "busy" });
+          expect(seenByTeammate).toEqual({ meetings: 0, emails: [] });
+          expect(await readRecord()).toMatchObject({
+            ...OUTCOME,
+            kind: "prospect",
+          });
+        },
+      );
     });
 
     it("stores an expired address again once the event changes", async () => {

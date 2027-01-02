@@ -38,6 +38,9 @@ create table public.crm_meetings (
     constraint crm_meetings_source_version_check check (source_version >= 0),
   updated_at timestamptz not null default now(),
   fixture_run_id text references public.fixture_runs(run_id),
+  -- The newest event's own status, which a cancelled meeting gets back when it opens again.
+  open_status text not null default 'confirmed'
+    constraint crm_meetings_open_status_check check (open_status in ('confirmed', 'tentative')),
   constraint crm_meetings_meeting_key_key unique nulls not distinct (fixture_run_id, meeting_key),
   constraint crm_meetings_ends_at_check check (ends_at >= starts_at),
   constraint crm_meetings_all_day_check check (is_all_day = (time_zone is null)),
@@ -46,10 +49,11 @@ create table public.crm_meetings (
       (outcome is null) = (outcome_at is null)
       and (outcome is not null or num_nonnulls(outcome_note, outcome_sales_id) = 0)
     ),
+  -- A busy block keeps an outcome that a person entered before the meeting became one.
   constraint crm_meetings_busy_check
     check (
       case when kind = 'busy'
-        then num_nonnulls(title, meet_url, calendar_url, organizer_side, outcome) = 0
+        then num_nonnulls(title, meet_url, calendar_url, organizer_side) = 0
         else num_nonnulls(title, organizer_side) = 2
       end
     )
