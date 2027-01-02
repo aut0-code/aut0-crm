@@ -1,10 +1,12 @@
 # Activity log
 
-This journey logs a call on a contact through the same server command as the app, and checks that the timeline shows who called, what happened and the outcome, once. The form that logs a call from the contact page is not part of it yet.
+This journey logs a call on a contact, first through the server command and then from the **Log a call** tab of the contact page. It checks that the timeline shows who called, what happened and the outcome, once. It also checks that a text with patient details is refused and stays in the form. The phone contact page has no such form yet.
 
 ## Source paths
 
 - `src/components/atomic-crm/activity/RecordTimeline.tsx`, `TimelineEntry.tsx`, `TimelineOutcome.tsx`
+- `src/components/atomic-crm/contacts/ContactActivityComposer.tsx`, `ContactNoteComposer.tsx`
+- `src/components/atomic-crm/activity/LogActivityForm.tsx`, `logActivityModel.ts`
 - `src/components/atomic-crm/providers/supabase/log-contact-activity.ts`
 - `src/components/atomic-crm/providers/commons/contactActivity.ts`, `messages/activity.ts`
 - `public.log_contact_activity` in `supabase/schemas/02_functions.sql`
@@ -55,9 +57,14 @@ Run every step at 1280×800.
 2. The top entry of **Timeline** reads `Olive Operator called`, then `Confirmed the walkthrough (<marker>)`, then a `Spoke with them` chip. `Olive Operator added a note` is below it.
 3. The call is there once: `Confirmed the walkthrough (<marker>)` and `Spoke with them` each appear once on the page. The note has no outcome chip.
 4. Switch to the dark theme. Step 2 still holds, and the chip's text is readable on its background.
-5. Open a new browser context without stored data, sign in as the operator and open the same address. Steps 2 and 3 hold in the light and dark themes.
+5. The card above the timeline has the tabs **Note** and **Log a call**, with **Note** open. Type `Half a note` in **Add a note**, then choose **Log a call**. The form shows **Direction**, **Outcome**, **When** with the current date and time, **What happened** and **Save call**.
+6. Type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save call**. The form says `Not saved: leave out patient, claim and account details.` The text is still there, and the timeline has no new entry. The same happens with `Patient Pat Sample, born 01/02/1990`, `Patient Pat Sample (01/02/2001)`, `Patient Pat Sample (01/02/2025)`, `Patient Pat Sample (01/02/2026)`, `Patient Pat Sample D.O.B. 01/02/2001`, `Patient Pat Weeks (01/02/2026)` and `Patient Pat Billings (01/02/2026)`.
+7. Set **Direction** to `I called` and **Outcome** to `Spoke with them`. Replace the text with `Agreed on the next step (<marker>)` and choose **Save call**. `Call saved` appears and **What happened** is empty. The top entry of **Timeline** reads `Olive Operator called`, then that text, then a `Spoke with them` chip. The text is there once.
+8. Choose **Note**. `Half a note` is still there. Clear it.
+9. Reload the page. The call of step 7 is still the top entry, once.
+10. Open a new browser context without stored data, sign in as the operator and open the same address. The call of step 7 is the top entry and the call of step 2 is below it, each once, in the light and dark themes.
 
-After step 5, read the saved state independently:
+After step 10, read the saved state independently:
 
 ```sh
 CONTACT_ID=<avery> node --env-file=.env.e2e --input-type=module <<'READ'
@@ -76,11 +83,11 @@ console.log(await run(db.from("contacts").select("last_seen").eq("id", CONTACT_I
 READ
 ```
 
-There is one event: `manual`, `call`, `outbound` and `spoke`, with `actor_type` `human` and the operator's id as `actor_sales_id`. The timeline lists the `call` first with `outcome` `spoke`, then the `note` and `contact_added`, both with a null `outcome`. `last_seen` is the time of the call.
+There are two events: the seeded call and the call of step 7. Each is `manual`, `call`, `outbound` and `spoke`, with `actor_type` `human` and the operator's id as `actor_sales_id`. No event has a text of step 6. The timeline lists the two `call` entries first with `outcome` `spoke`, the one of step 7 on top, then the `note` and `contact_added`, both with a null `outcome`. `last_seen` is the time of the call of step 7.
 
 ## Teardown and evidence
 
-Keep sanitized screenshots of the timeline in both themes, before and after the fresh session. Keep the output of the seed and of the independent read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
+Keep sanitized screenshots of the timeline in both themes, before and after the fresh session, and of the refused text. Keep the output of the seed and of the independent read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
 
 ```sh
 docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'CLEAN'
