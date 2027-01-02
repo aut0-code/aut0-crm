@@ -10,6 +10,7 @@ import {
   ListTodo,
   type LucideIcon,
   Menu,
+  PhoneCall,
   Plus,
   Stethoscope,
   StickyNote,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation, useMatch } from "react-router";
+import { LogActivitySheet } from "../activity/LogActivitySheet";
 import { ContactCreateSheet } from "../contacts/ContactCreateSheet";
 import { useState } from "react";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
@@ -131,6 +133,7 @@ const CreateButton = () => {
   const [contactCreateOpen, setContactCreateOpen] = useState(false);
   const [noteCreateOpen, setNoteCreateOpen] = useState(false);
   const [taskCreateOpen, setTaskCreateOpen] = useState(false);
+  const [logActivityOpen, setLogActivityOpen] = useState(false);
 
   return (
     <>
@@ -146,6 +149,11 @@ const CreateButton = () => {
       <TaskCreateSheet
         open={taskCreateOpen}
         onOpenChange={setTaskCreateOpen}
+        contact_id={contact_id}
+      />
+      <LogActivitySheet
+        open={logActivityOpen}
+        onOpenChange={setLogActivityOpen}
         contact_id={contact_id}
       />
       <DropdownMenu>
@@ -184,6 +192,15 @@ const CreateButton = () => {
           >
             <ListTodo className="size-5" />
             {translate("resources.tasks.forcedCaseName")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="h-12 gap-3 px-4 text-base"
+            onClick={() => {
+              setLogActivityOpen(true);
+            }}
+          >
+            <PhoneCall className="size-5" />
+            {translate("crm.activity.sheet.title")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

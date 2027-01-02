@@ -1,12 +1,14 @@
 # Activity log
 
-This journey logs a call on a contact, first through the server command and then from the **Log a call** tab of the contact page. It checks that the timeline shows who called, what happened and the outcome, once. It also checks that a text with patient details is refused and stays in the form. Then it logs a text message from the **Log a text** tab with a follow-up in the same save, and checks that both are there once. The phone contact page has no such form yet.
+This journey logs a call on a contact, first through the server command and then from the **Log a call** tab of the contact page. It checks that the timeline shows who called, what happened and the outcome, once. It also checks that a text with patient details is refused and stays in the form. Then it logs a text message from the **Log a text** tab with a follow-up in the same save, and checks that both are there once. Last, it opens **Log activity** from the phone's create menu, logs a text with a follow-up in three days, and checks that both are still there after a reload.
 
 ## Source paths
 
 - `src/components/atomic-crm/activity/RecordTimeline.tsx`, `TimelineEntry.tsx`, `TimelineOutcome.tsx`
 - `src/components/atomic-crm/contacts/ContactActivityComposer.tsx`, `ContactNoteComposer.tsx`
-- `src/components/atomic-crm/activity/LogActivityForm.tsx`, `logActivityModel.ts`
+- `src/components/atomic-crm/activity/LogActivityForm.tsx`, `LogActivityFields.tsx`, `useLogActivity.ts`, `logActivityModel.ts`
+- `src/components/atomic-crm/activity/LogActivitySheet.tsx`, `ActivityContactField.tsx` (the phone sheet)
+- `src/components/atomic-crm/layout/MobileNavigation.tsx` (the phone's create menu)
 - `src/components/atomic-crm/contacts/ContactTasksList.tsx` (the **Follow-ups** card)
 - `src/components/atomic-crm/providers/supabase/log-contact-activity.ts`
 - `src/components/atomic-crm/providers/commons/contactActivity.ts`, `messages/activity.ts`
@@ -52,7 +54,7 @@ SEED
 
 Only a signed-in member can log a call, so the seed signs in as the operator for it. The seed sends the call twice with one request key, as a retry after a lost answer does. `first` has `replayed: false`, and `retry` has the same `event_id` with `replayed: true`.
 
-Run every step at 1280×800.
+Run steps 1 to 13 at 1280×800 and steps 14 to 19 at 390×844.
 
 1. As the operator, in the light theme, open `http://127.0.0.1:<app_port>/#/contacts/<avery>/show`, with the id that the seed printed.
 2. The top entry of **Timeline** reads `Olive Operator called`, then `Confirmed the walkthrough (<marker>)`, then a `Spoke with them` chip. `Olive Operator added a note` is below it.
@@ -67,8 +69,14 @@ Run every step at 1280×800.
 11. Put `Follow up with Avery Activity` back, set **Due date** to tomorrow and choose **Save text**. `Text saved` appears, **What happened** is empty and **Add a follow-up** is not ticked. The top entry of **Timeline** reads `Avery Activity texted`, then the text of step 9, with no outcome chip. The **Follow-ups** card lists `Follow up with Avery Activity` once, due tomorrow.
 12. Reload the page. The text of step 9 is still the top entry and the call of step 7 is below it, each once. The follow-up is still listed once.
 13. Open a new browser context without stored data, sign in as the operator and open the same address. The text of step 9, the call of step 7 and the call of step 2 are the top three entries in that order, each once, and the follow-up is listed once, in the light and dark themes.
+14. Set the viewport to 390×844, in the light theme, and reload the contact page. Choose **Create** in the bottom bar, then **Log activity**. A full-screen sheet opens with a dark header, `Avery Activity` and `Dermatology, Harbor <marker>`, then the choices `Call`, `Text` and `Meeting` with `Call` chosen.
+15. Under **How did it go?**, `Call` offers `Spoke with them`, `Left a message`, `No answer` and `Wrong number`. `Meeting` offers `Went well`, `No decision` and `Did not show`. `Text` has no such question. An outcome chosen for one is not chosen after a switch to another. `Leave out patient, claim and account details.` is under **What happened**. The sheet does not scroll sideways, in the light and dark themes.
+16. Choose `Text`, type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save**. The sheet says `Not saved: leave out patient, claim and account details.` and the text is still there.
+17. Replace the text with `Will send the case photos (<marker>)`. Under **Next step**, choose `In 3 days`. **Follow-up** reads `Follow up with Avery Activity`. Choose **Save**. `Text saved` appears and the sheet closes.
+18. The top entry of the **Timeline** tab reads `Olive Operator sent a text`, then the text of step 17, once. The **Follow-ups** tab counts 2 and lists `Follow up with Avery Activity` twice: due tomorrow from step 11, and due in three days.
+19. Reload the page. Step 18 still holds, in the light and dark themes. Then open `http://127.0.0.1:<app_port>/#/`, choose **Create**, **Log activity** and **Save**: the sheet says `Choose a contact.` **Choose a contact** finds `Avery Activity` by name. Close the sheet without saving.
 
-After step 13, read the saved state independently:
+After step 19, read the saved state independently:
 
 ```sh
 CONTACT_ID=<avery> node --env-file=.env.e2e --input-type=module <<'READ'
@@ -88,11 +96,11 @@ console.log(await run(db.from("contacts").select("last_seen").eq("id", CONTACT_I
 READ
 ```
 
-There are three events: the seeded call, the call of step 7 and the text of step 9. Each is `manual`, with `actor_type` `human` and the operator's id as `actor_sales_id`. The two calls are `call`, `outbound` and `spoke`. The text is `text` and `inbound`, with a null `outcome`. No event has a refused text of step 6 or 10. The timeline lists the `text` entry first, then the two `call` entries with `outcome` `spoke`, the one of step 7 on top, then the `note` and `contact_added`, both with a null `outcome`. There is one task: `Follow up with Avery Activity`, type `none`, the operator's id as `sales_id` and a `due_date` of noon tomorrow in the browser's time zone. `last_seen` is the time of the text of step 9.
+There are four events: the seeded call, the call of step 7, the text of step 9 and the text of step 17. Each is `manual`, with `actor_type` `human` and the operator's id as `actor_sales_id`. The two calls are `call`, `outbound` and `spoke`. The texts are `text` with a null `outcome`: `inbound` in step 9 and `outbound` in step 17. No event has a refused text of step 6, 10 or 16. The timeline lists the `text` entry of step 17 first, then the one of step 9, then the two `call` entries with `outcome` `spoke`, the one of step 7 on top, then the `note` and `contact_added`, both with a null `outcome`. There are two tasks: `Follow up with Avery Activity`, type `none` and the operator's id as `sales_id`, with a `due_date` of noon tomorrow and of noon in three days in the browser's time zone. `last_seen` is the time of the text of step 17.
 
 ## Teardown and evidence
 
-Keep sanitized screenshots of the timeline and the **Follow-ups** card in both themes, before and after the fresh session, and of the refused text. Keep the output of the seed and of the independent read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
+Keep sanitized screenshots of the timeline and the **Follow-ups** card in both themes, before and after the fresh session, of the phone sheet in both themes, and of the refused text. Keep the output of the seed and of the independent read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
 
 ```sh
 docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'CLEAN'

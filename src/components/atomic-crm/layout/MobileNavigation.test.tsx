@@ -102,14 +102,14 @@ describe("MobileNavigation", () => {
     );
   });
 
-  it("the create button offers contact, note and task, and opens the contact form", async () => {
+  it("the create button offers contact, note, task and activity, and opens the contact form", async () => {
     const screen = await renderAt("/");
 
     await screen.getByRole("button", { name: "Create" }).click();
     const choices = screen.getByRole("menuitem");
     await expect
       .poll(() => choices.elements().map((choice) => choice.textContent))
-      .toEqual(["Contact", "Note", "Task"]);
+      .toEqual(["Contact", "Note", "Task", "Log activity"]);
     await choices.first().click();
 
     await expect.element(screen.getByLabelText(/^First name/)).toBeVisible();

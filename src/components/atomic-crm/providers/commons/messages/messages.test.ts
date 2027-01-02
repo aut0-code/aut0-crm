@@ -74,6 +74,8 @@ describe("redesign area messages", () => {
       "Ajouter un suivi",
     ],
     ["crm.contacts.timeline.actions.texted", "texted", "a envoyé un SMS"],
+    ["crm.activity.sheet.title", "Log activity", "Consigner une activité"],
+    ["crm.activity.sheet.next_steps.in_3_days", "In 3 days", "Dans 3 jours"],
     ["crm.activity.load_more", "Load more activity", "Charger plus d'activité"],
     ["crm.contacts.title", "Contacts", "Contacts"],
     ["crm.contacts.timeline.title", "Timeline", "Chronologie"],

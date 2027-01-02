@@ -9,9 +9,8 @@ import type {
   ActivityOutcome,
   LogContactActivityInput,
   LogContactActivityParams,
+  ManualActivityChannel,
 } from "../types";
-
-export type LogActivityChannel = "call" | "text";
 
 export type LogActivityDraft = {
   direction: LogContactActivityInput["direction"];
@@ -28,6 +27,7 @@ export type LogActivityDraft = {
 export type LogActivityRequest = { key: string; sentAt: string | null };
 
 export type LogActivityProblem =
+  | "no_contact"
   | "blank"
   | "sensitive"
   | "no_time"
@@ -38,7 +38,9 @@ export type LogActivityProblem =
   | "conflict"
   | "failed";
 
-export const createDraft = (channel: LogActivityChannel): LogActivityDraft => ({
+export const createDraft = (
+  channel: ManualActivityChannel,
+): LogActivityDraft => ({
   direction: "outbound",
   outcome: channel === "call" ? "spoke" : null,
   chosenTime: null,
@@ -51,9 +53,10 @@ export const createDraft = (channel: LogActivityChannel): LogActivityDraft => ({
 export const FIELD_OF_PROBLEM: Partial<
   Record<
     LogActivityProblem,
-    "time" | "summary" | "followUpText" | "followUpDueDay"
+    "contact" | "time" | "summary" | "followUpText" | "followUpDueDay"
   >
 > = {
+  no_contact: "contact",
   blank: "summary",
   sensitive: "summary",
   no_time: "time",
@@ -65,7 +68,7 @@ export const FIELD_OF_PROBLEM: Partial<
 
 export const getProblemKey = (
   problem: LogActivityProblem,
-  channel: LogActivityChannel,
+  channel: ManualActivityChannel,
 ) => {
   switch (problem) {
     case "no_time":
@@ -87,7 +90,8 @@ export const createRequest = (): LogActivityRequest => ({
 export const toDateTimeLocal = (date: Date | string) =>
   format(date, "yyyy-MM-dd'T'HH:mm");
 
-export const getTomorrow = () => format(addDays(new Date(), 1), "yyyy-MM-dd");
+export const getDaysAhead = (days: number) =>
+  format(addDays(new Date(), days), "yyyy-MM-dd");
 
 const toLocalNoon = (day: string) => new Date(`${day}T12:00`);
 
