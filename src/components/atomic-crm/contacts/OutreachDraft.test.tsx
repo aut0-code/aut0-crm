@@ -461,6 +461,15 @@ describe.each(VIEWPORTS)("OutreachDraft in the $surface", (viewport) => {
   });
 });
 
+// The dialog records its own height in a resize observer, which runs after the
+// callbacks of a drawn frame. So one whole frame must pass before a comparison.
+const settle = async (dialog: Element) => {
+  await Promise.all(dialog.getAnimations().map(({ finished }) => finished));
+  await new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  );
+};
+
 describe("OutreachDraft", () => {
   const desktop = VIEWPORTS[0];
 
@@ -583,12 +592,7 @@ describe("OutreachDraft", () => {
       const action = step === "review" ? save : review;
       const warning = dialog.getByText(/restrictions are not confirmed/);
       await expect.element(warning).toBeVisible();
-      await Promise.all(
-        dialog
-          .element()
-          .getAnimations()
-          .map(({ finished }) => finished),
-      );
+      await settle(dialog.element());
       const readBox = () => [
         action.element().getBoundingClientRect().top,
         dialog.element().getBoundingClientRect().height,
@@ -630,12 +634,7 @@ describe("OutreachDraft", () => {
         if (step === "review") await review.click();
         const action = step === "review" ? save : review;
         await expect.element(action).toBeVisible();
-        await Promise.all(
-          dialog
-            .element()
-            .getAnimations()
-            .map(({ finished }) => finished),
-        );
+        await settle(dialog.element());
         const readBox = () => [
           action.element().getBoundingClientRect().top,
           dialog.element().getBoundingClientRect().height,
