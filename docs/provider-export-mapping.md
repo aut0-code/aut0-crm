@@ -23,6 +23,33 @@ The command converts the exports, then runs the result through the import's real
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
+## Default-blank policy
+
+A summary, and a specialty or source that is not on a reviewed list, is left blank and flagged instead of copied. No check approves a summary.
+
+| Source text | If the prospect is otherwise valid | Private reference |
+| --- | --- | --- |
+| Any `profile_summary` | Sales Profile is blank, and it counts as `summary_pending_review`. See [Sales summaries](#sales-summaries). | `summaryPendingReview` |
+| A `specialty` that is not [known](#specialties) | Specialty is blank, and it counts as `specialty_pending_review`. | `specialtyPendingReview` |
+| A `research_source` that is not [reviewed](#research-sources) | Research Source is blank, and it counts as `source_pending_review`. | `sourcePendingReview` |
+
+**A sensitive cell comes first.** If the [screen](#sensitive-text) finds one, the prospect is held as `sensitive_text`. It is not in `master.csv`, its working rows are held as `held_prospect`, its firm links are not written, and it gets no reference. It is never accepted with only a blank field.
+
+- **Field validation:** [names](#names) and [practices, firms and places](#practices-firms-and-places) cannot be left blank safely, so a value without the right form holds the prospect.
+- **Source validation:** `readSourceReference` reads the cell as it is in the export. It never joins the parts of a value that a line break splits, so a [split link](#split-links) cannot become a valid source.
+- **Private references:** each has only the `prospectId`, the `field` and a SHA-256 `digest`. `convertProviderExports` returns them, and the command never prints them.
+- **Import and replay:** `applyImport` and `apply_import_batch` store a blank Sales Profile whatever the workbook holds. Only an approval record may supply a summary, and there is none yet.
+
+### Proof
+
+The `i1-default-blank-e2e` tests put generated sentences in the three fields of one synthetic workbook. They follow it through the conversion, both CSV files, the resolver, the import and its replay in a local test database:
+
+```sh
+npx vitest run --project scripts scripts/import/providerExports.test.ts -t "i1-default-blank-e2e" --maxWorkers=2
+```
+
+Each sentence has a canary, which must be in no output, evidence, log or database table. Two negative controls bypass the source check and copy the raw summaries, and show that the canary check then finds them. Every input is synthetic. Never add text from a real export to these tests.
+
 ## Columns
 
 This is version 1 of the mapping, `PROVIDER_EXPORT_MAPPING` in `scripts/import/providerExports.ts`. Every column must be present under exactly this name. A change here needs a new version.
