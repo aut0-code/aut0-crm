@@ -256,7 +256,8 @@ create table public.deals (
 comment on column public.deals.amount is 'Yearly estimate in whole dollars';
 
 -- Mirrors the content rules in supabase/functions/_shared/salesPrivacy.ts for callers that skip them.
--- That file stays the full contract: it also covers rare mail headers and invisible characters.
+-- That file stays the full contract: it also covers rare mail headers and invisible characters inside words.
+-- The quote and reply patterns list Unicode blanks by code point, because \s depends on the database locale.
 create or replace function crm_private.is_sales_summary(p_summary text)
 returns boolean
 language sql
@@ -283,12 +284,12 @@ as $$
         'data:[^,\s]{0,100};base64,',
         '\S\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])',
         '(?<![a-z])((see|find) attached(?![a-z])|attachments?\s*:)',
-        '(?n)^[ \t]*>',
-        '(?<![a-z])On\s.{1,200}\swrote:',
+        '(?n)^[ \t\v\f\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]*>',
+        '(?<![a-z])On[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff].{1,200}[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]wrote:',
         '--[ \t]*original message|forwarded message',
         'unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification'
       ]) as forbidden(pattern)
-      where p_summary ~* forbidden.pattern
+      where translate(p_summary, E'\r\u2028\u2029', E'\n\n\n') ~* forbidden.pattern
     );
 $$;
 
@@ -423,11 +424,11 @@ as $$
         'data:[^,\s]{0,100};base64,',
         '\S\.(pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|tiff?|eml|msg|zip)(?![a-z\d])',
         '(?<![a-z])((see|find) attached(?![a-z])|attachments?\s*:)',
-        '(?n)^[ \t]*>',
-        '(?<![a-z])On\s.{1,200}\swrote:',
+        '(?n)^[ \t\v\f\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]*>',
+        '(?<![a-z])On[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff].{1,200}[\s\u0085\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\ufeff]wrote:',
         '--[ \t]*original message|forwarded message'
       ]) as forbidden(pattern)
-      where translate(p_text, E'\r', E'\n') ~* forbidden.pattern
+      where translate(p_text, E'\r\u2028\u2029', E'\n\n\n') ~* forbidden.pattern
     );
 $$;
 
@@ -466,6 +467,8 @@ create table public.crm_outreach_draft_revisions (
     constraint crm_outreach_draft_revisions_actor_id_check check (actor_id ~ '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$'),
   actor_sales_id bigint,
   fixture_run_id text references public.fixture_runs(run_id),
+  sender_account_id text
+    constraint crm_outreach_draft_revisions_sender_account_id_check check (sender_account_id ~ '^[0-9a-f]{64}$'),
   constraint crm_outreach_draft_revisions_first_check
     check ((revision_number = 1) = (parent_revision_id is null)),
   constraint crm_outreach_draft_revisions_id_draft_key unique (id, draft_id),
@@ -543,13 +546,17 @@ create table public.crm_delivery_attempts (
   claimed_at timestamptz not null default now(),
   settled_at timestamptz,
   fixture_run_id text references public.fixture_runs(run_id),
+  contact_id bigint not null,
   constraint crm_delivery_attempts_failure_state_check
     check ((state in ('failed', 'reconciling')) = (failure_code is not null)),
   constraint crm_delivery_attempts_settled_state_check
     check ((state = 'claimed') = (settled_at is null)),
   constraint crm_delivery_attempts_revision_fkey
     foreign key (revision_id, draft_id)
-    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict
+    references public.crm_outreach_draft_revisions (id, draft_id) on delete restrict,
+  constraint crm_delivery_attempts_recipient_fkey
+    foreign key (revision_id, contact_id)
+    references public.crm_outreach_draft_recipients (revision_id, contact_id) on delete restrict
 );
 
 create or replace function crm_private.is_import_counts(p_counts jsonb)
@@ -1113,6 +1120,8 @@ create index crm_outreach_drafts_fixture_run_id_idx
   on public.crm_outreach_drafts (fixture_run_id) where fixture_run_id is not null;
 create index crm_outreach_draft_revisions_fixture_run_id_idx
   on public.crm_outreach_draft_revisions (fixture_run_id) where fixture_run_id is not null;
+create index crm_outreach_draft_revisions_sender_account_id_idx
+  on public.crm_outreach_draft_revisions (sender_account_id) where sender_account_id is not null;
 create index crm_outreach_draft_recipients_contact_id_idx
   on public.crm_outreach_draft_recipients (contact_id);
 create index crm_outreach_draft_recipients_fixture_run_id_idx
@@ -1122,7 +1131,7 @@ create index crm_outreach_approval_decisions_fixture_run_id_idx
   on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
 -- A reconciling attempt may have reached the recipient, so it stays live and blocks another one.
 create unique index crm_delivery_attempts_live_key
-  on public.crm_delivery_attempts (revision_id) where state <> 'failed';
+  on public.crm_delivery_attempts (revision_id, contact_id) where state <> 'failed';
 create index crm_delivery_attempts_fixture_run_id_idx
   on public.crm_delivery_attempts (fixture_run_id) where fixture_run_id is not null;
 create index crm_customers_fixture_run_id_idx

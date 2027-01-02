@@ -143,18 +143,18 @@ revoke all on function
   crm_private.guard_outreach_draft_head(),
   crm_private.enforce_outreach_revision_insert(),
   crm_private.enforce_outreach_recipient_insert(),
-  crm_private.parse_outreach_recipients(text, jsonb),
+  crm_private.parse_outreach_recipients(text, jsonb, text),
   crm_private.current_outreach_actor(),
-  crm_private.append_outreach_revision(public.crm_outreach_drafts, jsonb, text)
+  crm_private.append_outreach_revision(public.crm_outreach_drafts, jsonb, text, text)
 from public, anon, authenticated, service_role;
 
 revoke all on function
   public.create_outreach_draft(jsonb),
-  public.revise_outreach_draft(bigint, bigint, jsonb)
+  public.revise_outreach_draft(bigint, bigint, jsonb, text)
 from public, anon;
 grant execute on function
   public.create_outreach_draft(jsonb),
-  public.revise_outreach_draft(bigint, bigint, jsonb)
+  public.revise_outreach_draft(bigint, bigint, jsonb, text)
 to authenticated, service_role;
 
 revoke all on function
@@ -170,11 +170,11 @@ grant execute on function public.decide_outreach_draft(bigint, bigint, text, tex
 revoke all on function crm_private.guard_delivery_attempt() from public, anon, authenticated, service_role;
 
 revoke all on function
-  public.claim_delivery_attempt(bigint, bigint, text),
+  public.claim_delivery_attempt(bigint, bigint, text, bigint),
   public.settle_delivery_attempt(bigint, text, text)
 from public, anon, authenticated, service_role;
 grant execute on function
-  public.claim_delivery_attempt(bigint, bigint, text),
+  public.claim_delivery_attempt(bigint, bigint, text, bigint),
   public.settle_delivery_attempt(bigint, text, text)
 to service_role;
 

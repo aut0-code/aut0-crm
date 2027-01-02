@@ -15,6 +15,8 @@ const ACCEPTED = [
   "On call, they wrote back quickly",
   "From the website",
   "Costs > 5% of awards",
+  "Costs\u00a0> 5% of awards",
+  "On\u00a0call, they wrote back quickly",
   "They sent a pdf",
   OPAQUE_RUN.slice(1),
   OPAQUE_RUN.toLowerCase(),
@@ -52,8 +54,16 @@ const REFUSED: [rule: string, examples: string[]][] = [
   ["an attachment", ["See attached", "Attachments: two"]],
   ["quoted mail", ["> hello", "Update\n > hello"]],
   [
+    "quoted mail after a Unicode blank",
+    ["\u00a0> Synthetic quote", "Update\n\u200b> hello", "\u3000> hello"],
+  ],
+  [
     "a quoted reply",
     ["On Thursday they wrote:", "On Thursday\nSynthetic Person\nwrote:"],
+  ],
+  [
+    "a quoted reply with Unicode blanks",
+    ["On\u00a0Tue, Example wrote:", "On\u200bTue, Example\u202fwrote:"],
   ],
   ["a forwarded message", ["-- Original Message", "Forwarded message"]],
   ["automatic mail", ["Unsubscribe", "Out of office", "autoreply"]],

@@ -165,9 +165,11 @@ const addMatch = (resolution: {
 `;
 
 const ADD_DELIVERY_ATTEMPT = `
-  insert into public.crm_delivery_attempts (draft_id, revision_id, content_hash, state, fixture_run_id)
-  select draft_id, id, content_hash, 'claimed', '${RUN}'
-  from public.crm_outreach_draft_revisions where fixture_run_id = '${RUN}';
+  insert into public.crm_delivery_attempts (draft_id, revision_id, contact_id, content_hash, state, fixture_run_id)
+  select revision.draft_id, revision.id, recipient.contact_id, revision.content_hash, 'claimed', '${RUN}'
+  from public.crm_outreach_draft_revisions as revision
+  join public.crm_outreach_draft_recipients as recipient on recipient.revision_id = revision.id
+  where revision.fixture_run_id = '${RUN}';
 `;
 
 const addInbox = (salesId: string, runId: string | null) => `
