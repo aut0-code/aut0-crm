@@ -26,6 +26,9 @@ import {
 const RUN = "synthetic-alpha";
 const OTHER_RUN = "synthetic-beta";
 const ORDINARY_USER = "00000000-0000-4000-8000-000000000001";
+// Linux refuses one argument over 128 KiB, and macOS refuses 1 MiB of arguments.
+const LARGER_THAN_ANY_ARGUMENT = 2 * 1024 * 1024;
+const CLI_TIMEOUT_MS = 30_000;
 
 const AUTH_AND_HTTP_STUBS = `
   alter table auth.users
@@ -520,4 +523,22 @@ process.stdout.write(JSON.stringify({ rows: [{ sql }] }));
 
     expect(rows).toEqual([{ sql }]);
   });
+});
+
+describe("the Supabase CLI connection", () => {
+  it(
+    "hands over a statement too large for a command argument",
+    async () => {
+      const { query } = connectWithSupabaseCli(
+        "postgresql://postgres:postgres@127.0.0.1:1/postgres?sslmode=disable",
+      );
+      const statement = `select '${"x".repeat(LARGER_THAN_ANY_ARGUMENT)}'`;
+
+      // Nothing listens on port 1, so only a CLI that started and read the statement reports this.
+      await expect(query(statement)).rejects.toThrow(
+        /failed to connect to postgres/,
+      );
+    },
+    CLI_TIMEOUT_MS,
+  );
 });

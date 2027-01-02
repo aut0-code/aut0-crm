@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
+import { EmailSummary } from "../activity/TimelineEntry";
 import {
   isSupabaseBackend,
   useRejectExpiredSession,
@@ -198,7 +199,7 @@ const ReplySection = <Item extends Reply>({
 };
 
 const ReplyText = ({
-  reply: { channel, occurredAt, summary, sourceUrl },
+  reply: { channel, occurredAt, emailSubject, summary, sourceUrl },
   subject,
   summaryId,
   children,
@@ -218,7 +219,13 @@ const ReplyText = ({
           {dateLabel(occurredAt)}
         </span>
       </div>
-      <p id={summaryId}>{summary}</p>
+      {channel === "email" && emailSubject ? (
+        <p id={summaryId} className="text-foreground-soft">
+          <EmailSummary subject={emailSubject} summary={summary} />
+        </p>
+      ) : (
+        <p id={summaryId}>{summary}</p>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
         {children}
         {sourceUrl && (

@@ -376,10 +376,10 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
         "json",
       ],
       {
-        // Linux caps one argument at 128 KiB, and the cleanup statement is longer once npx quotes it.
-        input: sql,
         cwd: REPOSITORY,
         encoding: "utf8",
+        // The system caps the size of an argument, and a cleanup statement grows with the schema.
+        input: sql,
         env: {
           ...process.env,
           SUPABASE_NO_UPDATE_NOTIFIER: "1",

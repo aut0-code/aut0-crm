@@ -31,6 +31,7 @@ const CALL: ContactTimelineEntry = {
   draft_id: null,
   deal_id: null,
   event_id: 1,
+  subject: null,
 };
 
 const renderEntry = async (overrides: Partial<ContactTimelineEntry>) => {
@@ -98,5 +99,58 @@ describe("TimelineEntry", () => {
     await expect
       .element(item.getByRole("link", { name: "Open the original" }))
       .toBeVisible();
+  });
+
+  describe("with an email", () => {
+    const EMAIL = {
+      entry_kind: "email",
+      summary: "Sent a sales email",
+      subject: "Intro call",
+    } as const;
+    const readBody = async (overrides: Partial<ContactTimelineEntry>) => {
+      const item = await renderEntry({ ...EMAIL, ...overrides });
+      const body = item.getByText(EMAIL.summary, { exact: false });
+      await expect.element(body).toBeVisible();
+      return body.element().textContent;
+    };
+
+    it.each([
+      ["light", "rgb(26, 46, 69)", "rgb(82, 82, 91)"],
+      ["dark", "rgb(241, 244, 248)", "rgb(195, 204, 216)"],
+    ])(
+      "shows the subject in medium weight before a softer summary in the %s theme",
+      async (theme, subjectColor, summaryColor) => {
+        const item = await renderEntry(EMAIL);
+        await expect.element(item.getByText("Intro call")).toBeVisible();
+
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        onTestFinished(() => document.documentElement.classList.remove("dark"));
+
+        const body = item.getByText("Intro call. Sent a sales email");
+        await expect
+          .element(item.getByText("Intro call", { exact: true }))
+          .toHaveStyle({ fontWeight: "500", color: subjectColor });
+        await expect
+          .element(body)
+          .toHaveStyle({ fontWeight: "400", color: summaryColor });
+      },
+    );
+
+    it.each(["Ready to talk?", "Thanks!", "Next steps."])(
+      "adds no full stop after %s",
+      async (subject) => {
+        expect(await readBody({ subject })).toBe(
+          `${subject} Sent a sales email`,
+        );
+      },
+    );
+
+    it("shows only the summary when the email has no subject", async () => {
+      expect(await readBody({ subject: null })).toBe("Sent a sales email");
+    });
+
+    it("shows only the summary on an entry that is not an email", async () => {
+      expect(await readBody({ entry_kind: "call" })).toBe("Sent a sales email");
+    });
   });
 });

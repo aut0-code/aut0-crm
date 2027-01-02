@@ -10,6 +10,7 @@ This journey replays synthetic Gmail and Calendar items through the real `google
 - `supabase/functions/_shared/googleSync.ts`, `gmailCapture.ts`, `gmailCaptureStore.ts`, `calendarCapture.ts`, `calendarCopies.ts`, `calendarGuestList.ts`, `matchActivity.ts`
 - `public.contact_timeline` in `supabase/schemas/03_views.sql`
 - `src/components/atomic-crm/dashboard/ReplyReview.tsx`, `InterestedReplies.tsx`
+- `src/components/atomic-crm/activity/TimelineEntry.tsx`
 - `src/components/atomic-crm/settings/GoogleConnections.tsx`
 - `scripts/fixtures/googleReplay.ts`
 - `e2e/googleCapture.spec.ts`
@@ -80,9 +81,9 @@ Each run sends the same items:
 - an email from the address that Blake and Casey share
 - an email from an unknown sender, and a private meeting with Jordan
 
-`--late` adds a new email from Jordan and a new meeting. Every subject, snippet, body, attachment, meeting description and location, and the title of the private meeting holds a private detail that starts with `SENTINEL-<marker>`. So does the unknown sender's address, in lower case. Each subject also names a patient, so the capture leaves it out.
+`--late` adds a new email from Jordan and a new meeting. Every snippet, body, attachment, meeting description and location, and the title of the private meeting holds a private detail that starts with `SENTINEL-<marker>`. So does the unknown sender's address, in lower case. Jordan's reply has the subject `Re: Intro call` and the email from the shared address has `Onboarding questions`. Every other subject names a patient and holds a private detail, so the capture leaves it out.
 
-No CRM screen shows sent emails or a contact's whole timeline yet. This independent read therefore checks direction. It signs in as the ordinary member:
+This independent read checks direction and subjects. It signs in as the ordinary member:
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'READ'
@@ -98,10 +99,10 @@ const run = async (query) => {
   return data;
 };
 await run(db.auth.signInWithPassword({ email: ordinary, password }));
-const timeline = (ids) => run(db.from("contact_timeline").select("event_id, entry_kind, direction, occurred_at, summary, interest").in("contact_id", ids).in("entry_kind", ["email", "meeting"]).order("occurred_at"));
+const timeline = (ids) => run(db.from("contact_timeline").select("event_id, entry_kind, direction, occurred_at, subject, summary, interest").in("contact_id", ids).in("entry_kind", ["email", "meeting"]).order("occurred_at"));
 console.log("jordan", await timeline([jordan]));
 console.log("blake and casey", await timeline([blake, casey]));
-console.log("queue", await run(db.from("crm_match_queue").select("id, direction, summary, resolved_at")));
+console.log("queue", await run(db.from("crm_match_queue").select("id, direction, subject, summary, resolved_at")));
 console.log("deals", await run(db.from("deals").select("id, stage, contact_ids")));
 READ
 ```
@@ -112,10 +113,11 @@ Run every step of this section and the next at 1280×800, then clean up, seed ag
 
 1. Sign in as the approver and open `http://127.0.0.1:5175/#/settings`. Press **Connect** on `sales@example.invalid`, then **Allow** on the simulated consent page. It reads `Connected`.
 2. Run the replay command. `gmail` is `completed` with 4 items, `calendar` is `completed` with 3 items, and `providerReads` is 2.
-3. Run the independent read and keep its output. Jordan has four entries: an `outbound` email, an `inbound` email, and two `outbound` meeting entries. The newest entry has the later meeting date. Blake and Casey have none. The queue has one `inbound` email with a null `resolved_at`. There is one deal, because Jordan accepted a meeting.
+3. Run the independent read and keep its output. Jordan has four entries: an `outbound` email, an `inbound` email, and two `outbound` meeting entries. The `inbound` email has the subject `Re: Intro call`, and the other three have a null `subject`. The newest entry has the later meeting date. Blake and Casey have none. The queue has one `inbound` email with the subject `Onboarding questions` and a null `resolved_at`. There is one deal, because Jordan accepted a meeting.
 4. Run the same replay command again, then the read. The replay output and the read are both unchanged, with the same ids. The second run delivered the first meeting date again, after the newer one, and it did not come back.
-5. Open `http://127.0.0.1:5175/#/replies`. **Replies** lists Jordan's reply once. **Needs a match** lists `Received a sales email` once, with a **Match** button. Do not match it. Nothing on the page names the unknown sender or the private meeting.
-6. Open `http://127.0.0.1:5175/#/`. Today reads `2 replies to review`. At 1280×800, **Interested replies** also lists Jordan's accepted meeting once. It shows the first meeting date, because the acceptance belongs to the first version. The phone version of Today has no such card.
+5. Open `http://127.0.0.1:5175/#/replies`. **Replies** lists Jordan's reply once, as `Re: Intro call. Received a reply in a sales email thread`. **Needs a match** lists `Onboarding questions. Received a sales email` once, with a **Match** button. Do not match it. Nothing on the page names the unknown sender or the private meeting.
+6. Open `http://127.0.0.1:5175/#/contacts/<jordan>/show`, with the seed's `jordan` id. In the timeline, the inbound email reads `Re: Intro call. Received a reply in a sales email thread`, with the subject first in medium weight (`font-weight` 500). The sent email reads only `Sent a sales email`. Neither shows any message text, and the page does not scroll sideways.
+7. Open `http://127.0.0.1:5175/#/`. Today reads `2 replies to review`. At 1280×800, **Interested replies** also lists Jordan's accepted meeting once. It shows the first meeting date, because the acceptance belongs to the first version. The phone version of Today has no such card.
 
 Capture logs one entry for each change of a meeting, so two versions give two entries. A shared address is only on an email here: a meeting with a shared guest address waits in the match queue as one item, while the rest of its page is captured and the calendar moves to its next checkpoint, as `supabase/functions/google-sync/index.test.ts` expects.
 
@@ -165,7 +167,7 @@ Live Google acceptance is **PENDING**. Report it as pending, never as passed. A 
 
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of **Reply review** and Today after the second replay, and of the disconnected account. Also keep the replay output, the independent reads, the search result, the fixture marker and the tested commit. Delete `test-results/capture-parity/dump.sql`, `seed.json` and the saved pages, and discard the lane after the last size.
+Keep sanitized desktop and mobile screenshots of **Reply review**, Jordan's timeline and Today after the second replay, and of the disconnected account. Also keep the replay output, the independent reads, the search result, the fixture marker and the tested commit. Delete `test-results/capture-parity/dump.sql`, `seed.json` and the saved pages, and discard the lane after the last size.
 
 Message and meeting ids are stored as hashes, so the rows cannot be deleted by marker. This clears every captured row and Google connection of the disposable lane. Run it before each seed:
 
