@@ -2,7 +2,11 @@
 
 How to run, connect, disable and revoke the capture of sales emails and meetings from the designated Google accounts.
 
-**Connections and capture are both off by default, and no live capture exists yet.** With `GOOGLE_CONNECT_MODE=live`, people can connect, check and disconnect real Google accounts once the owner approves it. `google-sync` still has no live mode, so a connected account is not captured: today you can only run a replay.
+**Connections, capture and the schedule are all off by default.** Each has its own switch, and the owner approves each one before it goes live:
+
+- `GOOGLE_CONNECT_MODE=live` lets people connect, check and disconnect real Google accounts.
+- `GOOGLE_SYNC_MODE=live` lets `google-sync` read the connected accounts when it is called.
+- The [schedule](#run-capture-on-a-schedule) calls `google-sync` every five minutes.
 
 Replace every `<placeholder>`. Never commit a real account, client ID, secret or token, or put one in a ticket or log.
 
@@ -15,17 +19,20 @@ The function checks the mode first, then the caller, then the body:
 | Situation                                                              | Answer                                                     |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `GOOGLE_SYNC_MODE` is unset or blank                                   | 404 `sync_disabled`, before any sign-in or database work   |
-| `GOOGLE_SYNC_MODE` is anything but `replay`, including `live`          | 503 `config_invalid`                                       |
-| The caller is not signed in                                            | 401                                                        |
-| An agent, or a teammate or administrator who is not an approver        | 403 `approval_forbidden`                                   |
+| `GOOGLE_SYNC_MODE` is anything but `replay` or `live`                  | 503 `config_invalid`                                       |
+| The caller is not signed in and sends no schedule secret               | 401                                                        |
+| The schedule secret is wrong, or the function has none of at least 32 bytes | 401 `schedule_refused`                                |
+| The schedule secret is right, but the mode is `replay`                 | 403 `schedule_live_only`                                   |
+| `replay`: an agent, or a teammate or administrator who is not an approver | 403 `approval_forbidden`                                |
+| `live`: an agent                                                       | 403 `human_required`                                       |
 | The body holds anything else                                           | 400 `invalid_input`                                        |
-| The accounts, labels or calendar are missing or invalid                | 503 `config_invalid`                                       |
+| The accounts, labels, calendar or OAuth client are missing or invalid  | 503 `config_invalid`                                       |
 
 Supabase's own token check can refuse a call without a valid token with a 401 before the function runs, also while sync is disabled.
 
 An approver is a person whose account has `"crm_role": "approver"` in `app_metadata`. An administrator is not an approver automatically.
 
-A scheduler cannot call the function, because it is not a signed-in approver. Scheduled capture needs its own restricted caller, reviewed as a separate change and also off by default.
+In `live` mode, a signed-in person's call captures only the connected accounts that they own. The [schedule](#run-capture-on-a-schedule) is not a person: it sends the schedule secret in the header `x-google-sync-secret`, and captures every connected account.
 
 ## Settings
 
@@ -33,16 +40,17 @@ These are server settings of the Edge Functions. Keep real values in private run
 
 | Setting                        | Used by       | Value                                                                       |
 | ------------------------------ | ------------- | --------------------------------------------------------------------------- |
-| `GOOGLE_SYNC_MODE`             | sync          | Unset (disabled) or `replay`                                                |
+| `GOOGLE_SYNC_MODE`             | sync          | Unset (disabled), `replay` or `live`                                        |
+| `GOOGLE_SYNC_SCHEDULE_SECRET`  | sync          | `<schedule-secret>`, at least 32 bytes. Only the schedule uses it           |
 | `GOOGLE_DESIGNATED_ACCOUNTS`   | sync, consent | `<designated-account>`, comma-separated. One invalid entry refuses them all |
-| `GOOGLE_ALLOWED_DOMAINS`       | consent       | `<domain>`, comma-separated. People may connect their own address there     |
+| `GOOGLE_ALLOWED_DOMAINS`       | sync, consent | `<domain>`, comma-separated. People may connect their own address there     |
 | `GOOGLE_SYNC_GMAIL_LABEL_IDS`  | sync          | `<gmail-label-id>`, comma-separated, at least one                           |
-| `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels                           |
-| `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`                                                             |
+| `GOOGLE_SYNC_GMAIL_QUERY`      | sync          | Optional `<gmail-search>` that narrows the labels. Must be unset in `live` mode |
+| `GOOGLE_SYNC_CALENDAR_ID`      | sync          | `<calendar-id>`. Must be `primary` in `live` mode                           |
 | `GOOGLE_CONNECT_MODE`          | consent       | Unset (the function sends Google no request, but a browser [can still open the consent page](#turn-live-connections-off)), `live`, or `test` for simulated consent with synthetic accounts on loopback |
 | `GOOGLE_ALLOWED_REDIRECT_URIS` | consent       | The app root, `<origin>/`, comma-separated, matched exactly. In `live` mode each must use HTTPS, must not be a loopback address and must not contain `#` |
-| `GOOGLE_OAUTH_CLIENT_ID`       | consent       | `<google-oauth-client-id>`                                                  |
-| `GOOGLE_OAUTH_CLIENT_SECRET`   | consent       | `<client-secret>`. Required in `live` mode, unused otherwise |
+| `GOOGLE_OAUTH_CLIENT_ID`       | sync, consent | `<google-oauth-client-id>`                                                  |
+| `GOOGLE_OAUTH_CLIENT_SECRET`   | sync, consent | `<client-secret>`. Required in either `live` mode, unused otherwise |
 | `GOOGLE_OAUTH_AUTH_URL`        | consent       | `<google-authorization-url>`. In `live` mode Google's own, `https://accounts.google.com/o/oauth2/v2/auth` |
 
 ## Run a replay
@@ -74,7 +82,7 @@ In replay mode every JSON answer, and every log line of a run, carries `"mode": 
 
 - Record it as a replay, with the revision and the command. Never call it a live pass, a live sync or proof that Google access works.
 - Calling the deployed function in `replay` mode is not live either. It has no provider, so a connected account reports `failed` with `provider_unavailable`. The call still updates the sync status of each account.
-- A live pass needs a live mode in `google-sync`, an approved connection and a separate check of the captured records. The first does not exist yet, so no live pass is possible.
+- A live pass needs `GOOGLE_SYNC_MODE=live`, an approved connection and a separate check of the captured records.
 
 ## Set up live connections
 
@@ -119,7 +127,7 @@ Each capability is one Google scope. Ask only for what the account needs now, an
 | `write_calendar` | `https://www.googleapis.com/auth/calendar.events` | No |
 | `files` | `https://www.googleapis.com/auth/drive.file` | No |
 
-Granting a capability does not turn on a feature that uses it. Live capture and live sending are not available yet.
+Granting a capability does not turn on a feature that uses it. Capture reads an account only while `GOOGLE_SYNC_MODE` is `live`.
 
 ## Connect an account
 
@@ -197,15 +205,153 @@ Fix the cause and start again from step 1 of [Connect an account](#connect-an-ac
 | 409 `connection_disconnected`, 404 `connection_missing` | The account was disconnected, or never connected | Connect it |
 | 500 `storage_error` | The CRM could not read or save the connection | List the connections to see the current status, then try again. If it goes on, check the database |
 
+## Run capture on a schedule
+
+Every five minutes, the `pg_cron` job `crm-google-sync` runs in the database. While the schedule is on, it calls `google-sync` once. While it is off, as it is after the migration, the job calls nothing.
+
+Run the SQL in this section in the SQL editor of the Supabase project, as its owner. Do not save a query that contains a secret.
+
+### Set the secret
+
+The function and the database must hold the same secret.
+
+1. Create `<schedule-secret>`:
+
+    ```sh
+    openssl rand -hex 32
+    ```
+
+2. Give it to the function:
+
+    ```sh
+    npx supabase secrets set GOOGLE_SYNC_SCHEDULE_SECRET=<schedule-secret> --project-ref <project-ref>
+    ```
+
+3. Store it in Vault, with the address of the function:
+
+    ```sql
+    select vault.create_secret('<schedule-secret>', 'google_sync_schedule_secret');
+    select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/google-sync', 'google_sync_function_url');
+    ```
+
+To replace the secret, switch the schedule off, repeat steps 1 and 2, and update Vault. Then switch the schedule on again:
+
+```sql
+select vault.update_secret(id, '<new-schedule-secret>')
+from vault.secrets
+where name = 'google_sync_schedule_secret';
+```
+
+### Switch the schedule on or off
+
+1. Check that the job exists. The answer must be one row with `*/5 * * * *` and `true`. Without a row, `pg_cron` was not available when the migration ran:
+
+    ```sql
+    select jobname, schedule, active from cron.job where jobname = 'crm-google-sync';
+    ```
+
+2. Before you switch it on, set up the [live connections](#set-up-live-connections) and the sync [settings](#settings), then turn live capture on:
+
+    ```sh
+    npx supabase secrets set \
+      GOOGLE_SYNC_GMAIL_LABEL_IDS=<gmail-label-id> \
+      GOOGLE_SYNC_CALENDAR_ID=primary \
+      GOOGLE_SYNC_MODE=live \
+      --project-ref <project-ref>
+    ```
+
+3. As an administrator who is signed in to the CRM, send `true` to switch the schedule on or `false` to switch it off. The answer repeats the value. Any other signed-in caller, agents included, gets 403:
+
+    ```sh
+    curl -X POST 'https://<project-ref>.supabase.co/rest/v1/rpc/set_google_sync_schedule' \
+      -H 'apikey: <publishable-key>' \
+      -H 'Authorization: Bearer <access-token>' \
+      -H 'Content-Type: application/json' \
+      -d '{"p_enabled": true}'
+    ```
+
+    If no administrator can sign in, the project owner can switch it in the SQL editor. This records no person:
+
+    ```sql
+    update public.crm_google_sync_schedule
+    set enabled = false, updated_at = now(), updated_by_sales_id = null
+    where fixture_run_id is null;
+    ```
+
+4. Check the switch, and who used it last:
+
+    ```sql
+    select schedule.enabled, schedule.updated_at, member.email as updated_by
+    from public.crm_google_sync_schedule as schedule
+    left join public.sales as member on member.id = schedule.updated_by_sales_id
+    where schedule.fixture_run_id is null;
+    ```
+
+Switching the schedule off stops the next call. A run that had already started can still finish.
+
+### Read the last result of each account
+
+```sql
+select
+  account.account_email,
+  account.status as connection,
+  sync.source,
+  sync.status,
+  sync.last_synced_at,
+  sync.last_error_code,
+  sync.failure_count,
+  sync.next_attempt_at
+from public.crm_google_accounts as account
+left join public.crm_google_sync_cursors as sync on sync.account_id = account.account_id
+where account.fixture_run_id is null
+order by account.account_email, sync.source;
+```
+
+Each account has one row for Gmail and one for the calendar. An account without a `source` was never synced.
+
+| `status` | Meaning |
+| --- | --- |
+| `idle` | The last run ended without an error. `last_synced_at` is when everything up to the checkpoint was last captured |
+| `running` | A run is busy, or one stopped and its 5-minute lease has not been taken over yet |
+| `backoff` | The last run failed with `last_error_code`. The next attempt waits until `next_attempt_at` |
+| `resync_required` | Google no longer accepts the checkpoint. The next run starts again without it |
+| `reconnect_required` | Google refused the access. [Connect the account](#connect-an-account) again |
+
+### When the accounts are not updated
+
+Read the latest runs of the job, then the latest answers:
+
+```sql
+select start_time, status, return_message
+from cron.job_run_details
+where jobid = (select jobid from cron.job where jobname = 'crm-google-sync')
+order by start_time desc
+limit 5;
+
+select created, status_code, timed_out, error_msg, left(content, 200) as answer
+from net._http_response
+order by created desc
+limit 5;
+```
+
+The job reports `succeeded` also when it called nothing. `net._http_response` holds the answers to every call that the database makes, not only to this job, and keeps them for a few hours.
+
+| Sign | Recovery |
+| --- | --- |
+| The job succeeds, but there is no answer | The schedule is off, or a Vault secret is missing. The Postgres log then has the warning `Google capture was not called`, with the name of the secret |
+| 401 `schedule_refused` | The secrets in Vault and in the function differ, or the secret is shorter than 32 bytes. [Set the secret](#set-the-secret) again |
+| 404 `sync_disabled`, 403 `schedule_live_only` | `GOOGLE_SYNC_MODE` is not `live` |
+| 503 `config_invalid` | A setting for the sync is missing or invalid. See [Settings](#settings) |
+
 ## Disable capture
 
-This stops capture for every account and keeps the connections:
+To stop only the five-minute calls, [switch the schedule off](#switch-the-schedule-on-or-off). This stops capture for every account and every caller, and keeps the connections:
 
 ```sh
 npx supabase secrets unset GOOGLE_SYNC_MODE --project-ref <project-ref>
 ```
 
-Then call `google-sync` as an approver. It must answer 404 `sync_disabled`. A run that had already started can still finish its pages. To stop that too, disconnect the account: the run checks the connection before each page.
+Then call `google-sync`. It must answer 404 `sync_disabled`, and the schedule gets the same answer while it is on. A run that had already started can still finish its pages. To stop that too, disconnect the account: the run checks the connection before each page.
 
 ## Revoke access
 
@@ -240,7 +386,7 @@ An account can be connected in two ways, so close both:
 
 Then list the connections. If somebody connected the account again in the meantime, repeat [Revoke access](#revoke-access) from step 1.
 
-If it was the only designated account, disable capture too: `google-sync` refuses an empty list as `config_invalid`. Without a designated account or an allowed domain, `google-connect` can only list connections and disconnect, and a disconnect then answers `unconfirmed` or `no_grant`.
+If it was the only designated account, disable capture too: in `replay` mode, and in `live` mode without an allowed domain, `google-sync` refuses an empty list as `config_invalid`. Without a designated account or an allowed domain, `google-connect` can only list connections and disconnect, and a disconnect then answers `unconfirmed` or `no_grant`.
 
 ### Turn live connections off
 

@@ -466,6 +466,233 @@ describe("a scheduled call", () => {
   });
 });
 
+describe("the five-minute schedule", () => {
+  const ADMIN = PEOPLE[0];
+  const TEAMMATE = PEOPLE[1];
+  const FIXTURE_ADMIN = "00000000-0000-4000-8000-000000004274";
+  const FUNCTION_URL = "http://127.0.0.1:1/functions/v1/google-sync";
+  const SWITCH = "select public.set_google_sync_schedule($1)";
+
+  const runAs = async (
+    role: "anon" | "authenticated" | "service_role",
+    statement: string,
+    values: unknown[] = [],
+    claims: object = {},
+  ) =>
+    database.transaction(async (transaction) => {
+      await transaction.query(
+        "select set_config('request.jwt.claims', $1, true)",
+        [JSON.stringify({ role, ...claims })],
+      );
+      await transaction.exec(`set local role ${role}`);
+      return (await transaction.query(statement, values)).rows;
+    });
+
+  const switchAs = (userId: string, isEnabled: boolean | null, claims = {}) =>
+    runAs("authenticated", SWITCH, [isEnabled], { sub: userId, ...claims });
+
+  const tick = () => query("select crm_private.run_google_sync_schedule()");
+  const requests = () => query("select * from net.requests");
+  const schedule = () =>
+    query(
+      `select enabled, user_id as updated_by
+       from public.crm_google_sync_schedule as schedule
+       left join public.sales on sales.id = schedule.updated_by_sales_id`,
+    );
+
+  const storeSecrets = async (secrets: Record<string, string>) => {
+    for (const [name, value] of Object.entries(secrets)) {
+      await query("select vault.create_secret($1, $2)", [value, name]);
+    }
+  };
+
+  let migrated: unknown[];
+
+  beforeAll(async () => {
+    migrated = await schedule();
+    await database.exec(`
+      create schema net;
+      create table net.requests (
+        url text, body jsonb, params jsonb, headers jsonb, timeout_milliseconds integer
+      );
+      create function net.http_post(
+        url text, body jsonb, params jsonb, headers jsonb, timeout_milliseconds integer
+      ) returns bigint language sql as $$
+        insert into net.requests values ($1, $2, $3, $4, $5) returning 1::bigint
+      $$;
+      insert into auth.users (id, email, is_sso_user)
+      values ('${FIXTURE_ADMIN}', 'fixture-admin@example.test', true);
+      insert into public.fixture_runs (run_id) values ('schedule-run');
+      set session_replication_role = replica;
+      update public.sales set fixture_run_id = 'schedule-run'
+      where user_id = '${FIXTURE_ADMIN}';
+      set session_replication_role = origin;
+      update public.sales set administrator = user_id in ('${ADMIN}', '${FIXTURE_ADMIN}');
+    `);
+  });
+
+  beforeEach(async () => {
+    await database.exec(`
+      truncate net.requests;
+      update public.crm_google_sync_schedule set enabled = false, updated_by_sales_id = null;
+      update auth.users set banned_until = null;
+      update public.sales set disabled = false;
+    `);
+  });
+
+  it("is off after the migration", () => {
+    expect(migrated).toEqual([{ enabled: false, updated_by: null }]);
+  });
+
+  it("makes no call while the schedule row is off, and one call when an administrator turns it on", async () => {
+    await storeSecrets({
+      google_sync_function_url: FUNCTION_URL,
+      google_sync_schedule_secret: SECRET,
+    });
+
+    await tick();
+    const whileOff = await requests();
+    await switchAs(ADMIN, true);
+    const switchedOn = await schedule();
+    await tick();
+    const whileOn = await requests();
+    await switchAs(ADMIN, false);
+    await tick();
+
+    expect(whileOff).toEqual([]);
+    expect(switchedOn).toEqual([{ enabled: true, updated_by: ADMIN }]);
+    expect(whileOn).toEqual([
+      {
+        url: FUNCTION_URL,
+        body: { action: "run" },
+        params: {},
+        headers: {
+          "Content-Type": "application/json",
+          "x-google-sync-secret": SECRET,
+        },
+        timeout_milliseconds: 120_000,
+      },
+    ]);
+    expect(await requests()).toHaveLength(1);
+    expect(await schedule()).toEqual([{ enabled: false, updated_by: ADMIN }]);
+  });
+
+  it("sends a request that the function accepts", async () => {
+    await connectTeam();
+    await storeSecrets({
+      google_sync_function_url: FUNCTION_URL,
+      google_sync_schedule_secret: SECRET,
+    });
+    await switchAs(ADMIN, true);
+    await tick();
+    const [request] = (await requests()) as {
+      headers: Record<string, string>;
+      body: object;
+    }[];
+
+    const answer = await call(request.headers, {
+      body: JSON.stringify(request.body),
+    });
+
+    expect(answer.status).toBe(200);
+    expect(answer.body.data?.reports).toHaveLength(6);
+  });
+
+  it.each<[string, Record<string, string>, string]>([
+    [
+      "the URL is missing",
+      { google_sync_schedule_secret: SECRET },
+      "google_sync_function_url",
+    ],
+    [
+      "the secret is missing",
+      { google_sync_function_url: FUNCTION_URL },
+      "google_sync_schedule_secret",
+    ],
+    [
+      "the secret is blank",
+      {
+        google_sync_function_url: FUNCTION_URL,
+        google_sync_schedule_secret: "  ",
+      },
+      "google_sync_schedule_secret",
+    ],
+  ])(
+    "makes no call and warns with only the name when %s",
+    async (_name, secrets, missing) => {
+      await storeSecrets(secrets);
+      await switchAs(ADMIN, true);
+      const warnings: string[] = [];
+
+      await database.query(
+        "select crm_private.run_google_sync_schedule()",
+        [],
+        {
+          onNotice: ({ severity, message }) => {
+            if (severity === "WARNING") warnings.push(message ?? "");
+          },
+        },
+      );
+
+      expect(await requests()).toEqual([]);
+      expect(warnings).toEqual([
+        `Google capture was not called: missing Vault secret ${missing}`,
+      ]);
+    },
+  );
+
+  it("a non-administrator cannot switch the schedule, and API roles cannot write the row", async () => {
+    const forbidden = { code: "42501" };
+    const refusedSwitch = {
+      ...forbidden,
+      hint: "crm_google_sync_schedule_forbidden",
+    };
+
+    await expect(switchAs(TEAMMATE, true)).rejects.toMatchObject(refusedSwitch);
+    await expect(switchAs(FIXTURE_ADMIN, true)).rejects.toMatchObject(
+      refusedSwitch,
+    );
+    await expect(
+      switchAs(ADMIN, true, { app_metadata: { crm_role: "agent" } }),
+    ).rejects.toMatchObject(refusedSwitch);
+    for (const suspension of [
+      `update auth.users set banned_until = now() + interval '1 day' where id = '${ADMIN}'`,
+      `update public.sales set disabled = true where user_id = '${ADMIN}'`,
+    ]) {
+      await query(suspension);
+      await expect(switchAs(ADMIN, true)).rejects.toMatchObject(refusedSwitch);
+      await query("update auth.users set banned_until = null");
+    }
+    for (const role of ["anon", "service_role"] as const) {
+      await expect(runAs(role, SWITCH, [true])).rejects.toMatchObject(
+        forbidden,
+      );
+    }
+    for (const role of ["anon", "authenticated", "service_role"] as const) {
+      for (const statement of [
+        "select enabled from public.crm_google_sync_schedule",
+        "insert into public.crm_google_sync_schedule (enabled) values (true)",
+        "update public.crm_google_sync_schedule set enabled = true",
+        "delete from public.crm_google_sync_schedule",
+        "select crm_private.run_google_sync_schedule()",
+      ]) {
+        await expect(
+          runAs(role, statement, [], { sub: ADMIN }),
+        ).rejects.toMatchObject(forbidden);
+      }
+    }
+    expect(await schedule()).toEqual([{ enabled: false, updated_by: null }]);
+  });
+
+  it("refuses a switch that is neither on nor off", async () => {
+    await expect(switchAs(ADMIN, null)).rejects.toMatchObject({
+      code: "22023",
+      hint: "crm_google_sync_schedule_invalid",
+    });
+    expect(await schedule()).toEqual([{ enabled: false, updated_by: null }]);
+  });
+});
+
 it.each(["config.toml", "config.e2e.toml"])(
   "%s lets a scheduled call without a JWT reach the function",
   async (name) => {
