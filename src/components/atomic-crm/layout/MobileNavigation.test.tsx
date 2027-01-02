@@ -76,6 +76,7 @@ describe("MobileNavigation", () => {
     ["/tasks", "More"],
     ["/companies/1/show", "More"],
     ["/deals", "More"],
+    ["/campaigns", "More"],
     ["/profile", "More"],
     ["/settings", "More"],
     ["/settings/google", "More"],

@@ -3,6 +3,7 @@ import {
   Handshake,
   Inbox,
   type LucideIcon,
+  Send,
   Stethoscope,
   Sun,
 } from "lucide-react";
@@ -10,6 +11,7 @@ import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { cn } from "@/lib/utils";
 
+import { CampaignList } from "../campaigns/CampaignList";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { defaultTitle } from "../root/defaultConfiguration";
@@ -49,6 +51,12 @@ const SECTIONS: Section[] = [
     pattern: "/deals/*",
     label: "resources.deals.name",
     Icon: Handshake,
+  },
+  {
+    to: CampaignList.path,
+    pattern: `${CampaignList.path}/*`,
+    label: "crm.campaigns.title",
+    Icon: Send,
   },
 ];
 

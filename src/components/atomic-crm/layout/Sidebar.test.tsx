@@ -1,9 +1,10 @@
 import { focusManager } from "@tanstack/react-query";
 import type { UserIdentity } from "ra-core";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createTestAuthProvider, StoryWrapper } from "@/test/StoryWrapper";
 import { config } from "../root/config";
+import { MAIN_LINKS } from "./side-section/testSidebar.test.helper";
 import { Sidebar } from "./Sidebar";
 
 const { fetchMock } = vi.hoisted(() => {
@@ -56,7 +57,7 @@ describe("Sidebar", () => {
     await page.viewport(1280, 800);
   });
 
-  it("links to the five sections in order, each 44 px high", async () => {
+  it("links to the six sections in order, each 44 px high", async () => {
     const screen = await renderSidebar();
     const navigation = screen.getByRole("navigation", { name: "Main" });
     await expect.element(navigation).toBeVisible();
@@ -71,10 +72,21 @@ describe("Sidebar", () => {
       ["Contacts", "/contacts"],
       ["Companies", "/companies"],
       ["Deals", "/deals"],
+      ["Campaigns", "/campaigns"],
     ]);
     expect(links.map((link) => link.getBoundingClientRect().height)).toEqual(
       links.map(() => LINK_HEIGHT),
     );
+  });
+
+  it("has the main links that the side section tests draw above the section", async () => {
+    const screen = await renderSidebar();
+    const navigation = screen.getByRole("navigation", { name: "Main" });
+    await expect.element(navigation).toBeVisible();
+
+    const links = navigation.getByRole("link").elements();
+
+    expect(MAIN_LINKS).toEqual(links.map((link) => link.textContent));
   });
 
   it.each([
@@ -84,6 +96,7 @@ describe("Sidebar", () => {
     ["/contacts/1/show", ["Contacts"]],
     ["/companies/1", ["Companies"]],
     ["/deals/1/show", ["Deals"]],
+    ["/campaigns", ["Campaigns"]],
     ["/settings", []],
   ])("marks the current section on %s", async (path, current) => {
     const screen = await renderSidebar({ path });
@@ -97,6 +110,31 @@ describe("Sidebar", () => {
       .map((link) => link.textContent);
 
     expect(marked).toEqual(current);
+  });
+
+  it("opens Campaigns from the keyboard with visible focus", async () => {
+    const screen = await renderSidebar();
+    const campaigns = screen.getByRole("link", { name: "Campaigns" });
+    await expect.element(campaigns).not.toHaveAttribute("aria-current");
+
+    (
+      screen.getByRole("link", { name: "Deals" }).element() as HTMLElement
+    ).focus();
+    await userEvent.keyboard("{Tab}");
+
+    await expect.element(campaigns).toHaveFocus();
+    const { outlineStyle, outlineWidth } = getComputedStyle(
+      campaigns.element(),
+    );
+    expect({ outlineStyle, outlineWidth }).toEqual({
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+    });
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(campaigns).toHaveAttribute("aria-current", "page");
+    await expect.element(campaigns).toHaveFocus();
   });
 
   it.each([

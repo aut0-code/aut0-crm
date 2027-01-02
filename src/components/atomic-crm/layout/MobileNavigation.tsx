@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Link, matchPath, useLocation, useMatch } from "react-router";
+import { CampaignListMobile } from "../campaigns/CampaignList";
 import { ContactCreateSheet } from "../contacts/ContactCreateSheet";
 import { useState } from "react";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
@@ -62,6 +63,7 @@ const MORE: Tab = {
     "/tasks/*",
     "/companies/*",
     "/deals/*",
+    `${CampaignListMobile.path}/*`,
     ProfilePage.path,
     SettingsPageMobile.path,
     GoogleConnectionsPageMobile.path,
