@@ -21,6 +21,7 @@ const FOUNDER = "founder@example.test";
 const MARKER = "SYNTHETIC-PAYLOAD-MARKER";
 const LAST_PAGE = 3;
 const SELECTION_KEY_LENGTH = 64;
+const LONGEST_TOKEN = "T".repeat(1024);
 const STREAMS: [string, GoogleSyncSource][] = [
   [SALES, "gmail"],
   [SALES, "calendar"],
@@ -647,6 +648,34 @@ describe("runGoogleSync selection changes", () => {
     await expect(world.run(SALES_ONLY)).rejects.toMatchObject({
       errors: [{ code: "22023" }, { code: "22023" }],
     });
+  });
+
+  it.each([
+    [
+      "page token reaches page two across runs",
+      { nextPageToken: LONGEST_TOKEN, checkpoint: null },
+      { checkpoint: null, pageToken: LONGEST_TOKEN },
+    ],
+    [
+      "checkpoint starts the next run",
+      { nextPageToken: null, checkpoint: LONGEST_TOKEN },
+      { checkpoint: LONGEST_TOKEN, pageToken: null },
+    ],
+  ])("a 1024-character %s", async (_name, position, secondRead) => {
+    const world = createWorld();
+    const onePage = { ...SALES_ONLY, maxPagesPerRun: 1 };
+    world.onRead = () => ({ ok: true, items: [], ...position });
+
+    await world.run(onePage);
+    await expireLeases();
+    await world.run(onePage);
+
+    for (const source of GOOGLE_SYNC_SOURCES) {
+      expect(pagesRead(world.requests, SALES, source)).toEqual([
+        { checkpoint: null, pageToken: null },
+        secondRead,
+      ]);
+    }
   });
 
   it("keeps the cursor when the same labels are listed in another order", async () => {

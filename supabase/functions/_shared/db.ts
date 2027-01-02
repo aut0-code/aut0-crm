@@ -181,7 +181,7 @@ const connectionString =
   Deno.env.get("SUPABASE_DB_URL") ||
   "postgresql://postgres:postgres@db:5432/postgres";
 
-const pool = new Pool(connectionString, 1); // Single connection for edge functions
+const pool = new Pool(connectionString, 1, true); // Single connection for edge functions
 
 // Create and export Kysely instance
 export const db = new Kysely<Database>({
