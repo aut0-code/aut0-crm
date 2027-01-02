@@ -204,6 +204,46 @@ describe("the unsubscribe link", () => {
     expect(await records()).toEqual(after);
   });
 
+  it("a second link of the same contact stops the people at its own address, without a second restriction or timeline entry", async () => {
+    await harness.database!.exec(
+      `update public.crm_campaign_people set chosen_address = 'old@example.test' where id = ${FINISHED_PERSON}`,
+    );
+    const older = await issueToken(FINISHED_PERSON);
+    const current = await issueToken(PERSON);
+
+    await confirm(older);
+    expect(await people()).toMatchObject({
+      [PERSON]: "unsubscribe",
+      [SAME_ADDRESS_PERSON]: "included",
+    });
+    const before = await records();
+    await confirm(current);
+
+    const after = await records();
+    expect(after).toEqual({
+      ...before,
+      people: { ...before.people, [SAME_ADDRESS_PERSON]: "unsubscribe" },
+    });
+    await confirm(older);
+    await confirm(current);
+    expect(await records()).toEqual(after);
+  });
+
+  it("a repeat POST leaves a person added at the same address after the first one unchanged", async () => {
+    const token = await issueToken();
+    await confirm(token);
+    await harness.database!.exec(`
+      insert into public.crm_campaign_people (id, campaign_id, contact_id, chosen_address)
+      overriding system value values (302, ${OTHER_PERSON}, 202, '${ADDRESS}')`);
+    const before = await records();
+
+    await confirm(token);
+
+    expect(await records()).toEqual(before);
+    await confirm(await issueToken(302));
+    expect(await people()).toMatchObject({ 302: "unsubscribe" });
+  });
+
   it("accepts the RFC 8058 List-Unsubscribe=One-Click body with no cookie, Authorization or apikey header", async () => {
     const multipart = new FormData();
     multipart.append("List-Unsubscribe", "One-Click");
@@ -389,6 +429,21 @@ describe("unsubscribe tokens", () => {
         "select distinct stop_reason from public.crm_campaign_people where contact_id = 203 and campaign_id <> 104",
       ),
     ).toEqual([{ stop_reason: "unsubscribe" }]);
+  });
+
+  it("a merged contact's unused link stops the people at its address when the kept contact had already unsubscribed", async () => {
+    const token = await issueToken();
+    await confirm(await issueToken(OTHER_PERSON));
+    await harness.database!.exec("select public.merge_contacts(201, 203)");
+    const before = await records();
+    expect(before.people).toMatchObject({ [SAME_ADDRESS_PERSON]: "included" });
+
+    await confirm(token);
+
+    expect(await records()).toEqual({
+      ...before,
+      people: { ...before.people, [SAME_ADDRESS_PERSON]: "unsubscribe" },
+    });
   });
 
   it("a link still works after the campaign's people list is rebuilt without the person", async () => {

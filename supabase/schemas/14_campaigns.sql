@@ -545,6 +545,7 @@ create table crm_private.campaign_unsubscribe_tokens (
   contact_id bigint not null references public.contacts(id) on delete cascade,
   chosen_address text not null,
   created_at timestamptz not null default now(),
+  used_at timestamptz,
   fixture_run_id text references public.fixture_runs(run_id)
 );
 
@@ -1487,8 +1488,8 @@ declare
   v_token crm_private.campaign_unsubscribe_tokens;
   v_restriction_id bigint;
 begin
-  -- Campaigns before contacts, as in a merge, so the two cannot deadlock. The token is read after the
-  -- lock, because a merge that held it may have moved the token.
+  -- Campaigns before contacts, as in a merge, so the two cannot deadlock. The token is claimed after
+  -- the lock, because a merge that held it may have moved the token.
   perform 1
   from public.crm_campaigns as campaign
   where campaign.id in (
@@ -1502,9 +1503,10 @@ begin
   order by campaign.id
   for update;
 
-  select * into v_token
-  from crm_private.campaign_unsubscribe_tokens as token
-  where token.token_hash = p_token_hash;
+  update crm_private.campaign_unsubscribe_tokens as token
+  set used_at = now()
+  where token.token_hash = p_token_hash and token.used_at is null
+  returning * into v_token;
   if not found then
     return;
   end if;
@@ -1513,17 +1515,17 @@ begin
   values (v_token.contact_id, 'unsubscribe_link', 'unsubscribe', null)
   on conflict (contact_id, source, reason_code) do nothing
   returning id into v_restriction_id;
-  if v_restriction_id is null then
-    return;
-  end if;
 
-  insert into public.crm_activity_events (
-    source, source_event_id, channel, direction, occurred_at, summary,
-    contact_id, actor_type, actor_id, fixture_run_id
-  ) values (
-    'campaign_unsubscribe', 'restriction:' || v_restriction_id, 'email', 'inbound', now(),
-    'Opted out of campaign emails', v_token.contact_id, 'system', 'unsubscribe_link', v_token.fixture_run_id
-  );
+  -- Another link of this contact may have added the restriction, but this link's address still has to stop.
+  if v_restriction_id is not null then
+    insert into public.crm_activity_events (
+      source, source_event_id, channel, direction, occurred_at, summary,
+      contact_id, actor_type, actor_id, fixture_run_id
+    ) values (
+      'campaign_unsubscribe', 'restriction:' || v_restriction_id, 'email', 'inbound', now(),
+      'Opted out of campaign emails', v_token.contact_id, 'system', 'unsubscribe_link', v_token.fixture_run_id
+    );
+  end if;
 
   update public.crm_campaign_people as person
   set state = 'stopped', stop_reason = 'unsubscribe'
