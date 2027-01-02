@@ -717,7 +717,18 @@ describe("attach", () => {
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "Offer brief",
     ],
-  ])("stores %s (%s) as %s", async (name, mimeType, storedName) => {
+    [
+      "Comments: quarterly planning",
+      "application/vnd.google-apps.document",
+      "Document",
+    ],
+    ["Comments: quarterly planning.pdf", "application/pdf", "PDF"],
+    ["Sub\u200bject: quarterly planning", "application/x-synthetic", "File"],
+    ["\u200b", "application/vnd.google-apps.spreadsheet", "Spreadsheet"],
+    ["\u200b.pdf", "application/pdf", "PDF"],
+    ["Offer brief.docx", "application/vnd.google-apps.document", "Document"],
+    ["Team comments.PDF", "application/pdf", "Team comments"],
+  ])("stores %j (%s) as %s", async (name, mimeType, storedName) => {
     fakeDrive.addFile({ ...FILE, name, mimeType });
 
     const text = await (await requestAttach()).text();

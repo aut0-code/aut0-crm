@@ -12,6 +12,7 @@ import {
   type GoogleConsentDeps,
 } from "../_shared/googleConsent.ts";
 import type { HumanPrincipal, Principal } from "../_shared/principal.ts";
+import { findTextReasons, hasVisibleText } from "../_shared/salesPrivacy.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
 import { sql } from "../_vendor/esm/kysely.js";
 import { z } from "../_vendor/esm/zod.js";
@@ -22,6 +23,9 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files/";
 const FILE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const FILE_LINK = /^https:\/\/(docs|drive)\.google\.com\/[^\s\p{Cc}\\]+$/u;
+// The extensions that crm_private.attach_crm_file removes when they fit the file type.
+const FILE_EXTENSION =
+  /\.(?:pdf|docx?|xlsx?|csv|pptx?|png|jpe?g|gif|tiff?|zip)$/i;
 
 const GOOGLE_DRIVE_ERRORS = {
   invalid_input: [400, "Invalid request"],
@@ -182,6 +186,15 @@ const toStoreError = (error: unknown): Error => {
   }
 };
 
+// An empty name makes crm_private.attach_crm_file store the file type. That function
+// also refuses an extension that does not fit the type, so this check can skip it.
+const toStorableName = (name: string): string => {
+  const title = name.trim().replace(FILE_EXTENSION, "");
+  return hasVisibleText(title) && findTextReasons(title).length === 0
+    ? name
+    : "";
+};
+
 const attachFile = async (
   person: HumanPrincipal,
   command: AttachCommand,
@@ -195,7 +208,7 @@ const attachFile = async (
         select to_jsonb(attached) - 'fixture_run_id' as file
         from crm_private.attach_crm_file(
           ${person.saleId}, ${accountId}, ${company_id}, ${deal_id}, ${contact_id},
-          ${file.id}, ${file.name}, ${file.mimeType}, ${file.webViewLink}
+          ${file.id}, ${toStorableName(file.name)}, ${file.mimeType}, ${file.webViewLink}
         ) as attached
       `.execute(trx),
     );
