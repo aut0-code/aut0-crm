@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createTestAuthProvider, StoryWrapper } from "@/test/StoryWrapper";
 import { config } from "../root/config";
+import { MAIN_LINKS } from "./side-section/testSidebar.test.helper";
 import { Sidebar } from "./Sidebar";
 
 const { fetchMock } = vi.hoisted(() => {
@@ -76,6 +77,16 @@ describe("Sidebar", () => {
     expect(links.map((link) => link.getBoundingClientRect().height)).toEqual(
       links.map(() => LINK_HEIGHT),
     );
+  });
+
+  it("has the main links that the side section tests draw above the section", async () => {
+    const screen = await renderSidebar();
+    const navigation = screen.getByRole("navigation", { name: "Main" });
+    await expect.element(navigation).toBeVisible();
+
+    const links = navigation.getByRole("link").elements();
+
+    expect(MAIN_LINKS).toEqual(links.map((link) => link.textContent));
   });
 
   it.each([
