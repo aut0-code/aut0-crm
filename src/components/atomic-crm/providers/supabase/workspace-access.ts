@@ -47,7 +47,7 @@ const parseWorkspaceRoster = (payload: unknown): WorkspaceMember[] => {
   return members;
 };
 
-const invokeFunction = async (
+export const invokeFunction = async (
   name: string,
   options: FunctionInvokeOptions,
 ): Promise<unknown> => {

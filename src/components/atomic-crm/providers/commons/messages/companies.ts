@@ -57,6 +57,7 @@ const en = {
       status: "Status",
       deal: "Deal",
       attached: "Attached",
+      actions: "Actions",
     },
     types: {
       document: "Google Docs",
@@ -72,10 +73,52 @@ const en = {
       signed: "Signed",
     },
     load_error: "Files could not be loaded.",
+    remove: {
+      action: "Remove %{name} from the CRM",
+      title: "Remove from the CRM? The file stays in Google Drive.",
+      confirm: "Remove",
+      success: "Removed from the CRM. The file stays in Google Drive.",
+      already_removed: "This file was already removed from the CRM.",
+      forbidden: "You cannot remove files from the CRM.",
+      failed: "The file could not be removed. Try again.",
+    },
     empty: {
       title: "No files yet",
       description:
         "Files stay in Google Drive. The CRM keeps only a link to each one.",
+    },
+    drive: {
+      attach: "Attach from Drive",
+      attached: "File attached",
+      open_settings: "Open Google settings",
+      not_connected: "Google Drive is not connected.",
+      status_error: "Your Google Drive connection could not be checked.",
+      dialog: {
+        title: "Attach this file?",
+        description:
+          "The CRM keeps a link to the file. Google decides who can open it.",
+        deal: "Deal (optional)",
+        no_deal: "No deal",
+        submit: "Attach",
+      },
+      folder: {
+        title: "Drive folder",
+        open: "Open in Drive",
+        description: "The CRM sees only this folder and files you attach.",
+        none: "This company has no Drive folder yet.",
+        create: "Create folder",
+        created: "Drive folder created",
+        load_error: "The Drive folder could not be loaded.",
+      },
+      errors: {
+        picker: "Google's file picker could not be opened. Try again.",
+        attach: "The file could not be attached. Try again.",
+        create_folder: "The folder could not be created. Try again.",
+        file_unavailable: "You cannot open this file in Google Drive.",
+        link_refused: "This file has no Google Drive link.",
+        folder_pending: "A teammate is already creating this folder.",
+        reconnect: "Google Drive needs to be connected again.",
+      },
     },
   },
   vendor: {
@@ -254,6 +297,7 @@ const fr = {
       status: "Statut",
       deal: "Affaire",
       attached: "Ajouté",
+      actions: "Actions",
     },
     types: {
       document: "Google Docs",
@@ -269,10 +313,55 @@ const fr = {
       signed: "Signé",
     },
     load_error: "Impossible de charger les fichiers.",
+    remove: {
+      action: "Retirer %{name} du CRM",
+      title: "Retirer du CRM ? Le fichier reste dans Google Drive.",
+      confirm: "Retirer",
+      success: "Retiré du CRM. Le fichier reste dans Google Drive.",
+      already_removed: "Ce fichier a déjà été retiré du CRM.",
+      forbidden: "Vous ne pouvez pas retirer de fichiers du CRM.",
+      failed: "Impossible de retirer le fichier. Réessayez.",
+    },
     empty: {
       title: "Aucun fichier pour le moment",
       description:
         "Les fichiers restent dans Google Drive. Le CRM ne garde qu'un lien vers chacun.",
+    },
+    drive: {
+      attach: "Joindre depuis Drive",
+      attached: "Fichier joint",
+      open_settings: "Ouvrir les réglages Google",
+      not_connected: "Google Drive n'est pas connecté.",
+      status_error: "Impossible de vérifier votre connexion à Google Drive.",
+      dialog: {
+        title: "Joindre ce fichier ?",
+        description:
+          "Le CRM garde un lien vers le fichier. Google décide qui peut l'ouvrir.",
+        deal: "Affaire (facultatif)",
+        no_deal: "Aucune affaire",
+        submit: "Joindre",
+      },
+      folder: {
+        title: "Dossier Drive",
+        open: "Ouvrir dans Drive",
+        description:
+          "Le CRM ne voit que ce dossier et les fichiers que vous joignez.",
+        none: "Cette entreprise n'a pas encore de dossier Drive.",
+        create: "Créer le dossier",
+        created: "Dossier Drive créé",
+        load_error: "Impossible de charger le dossier Drive.",
+      },
+      errors: {
+        picker:
+          "Impossible d'ouvrir le sélecteur de fichiers Google. Réessayez.",
+        attach: "Impossible de joindre le fichier. Réessayez.",
+        create_folder: "Impossible de créer le dossier. Réessayez.",
+        file_unavailable:
+          "Vous ne pouvez pas ouvrir ce fichier dans Google Drive.",
+        link_refused: "Ce fichier n'a pas de lien Google Drive.",
+        folder_pending: "Un membre de l'équipe crée déjà ce dossier.",
+        reconnect: "Google Drive doit être reconnecté.",
+      },
     },
   },
   vendor: {

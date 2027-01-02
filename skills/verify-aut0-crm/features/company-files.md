@@ -1,13 +1,15 @@
 # Company files
 
-A teammate opens the Files tab of a company, reads which Google Drive files are attached to it and opens one in Google. The CRM keeps only links. Attaching a file and creating a folder are not part of this journey yet.
+A teammate opens the Files tab of a company, reads which Google Drive files are attached to it, opens one in Google and removes one from the CRM. The CRM keeps only links, so removing a file leaves it in Google Drive. Without their own Google account connected, they cannot attach a file or create a folder, and the page leads them to the Google settings. Attaching and creating with a connected account are not part of this journey: they need Google.
 
 ## Source paths
 
 - `src/components/atomic-crm/companies/CompanyFiles.tsx`, `useCompanyFiles.ts`, `CompanyShow.tsx`
+- `src/components/atomic-crm/companies/AttachFromDrive.tsx`, `DriveFolderCard.tsx`, `DriveNotice.tsx`, `googleFileLink.ts`, `googlePicker.ts`, `useCompanyDriveFolder.ts`, `useOwnDrive.ts`
+- `src/components/atomic-crm/settings/GoogleConnectionsPage.tsx`
 - `src/components/atomic-crm/providers/supabase/files.ts`
 - `src/components/atomic-crm/providers/commons/messages/companies.ts`
-- `public.crm_files` and its read policy in `supabase/schemas/13_files.sql`
+- `public.crm_files`, `public.crm_company_drive_folders`, their read policies and `public.remove_crm_file` in `supabase/schemas/13_files.sql`
 
 ## How to get to it
 
@@ -78,17 +80,38 @@ Run the steps at 1280×800 and at 390×844, in the light and the dark theme, sig
    - `Signed copy`, `PDF`, `Signed`, no deal and `Yesterday`
    - `Fee summary`, `Google Sheets`, no status, no deal and a date
 
-   At 1280 px the columns are File, Status, Deal and Attached. At 390 px the deal and the date are under the file's type.
-3. Read each file link from the page, without opening it. Its `href` is the `web_view_link` of the independent read and starts with `https://docs.google.com/`. It has `target="_blank"` and `rel="noopener noreferrer"`.
-4. Press the deal's name. Its deal opens in the CRM. Go back.
-5. Block requests to `/rest/v1/crm_files` in the browser and reload. After a few seconds, the page says `Files could not be loaded.` with **Retry**, and does not say `No files yet`. Unblock them and press **Retry** with the keyboard: the three rows come back, and Tab moves to the first file.
-6. On every page above, all text is readable and nothing scrolls sideways.
+   At 1280 px the columns are File, Status, Deal and Attached, then a button that removes the file. At 390 px the deal and the date are under the file's type, and the button stays.
+3. Stay on that page. The **Drive folder** card says `Google Drive is not connected.` There is no **Attach from Drive** and no **Create folder** button. Press **Open Google settings** in the card: `#/settings/google` opens. Go back. The seeded `files-<marker>` account only stands in for the files' owner. It is not the operator's sign-in address, so the operator has no Google account of their own connected.
+4. Read each file link from the page, without opening it. Its `href` is the `web_view_link` of the independent read and starts with `https://docs.google.com/`. It has `target="_blank"` and `rel="noopener noreferrer"`.
+5. Press the deal's name. Its deal opens in the CRM. Go back.
+6. Block requests to `/rest/v1/crm_files` in the browser and reload. After a few seconds, the page says `Files could not be loaded.` with **Retry**, and does not say `No files yet`. Unblock them and press **Retry** with the keyboard: the three rows come back, and Tab moves to the first file.
+7. Press **Remove Fee summary from the CRM**. A dialog asks `Remove from the CRM? The file stays in Google Drive.` Press **Cancel** with the keyboard. The dialog closes, the focus is back on the pressed button and the tab still reads `Files 3`.
+8. Press **Remove Fee summary from the CRM** again, then **Remove**. The notice reads `Removed from the CRM. The file stays in Google Drive.` The `Fee summary` row is gone and the tab reads `Files 2`.
+9. Reload the page. It still shows only `Harbor agreement` and `Signed copy`, and the tab reads `Files 2`.
+10. Run the independent read again: Harbor has two files, without `Fee summary`. Then run the removal read below.
+11. On every page above and in the dialog, all text is readable and nothing scrolls sideways.
+
+The steps remove a file, so seed a new marker before each further size or theme, or run steps 7 to 10 once and only open and cancel the dialog in the others.
+
+This is the removal read. The company, the deal and the Google account are still there (`1`, `1`, `1`), and only signed-in people may call the function (`f`, `f`, `t`):
+
+```sh
+docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'REMOVED'
+select
+  (select count(*) from public.companies where name = 'Harbor ' || :'marker') as companies,
+  (select count(*) from public.deals where name = 'Harbor pilot ' || :'marker') as deals,
+  (select count(*) from public.crm_google_accounts where account_email = 'files-' || :'marker' || '@example.invalid') as accounts,
+  has_function_privilege('anon', 'public.remove_crm_file(bigint)', 'execute') as anon,
+  has_function_privilege('service_role', 'public.remove_crm_file(bigint)', 'execute') as service_role,
+  has_function_privilege('authenticated', 'public.remove_crm_file(bigint)', 'execute') as authenticated;
+REMOVED
+```
 
 Never open a file link: the lane sends nothing to Google.
 
 ## Teardown and evidence
 
-Keep sanitized screenshots of the empty state and of the three files at both sizes and in both themes, and one of the failed load. Also keep the link attributes, the independent read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
+Keep sanitized screenshots of the empty state and of the three files at both sizes and in both themes, and one of the failed load, the dialog and the list after the removal. Also keep the link attributes, both independent reads, the removal read, the fixture marker and the tested commit. Then delete the fixtures by marker, or discard the lane.
 
 ```sh
 docker exec -i supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -v marker=<marker> <<'CLEAN'

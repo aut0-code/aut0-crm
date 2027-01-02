@@ -1,8 +1,16 @@
-import { FileText, Folder, FolderOpen, type LucideIcon } from "lucide-react";
+import {
+  FileText,
+  Folder,
+  FolderOpen,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import { useGetMany, useTranslate, type Identifier } from "ra-core";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 
+import { Confirm } from "@/components/admin/confirm";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { CHIP_TONES, type ChipTone } from "../misc/redesign/chipTones";
@@ -12,8 +20,13 @@ import { StatusChip, type ChipMeaning } from "../misc/redesign/StatusChip";
 import { TableShell } from "../misc/redesign/TableShell";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
 import type { Company, CrmFile, CrmFileAgreementState, Deal } from "../types";
+import { AttachFromDrive } from "./AttachFromDrive";
 import { RetryBanner } from "./CompanyRoster";
-import { useCompanyFiles } from "./useCompanyFiles";
+import { DriveFolderCard } from "./DriveFolderCard";
+import { isGoogleFileLink } from "./googleFileLink";
+import { getPickerConfig } from "./googlePicker";
+import { useCompanyFiles, useRemoveCompanyFile } from "./useCompanyFiles";
+import { useOwnDrive } from "./useOwnDrive";
 
 type FileType = { label: string; tone: ChipTone; icon: LucideIcon };
 
@@ -55,28 +68,44 @@ const AGREEMENT_MEANINGS: Record<
   signed: "approved",
 };
 
-const GOOGLE_FILE_ORIGINS = [
-  "https://docs.google.com",
-  "https://drive.google.com",
-];
-
 const COLUMNS = [
-  { id: "file", width: "40%" },
+  { id: "file" },
   { id: "status", width: "25%" },
   { id: "deal", width: "21%" },
   { id: "attached", width: "14%" },
+  { id: "actions", width: "48px" },
 ];
 
 const NARROW_COLUMNS = cn(
-  "@max-2xl:[&_:is(th,td):is(:nth-child(3),:nth-child(4))]:hidden",
-  "@max-2xl:[&_thead_th:first-child]:w-auto!",
-  "@max-2xl:[&_thead_th:nth-child(2)]:w-[38%]!",
+  "@max-xl:[&_:is(th,td):is(:nth-child(3),:nth-child(4))]:hidden",
+  "@max-xl:[&_thead_th:nth-child(2)]:w-[38%]!",
 );
 
-const isGoogleFileLink = (url: string) =>
-  URL.canParse(url) && GOOGLE_FILE_ORIGINS.includes(new URL(url).origin);
-
 export const CompanyFiles = ({ company }: { company: Company }) => {
+  const drive = useOwnDrive();
+  const pickerConfig = getPickerConfig();
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      {pickerConfig && drive.status === "connected" && (
+        <AttachFromDrive
+          key={company.id}
+          company={company}
+          accountEmail={drive.accountEmail}
+          pickerConfig={pickerConfig}
+        />
+      )}
+      <div className="flex flex-wrap items-start gap-6">
+        <FileList company={company} />
+        <div className="min-w-0 flex-[1_1_300px]">
+          <DriveFolderCard key={company.id} company={company} drive={drive} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const FileList = ({ company }: { company: Company }) => {
   const translate = useTranslate();
   const containerRef = useRef<HTMLDivElement>(null);
   const {
@@ -90,7 +119,7 @@ export const CompanyFiles = ({ company }: { company: Company }) => {
     <div
       ref={containerRef}
       tabIndex={-1}
-      className="@container flex min-w-0 flex-col gap-3"
+      className="@container flex min-w-0 flex-[3_1_520px] flex-col gap-3"
     >
       {isError && (
         <RetryBanner
@@ -112,7 +141,11 @@ export const CompanyFiles = ({ company }: { company: Company }) => {
         />
       )}
       {files && files.length > 0 && (
-        <FilesTable companyName={company.name} files={files} />
+        <FilesTable
+          companyName={company.name}
+          files={files}
+          onRemoved={() => containerRef.current?.focus()}
+        />
       )}
     </div>
   );
@@ -121,9 +154,11 @@ export const CompanyFiles = ({ company }: { company: Company }) => {
 const FilesTable = ({
   companyName,
   files,
+  onRemoved,
 }: {
   companyName: string;
   files: CrmFile[];
+  onRemoved: () => void;
 }) => {
   const translate = useTranslate();
   const dealIds = [
@@ -146,7 +181,11 @@ const FilesTable = ({
       })}
       columns={COLUMNS.map((column) => ({
         ...column,
-        header: translate(`crm.companies.files.columns.${column.id}`),
+        header: (
+          <span className={cn(column.id === "actions" && "sr-only")}>
+            {translate(`crm.companies.files.columns.${column.id}`)}
+          </span>
+        ),
       }))}
       className={NARROW_COLUMNS}
     >
@@ -155,13 +194,22 @@ const FilesTable = ({
           key={file.id}
           file={file}
           deal={deals.find((deal) => deal?.id === file.deal_id)}
+          onRemoved={onRemoved}
         />
       ))}
     </TableShell>
   );
 };
 
-const FileRow = ({ file, deal }: { file: CrmFile; deal?: Deal }) => {
+const FileRow = ({
+  file,
+  deal,
+  onRemoved,
+}: {
+  file: CrmFile;
+  deal?: Deal;
+  onRemoved: () => void;
+}) => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
   const {
@@ -189,7 +237,7 @@ const FileRow = ({ file, deal }: { file: CrmFile; deal?: Deal }) => {
             <span className="text-[13.5px] text-muted-foreground">
               {translate(`crm.companies.files.types.${label}`)}
             </span>
-            <div className="hidden flex-col items-start text-[13.5px] text-foreground-soft @max-2xl:flex">
+            <div className="hidden flex-col items-start text-[13.5px] text-foreground-soft @max-xl:flex">
               {deal && <DealLink deal={deal} />}
               <span>{attachedDate}</span>
             </div>
@@ -211,7 +259,50 @@ const FileRow = ({ file, deal }: { file: CrmFile; deal?: Deal }) => {
         {file.deal_id == null ? "—" : deal && <DealLink deal={deal} />}
       </td>
       <td className="text-foreground-soft">{attachedDate}</td>
+      <td className="px-1.5!">
+        <RemoveFile file={file} onRemoved={onRemoved} />
+      </td>
     </tr>
+  );
+};
+
+const RemoveFile = ({
+  file,
+  onRemoved,
+}: {
+  file: CrmFile;
+  onRemoved: () => void;
+}) => {
+  const translate = useTranslate();
+  const [isConfirming, setIsConfirming] = useState(false);
+  const remove = useRemoveCompanyFile(file.company_id, onRemoved);
+
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={translate("crm.companies.files.remove.action", {
+          name: file.name,
+        })}
+        onClick={() => setIsConfirming(true)}
+      >
+        <Trash2 />
+      </Button>
+      <Confirm
+        isOpen={isConfirming}
+        title="crm.companies.files.remove.title"
+        confirm="crm.companies.files.remove.confirm"
+        confirmColor="warning"
+        ConfirmIcon={Trash2}
+        loading={remove.isPending}
+        onClose={() => setIsConfirming(false)}
+        onConfirm={() => {
+          remove.mutate(file.id);
+          setIsConfirming(false);
+        }}
+      />
+    </>
   );
 };
 

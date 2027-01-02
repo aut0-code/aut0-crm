@@ -13,6 +13,8 @@ export interface RuntimeConfig {
   attachmentsBucket?: string;
   googleWorkplaceDomain?: string;
   googleSignInDomain?: string;
+  googlePickerApiKey?: string;
+  googleCloudProjectNumber?: string;
   disableEmailPasswordAuthentication?: boolean;
   /** Lets accounts seeded by scripts/fixtures/seedCRM.ts sign in. Loopback only. */
   syntheticLane?: boolean;

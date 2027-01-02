@@ -1,11 +1,20 @@
-import { useQuery } from "@tanstack/react-query";
-import { useDataProvider, type Identifier } from "ra-core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDataProvider, useNotify, type Identifier } from "ra-core";
 
-import { fetchCompanyFiles } from "../providers/supabase/files";
+import {
+  fetchCompanyFiles,
+  getRemoveFileErrorKey,
+  removeCrmFile,
+} from "../providers/supabase/files";
 import type { CrmFile } from "../types";
 import { isSupabaseBackend, useRejectExpiredSession } from "./useAccountLinks";
 
 const MAX_DEMO_FILES = 1000;
+
+export const getCompanyFilesKey = (companyId: Identifier) => [
+  "company-files",
+  String(companyId),
+];
 
 export const useCompanyFiles = (companyId: Identifier) => {
   const dataProvider = useDataProvider();
@@ -21,10 +30,46 @@ export const useCompanyFiles = (companyId: Identifier) => {
   };
 
   return useQuery({
-    queryKey: ["company-files", String(companyId)],
+    queryKey: getCompanyFilesKey(companyId),
     queryFn: () =>
       isSupabaseBackend()
         ? fetchCompanyFiles(companyId).catch(rejectExpiredSession)
         : fetchDemoFiles(),
+  });
+};
+
+export const useRemoveCompanyFile = (
+  companyId: Identifier,
+  onRemoved: () => void,
+) => {
+  const dataProvider = useDataProvider();
+  const notify = useNotify();
+  const queryClient = useQueryClient();
+  const rejectExpiredSession = useRejectExpiredSession();
+
+  return useMutation({
+    mutationFn: async (fileId: Identifier) => {
+      if (isSupabaseBackend()) {
+        await removeCrmFile(fileId).catch(rejectExpiredSession);
+      } else {
+        await dataProvider.delete("crm_files", { id: fileId });
+      }
+    },
+    onSuccess: () => {
+      onRemoved();
+      notify("crm.companies.files.remove.success");
+    },
+    onError: (error) => {
+      const key = getRemoveFileErrorKey(error);
+      const isAlreadyRemoved = key === "already_removed";
+      if (isAlreadyRemoved) onRemoved();
+      notify(`crm.companies.files.remove.${key}`, {
+        type: isAlreadyRemoved ? "info" : "error",
+      });
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: getCompanyFilesKey(companyId),
+      }),
   });
 };

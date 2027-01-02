@@ -20,6 +20,8 @@ const ENV_KEYS = {
   attachmentsBucket: "VITE_ATTACHMENTS_BUCKET",
   googleWorkplaceDomain: "VITE_GOOGLE_WORKPLACE_DOMAIN",
   googleSignInDomain: "VITE_GOOGLE_SIGN_IN_DOMAIN",
+  googlePickerApiKey: "VITE_GOOGLE_PICKER_API_KEY",
+  googleCloudProjectNumber: "VITE_GOOGLE_CLOUD_PROJECT_NUMBER",
   disableEmailPasswordAuthentication:
     "VITE_DISABLE_EMAIL_PASSWORD_AUTHENTICATION",
   syntheticLane: "VITE_SYNTHETIC_LANE",
