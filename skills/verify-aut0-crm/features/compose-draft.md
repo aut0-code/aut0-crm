@@ -5,8 +5,9 @@ This journey composes, reviews, saves and revises an outreach draft on the recor
 ## Source paths
 
 - `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactShowMobile.tsx`, `ContactHeader.tsx`, `ContactAside.tsx`, `ContactPersonalInfo.tsx`, `ContactRestrictions.tsx`, `useContactOutreach.ts`, `OutreachDraft.tsx`, `OutreachDraftEditor.tsx`, `OutreachDraftPreview.tsx`, `useOutreachDrafts.ts`
-- `src/components/atomic-crm/providers/supabase/compose-draft.ts`
+- `src/components/atomic-crm/providers/supabase/compose-draft.ts`, `campaign-sending.ts` (`fetchCampaignSending`)
 - `supabase/schemas/02_functions.sql` (`create_outreach_draft`, `revise_outreach_draft`, `decide_outreach_draft`)
+- `supabase/schemas/14_campaigns.sql` (`get_campaign_sending`)
 - `supabase/schemas/03_views.sql` (`contact_outreach_eligibility`, `crm_outreach_approval_state`, `email_reply_matches`)
 - `e2e/compose-draft.spec.ts`
 
@@ -68,6 +69,14 @@ console.log({ marker, agent, approver, contacts: await run(db.from("contacts").s
 SEED
 ```
 
+Then give the approver a synthetic connected inbox, with the `<marker>` that the seed printed and the `project_id` that `factory-boot.sh` printed. It holds no Google credential. The operator and the agent stay without an inbox:
+
+```sh
+docker exec supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -c "insert into public.crm_google_accounts (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id) select encode(sha256(convert_to(email, 'UTF8')), 'hex'), email, id, '{https://www.googleapis.com/auth/gmail.send}', 'connected', now(), fixture_run_id from public.sales where email = 'approver-<marker>@example.invalid' returning account_id, account_email"
+```
+
+Keep the printed `account_id`: it is the sender of the approver's drafts.
+
 Avery and Blake are two doctors who share the Harbor inbox. Casey asked not to be contacted and works in a separate practice, because a restriction also blocks the channels of the contact's practice. Devon and Emery are reachable, each in their own practice. The empty `avatar` keeps the database from looking one up on a remote host.
 
 Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the ids that the seed printed. Run every step at 1280×800, beside the record, and at 390×844, in the **Details** tab. At 390×844, **Compose draft** and **Call** stay above the tabs on every tab. At 1280×800 the column shows **Reach**, then **Outreach drafts**. At 390×844 the tab shows **Personal info**, then **Outreach drafts**. At 1280×800 a saved draft is one row with its subject, state and version: press the row to open it before you read the draft or press **Edit draft**. At 390×844 it is always open. Seed again for the second size, so that each run starts without drafts.
@@ -82,12 +91,13 @@ Open each record at `http://127.0.0.1:<app_port>/#/contacts/<id>/show`, with the
 
 ### Drafts
 
-6. Sign in as the operator and open Devon. **Outreach drafts** says `No outreach draft yet.` Press **Compose draft**, keep the email address, and write a subject and a message for Devon. **Review draft** shows the exact address, subject and message. Press **Save draft**.
+6. Sign in as the operator and open Devon. **Outreach drafts** says `No outreach draft yet.` Press **Compose draft**, keep the email address, and write a subject and a message for Devon. Above **To**, **From** says `No inbox is connected.` and offers **Connect Google**, which opens `#/settings/google` in a new tab and leaves the text in place. **Review draft** shows the same **From** row, then the exact address, subject and message. Press **Save draft**.
 7. Do the same for Emery with other text. Reload both records. Each shows `v1` (`Version 1` on the row at 1280×800) and `Pending approval`. The open draft has its own address, subject and message. **Why delivery is blocked** lists the pending approval and `Delivery is off`.
 8. Compose and save a draft for Casey, then for Avery. The address step, the review step and the saved draft all name the restriction: the sentence from step 2 for Casey, and `Unresolved shared address: a reply cannot be matched to one person.` for Avery. Casey's **Compose draft** and **Call** beside each other, in the header at 1280×800 and above the tabs at 390×844, are unavailable, so press the one in **Outreach drafts**.
 9. Approve Devon's draft as the separate approver with the script below, then reload Devon. The draft is `v1` and `Approved`, and delivery is still off.
 10. Open the draft and press **Edit draft**, change the message and review it. The review says that the approval of v1 no longer applies. Press **Save as v2** and reload: the draft is `v2` and `Pending approval`, and still says that the approval of v1 no longer applies.
-11. Sign in with the agent account and open Devon. The section says that agent sessions cannot approve or send drafts. Look at the page, the edit step and the review step: no button sends or approves a draft. No step as the operator had one either.
+11. Sign in with the agent account and open Devon. The section says that agent sessions cannot approve or send drafts. Look at the page, the edit step and the review step: no button sends or approves a draft. No step as the operator had one either. **From** says `No inbox is connected.` without **Connect Google**.
+12. Sign in as the approver and open Devon. Press **Compose draft**: **From** shows `approver-<marker>@example.invalid` above **To**. Write a subject and a message and press **Review draft**. The review step shows **From** with that address, then the recipient, subject and message. Press **Save draft**: a second draft is `v1` and `Pending approval`. No step has a button that sends or approves. A contact with only a phone number has no **From** row.
 
 For step 9, take the id of the contact and the approver account from the seed output:
 
@@ -119,7 +129,7 @@ console.log({ draft_id: decision.draft_id, revision_id: decision.revision_id, de
 APPROVE
 ```
 
-After steps 7 and 10, read the saved state independently. `attempts` must be 0:
+After steps 7, 10 and 12, read the saved state independently. `attempts` must be 0. `sender_account_id` is null on every revision that the operator saved, and the approver's `account_id` on the revision of step 12:
 
 ```sh
 node --env-file=.env.e2e --input-type=module <<'READ'
@@ -133,6 +143,7 @@ const run = async (query) => {
   return data;
 };
 console.log(await run(db.from("crm_outreach_draft_recipients").select("revision_id, contact_id, recipient_address, subject, body").order("id")));
+console.log(await run(db.from("crm_outreach_draft_revisions").select("id, draft_id, revision_number, sender_account_id").order("id")));
 console.log(await run(db.from("crm_outreach_approval_state").select("draft_id, current_revision_id, is_approved").order("draft_id")));
 console.log({ attempts: (await run(db.from("crm_delivery_attempts").select("id"))).length });
 READ
@@ -142,4 +153,4 @@ To count the links on a page, run `document.querySelectorAll('a[href^="mailto:"]
 
 ## Teardown and evidence
 
-Keep sanitized screenshots of Reach on desktop and Personal info on mobile for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/compose-draft.spec.ts` in a separate test instance from the observation session. `--project=compose-draft --no-deps` runs that spec alone.
+Keep sanitized screenshots of Reach on desktop and Personal info on mobile for Devon, Casey and Avery as the operator, of the failed check, and of Devon as the agent. Also keep one of the review step as the operator and as the approver, of each saved draft, and of Devon's `v2`. Keep the link count for each page, the output of the independent read, the fixture marker and the tested commit. Discard the lane: a restricted contact cannot be deleted. The Playwright fixtures reset data, so run `e2e/compose-draft.spec.ts` in a separate test instance from the observation session. `--project=compose-draft --no-deps` runs that spec alone.

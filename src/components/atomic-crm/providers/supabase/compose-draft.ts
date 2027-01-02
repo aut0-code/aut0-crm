@@ -61,6 +61,7 @@ export type OutreachDraft = {
   channel: "email" | "text";
   current_revision_id: Identifier;
   current_revision_number: number;
+  sender_account_id: string | null;
   recipients: DraftRecipient[];
   approval: DraftApproval;
 };
@@ -247,7 +248,7 @@ export const fetchOutreachDraft = async (
 ): Promise<OutreachDraft> => {
   const supabase = getSupabaseClient();
   const [draft] = await readRows<
-    Omit<OutreachDraft, "recipients" | "approval">
+    Omit<OutreachDraft, "sender_account_id" | "recipients" | "approval">
   >(
     supabase
       .from("crm_outreach_drafts")
@@ -276,10 +277,14 @@ export const fetchOutreachDraft = async (
         .eq("draft_id", draftId)
         .order("id"),
     ),
-    readRows<{ id: Identifier; revision_number: number }>(
+    readRows<{
+      id: Identifier;
+      revision_number: number;
+      sender_account_id: string | null;
+    }>(
       supabase
         .from("crm_outreach_draft_revisions")
-        .select("id, revision_number")
+        .select("id, revision_number, sender_account_id")
         .eq("draft_id", draftId),
     ),
   ]);
@@ -288,6 +293,9 @@ export const fetchOutreachDraft = async (
   );
   return {
     ...draft,
+    sender_account_id:
+      revisions.find(({ id }) => id === draft.current_revision_id)
+        ?.sender_account_id ?? null,
     recipients,
     approval: getDraftApproval(
       draft.current_revision_id,
@@ -339,10 +347,15 @@ const toRecipientPayload = (recipient: DraftRecipient) => ({
 export const createOutreachDraft = async (
   channel: OutreachDraft["channel"],
   recipients: DraftRecipient[],
+  senderAccountId: string | null = null,
 ): Promise<SavedRevision> => {
   const [revision] = await readRows<SavedRevision>(
     getSupabaseClient().rpc("create_outreach_draft", {
-      p_draft: { channel, recipients: recipients.map(toRecipientPayload) },
+      p_draft: {
+        channel,
+        recipients: recipients.map(toRecipientPayload),
+        ...(senderAccountId && { sender_account_id: senderAccountId }),
+      },
     }),
   );
   return revision;
@@ -350,11 +363,13 @@ export const createOutreachDraft = async (
 
 /**
  * Saves a new revision on top of the one that was read. A revision replaces the
- * whole batch, so recipients without an edit are sent again as they are.
+ * whole batch, so recipients without an edit are sent again as they are. Without
+ * a sender inbox, the server keeps the one of the current revision.
  */
 export const reviseOutreachDraft = async (
   draft: Pick<OutreachDraft, "id" | "current_revision_id" | "recipients">,
   edits: DraftRecipientEdit[],
+  senderAccountId: string | null = null,
 ): Promise<SavedRevision> => {
   const editsById = new Map(
     edits.map((edit) => [String(edit.contact_id), edit]),
@@ -374,6 +389,7 @@ export const reviseOutreachDraft = async (
       p_draft_id: draft.id,
       p_expected_revision_id: draft.current_revision_id,
       p_recipients: recipients.map(toRecipientPayload),
+      ...(senderAccountId && { p_sender_account_id: senderAccountId }),
     }),
   );
   return revision;

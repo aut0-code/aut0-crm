@@ -321,6 +321,14 @@ export const frenchCrmMessages = {
             approved: "Approuvé",
             rejected: "Refusé",
           },
+          from: "De",
+          from_loading: "Vérification de votre boîte mail",
+          from_error:
+            "Impossible de vérifier votre boîte mail. Vous pouvez tout de même enregistrer ce brouillon.",
+          no_inbox: "Aucune boîte mail n’est connectée.",
+          connect_google: "Connecter Google",
+          inbox_kept:
+            "Ce brouillon garde la boîte mail de sa dernière version.",
           to: "À",
           address_missing:
             "Cette adresse n’est plus disponible. Votre texte est conservé tant que cette fenêtre est ouverte. Choisissez une autre adresse, ou ajoutez-en une au contact dans un autre onglet.",
