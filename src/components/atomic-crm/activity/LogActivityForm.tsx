@@ -38,7 +38,11 @@ import {
   MAX_ACTIVITY_MS_AHEAD,
 } from "../providers/commons/contactActivity";
 import type { CrmDataProvider } from "../providers/types";
-import type { CrmActivityEvent, LogContactActivityParams } from "../types";
+import type {
+  CrmActivityEvent,
+  LogContactActivityParams,
+  LogContactActivityResult,
+} from "../types";
 import {
   createRequest,
   EMPTY_DRAFT,
@@ -74,8 +78,12 @@ export const LogActivityForm = ({ contactId }: { contactId: Identifier }) => {
 
   const { mutate, isPending } = useMutation({
     mutationFn: async (params: LogContactActivityParams) => {
-      const { event_id, replayed } =
+      const { event_id, replayed }: Partial<LogContactActivityResult> =
         await dataProvider.logContactActivity(params);
+      // A refusal that ends the session arrives here as an empty answer, not as an error.
+      if (event_id == null || typeof replayed !== "boolean") {
+        throw new Error("The answer does not confirm the call");
+      }
       if (!replayed) return;
       // The server answers a retry with the first call, even when the text has changed since.
       const { data: saved } = await dataProvider.getOne<CrmActivityEvent>(
