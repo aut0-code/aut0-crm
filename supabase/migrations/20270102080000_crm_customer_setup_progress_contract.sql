@@ -22,7 +22,7 @@ as $$
 declare
   v_parts constant text[] := regexp_match(
     p_value #>> '{}',
-    '^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]{1,6})?)(?:Z|([+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)))$'
+    '^([0-9]{4})-([0-9]{2})-([0-9]{2})T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9](?:\.[0-9]{1,6})?)(?:Z|([+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)))$'
   );
 begin
   if coalesce(jsonb_typeof(p_value), 'null') = 'null' then
@@ -80,7 +80,7 @@ begin
               select count(*) = count(distinct person ->> 'contact_id')
                 and coalesce(bool_and(case when jsonb_typeof(person) = 'object' then
                   jsonb_typeof(person -> 'contact_id') = 'number'
-                  and person ->> 'contact_id' ~ '^-?[1-9][0-9]{0,17}$'
+                  and person ->> 'contact_id' ~ '^-?[0-9]{1,18}$'
                   and crm_private.is_aut0_app_timestamp(person -> 'accepted_at')
                   and crm_private.is_aut0_app_timestamp(person -> 'onboarded_at')
                   and crm_private.is_aut0_app_timestamp(person -> 'first_used_at')

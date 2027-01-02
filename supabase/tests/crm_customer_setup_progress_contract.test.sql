@@ -5,7 +5,7 @@ set local search_path = public, extensions;
 
 \ir fixtures/aut0_app_v1.psql
 
-select plan(88);
+select plan(95);
 
 create function pg_temp.attempt(p_sql text)
 returns text
@@ -95,7 +95,8 @@ select is(pg_temp.validate(response || accepted.change), 'true', 'the contract a
 from (values
   (1, '{"progress": []}'::jsonb, 'progress for no one'),
   (2, '{"progress": [{"contact_id": 7}, {"contact_id": 8, "accepted_at": null}]}', 'people without a milestone'),
-  (3, '{"sequence": 999999999999999999}', 'an 18-digit sequence')
+  (3, '{"sequence": 999999999999999999}', 'an 18-digit sequence'),
+  (4, '{"progress": [{"contact_id": 0, "accepted_at": "2027-01-04T09:30:00Z"}]}', 'progress for contact 0')
 ) as accepted(position, change, label), example
 where name = 'accepted'
 order by accepted.position;
@@ -124,7 +125,9 @@ from (values
   (20, 'accepted', '{"progress": [{"contact_id": 7}, {"contact_id": 8, "first_used_at": "soon"}]}', 'a bad first use in a later entry'),
   (21, 'failed', '{"sequence": 1}', 'failed progress with a sequence'),
   (22, 'link', '{"operation": "progress"}', 'a link answer relabelled as progress'),
-  (23, 'accepted', '{"operation": "invite"}', 'a progress answer relabelled as an invite')
+  (23, 'accepted', '{"operation": "invite"}', 'a progress answer relabelled as an invite'),
+  (24, 'accepted', '{"progress": [{"contact_id": 0}, {"contact_id": 0}]}', 'a repeated contact 0'),
+  (25, 'accepted', '{"progress": [{"contact_id": 7, "accepted_at": "2027-01-04T09:30:60Z"}]}', 'an acceptance at second 60')
 ) as malformed(position, name, change, label)
 join example using (name)
 order by malformed.position;
@@ -155,7 +158,11 @@ from (values
   (12, '"1899-12-31T23:59:59Z"', 'false', 'before 1900'),
   (13, '"1900-01-01T00:30:00+01:00"', 'false', 'before 1900 once in UTC'),
   (14, '"1899-12-31T23:30:00-01:00"', 'true', 'from 1900 once in UTC'),
-  (15, '"2900-12-31T23:30:00-01:00"', 'false', 'past 2900 once in UTC')
+  (15, '"2900-12-31T23:30:00-01:00"', 'false', 'past 2900 once in UTC'),
+  (16, '"2027-01-04T09:30:60Z"', 'false', 'second 60'),
+  (17, '"2027-01-04T09:30:60.5Z"', 'false', 'a fraction past second 60'),
+  (18, '"2027-01-04T24:00:00Z"', 'false', 'hour 24'),
+  (19, '"2027-01-04T23:59:59.999999Z"', 'true', 'the last microsecond of a day')
 ) as stamp(position, value, expected, label)
 order by stamp.position;
 select is(
