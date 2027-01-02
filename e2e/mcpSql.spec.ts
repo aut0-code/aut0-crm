@@ -167,7 +167,7 @@ test.describe("MCP tools", () => {
     const { result } = await send(request, token, INITIALIZE);
 
     expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.5.0" });
+    expect(result.serverInfo).toEqual({ name: "aut0-crm", version: "2.6.0" });
   });
 
   test("gives a teammate the read and edit tools", async ({ request }) => {
@@ -180,7 +180,10 @@ test.describe("MCP tools", () => {
       "list_tasks",
       "log_activity",
       "manage_opportunity",
+      "prepare_campaign",
       "prepare_outreach",
+      "preview_campaign_audience",
+      "read_campaign",
       "read_outreach_draft",
       "read_timeline",
       "save_prospect",
@@ -216,12 +219,17 @@ test.describe("MCP tools", () => {
       "display_task_list",
       "find_prospects",
       "list_tasks",
+      "preview_campaign_audience",
+      "read_campaign",
       "read_outreach_draft",
       "read_timeline",
     ]);
     expect(
       await send(request, token, callOf("complete_task", { id: taskId })),
     ).toEqual(toolNotFound("complete_task"));
+    expect(await send(request, token, callOf("prepare_campaign"))).toEqual(
+      toolNotFound("prepare_campaign"),
+    );
 
     const listed = await send(request, token, callOf("list_tasks"));
     expect(listed.result.structuredContent.tasks).toEqual([
@@ -350,6 +358,10 @@ test.describe("MCP tools", () => {
     "get_schema",
     "execute_sql",
     "sql",
+    "approve_campaign",
+    "start_campaign",
+    "set_campaign_inboxes",
+    "save_campaign_sending",
     "no_such_tool",
   ]) {
     test(`answers ${name} with a structured error`, async ({ request }) => {

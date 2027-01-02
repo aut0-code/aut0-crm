@@ -1,7 +1,7 @@
 import type { Principal, PrincipalAction } from "../_shared/principal.ts";
 
 export const SERVER_NAME = "aut0-crm";
-export const CATALOG_VERSION = "2.5.0";
+export const CATALOG_VERSION = "2.6.0";
 
 export const GENERIC_SQL_TOOL_NAMES: readonly string[] = [
   "query",
@@ -37,6 +37,7 @@ export const FORBIDDEN_CAMPAIGN_TOOL_NAMES: readonly string[] = [
   "change_sending_settings",
   "update_campaign_settings",
   "save_campaign_settings",
+  "save_campaign_sending",
 ];
 
 export type ToolAction = Exclude<PrincipalAction, "approve">;
