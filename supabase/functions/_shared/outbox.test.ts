@@ -5,8 +5,10 @@ import {
   type DeliveryRequest,
   type DeliverySnapshot,
 } from "./deliveryPolicy.ts";
+import { toAccountId } from "./googleConsent.ts";
 import {
   OutboxError,
+  releaseRecipientThroughOutbox,
   releaseThroughOutbox,
   TransportRejectedError,
   type ClaimAttemptInput,
@@ -77,8 +79,10 @@ const createInMemoryStore = () => {
   const store: OutboxStore = {
     claim: async (input) => {
       const live = rows.find(
-        ({ revisionId, state }) =>
-          revisionId === input.revisionId && state !== "failed",
+        ({ revisionId, contactId, state }) =>
+          revisionId === input.revisionId &&
+          contactId === input.contactId &&
+          state !== "failed",
       );
       if (live && live.state !== "failed") {
         return { attemptId: live.id, state: live.state, isNew: false };
@@ -478,4 +482,207 @@ describe("outbox release", () => {
       expect(world.readRows()).toEqual([]);
     },
   );
+});
+
+describe("live outbox release", () => {
+  const LIVE_ENV: Record<string, string | undefined> = {
+    OUTREACH_DELIVERY_ENABLED: "true",
+    GOOGLE_DELIVERY_MODE: "live",
+  };
+  const AUTHOR = { userId: "author-user", saleId: 5 };
+  const ADDRESSES = ["ada@example.test", "bo@example.test", "cy@example.test"];
+  const CONTACT_IDS = [3, 4, 8];
+  const LIVE_REQUEST: DeliveryRequest = { ...REQUEST, to: ADDRESSES };
+
+  const createLiveWorld = async () => {
+    const { store, readRows } = createInMemoryStore();
+    const draft: DeliverySnapshot = {
+      ...APPROVED,
+      senderAccountId: await toAccountId(SALES),
+      authorSalesId: AUTHOR.saleId,
+      recipients: CONTACT_IDS.map((contactId, index) => ({
+        ...RECIPIENT,
+        contactId,
+        address: ADDRESSES[index],
+        currentAddresses: [ADDRESSES[index]],
+      })),
+      approval: { ...APPROVED.approval!, recipientCount: 3 },
+    };
+    const state = {
+      env: LIVE_ENV,
+      draft,
+      transport: async (_message: DeliveryMessage): Promise<void> => {},
+    };
+    const sentTo: string[] = [];
+    const claim = vi.fn(store.claim);
+    const release = (contactId: number) =>
+      releaseRecipientThroughOutbox(LIVE_REQUEST, contactId, {
+        getEnv: (name) => state.env[name],
+        loadSnapshot: async () => structuredClone(state.draft),
+        transport: (message) => {
+          sentTo.push(message.to);
+          return state.transport(message);
+        },
+        store: { ...store, claim },
+        actor: AUTHOR,
+      });
+    return { state, sentTo, claim, release, readRows };
+  };
+
+  type LiveState = Awaited<ReturnType<typeof createLiveWorld>>["state"];
+
+  const changeDraft =
+    (change: Partial<DeliverySnapshot>) => (state: LiveState) => {
+      state.draft = { ...state.draft, ...change };
+    };
+  const changeSecondRecipient =
+    (change: Partial<typeof RECIPIENT>) => (state: LiveState) => {
+      const recipients = state.draft.recipients.map((recipient) =>
+        recipient.contactId === 4 ? { ...recipient, ...change } : recipient,
+      );
+      state.draft = { ...state.draft, recipients };
+    };
+
+  const CHANGES: [string, (state: LiveState) => void, string][] = [
+    [
+      "the recipient is restricted",
+      changeSecondRecipient({ isRestricted: true }),
+      "recipient_suppressed",
+    ],
+    [
+      "the address is no longer reachable on the contact",
+      changeSecondRecipient({ currentAddresses: [EVENTS] }),
+      "recipient_address_changed",
+    ],
+    [
+      "the draft moves to a new revision",
+      changeDraft({
+        currentRevisionId: 22,
+        currentContentHash: "b".repeat(64),
+      }),
+      "approval_stale",
+    ],
+    [
+      "the recorded sender changes",
+      changeDraft({ senderAccountId: "another-account" }),
+      "sender_not_allowed",
+    ],
+    [
+      "delivery is turned off",
+      (state) => {
+        state.env = { ...LIVE_ENV, OUTREACH_DELIVERY_ENABLED: undefined };
+      },
+      "delivery_disabled",
+    ],
+  ];
+
+  it("retries only the rejected second recipient of three", async () => {
+    const world = await createLiveWorld();
+    world.state.transport = async ({ to }) => {
+      if (to === ADDRESSES[1]) throw new TransportRejectedError();
+    };
+
+    const first = await world.release(3);
+    const rejected = await failureOf(world.release(4));
+    const third = await world.release(8);
+    world.state.transport = async () => {};
+    const firstAgain = await failureOf(world.release(3));
+    const retry = await world.release(4);
+    const thirdAgain = await failureOf(world.release(8));
+
+    expect([first, third, retry]).toEqual([
+      { attemptId: 1, contactId: 3, state: "sent" },
+      { attemptId: 3, contactId: 8, state: "sent" },
+      { attemptId: 4, contactId: 4, state: "sent" },
+    ]);
+    expect([rejected.code, firstAgain.code, thirdAgain.code]).toEqual([
+      "transport_failed",
+      "already_sent",
+      "already_sent",
+    ]);
+    expect(world.sentTo).toEqual([...ADDRESSES, ADDRESSES[1]]);
+    expect(world.readRows()).toEqual([
+      attempt({ id: 1, contactId: 3 }),
+      { ...REJECTED, id: 2, contactId: 4 },
+      attempt({ id: 3, contactId: 8 }),
+      attempt({ id: 4, contactId: 4 }),
+    ]);
+  });
+
+  it("blocks a retry of only the recipient whose acceptance is unknown", async () => {
+    const world = await createLiveWorld();
+    world.state.transport = async () => {
+      throw new Error("connection reset");
+    };
+    const unknown = await failureOf(world.release(4));
+    world.state.transport = async () => {};
+
+    const retry = await failureOf(world.release(4));
+    await world.release(8);
+
+    expect([unknown.code, retry.code]).toEqual([
+      "delivery_unknown",
+      "reconciliation_required",
+    ]);
+    expect(world.sentTo).toEqual([ADDRESSES[1], ADDRESSES[2]]);
+  });
+
+  it.each(CHANGES)(
+    "refuses before the claim when %s",
+    async (_name, change, code) => {
+      const world = await createLiveWorld();
+      change(world.state);
+
+      const failure = await failureOf(world.release(4));
+
+      expect(failure.code).toBe(code);
+      expect(world.sentTo).toEqual([]);
+      expect(world.readRows()).toEqual([]);
+    },
+  );
+
+  it.each(CHANGES)(
+    "refuses before transport when %s after the claim",
+    async (_name, change, code) => {
+      const world = await createLiveWorld();
+      const claimNow = world.claim.getMockImplementation()!;
+      world.claim.mockImplementationOnce(async (input) => {
+        const claimed = await claimNow(input);
+        change(world.state);
+        return claimed;
+      });
+
+      const failure = await failureOf(world.release(4));
+
+      expect(failure.code).toBe(code);
+      expect(world.sentTo).toEqual([]);
+      expect(world.readRows()).toEqual([
+        attempt({ contactId: 4, state: "failed", failureCode: code }),
+      ]);
+    },
+  );
+
+  it("refuses a contact outside the revision", async () => {
+    const world = await createLiveWorld();
+
+    const failure = await failureOf(world.release(99));
+
+    expect(failure.code).toBe("recipient_not_allowed");
+    expect(world.readRows()).toEqual([]);
+  });
+
+  it.each([
+    ["delivery is disabled", { GOOGLE_DELIVERY_MODE: "live" }],
+    ["the mode is unset", ENABLED_ENV],
+    ["the mode is test", { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: "test" }],
+  ])("releases nothing live when %s", async (_name, env) => {
+    const world = await createLiveWorld();
+    world.state.env = env;
+
+    const failure = await failureOf(world.release(3));
+
+    expect(failure.code).toBe("delivery_disabled");
+    expect(world.sentTo).toEqual([]);
+    expect(world.readRows()).toEqual([]);
+  });
 });

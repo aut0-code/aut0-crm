@@ -73,7 +73,10 @@ type GetEnv = DeliveryDeps["getEnv"];
 const assertTestMode = (getEnv: GetEnv) => {
   const parsed = parseDeliveryConfig(getEnv);
   if (!parsed.allowed) throw new DeliveryPolicyError(parsed.reason);
-  if (getEnv("GOOGLE_DELIVERY_MODE") !== "test") {
+  if (
+    getEnv("GOOGLE_DELIVERY_MODE") !== "test" ||
+    parsed.config.mode !== "test"
+  ) {
     throw new GoogleDeliveryError("test_mode_required");
   }
   const designated = (getEnv("GOOGLE_DESIGNATED_ACCOUNTS") ?? "")
