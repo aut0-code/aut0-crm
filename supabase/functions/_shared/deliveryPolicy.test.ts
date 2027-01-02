@@ -24,6 +24,7 @@ const BODY = "SYNTH-BODY";
 const NOW = "2026-12-28T10:00:00.000Z";
 
 const ENABLED_ENV: Record<string, string | undefined> = {
+  GOOGLE_DELIVERY_MODE: "test",
   OUTREACH_DELIVERY_ENABLED: "true",
   OUTREACH_DELIVERY_TEST_IDENTITIES: `${SALES}, ${EVENTS}`,
 };
@@ -201,6 +202,16 @@ describe("delivery policy", () => {
       "the switch is not exactly true",
       { ...ENABLED_ENV, OUTREACH_DELIVERY_ENABLED: "TRUE" },
       "delivery_disabled",
+    ],
+    [
+      "the mode is unset",
+      { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: undefined },
+      "test_mode_required",
+    ],
+    [
+      "the mode is unknown",
+      { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: "production" },
+      "test_mode_required",
     ],
     ...[
       ["only one identity is configured", SALES],
@@ -698,6 +709,59 @@ describe("live delivery", () => {
     const decision = await decide(change);
 
     expect(decision).toMatchObject({ allowed: false, reason });
+  });
+
+  describe("when two approved people share an inbox", () => {
+    const SHARED = "Practice@example.test";
+    const decideShared = async (to: string[]) => {
+      const { recipients } = await createLiveDraft();
+      return decide({
+        request: { to },
+        draft: {
+          recipients: recipients.map((recipient) =>
+            recipient.contactId === 8
+              ? recipient
+              : { ...recipient, address: SHARED, currentAddresses: [SHARED] },
+          ),
+        },
+      });
+    };
+
+    it("writes one message per person", async () => {
+      const decision = await decideShared([
+        "cy@example.test",
+        "practice@example.test",
+        SHARED,
+      ]);
+
+      expect(decision.allowed && decision.recipients).toMatchObject([
+        { contactId: 3, message: { to: "practice@example.test" } },
+        { contactId: -91, message: { to: "practice@example.test" } },
+        { contactId: 8, message: { to: "cy@example.test" } },
+      ]);
+    });
+
+    it.each([
+      [
+        "names the inbox once too often",
+        [SHARED, SHARED, SHARED, "cy@example.test"],
+        "extra_recipient",
+      ],
+      [
+        "names the inbox only once",
+        [SHARED, "cy@example.test"],
+        "recipient_not_allowed",
+      ],
+      [
+        "repeats another approved address instead",
+        [SHARED, "cy@example.test", "cy@example.test"],
+        "extra_recipient",
+      ],
+    ])("refuses the draft when the list %s", async (_name, to, reason) => {
+      const decision = await decideShared(to);
+
+      expect(decision).toMatchObject({ allowed: false, reason });
+    });
   });
 
   it("refuses the whole draft when the sender is a recipient", async () => {

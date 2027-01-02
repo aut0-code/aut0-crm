@@ -35,7 +35,6 @@ import { createErrorResponse } from "../_shared/utils.ts";
 const MAX_BODY_LENGTH = 16_384;
 
 const GOOGLE_DELIVERY_ERRORS = {
-  test_mode_required: [403, "Google delivery only runs in test mode"],
   grant_missing: [403, "The sender's Google account is not connected"],
   grant_disconnected: [403, "The sender's Google account is disconnected"],
   grant_reconnect_required: [403, "Reconnect the sender's Google account"],
@@ -73,11 +72,8 @@ type GetEnv = DeliveryDeps["getEnv"];
 const assertTestMode = (getEnv: GetEnv) => {
   const parsed = parseDeliveryConfig(getEnv);
   if (!parsed.allowed) throw new DeliveryPolicyError(parsed.reason);
-  if (
-    getEnv("GOOGLE_DELIVERY_MODE") !== "test" ||
-    parsed.config.mode !== "test"
-  ) {
-    throw new GoogleDeliveryError("test_mode_required");
+  if (parsed.config.mode !== "test") {
+    throw new DeliveryPolicyError("test_mode_required");
   }
   const designated = (getEnv("GOOGLE_DESIGNATED_ACCOUNTS") ?? "")
     .split(",")

@@ -22,6 +22,7 @@ const APPROVED_HASH = "a".repeat(64);
 const TIMEOUT_MS = 5_000;
 
 const ENABLED_ENV: Record<string, string | undefined> = {
+  GOOGLE_DELIVERY_MODE: "test",
   OUTREACH_DELIVERY_ENABLED: "true",
   OUTREACH_DELIVERY_TEST_IDENTITIES: `${SALES},${EVENTS}`,
 };
@@ -218,6 +219,24 @@ describe("outbox release", () => {
     expect(world.readRows()).toEqual([]);
   });
 
+  it.each([undefined, "", "TEST", "production"])(
+    "releases nothing when the mode is %j, even to a signed contact",
+    async (mode) => {
+      const world = createWorld();
+      world.state.env = { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: mode };
+      world.state.snapshot = {
+        ...APPROVED,
+        recipients: [{ ...RECIPIENT, contactId: -91 }],
+      };
+
+      const failure = await failureOf(world.release());
+
+      expect(failure.code).toBe("test_mode_required");
+      expect(world.captured).toEqual([]);
+      expect(world.readRows()).toEqual([]);
+    },
+  );
+
   it("a retry after a sent attempt does not send again", async () => {
     const world = createWorld();
     await world.release();
@@ -358,6 +377,13 @@ describe("outbox release", () => {
       },
       "delivery_disabled",
     ],
+    [
+      "test mode ends",
+      (state: WorldState) => {
+        state.env = { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: undefined };
+      },
+      "test_mode_required",
+    ],
   ])(
     "a retry does not send when %s while it waits for its claim, and sends once allowed again",
     async (_name, forbid, code) => {
@@ -492,9 +518,8 @@ describe("live outbox release", () => {
   const AUTHOR = { userId: "author-user", saleId: 5 };
   const ADDRESSES = ["ada@example.test", "bo@example.test", "cy@example.test"];
   const CONTACT_IDS = [3, 4, 8];
-  const LIVE_REQUEST: DeliveryRequest = { ...REQUEST, to: ADDRESSES };
 
-  const createLiveWorld = async () => {
+  const createLiveWorld = async (addresses = ADDRESSES) => {
     const { store, readRows } = createInMemoryStore();
     const draft: DeliverySnapshot = {
       ...APPROVED,
@@ -503,8 +528,8 @@ describe("live outbox release", () => {
       recipients: CONTACT_IDS.map((contactId, index) => ({
         ...RECIPIENT,
         contactId,
-        address: ADDRESSES[index],
-        currentAddresses: [ADDRESSES[index]],
+        address: addresses[index],
+        currentAddresses: [addresses[index]],
       })),
       approval: { ...APPROVED.approval!, recipientCount: 3 },
     };
@@ -516,7 +541,7 @@ describe("live outbox release", () => {
     const sentTo: string[] = [];
     const claim = vi.fn(store.claim);
     const release = (contactId: number) =>
-      releaseRecipientThroughOutbox(LIVE_REQUEST, contactId, {
+      releaseRecipientThroughOutbox({ ...REQUEST, to: addresses }, contactId, {
         getEnv: (name) => state.env[name],
         loadSnapshot: async () => structuredClone(state.draft),
         transport: (message) => {
@@ -609,6 +634,32 @@ describe("live outbox release", () => {
     ]);
   });
 
+  it("retries only the rejected contact when two contacts share an inbox", async () => {
+    const shared = [ADDRESSES[0], ADDRESSES[0], ADDRESSES[2]];
+    const world = await createLiveWorld(shared);
+    world.state.transport = async () => {
+      if (world.sentTo.length === 2) throw new TransportRejectedError();
+    };
+
+    await world.release(3);
+    const rejected = await failureOf(world.release(4));
+    await world.release(8);
+    const firstAgain = await failureOf(world.release(3));
+    await world.release(4);
+
+    expect([rejected.code, firstAgain.code]).toEqual([
+      "transport_failed",
+      "already_sent",
+    ]);
+    expect(world.sentTo).toEqual([...shared, ADDRESSES[0]]);
+    expect(world.readRows()).toEqual([
+      attempt({ id: 1, contactId: 3 }),
+      { ...REJECTED, id: 2, contactId: 4 },
+      attempt({ id: 3, contactId: 8 }),
+      attempt({ id: 4, contactId: 4 }),
+    ]);
+  });
+
   it("blocks a retry of only the recipient whose acceptance is unknown", async () => {
     const world = await createLiveWorld();
     world.state.transport = async () => {
@@ -673,8 +724,8 @@ describe("live outbox release", () => {
 
   it.each([
     ["delivery is disabled", { GOOGLE_DELIVERY_MODE: "live" }],
-    ["the mode is unset", ENABLED_ENV],
-    ["the mode is test", { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: "test" }],
+    ["the mode is unset", { ...ENABLED_ENV, GOOGLE_DELIVERY_MODE: undefined }],
+    ["the mode is test", ENABLED_ENV],
   ])("releases nothing live when %s", async (_name, env) => {
     const world = await createLiveWorld();
     world.state.env = env;

@@ -6,6 +6,7 @@ const DENIALS = {
   config_missing: [503, "Delivery is not configured"],
   config_invalid: [503, "Delivery is not configured correctly"],
   delivery_disabled: [403, "Delivery is turned off"],
+  test_mode_required: [403, "Google delivery only runs in test mode"],
   invalid_input: [400, "Invalid delivery request"],
   cc_not_allowed: [403, "CC recipients are not allowed"],
   bcc_not_allowed: [403, "BCC recipients are not allowed"],
@@ -177,6 +178,9 @@ export const parseDeliveryConfig = (
   if (!first || !second || first === second || others.length > 0) {
     return deny("config_invalid");
   }
+  if (getEnv("GOOGLE_DELIVERY_MODE") !== "test") {
+    return deny("test_mode_required");
+  }
   return {
     allowed: true,
     config: { mode: "test", identities: [first, second] },
@@ -258,16 +262,19 @@ const findAddressListDenial = (
   { from, to }: DeliveryRequest,
   { recipients }: DeliverySnapshot,
 ): DeliveryDenialCode | null => {
-  const requested = new Set(to);
-  if (requested.size !== to.length) return "extra_recipient";
-  const approved = new Set(
-    recipients.map(({ address }) => parseAccountEmail(address)),
-  );
-  const isApprovedList =
-    !approved.has(from) &&
-    approved.size === requested.size &&
-    to.every((address) => approved.has(address));
-  return isApprovedList ? null : "recipient_not_allowed";
+  const approved = recipients.map(({ address }) => parseAccountEmail(address));
+  if (
+    approved.includes(from) ||
+    !to.every((address) => approved.includes(address))
+  ) {
+    return "recipient_not_allowed";
+  }
+  const countIn = (list: readonly (string | null)[], address: string) =>
+    list.filter((listed) => listed === address).length;
+  if (to.some((address) => countIn(to, address) > countIn(approved, address))) {
+    return "extra_recipient";
+  }
+  return to.length === approved.length ? null : "recipient_not_allowed";
 };
 
 const evaluateLiveRecipient = (
@@ -358,8 +365,7 @@ export const decideLiveDelivery = async (
 ): Promise<LiveDeliveryDecision> => {
   const { data: request } = requestSchema.safeParse(rawRequest);
   const parsed = parseDeliveryConfig(getEnv);
-  if (!parsed.allowed) return { ...parsed, request };
-  if (parsed.config.mode !== "live") {
+  if (!parsed.allowed || parsed.config.mode !== "live") {
     return { ...deny("delivery_disabled"), request };
   }
   if (!request) return { ...deny("invalid_input"), request };
