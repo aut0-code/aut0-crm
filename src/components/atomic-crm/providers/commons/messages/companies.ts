@@ -68,9 +68,19 @@ const en = {
       other: "File",
     },
     agreement: {
+      none: "No agreement",
       draft: "Draft",
       waiting: "Waiting for signature",
       signed: "Signed",
+      menu_label: "Agreement state for %{name}: %{state}",
+      forbidden: "You cannot change the agreement state.",
+      not_found: "This file is no longer in the CRM.",
+      failed: "The agreement state could not be saved. Try again.",
+    },
+    suggestion: {
+      title:
+        "Agreement signed for %{deal}. Mark the deal won when you are ready.",
+      mark_won: "Mark won",
     },
     load_error: "Files could not be loaded.",
     remove: {
@@ -275,9 +285,19 @@ const fr = {
       other: "Fichier",
     },
     agreement: {
+      none: "Aucun accord",
       draft: "Brouillon",
       waiting: "En attente de signature",
       signed: "Signé",
+      menu_label: "État de l'accord pour %{name} : %{state}",
+      forbidden: "Vous ne pouvez pas modifier l'état de l'accord.",
+      not_found: "Ce fichier n'est plus dans le CRM.",
+      failed: "Impossible d'enregistrer l'état de l'accord. Réessayez.",
+    },
+    suggestion: {
+      title:
+        "Accord signé pour %{deal}. Marquez l'affaire comme gagnée quand vous êtes prêt.",
+      mark_won: "Marquer comme gagnée",
     },
     load_error: "Impossible de charger les fichiers.",
     remove: {

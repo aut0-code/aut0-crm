@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  FileCheck,
   FileText,
   Folder,
   FolderOpen,
@@ -10,9 +12,17 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { Confirm } from "@/components/admin/confirm";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
+import { CLOSED_STAGES } from "../deals/stages";
 import { CHIP_TONES, type ChipTone } from "../misc/redesign/chipTones";
 import { EmptyState } from "../misc/redesign/EmptyState";
 import { ListSkeleton } from "../misc/redesign/ListSkeleton";
@@ -21,7 +31,11 @@ import { TableShell } from "../misc/redesign/TableShell";
 import { useDateLabel } from "../misc/redesign/useDateLabel";
 import type { Company, CrmFile, CrmFileAgreementState, Deal } from "../types";
 import { RetryBanner } from "./CompanyRoster";
-import { useCompanyFiles, useRemoveCompanyFile } from "./useCompanyFiles";
+import {
+  useCompanyFiles,
+  useRemoveCompanyFile,
+  useSetFileAgreement,
+} from "./useCompanyFiles";
 
 type FileType = { label: string; tone: ChipTone; icon: LucideIcon };
 
@@ -63,6 +77,13 @@ const AGREEMENT_MEANINGS: Record<
   signed: "approved",
 };
 
+const AGREEMENT_STATES: CrmFileAgreementState[] = [
+  "none",
+  "draft",
+  "waiting",
+  "signed",
+];
+
 const GOOGLE_FILE_ORIGINS = [
   "https://docs.google.com",
   "https://drive.google.com",
@@ -78,11 +99,14 @@ const COLUMNS = [
 
 const NARROW_COLUMNS = cn(
   "@max-2xl:[&_:is(th,td):is(:nth-child(3),:nth-child(4))]:hidden",
-  "@max-2xl:[&_thead_th:nth-child(2)]:w-[38%]!",
+  "@max-2xl:[&_thead_th:nth-child(2)]:w-[42%]!",
 );
 
 const isGoogleFileLink = (url: string) =>
   URL.canParse(url) && GOOGLE_FILE_ORIGINS.includes(new URL(url).origin);
+
+const canMarkWon = ({ stage, archived_at }: Deal) =>
+  !archived_at && !CLOSED_STAGES.includes(stage);
 
 export const CompanyFiles = ({ company }: { company: Company }) => {
   const translate = useTranslate();
@@ -152,33 +176,76 @@ const FilesTable = ({
     { ids: dealIds },
     { enabled: dealIds.length > 0 },
   );
+  const signedDealIds = files
+    .filter(({ agreement_state }) => agreement_state === "signed")
+    .map(({ deal_id }) => deal_id);
+  const dealsToMarkWon = deals.filter(
+    (deal) => deal && signedDealIds.includes(deal.id) && canMarkWon(deal),
+  );
 
   return (
-    <TableShell
-      label={translate("crm.companies.files.table_label", {
-        name: companyName,
-      })}
-      columns={COLUMNS.map((column) => ({
-        ...column,
-        header: (
-          <span className={cn(column.id === "actions" && "sr-only")}>
-            {translate(`crm.companies.files.columns.${column.id}`)}
-          </span>
-        ),
-      }))}
-      className={NARROW_COLUMNS}
-    >
-      {files.map((file) => (
-        <FileRow
-          key={file.id}
-          file={file}
-          deal={deals.find((deal) => deal?.id === file.deal_id)}
-          onRemoved={onRemoved}
-        />
-      ))}
-    </TableShell>
+    <>
+      <div role="status" className="flex flex-col gap-3 empty:sr-only">
+        {dealsToMarkWon.map((deal) => (
+          <MarkWonSuggestion key={deal.id} deal={deal} />
+        ))}
+      </div>
+      <TableShell
+        label={translate("crm.companies.files.table_label", {
+          name: companyName,
+        })}
+        columns={COLUMNS.map((column) => ({
+          ...column,
+          header: (
+            <span className={cn(column.id === "actions" && "sr-only")}>
+              {translate(`crm.companies.files.columns.${column.id}`)}
+            </span>
+          ),
+        }))}
+        className={NARROW_COLUMNS}
+      >
+        {files.map((file) => (
+          <FileRow
+            key={file.id}
+            file={file}
+            deal={deals.find((deal) => deal?.id === file.deal_id)}
+            onRemoved={onRemoved}
+          />
+        ))}
+      </TableShell>
+    </>
   );
 };
+
+const MarkWonSuggestion = ({ deal }: { deal: Deal }) => {
+  const translate = useTranslate();
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4 text-[14.5px] leading-[1.45] text-card-foreground">
+      <FileTile tone="green" icon={FileCheck} />
+      <p className="min-w-0 flex-[1_1_200px] wrap-anywhere">
+        {translate("crm.companies.files.suggestion.title", { deal: deal.name })}
+      </p>
+      <Link
+        to={`/deals/${deal.id}/show`}
+        className={cn(buttonVariants({ variant: "secondary" }))}
+      >
+        {translate("crm.companies.files.suggestion.mark_won")}
+      </Link>
+    </div>
+  );
+};
+
+const FileTile = ({ tone, icon: Icon }: Pick<FileType, "tone" | "icon">) => (
+  <span
+    aria-hidden
+    className={cn(
+      "flex size-9 shrink-0 items-center justify-center rounded-lg border",
+      CHIP_TONES[tone],
+    )}
+  >
+    <Icon size={17} strokeWidth={1.75} />
+  </span>
+);
 
 const FileRow = ({
   file,
@@ -191,26 +258,14 @@ const FileRow = ({
 }) => {
   const translate = useTranslate();
   const formatDate = useDateLabel();
-  const {
-    label,
-    tone,
-    icon: Icon,
-  } = FILE_TYPES[file.mime_type] ?? OTHER_FILE_TYPE;
+  const { label, tone, icon } = FILE_TYPES[file.mime_type] ?? OTHER_FILE_TYPE;
   const attachedDate = formatDate(file.attached_at, { kind: "relative-day" });
 
   return (
     <tr>
       <th scope="row">
         <div className="flex items-center gap-[11px]">
-          <span
-            aria-hidden
-            className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-lg border",
-              CHIP_TONES[tone],
-            )}
-          >
-            <Icon size={17} strokeWidth={1.75} />
-          </span>
+          <FileTile tone={tone} icon={icon} />
           <div className="flex min-w-0 flex-col items-start gap-px wrap-anywhere">
             <FileName file={file} />
             <span className="text-[13.5px] text-muted-foreground">
@@ -224,15 +279,7 @@ const FileRow = ({
         </div>
       </th>
       <td>
-        {file.agreement_state !== "none" && (
-          <StatusChip
-            meaning={AGREEMENT_MEANINGS[file.agreement_state]}
-            label={translate(
-              `crm.companies.files.agreement.${file.agreement_state}`,
-            )}
-            className="h-auto min-h-6 whitespace-normal"
-          />
-        )}
+        <AgreementMenu file={file} onMissing={onRemoved} />
       </td>
       <td className="wrap-anywhere">
         {file.deal_id == null ? "—" : deal && <DealLink deal={deal} />}
@@ -242,6 +289,61 @@ const FileRow = ({
         <RemoveFile file={file} onRemoved={onRemoved} />
       </td>
     </tr>
+  );
+};
+
+const AgreementMenu = ({
+  file,
+  onMissing,
+}: {
+  file: CrmFile;
+  onMissing: () => void;
+}) => {
+  const translate = useTranslate();
+  const setAgreement = useSetFileAgreement(file, onMissing);
+  const state = file.agreement_state;
+  const label = translate(`crm.companies.files.agreement.${state}`);
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            aria-label={translate("crm.companies.files.agreement.menu_label", {
+              name: file.name,
+              state: label,
+            })}
+            className="-mx-1.5 h-auto min-h-9 max-w-[calc(100%+12px)] shrink gap-1 px-1.5 py-1 text-left whitespace-normal [&_svg:last-child]:size-3.5"
+          />
+        }
+      >
+        {state === "none" ? (
+          <span className="font-normal">{label}</span>
+        ) : (
+          <StatusChip
+            meaning={AGREEMENT_MEANINGS[state]}
+            label={label}
+            className="h-auto min-h-6 whitespace-normal"
+          />
+        )}
+        <ChevronDown aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuRadioGroup
+          value={state}
+          onValueChange={(value: CrmFileAgreementState) =>
+            setAgreement.mutate(value)
+          }
+        >
+          {AGREEMENT_STATES.map((value) => (
+            <DropdownMenuRadioItem key={value} value={value} closeOnClick>
+              {translate(`crm.companies.files.agreement.${value}`)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
 

@@ -1,12 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDataProvider, useNotify, type Identifier } from "ra-core";
+import {
+  useDataProvider,
+  useGetIdentity,
+  useNotify,
+  type Identifier,
+} from "ra-core";
 
 import {
   fetchCompanyFiles,
+  getAgreementErrorKey,
   getRemoveFileErrorKey,
   removeCrmFile,
+  setCrmFileAgreement,
 } from "../providers/supabase/files";
-import type { CrmFile } from "../types";
+import type { CrmFile, CrmFileAgreementState } from "../types";
 import { isSupabaseBackend, useRejectExpiredSession } from "./useAccountLinks";
 
 const MAX_DEMO_FILES = 1000;
@@ -70,6 +77,46 @@ export const useRemoveCompanyFile = (
     onSettled: () =>
       queryClient.invalidateQueries({
         queryKey: getCompanyFilesKey(companyId),
+      }),
+  });
+};
+
+export const useSetFileAgreement = (file: CrmFile, onMissing: () => void) => {
+  const dataProvider = useDataProvider();
+  const { identity } = useGetIdentity();
+  const notify = useNotify();
+  const queryClient = useQueryClient();
+  const rejectExpiredSession = useRejectExpiredSession();
+
+  const setDemoAgreement = (state: CrmFileAgreementState) => {
+    const isSet = state !== "none";
+    return dataProvider.update<CrmFile>("crm_files", {
+      id: file.id,
+      data: {
+        agreement_state: state,
+        agreement_set_by_sales_id: isSet ? (identity?.id ?? null) : null,
+        agreement_set_at: isSet ? new Date().toISOString() : null,
+      },
+      previousData: file,
+    });
+  };
+
+  return useMutation({
+    mutationFn: async (state: CrmFileAgreementState) => {
+      if (isSupabaseBackend()) {
+        await setCrmFileAgreement(file.id, state).catch(rejectExpiredSession);
+      } else {
+        await setDemoAgreement(state);
+      }
+    },
+    onError: (error) => {
+      const key = getAgreementErrorKey(error);
+      if (key === "not_found") onMissing();
+      notify(`crm.companies.files.agreement.${key}`, { type: "error" });
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: getCompanyFilesKey(file.company_id),
       }),
   });
 };

@@ -5,11 +5,13 @@ import {
   buildCompany,
   buildDeal,
   buildFile,
+  createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
-import type { CrmFile } from "../types";
+import { createDataProvider } from "../providers/fakerest";
+import type { CrmFile, CrmFileAgreementState, Deal } from "../types";
 
-const { serveFiles, removeFile } = vi.hoisted(() => {
+const { serveFiles, removeFile, setAgreement, writes } = vi.hoisted(() => {
   window._atomicCrmConfig = {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
@@ -17,6 +19,8 @@ const { serveFiles, removeFile } = vi.hoisted(() => {
   return {
     serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>(),
     removeFile: vi.fn<(body: unknown) => Response>(),
+    setAgreement: vi.fn<(body: unknown) => Response>(),
+    writes: [] as string[],
   };
 });
 vi.mock("../providers/supabase/supabase", async () => {
@@ -26,6 +30,10 @@ vi.mock("../providers/supabase/supabase", async () => {
     global: {
       fetch: async (input, init) => {
         const url = new URL(String(input));
+        if (init?.method !== "GET") writes.push(url.pathname);
+        if (url.pathname === "/rest/v1/rpc/set_crm_file_agreement") {
+          return setAgreement(JSON.parse(String(init?.body)));
+        }
         if (url.pathname === "/rest/v1/rpc/remove_crm_file") {
           return removeFile(JSON.parse(String(init?.body)));
         }
@@ -57,22 +65,41 @@ const serveRows = (rows: CrmFile[]) =>
     ),
   );
 
-const refuseRemoval = (status: number, code: string, hint: string) =>
-  removeFile.mockImplementation(() =>
-    Response.json(
-      { code, hint, message: "raw error", details: null },
-      { status },
-    ),
+const refuse = (status: number, code: string, hint: string) => () =>
+  Response.json(
+    { code, hint, message: "raw error", details: null },
+    { status },
   );
 
-const renderFiles = async ({
-  width,
-  height,
-}: Pick<(typeof SIZES)[number], "width" | "height"> = DESKTOP) => {
+const refuseRemoval = (status: number, code: string, hint: string) =>
+  removeFile.mockImplementation(refuse(status, code, hint));
+
+const storeAgreements = (rows: CrmFile[]) => {
+  serveRows(rows);
+  setAgreement.mockImplementation((body) => {
+    const { p_file_id, p_state } = body as {
+      p_file_id: number;
+      p_state: CrmFileAgreementState;
+    };
+    storeAgreements(
+      rows.map((row) =>
+        row.id === p_file_id ? { ...row, agreement_state: p_state } : row,
+      ),
+    );
+    return new Response(null, { status: 204 });
+  });
+};
+
+const renderFiles = async (
+  { width, height }: Pick<(typeof SIZES)[number], "width" | "height"> = DESKTOP,
+  deals: Deal[] = [PILOT],
+  dataProvider?: ReturnType<typeof createDataProvider>,
+) => {
   await page.viewport(width, height);
   return render(
     <StoryWrapper
-      data={{ companies: [buildCompany({ id: 1 })], deals: [PILOT] }}
+      data={{ companies: [buildCompany({ id: 1 })], deals }}
+      dataProvider={dataProvider}
       initialEntries={["/companies/1/show/files"]}
     >
       {null}
@@ -84,6 +111,20 @@ type Screen = Awaited<ReturnType<typeof renderFiles>>;
 
 const fileRow = (screen: Screen, name: string) =>
   screen.getByRole("row").filter({ hasText: name });
+
+const agreementMenu = (screen: Screen, name: string) =>
+  screen.getByRole("button", {
+    name: `Agreement state for ${name}: `,
+    exact: false,
+  });
+
+const chooseAgreement = async (screen: Screen, name: string, state: string) => {
+  await agreementMenu(screen, name).click();
+  await screen.getByRole("menuitemradio", { name: state, exact: true }).click();
+};
+
+const markWonLink = (screen: Screen) =>
+  screen.getByRole("link", { name: "Mark won" });
 
 const removeButton = (screen: Screen, name: string) =>
   screen.getByRole("button", { name: `Remove ${name} from the CRM` });
@@ -120,6 +161,8 @@ describe("CompanyFiles", () => {
     return async () => {
       serveFiles.mockReset();
       removeFile.mockReset();
+      setAgreement.mockReset();
+      writes.length = 0;
       await page.viewport(DESKTOP.width, DESKTOP.height);
     };
   });
@@ -168,6 +211,180 @@ describe("CompanyFiles", () => {
         .toContain("Today");
       expectNoSidewaysScroll(width);
     });
+  });
+
+  it.each(SIZES)(
+    "marking an agreement signed suggests Mark won and leaves the deal stage on $device",
+    async ({ width, height }) => {
+      const deal = { ...PILOT, stage: "in-discussion" };
+      const dataProvider = createDataProvider({
+        db: createCrmDb({
+          companies: [buildCompany({ id: 1 })],
+          deals: [deal],
+        }),
+        latency: 0,
+        silent: true,
+      });
+      const update = vi.spyOn(dataProvider, "update");
+      storeAgreements([
+        buildFile({ agreement_state: "waiting", deal_id: deal.id }),
+        buildFile({ id: 2, name: "Signed copy", agreement_state: "signed" }),
+      ]);
+      const screen = await renderFiles({ width, height }, [], dataProvider);
+      const menu = agreementMenu(screen, "Acme agreement");
+      await expect.element(menu).toHaveTextContent("Waiting for signature");
+      await expect.element(markWonLink(screen)).not.toBeInTheDocument();
+
+      (menu.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .element(
+          screen.getByRole("menuitemradio", { name: "Waiting for signature" }),
+        )
+        .toHaveAttribute("aria-checked", "true");
+      expectNoSidewaysScroll(width);
+      await userEvent.keyboard("{End}{Enter}");
+
+      await expect.element(menu).toHaveTextContent("Signed");
+      await expect.element(menu).toHaveFocus();
+      const chip = menu.getByText("Signed").element();
+      const text = document.createRange();
+      text.selectNode(chip.lastChild!);
+      expect(text.getClientRects()).toHaveLength(1);
+      await expect
+        .element(
+          screen.getByText(
+            "Agreement signed for Acme pilot. Mark the deal won when you are ready.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(markWonLink(screen))
+        .toHaveAttribute("href", `/deals/${deal.id}/show`);
+      expectNoSidewaysScroll(width);
+
+      await screen.unmount();
+      const reloaded = await renderFiles({ width, height }, [], dataProvider);
+      await expect
+        .element(agreementMenu(reloaded, "Acme agreement"))
+        .toHaveTextContent("Signed");
+      await expect.element(markWonLink(reloaded)).toBeVisible();
+      const { data: storedDeal } = await dataProvider.getOne("deals", {
+        id: deal.id,
+      });
+      expect(storedDeal.stage).toBe("in-discussion");
+      expect(update).not.toHaveBeenCalled();
+      expect(setAgreement.mock.calls).toEqual([
+        [{ p_file_id: 1, p_state: "signed" }],
+      ]);
+      expect(writes).toEqual(["/rest/v1/rpc/set_crm_file_agreement"]);
+    },
+  );
+
+  it("suggests each open deal once, and no closed or archived deal", async () => {
+    const deals = [
+      PILOT,
+      buildDeal({ id: 6, name: "Won deal", stage: "won" }),
+      buildDeal({ id: 7, name: "Lost deal", stage: "lost" }),
+      buildDeal({
+        id: 8,
+        name: "Archived deal",
+        archived_at: "2025-02-01T09:00:00.000Z",
+      }),
+      buildDeal({ id: 9, name: "Unsigned deal" }),
+    ];
+    serveRows([
+      ...deals.map(({ id, name }) =>
+        buildFile({
+          id,
+          name: `${name} file`,
+          deal_id: id,
+          agreement_state: id === 9 ? "waiting" : "signed",
+        }),
+      ),
+      buildFile({
+        id: 10,
+        name: "Second file",
+        deal_id: PILOT.id,
+        agreement_state: "signed",
+      }),
+    ]);
+
+    const screen = await renderFiles(DESKTOP, deals);
+
+    await expect.element(markWonLink(screen)).toBeVisible();
+    for (const { name } of deals)
+      await expect
+        .element(screen.getByRole("link", { name, exact: true }).first())
+        .toBeVisible();
+    expect(
+      markWonLink(screen)
+        .elements()
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([`/deals/${PILOT.id}/show`]);
+  });
+
+  it("clears the state and the suggestion when No agreement is chosen", async () => {
+    storeAgreements([
+      buildFile({ agreement_state: "signed", deal_id: PILOT.id }),
+    ]);
+    const screen = await renderFiles();
+    await expect.element(markWonLink(screen)).toBeVisible();
+
+    await chooseAgreement(screen, "Acme agreement", "No agreement");
+
+    await expect
+      .element(agreementMenu(screen, "Acme agreement"))
+      .toHaveTextContent("No agreement");
+    await expect.element(markWonLink(screen)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      refusal: "the person may not change it",
+      status: 403,
+      code: "42501",
+      hint: "crm_file_actor_forbidden",
+      message: "You cannot change the agreement state.",
+    },
+    {
+      refusal: "the server fails",
+      status: 500,
+      code: "XX000",
+      hint: "",
+      message: "The agreement state could not be saved. Try again.",
+    },
+  ])(
+    "keeps the agreement state and explains it when $refusal",
+    async ({ status, code, hint, message }) => {
+      serveRows([buildFile({ agreement_state: "waiting", deal_id: PILOT.id })]);
+      setAgreement.mockImplementation(refuse(status, code, hint));
+      const screen = await renderFiles();
+
+      await chooseAgreement(screen, "Acme agreement", "Signed");
+
+      await expect.element(screen.getByText(message)).toBeVisible();
+      await expect
+        .element(agreementMenu(screen, "Acme agreement"))
+        .toHaveTextContent("Waiting for signature");
+      await expect.element(markWonLink(screen)).not.toBeInTheDocument();
+    },
+  );
+
+  it("refreshes the list when the file is gone before its state is set", async () => {
+    serveRows([buildFile()]);
+    setAgreement.mockImplementation(refuse(404, "P0002", "crm_file_not_found"));
+    const screen = await renderFiles();
+    await expect.element(agreementMenu(screen, "Acme agreement")).toBeVisible();
+    serveRows([]);
+
+    await chooseAgreement(screen, "Acme agreement", "Signed");
+
+    await expect
+      .element(screen.getByText("This file is no longer in the CRM."))
+      .toBeVisible();
+    await expect.element(screen.getByText("No files yet")).toBeVisible();
+    await expectFocusOnFiles(screen, "No files yet");
   });
 
   it("lists name, state, deal and date, links to Google in a new tab, removes after confirming", async () => {
@@ -230,7 +447,7 @@ describe("CompanyFiles", () => {
       ],
       ["Signed copy PDF", "Signed", "—", "Today", ""],
       ["Fee summary Google Sheets", "Draft", "—", "Today", ""],
-      ["Photo File", "", "—", "Today", ""],
+      ["Photo File", "No agreement", "—", "Today", ""],
     ]);
     const link = screen.getByRole("link", { name: "Signed copy" });
     await expect.element(link).toHaveAttribute("href", DRIVE_LINK);
@@ -331,6 +548,8 @@ describe("CompanyFiles", () => {
     await expect.element(file).toBeVisible();
     (file.element() as HTMLElement).focus();
 
+    await userEvent.keyboard("{Tab}");
+    await expect.element(agreementMenu(screen, "Acme agreement")).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(removeButton(screen, "Acme agreement")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
