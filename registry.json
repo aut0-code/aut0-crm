@@ -1747,6 +1747,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/activity/useLogActivity.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/activity/useDraftDecisions.ts",
           "type": "registry:component"
         },
@@ -1771,7 +1775,15 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/activity/LogActivitySheet.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/activity/LogActivityForm.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/LogActivityFields.tsx",
           "type": "registry:component"
         },
         {
@@ -1812,6 +1824,10 @@
         },
         {
           "path": "src/components/atomic-crm/activity/ActivityLog.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/ActivityContactField.tsx",
           "type": "registry:component"
         },
         {

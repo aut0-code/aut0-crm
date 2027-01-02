@@ -1,181 +1,49 @@
-import { useMutation } from "@tanstack/react-query";
-import {
-  useDataProvider,
-  useNotify,
-  useRefresh,
-  useTranslate,
-  type Identifier,
-} from "ra-core";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type AriaAttributes,
-  type FormEvent,
-  type ReactNode,
-} from "react";
-import { flushSync } from "react-dom";
+import { useTranslate, type Identifier } from "ra-core";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 
 import { MAX_VENDOR_TEXT_LENGTH } from "../companies/vendorFacts";
 import { AlertBanner } from "../misc/redesign/AlertBanner";
+import { ACTIVITY_OUTCOMES } from "../providers/commons/contactActivity";
 import {
-  ACTIVITY_OUTCOMES,
-  ContactActivityError,
-  MAX_ACTIVITY_MS_AHEAD,
-} from "../providers/commons/contactActivity";
-import type { CrmDataProvider } from "../providers/types";
-import type {
-  CrmActivityEvent,
-  LogContactActivityParams,
-  LogContactActivityResult,
-} from "../types";
-import {
-  createDraft,
-  createRequest,
-  FIELD_OF_PROBLEM,
-  findProblem,
-  getProblemKey,
-  getTomorrow,
-  toDateTimeLocal,
-  toLogParams,
-  toProblem,
-  type LogActivityChannel,
-  type LogActivityDraft,
-  type LogActivityProblem,
-} from "./logActivityModel";
+  ChoiceField,
+  DirectionField,
+  Field,
+  TimeField,
+} from "./LogActivityFields";
+import { createDraft, getDaysAhead } from "./logActivityModel";
+import { useLogActivity } from "./useLogActivity";
 
 const COPY = "crm.activity.composer";
-const DIRECTIONS = ["outbound", "inbound"] as const;
-const TICK_MS = 5_000;
 
 export const LogActivityForm = ({
   channel,
   contactId,
   contactName,
 }: {
-  channel: LogActivityChannel;
+  channel: "call" | "text";
   contactId: Identifier;
   contactName: string;
 }) => {
   const translate = useTranslate();
-  const notify = useNotify();
-  const refresh = useRefresh();
-  const dataProvider = useDataProvider<CrmDataProvider>();
-  const formRef = useRef<HTMLFormElement>(null);
-  const now = useTickingNow();
-  const [draft, setDraft] = useState(() => createDraft(channel));
-  const [request, setRequest] = useState(createRequest);
-  const [problem, setProblem] = useState<LogActivityProblem | null>(null);
-
-  const followUpText =
-    draft.editedFollowUpText ??
-    translate(`${COPY}.follow_up.suggestion`, { name: contactName });
-  const translateProblem = (found: LogActivityProblem) =>
-    translate(`${COPY}.problems.${getProblemKey(found, channel)}`);
-
-  const showProblem = (found: LogActivityProblem) => {
-    flushSync(() => setProblem(found));
-    formRef.current
-      ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-      ?.focus();
-  };
-
-  const { mutate, isPending } = useMutation({
-    mutationFn: async (params: LogContactActivityParams) => {
-      const { event_id, task_id, replayed }: Partial<LogContactActivityResult> =
-        await dataProvider.logContactActivity(params);
-      // A refusal that ends the session arrives here as an empty answer, not as an error.
-      if (
-        event_id == null ||
-        typeof replayed !== "boolean" ||
-        (params.followUp && task_id == null)
-      ) {
-        throw new Error("The answer does not confirm the save");
-      }
-      if (!replayed) return;
-      // The server answers a retry with the first save, even when the text has changed since.
-      const { data: saved } = await dataProvider.getOne<CrmActivityEvent>(
-        "crm_activity_events",
-        { id: event_id },
-      );
-      if (saved.summary.trim() !== params.activity.summary.trim()) {
-        throw new ContactActivityError(
-          "conflict",
-          "the activity was saved with another text",
-          409,
-        );
-      }
-    },
-    // Offline, a save must fail now: a paused one would keep the form locked.
-    networkMode: "always",
-    onSuccess: () => {
-      notify(`${COPY}.saved.${channel}`, { type: "info" });
-      setDraft(createDraft(channel));
-      setRequest(createRequest());
-      refresh();
-    },
-    onError: (error) => {
-      const found = toProblem(error);
-      const isFormVisible = formRef.current?.checkVisibility() ?? false;
-      if (!isFormVisible) {
-        notify(translateProblem(found), { type: "error" });
-      }
-      if (found === "conflict") {
-        setRequest(createRequest());
-        refresh();
-      }
-      showProblem(found);
-    },
+  const {
+    formRef,
+    draft,
+    followUpText,
+    sentAt,
+    isPending,
+    field,
+    message,
+    handleChange,
+    handleSubmit,
+  } = useLogActivity({
+    channel,
+    contact: { id: contactId, name: contactName },
+    initialDraft: createDraft(channel),
   });
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (isPending) return;
-    const found = findProblem(draft, followUpText, Date.now());
-    if (found) {
-      showProblem(found);
-      return;
-    }
-    const sentAt = request.sentAt ?? new Date().toISOString();
-    setRequest({ ...request, sentAt });
-    setProblem(null);
-    mutate(
-      toLogParams({
-        contact_id: contactId,
-        channel,
-        draft,
-        followUpText,
-        requestKey: request.key,
-        sentAt,
-      }),
-    );
-  };
-
-  const handleChange = (changes: Partial<LogActivityDraft>) => {
-    setDraft({ ...draft, ...changes });
-    setProblem(null);
-  };
-
-  const field = problem && FIELD_OF_PROBLEM[problem];
-  const message = problem && translateProblem(problem);
-  const directionItems = DIRECTIONS.map((value) => ({
-    value,
-    label: translate(`${COPY}.directions.${channel}.${value}`),
-  }));
   const outcomeItems = [
     { value: null, label: translate(`${COPY}.no_outcome`) },
     ...ACTIVITY_OUTCOMES.call.map((value) => ({
@@ -192,13 +60,12 @@ export const LogActivityForm = ({
       className="flex flex-col gap-3.5"
     >
       <div className="flex flex-wrap gap-3.5">
-        <ChoiceField
-          label={translate(`${COPY}.direction`)}
+        <DirectionField
+          channel={channel}
           className="flex-[1_1_130px]"
-          items={directionItems}
           value={draft.direction}
           isReadOnly={isPending}
-          onChange={(direction) => direction && handleChange({ direction })}
+          onChange={(direction) => handleChange({ direction })}
         />
         {channel === "call" && (
           <ChoiceField
@@ -210,26 +77,14 @@ export const LogActivityForm = ({
             onChange={(outcome) => handleChange({ outcome })}
           />
         )}
-        <Field
-          label={translate(`${COPY}.when`)}
+        <TimeField
           className="min-w-[210px] flex-[1_1_150px]"
+          chosenTime={draft.chosenTime}
+          sentAt={sentAt}
           error={field === "time" && message}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              type="datetime-local"
-              value={draft.chosenTime ?? toDateTimeLocal(request.sentAt ?? now)}
-              max={toDateTimeLocal(
-                new Date(now.getTime() + MAX_ACTIVITY_MS_AHEAD),
-              )}
-              readOnly={isPending}
-              onChange={({ target }) =>
-                handleChange({ chosenTime: target.value })
-              }
-            />
-          )}
-        </Field>
+          isReadOnly={isPending}
+          onChange={(chosenTime) => handleChange({ chosenTime })}
+        />
       </div>
       <Field
         label={translate(`${COPY}.what_happened`)}
@@ -256,7 +111,7 @@ export const LogActivityForm = ({
             onChange={({ target }) =>
               handleChange({
                 hasFollowUp: target.checked,
-                followUpDueDay: draft.followUpDueDay || getTomorrow(),
+                followUpDueDay: draft.followUpDueDay || getDaysAhead(1),
               })
             }
             className="size-[18px] shrink-0 cursor-pointer accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:scheme-dark"
@@ -311,81 +166,5 @@ export const LogActivityForm = ({
         </Button>
       </div>
     </form>
-  );
-};
-
-const useTickingNow = () => {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-};
-
-const ChoiceField = <T extends string | null>({
-  label,
-  className,
-  items,
-  value,
-  isReadOnly,
-  onChange,
-}: {
-  label: string;
-  className: string;
-  items: { value: T; label: string }[];
-  value: T;
-  isReadOnly: boolean;
-  onChange: (value: T | null) => void;
-}) => (
-  <Field label={label} className={className}>
-    {({ id }) => (
-      <Select
-        items={items}
-        value={value}
-        readOnly={isReadOnly}
-        onValueChange={onChange}
-      >
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    )}
-  </Field>
-);
-
-const Field = ({
-  label,
-  className,
-  error,
-  children,
-}: {
-  label: string;
-  className?: string;
-  error?: string | false | null;
-  children: (control: { id: string } & AriaAttributes) => ReactNode;
-}) => {
-  const id = useId();
-  const errorId = useId();
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
-      <Label htmlFor={id}>{label}</Label>
-      {children({
-        id,
-        ...(error && { "aria-invalid": true, "aria-describedby": errorId }),
-      })}
-      {error && (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
   );
 };

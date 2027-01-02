@@ -204,3 +204,67 @@ test.describe("logging activity from the contact page", () => {
     expect(isSameDay(tasks[0].due_date, tomorrow)).toBe(true);
   });
 });
+
+test.describe("logging activity on a phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "the create menu is on phones only");
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("logs a text with a follow-up at 390 px and finds both after a reload", async ({
+    page,
+    createSales,
+    createContact,
+  }) => {
+    const { id: salesId } = await createSales({
+      first_name: "Olive",
+      last_name: "Operator",
+      ...OPERATOR,
+    });
+    const { id: contactId } = await createContact({
+      first_name: "Avery",
+      last_name: "Activity",
+      sales_id: salesId,
+    });
+    const followUp = "Follow up with Avery Activity";
+    const sheet = page.getByRole("dialog", { name: "Log activity" });
+    const expectBothOnce = async () => {
+      await page.getByRole("tab", { name: "Timeline" }).click();
+      await expect(
+        page.locator('[data-region="timeline"]').getByRole("listitem"),
+      ).toHaveText([new RegExp(`^Olive Operator.*${SUMMARY}$`)]);
+      await page.getByRole("tab", { name: "Follow-ups 1" }).click();
+      await expect(
+        page.locator('[data-region="follow-ups"]').getByRole("listitem"),
+      ).toHaveText([new RegExp(`^${followUp}`)]);
+    };
+
+    await signIn(page);
+    await page.goto(`/#/contacts/${contactId}/show`);
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("menuitem", { name: "Log activity" }).click();
+    await sheet.getByRole("button", { name: "Text", exact: true }).click();
+    await sheet.getByRole("textbox", { name: "What happened" }).fill(SUMMARY);
+    await sheet.getByRole("button", { name: "In 3 days" }).click();
+    await sheet.getByRole("button", { name: "Save" }).click();
+    await expect(sheet).toBeHidden();
+
+    await expectBothOnce();
+    await page.reload();
+    await expectBothOnce();
+
+    const events = await readEvents(contactId);
+    expect(events).toMatchObject([
+      {
+        channel: "text",
+        direction: "outbound",
+        outcome: null,
+        summary: SUMMARY,
+      },
+    ]);
+    expect(await readLastSeen(contactId)).toBe(events[0].occurred_at);
+    const tasks = await readTasks(contactId);
+    expect(tasks).toMatchObject([
+      { text: followUp, type: "none", sales_id: salesId },
+    ]);
+    expect(isSameDay(tasks[0].due_date, addDays(new Date(), 3))).toBe(true);
+  });
+});
