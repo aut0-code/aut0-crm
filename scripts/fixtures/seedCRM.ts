@@ -374,9 +374,10 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
         databaseUrl,
         "--output-format",
         "json",
-        sql,
       ],
       {
+        // Linux caps one argument at 128 KiB, and the cleanup statement is longer once npx quotes it.
+        input: sql,
         cwd: REPOSITORY,
         encoding: "utf8",
         env: {
@@ -384,7 +385,7 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
           SUPABASE_NO_UPDATE_NOTIFIER: "1",
           SUPABASE_TELEMETRY_DISABLED: "1",
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: "pipe",
       },
     );
   } catch (error) {
