@@ -76,6 +76,7 @@ revoke all on function public.save_customer_setup(text, bigint, integer, jsonb) 
 grant execute on function public.save_customer_setup(text, bigint, integer, jsonb) to authenticated, service_role;
 
 revoke all on function
+  crm_private.is_aut0_app_timestamp(jsonb),
   crm_private.is_aut0_app_response(jsonb),
   crm_private.call_aut0_app(text, uuid, text)
 from public, anon, authenticated, service_role;
