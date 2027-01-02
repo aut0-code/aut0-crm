@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING, TEXT_REMOVED_HEADER } from "./columns.ts";
@@ -1068,6 +1076,26 @@ const resolveOutputs = (paths: Record<SheetName, string>) => {
   };
 };
 
+const removeOnFailure = (file: string, work: () => void) => {
+  try {
+    work();
+  } catch (error) {
+    rmSync(file, { force: true });
+    throw error;
+  }
+};
+
+const writePrivateNewFile = (file: string, text: string) => {
+  const handle = openSync(file, "wx", 0o600);
+  removeOnFailure(file, () => {
+    try {
+      writeFileSync(handle, text);
+    } finally {
+      closeSync(handle);
+    }
+  });
+};
+
 /**
  * Converts the five provider exports in `inputDir` into the `master.csv` and
  * `working.csv` of the import, then parses and resolves them. It uses no database.
@@ -1084,7 +1112,7 @@ export const convertProviderExports = ({
     working: path.join(outputDir, "working.csv"),
   };
   for (const output of Object.values(paths)) {
-    if (existsSync(output)) {
+    if (lstatSync(output, { throwIfNoEntry: false })) {
       throw new ProviderExportError("output_exists", path.basename(output));
     }
   }
@@ -1101,9 +1129,10 @@ export const convertProviderExports = ({
   }
 
   mkdirSync(outputDir, { recursive: true });
-  const privateNewFile = { flag: "wx", mode: 0o600 };
-  writeFileSync(paths.master, outputs.master, privateNewFile);
-  writeFileSync(paths.working, outputs.working, privateNewFile);
+  writePrivateNewFile(paths.master, outputs.master);
+  removeOnFailure(paths.master, () =>
+    writePrivateNewFile(paths.working, outputs.working),
+  );
 
   const resolved = resolveOutputs(paths);
   const isAccepted = ({ prospectId }: PendingReview<string>) =>

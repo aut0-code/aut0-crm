@@ -105,6 +105,9 @@ const hasLocation = (place: Place) => {
   return zip !== null || (city !== null && state !== null);
 };
 
+const isNameOnly = (place: Place) =>
+  Object.values(locate(place)).every((field) => field === null);
+
 const differs = (a: string | null, b: string | null) =>
   a !== null && b !== null && a !== b;
 
@@ -133,32 +136,43 @@ const readPractice = (values: Prospect): Place | null =>
         zip: values.practiceZip,
       };
 
+type Candidate = { place: Place; canSupply: boolean };
+
 const createAccountFinder = (
   rows: StagedImport["master"],
   { companies }: KnownRecords,
+  rejectedRows: ReadonlySet<number>,
 ) => {
   const practices = groupBy(
     rows.flatMap(({ row, values }) => {
       const place = readPractice(values);
-      return place ? [{ owner: values.sourceId ?? row, place }] : [];
+      if (!place) return [];
+      const canSupply = !rejectedRows.has(row) || isNameOnly(place);
+      return [{ owner: values.sourceId ?? row, place, canSupply }];
     }),
     ({ place }) => normalize(place.name),
   );
   const known = groupBy(companies, ({ name }) => normalize(name));
 
-  const listAccounts = (name: string): Place[] => {
-    const places: Place[] = [
-      ...(practices.get(normalize(name)) ?? []).map(({ place }) => place),
-      ...(known.get(normalize(name)) ?? []),
+  const listAccounts = (name: string): Candidate[] => {
+    const places: Candidate[] = [
+      ...(practices.get(normalize(name)) ?? []),
+      ...(known.get(normalize(name)) ?? []).map((place) => ({
+        place,
+        canSupply: true,
+      })),
     ];
-    const located = places.filter(hasLocation);
+    const located = places.filter(({ place }) => hasLocation(place));
     const candidates = located.length > 0 ? located : places;
     const precise = candidates.filter(
-      (place) => !candidates.some((other) => isLessPrecise(place, other)),
+      ({ place }) =>
+        !candidates.some((other) => isLessPrecise(place, other.place)),
     );
     return sortUnique(
-      sortByText(precise, (place) => JSON.stringify(place)),
-      toKey,
+      sortByText(precise, ({ place, canSupply }) =>
+        JSON.stringify([canSupply ? 0 : 1, place]),
+      ),
+      ({ place }) => toKey(place),
     );
   };
 
@@ -180,18 +194,25 @@ const createAccountFinder = (
     const namesakes = practices.get(normalize(practice.name)) ?? [];
     const isKnownByNameOnly =
       !hasLocation(practice) &&
-      (accounts.some(hasLocation) ||
+      (accounts.some(({ place }) => hasLocation(place)) ||
         new Set(namesakes.map(({ owner }) => owner)).size > 1);
-    const matches = accounts.filter((place) => !isElsewhere(practice, place));
-    return isKnownByNameOnly || matches.length !== 1
+    const listFitting = (target: Place) =>
+      accounts.filter(({ place }) => !isElsewhere(target, place));
+    const [match, ...others] = listFitting(practice);
+    if (!match || others.length > 0 || isKnownByNameOnly) return null;
+    const isDisputed = listFitting(match.place).length > 1;
+    const isOwnPlace = toKey(match.place) === toKey(practice);
+    return isDisputed || !(match.canSupply || isOwnPlace)
       ? null
-      : bindCompany(matches[0]);
+      : bindCompany(match.place);
   };
 
   const findFirm = (name: string) => {
     const [account, ...others] = listAccounts(name);
-    if (others.length > 0) return null;
-    return bindCompany(account ?? { name, city: null, state: null, zip: null });
+    if (others.length > 0 || account?.canSupply === false) return null;
+    return bindCompany(
+      account?.place ?? { name, city: null, state: null, zip: null },
+    );
   };
 
   return { findPractice, findFirm };
@@ -257,9 +278,14 @@ const createIdentityFinder = (
 const createProspectDecider = (
   rows: StagedImport["master"],
   known: KnownRecords,
+  rejectedRows: ReadonlySet<number>,
 ) => {
   const findIdentity = createIdentityFinder(rows, known);
-  const { findPractice, findFirm } = createAccountFinder(rows, known);
+  const { findPractice, findFirm } = createAccountFinder(
+    rows,
+    known,
+    rejectedRows,
+  );
 
   return (values: Prospect): RowDecision => {
     const identity = findIdentity(values);
@@ -342,6 +368,34 @@ const decideBySourceId = <V extends { sourceId: string | null }>(
 };
 
 /**
+ * A rejected row may dispute a practice but never give its location to an accepted row. Applying
+ * that can only reject more rows, so this repeats until no further row is rejected.
+ */
+const decideMaster = (
+  staged: StagedImport,
+  known: KnownRecords,
+  rejectedRows: ReadonlySet<number> = new Set(),
+): {
+  decide: (values: Prospect) => RowDecision;
+  decided: ReturnType<typeof decideBySourceId<Prospect>>;
+} => {
+  const decide = createProspectDecider(staged.master, known, rejectedRows);
+  const decided = decideBySourceId(
+    "master",
+    staged.master,
+    staged.issues,
+    (values) => decide(values).reasons,
+  );
+  return decided.rejected.length === rejectedRows.size
+    ? { decide, decided }
+    : decideMaster(
+        staged,
+        known,
+        new Set(decided.rejected.map(({ row }) => row)),
+      );
+};
+
+/**
  * A Do Not Contact without its unreviewed text may be written only if the CRM accepts
  * it and another one that has all its text. Otherwise the import accepts nobody.
  */
@@ -373,13 +427,7 @@ const isMissingSuppression = (
  */
 export const resolveImport = (staged: StagedImport, known: KnownRecords) => {
   assertComplete(staged.issues);
-  const decide = createProspectDecider(staged.master, known);
-  const decided = decideBySourceId(
-    "master",
-    staged.master,
-    staged.issues,
-    (values) => decide(values).reasons,
-  );
+  const { decide, decided } = decideMaster(staged, known);
   const master = isMissingSuppression(staged, decided.accepted)
     ? {
         accepted: [],
