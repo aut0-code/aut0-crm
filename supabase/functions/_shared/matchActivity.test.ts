@@ -69,6 +69,10 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Sales June 09 37pm",
   "Demo June 1, 29:30",
   "Demo June 1, 15pm",
+  "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ",
+  "Sales 🅢🅨🅝🅣🅗🅔🅣🅘🅒",
+  "Sales 🇯 🇦 🇳 🇪",
+  "Sales ⠚⠁⠝⠑",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -101,6 +105,7 @@ const SALES_SUBJECTS = [
   "Subscription options for Q1",
   "Description of our options",
   "Herpetology clinic intro",
+  "Demo 🎉 next week → pricing",
   "a".repeat(200),
 ];
 
@@ -111,6 +116,7 @@ type Fields = {
   cc?: string;
   at?: string;
   subject?: string;
+  messageId?: string;
 };
 
 type Target = { contactId?: number; companyId?: number; reason?: string };
@@ -122,6 +128,7 @@ const message = ({
   cc,
   at = RECEIVED_AT,
   subject = SUBJECT,
+  messageId = "<reply@mail.example.test>",
 }: Fields = {}) => ({
   id,
   labelIds: ["INBOX"],
@@ -131,7 +138,7 @@ const message = ({
       { name: "From", value: from },
       { name: "To", value: to },
       ...(cc ? [{ name: "Cc", value: cc }] : []),
-      { name: "Message-ID", value: "<reply@mail.example.test>" },
+      { name: "Message-ID", value: messageId },
       { name: "Subject", value: subject },
     ],
   },
@@ -319,6 +326,28 @@ describe("an email that names no single person", () => {
       );
     },
   );
+
+  it("keeps a name in circled letters off the timeline but not its emails", async () => {
+    const subject = "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ";
+    await capture({ subject });
+    await resolve({ contactId: JANE_ID });
+    await capture({
+      from: JANE,
+      subject,
+      id: "18c0000000000002",
+      messageId: "<direct@mail.example.test>",
+    });
+
+    const entries = await rowsOf(
+      `select contact_id, subject from public.contact_timeline
+       where event_id is not null`,
+    );
+
+    expect(entries).toEqual([
+      { contact_id: JANE_ID, subject: null },
+      { contact_id: JANE_ID, subject: null },
+    ]);
+  });
 
   it.each(SALES_SUBJECTS)("keeps the sales subject %j", async (subject) => {
     await capture({ from: JANE, subject });

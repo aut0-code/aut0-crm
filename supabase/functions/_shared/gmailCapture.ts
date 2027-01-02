@@ -90,6 +90,11 @@ const KNOWN_WORD = new RegExp(
   String.raw`(?<!\p{L})(${SPECIALTY_GROUP}|${SALES_PHRASE}|${REPEATED_LETTER}|${PACIFIC_TIME}|${BUSINESS_TERM}|${SAFE_WORD}|${SALES_WORD})(?!\p{L})`,
   "giu",
 );
+// Symbols can spell a name too, as in circled letters, flags or Braille, and Unicode has too many to list.
+// So beside the known words only these may stand, once NFKD has turned each compatibility form into its letters.
+// The range left out of the emoji is the Enclosed Alphanumeric Supplement: letters in circles, squares and flags.
+const WORDLESS_TEXT =
+  /^(?:(?![A-Za-z\u{1f100}-\u{1f1ff}])[\p{ASCII}\p{Z}\p{P}\p{Nd}\p{No}€£¥←-⇿\p{Extended_Pictographic}\p{Emoji_Modifier}]|\u200d|\u20e3|\ufe0e|\ufe0f)*$/u;
 const DISPUTE_MENTION =
   /claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])/i;
 
@@ -204,10 +209,13 @@ const isExcluded = (message: GmailMessage): boolean =>
 
 /**
  * A name cannot be told from other words, and a listed word may be a surname, as in "Quick, Jane".
- * So any letter left outside the known words refuses the subject, also the "s" of "Quick's".
+ * So any letter left outside the known words refuses the subject, also the "s" of "Quick's",
+ * and so does any sign that could stand for a letter.
  */
 const mayNamePatient = (text: string): boolean =>
-  /\p{L}/u.test(text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " "));
+  !WORDLESS_TEXT.test(
+    text.replace(BRAND_NAME, " ").replace(KNOWN_WORD, " ").normalize("NFKD"),
+  );
 
 const isSafeSubject = (text: string): boolean =>
   hasVisibleText(text) &&

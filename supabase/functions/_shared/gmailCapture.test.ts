@@ -1019,6 +1019,18 @@ const UNLISTED_LABELS = [
   "Demo June 1, 0pm",
   "Demo June 1, 15:30pm",
   "Demo June 2027 37pm",
+  "Sales Synthetic Person",
+  "Sales Ⓢⓨⓝⓣⓗⓔⓣⓘⓒ Ⓟⓔⓡⓢⓞⓝ",
+  "ⓟⓣ 12 demo",
+  "Pricing callⓈ",
+  "Sales ⅭⅠⅤⅠⅭ",
+  "Sales ㋿ ㈱",
+  "Sales ⼩⿓",
+  "Sales ⺅⺡",
+  "Sales ₳₦₦₳",
+  "Sales ⠚⠁⠝⠑",
+  "Sales \u25cc\u036b\u0363\u0364",
+  "Sales 🆂🅰🅼",
 ];
 
 const SALES_SUBJECTS = [
@@ -1056,6 +1068,9 @@ const SALES_SUBJECTS = [
   "NeoBank pricing for 2027",
   "NeoBank's onboarding plan and next steps",
   "Radiology group proposal",
+  "Demo 🎉 next week → pricing",
+  "Demo 👩🏽‍💻 ✔️ 1️⃣ • Q1 … “pricing” – €500",
+  "NeoSoft® onboarding",
 ];
 
 describe("email subject", () => {
@@ -1211,6 +1226,38 @@ describe("translateGmailPage", () => {
     );
 
     expect(activities).toMatchObject([{ subject: null }]);
+  });
+
+  it.each([
+    ["parenthesized", 0x249c],
+    ["circled capital", 0x24b6],
+    ["circled small", 0x24d0],
+    ["parenthesized capital", 0x1f110],
+    ["squared", 0x1f130],
+    ["negative circled", 0x1f150],
+    ["negative squared", 0x1f170],
+    ["flag", 0x1f1e6],
+    ["fullwidth", 0xff41],
+    ["bold", 0x1d41a],
+    ["invisible tag", 0xe0061],
+  ])("leaves out a name in %s letters", async (_case, firstLetter) => {
+    const name = Array.from("syntheticperson", (letter) =>
+      String.fromCodePoint(
+        firstLetter + letter.charCodeAt(0) - "a".charCodeAt(0),
+      ),
+    );
+    const subjects = [`Sales ${name.join("")}`, `Sales ${name.join(" ")}`];
+
+    const { activities } = await translateGmailPage(
+      await pageOf(
+        subjects.map((subject, index) =>
+          message({ id: (index + 1).toString(16), subject }),
+        ),
+      ),
+      query,
+    );
+
+    expect(activities).toMatchObject([{ subject: null }, { subject: null }]);
   });
 
   it("leaves out a month that may be a given name", async () => {
