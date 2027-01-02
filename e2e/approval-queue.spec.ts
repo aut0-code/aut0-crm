@@ -8,6 +8,7 @@ import {
   unwrap,
 } from "./approvals";
 import { adminSupabase, expect, test as base } from "./fixtures";
+import { connectInbox, removeInbox } from "./syntheticInbox";
 
 const PREPARER = "Taylor Teammate";
 const APPROVER = "Avery Approver";
@@ -76,11 +77,13 @@ const createDraft = async (
   { taylor }: Scope,
   messages: Message[],
   channel: "email" | "text" = "email",
+  author = taylor,
+  sender_account_id: string | null = null,
 ): Promise<Draft> => {
   const draft = unwrap(
-    await taylor.client
+    await author.client
       .rpc("create_outreach_draft", {
-        p_draft: { channel, recipients: messages },
+        p_draft: { channel, recipients: messages, sender_account_id },
       })
       .single<Omit<Draft, "messages">>(),
   );
@@ -111,7 +114,20 @@ const createDrafts = async (scope: Scope): Promise<Draft[]> => {
 
 // Drafts cannot be deleted, so resetDb leaves them behind. Each test gets its own
 // fixture run instead, and members only see the drafts of their run.
-const test = base.extend<{ scope: Scope; localOnly: void }>({
+const test = base.extend<{
+  scope: Scope;
+  connectInboxOf: (member: Member) => string;
+  localOnly: void;
+}>({
+  // eslint-disable-next-line no-empty-pattern
+  connectInboxOf: async ({}, cb) => {
+    const owners: Member[] = [];
+    await cb((member) => {
+      owners.push(member);
+      return connectInbox(member);
+    });
+    owners.forEach(removeInbox);
+  },
   scope: async ({ createSales }, cb) => {
     const marker = crypto.randomUUID().slice(0, 8);
     // Without a member outside the fixture runs, the app opens on sign-up.
@@ -388,6 +404,94 @@ test("ordinary teammate sees no approval action", async ({ page, scope }) => {
   expect(error?.hint).toBe("crm_approval_forbidden");
   expect(await readDecisions(draft)).toEqual([]);
   expect(await countDeliveryAttempts([draft])).toBe(0);
+});
+
+test("approver approves their own draft from their own inbox, and the history says so", async ({
+  page,
+  scope,
+  connectInboxOf,
+}) => {
+  const { jordan } = await createPeople(scope);
+  const draft = await createDraft(
+    scope,
+    [
+      {
+        contact_id: jordan.id,
+        recipient_address: `jordan-${scope.marker}@example.invalid`,
+        subject: "Own intro",
+        body: "Hello Jordan,\n\nThis is a synthetic text.",
+      },
+    ],
+    "email",
+    scope.avery,
+    connectInboxOf(scope.avery),
+  );
+  await openQueue(page, scope.avery);
+  await page.goto(`/#/approvals/${draft.draft_id}`);
+  await expect(section(page, "Decision")).toContainText(
+    "You wrote this draft. You can approve it because it sends from your own inbox.",
+  );
+
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+
+  await expect(section(page, "Decision")).toHaveText(
+    "You approved version 1 of your own draft. Any edit needs a new decision.",
+  );
+  await page.reload();
+  await expect(reviewHeader(page)).toContainText(
+    "You approved your own draft (version 1) at ",
+  );
+  const decisions = unwrap(
+    await adminSupabase
+      .from("crm_outreach_approval_decisions")
+      .select("decision, decider_sales_id, is_self_approval")
+      .eq("draft_id", draft.draft_id),
+  );
+  expect(decisions).toEqual([
+    {
+      decision: "approved",
+      decider_sales_id: scope.avery.id,
+      is_self_approval: true,
+    },
+  ]);
+  expect(await countDeliveryAttempts([draft])).toBe(0);
+});
+
+test("approver cannot decide their own draft that sends from another inbox", async ({
+  page,
+  scope,
+  connectInboxOf,
+}) => {
+  const { jordan } = await createPeople(scope);
+  const draft = await createDraft(
+    scope,
+    [
+      {
+        contact_id: jordan.id,
+        recipient_address: `jordan-${scope.marker}@example.invalid`,
+        subject: "Own intro",
+        body: "Hello Jordan,\n\nThis is a synthetic text.",
+      },
+    ],
+    "email",
+    scope.avery,
+    connectInboxOf(scope.taylor),
+  );
+  await openQueue(page, scope.avery);
+  await page.goto(`/#/approvals/${draft.draft_id}`);
+
+  await expect(section(page, "Decision")).toHaveText(
+    "You wrote this draft, and it does not send from your own connected inbox. Another approver must decide.",
+  );
+  await expect(decisionButtons(page)).toHaveCount(0);
+  const { error } = await scope.avery.client.rpc("decide_outreach_draft", {
+    p_draft_id: draft.draft_id,
+    p_revision_id: draft.revision_id,
+    p_content_hash: draft.content_hash,
+    p_decision: "approved",
+  });
+  expect(error?.hint).toBe("crm_approval_forbidden");
+  expect(await readDecisions(draft)).toEqual([]);
 });
 
 test("stale approval is refused with no decision and no delivery", async ({

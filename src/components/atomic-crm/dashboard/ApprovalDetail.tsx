@@ -19,6 +19,7 @@ import {
   getDecisionErrorKey,
   type ApprovalDecision,
   type ApprovalDraft,
+  type DecisionDenialReason,
   type DecisionErrorKey,
 } from "../providers/supabase/approval-queue";
 import { ApprovalLoadStatus, ApprovalQueue } from "./ApprovalQueue";
@@ -181,10 +182,10 @@ export const DraftDecision = (props: DraftDecisionProps) => {
           onDecided={() => setDecidedRevisionId(revisionId)}
         />
       )}
-      {isJustDecided && (
-        <DecisionOutcome draft={draft} decision={decision.decision} />
+      {isJustDecided && <DecisionOutcome draft={draft} decision={decision} />}
+      {!canDecide && !decision && (
+        <DecisionNotAllowed denialReason={draft.denialReason} />
       )}
-      {!canDecide && !decision && <DecisionNotAllowed />}
     </DecisionArea>
   );
 };
@@ -210,13 +211,13 @@ const DecisionArea = ({
 
 const DecisionOutcome = ({
   draft: { versionNumber, recipientCount },
-  decision,
+  decision: { decision, isSelfApproval },
 }: {
   draft: ApprovalDraft;
-  decision: ApprovalDecision["decision"];
+  decision: ApprovalDecision;
 }) => {
   const translate = useTranslate();
-  const key = `crm.approvals.you_${decision}`;
+  const key = `crm.approvals.you_${isSelfApproval ? "self_approved" : decision}`;
   return (
     <p>
       {translate(recipientCount > 1 ? `${key}_all` : key, {
@@ -227,12 +228,18 @@ const DecisionOutcome = ({
   );
 };
 
-const DecisionNotAllowed = () => {
+const DecisionNotAllowed = ({
+  denialReason,
+}: {
+  denialReason: DecisionDenialReason | null;
+}) => {
   const translate = useTranslate();
+  const key =
+    denialReason === null || denialReason === "not_approver"
+      ? "problems.forbidden"
+      : `denial.${denialReason}`;
   return (
-    <p className="text-muted-foreground">
-      {translate("crm.approvals.problems.forbidden")}
-    </p>
+    <p className="text-muted-foreground">{translate(`crm.approvals.${key}`)}</p>
   );
 };
 
@@ -319,6 +326,11 @@ const DecisionForm = ({
       )}
       {(!problem || problem === "invalid") && (
         <>
+          {draft.isSelfApproval && !isApproveBlocked && (
+            <p className="text-[14px] text-muted-foreground">
+              {translate("crm.approvals.self_approval_notice")}
+            </p>
+          )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="decision-reason">
               {translate("crm.approvals.reason_label")}

@@ -9,6 +9,7 @@ declare module "vitest/internal/browser" {
     readSavedRows(query: string): Promise<unknown[]>;
     resetApprovals(): Promise<void>;
     restrictContact(contactId: number, reasonCode: string): Promise<void>;
+    connectGoogleAccount(userId: string): Promise<string>;
     resetHeldReplies(
       replies: { sourceEventId: string; summary: string; subject?: string }[],
     ): Promise<void>;

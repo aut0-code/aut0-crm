@@ -80,7 +80,17 @@ vi.mock("../providers/supabase/supabase", async () => {
     },
   });
   client.auth.getSession = async () =>
-    ({ data: { session: { user: session.member } }, error: null }) as never;
+    ({
+      data: {
+        session: {
+          user: session.member && {
+            ...session.member,
+            id: session.member.userId,
+          },
+        },
+      },
+      error: null,
+    }) as never;
   return { getSupabaseClient: () => client };
 });
 
@@ -139,12 +149,23 @@ const prepare = async (
     }),
   );
 
+const prepareAsAvery = async (
+  recipients: Message[],
+  sender_account_id: string | null,
+): Promise<Draft> =>
+  toDraft(
+    await callAs(AVERY, "create_outreach_draft", {
+      p_draft: { channel: "email", recipients, sender_account_id },
+    }),
+  );
+
 const revise = async (
   { draft_id, revision_id }: Draft,
   recipients: Message[],
+  member = TAYLOR,
 ): Promise<Draft> =>
   toDraft(
-    await callAs(TAYLOR, "revise_outreach_draft", {
+    await callAs(member, "revise_outreach_draft", {
       p_draft_id: draft_id,
       p_expected_revision_id: revision_id,
       p_recipients: recipients,
@@ -547,6 +568,164 @@ describe.each(VIEWPORTS)(
       expect(await readDecisions()).toEqual([]);
       expect(await readDeliveryAttempts()).toEqual([]);
     });
+
+    it("lets an approver approve a draft they wrote that sends from their own inbox", async () => {
+      const inbox = await commands.connectGoogleAccount(AVERY.userId);
+      const { draft_id } = await prepareAsAvery(
+        [write(JORDAN, "Intro")],
+        inbox,
+      );
+      const ownDecision = page.getByText(
+        /You approved your own draft \(version 1\) at [^.]+\.$/,
+      );
+      const screen = await openAs(AVERY, `/approvals/${draft_id}`);
+      await expectText(
+        region("Decision"),
+        "You wrote this draft. You can approve it because it sends from your own inbox.",
+      );
+      await expect.element(button("Reject")).toBeVisible();
+      await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+
+      await button("Approve").click();
+
+      await expect.element(ownDecision).toBeVisible();
+      await expect
+        .element(region("Decision"))
+        .toMatchTextContent(
+          /^You approved version 1 of your own draft\. Any edit needs a new decision\.$/,
+        );
+      await screen.unmount();
+      const reopened = await openAs(AVERY, "/approvals");
+      await expectText(
+        region("Decided").getByRole("link"),
+        "You approved your own draft, ",
+      );
+      await region("Decided").getByRole("link").click();
+      await expect.element(ownDecision).toBeVisible();
+      await expect.element(region("Decision")).not.toBeInTheDocument();
+      await reopened.unmount();
+      await openAs(TAYLOR, `/approvals/${draft_id}`);
+      await expect
+        .element(
+          page.getByText(
+            /Avery Approver approved their own draft \(version 1\) at /,
+          ),
+        )
+        .toBeVisible();
+      expect(
+        await commands.readSavedRows(
+          "select decision, is_self_approval from public.crm_outreach_approval_decisions",
+        ),
+      ).toEqual([{ decision: "approved", is_self_approval: true }]);
+      expect(await readDeliveryAttempts()).toEqual([]);
+    });
+
+    it("names every recipient when an approver approves their own batch", async () => {
+      const inbox = await commands.connectGoogleAccount(AVERY.userId);
+      const { draft_id } = await prepareAsAvery(
+        [write(JORDAN, "Update"), write(MORGAN, "Update")],
+        inbox,
+      );
+      await openAs(AVERY, `/approvals/${draft_id}`);
+
+      await button("Approve all 2 recipients").click();
+
+      await expectText(
+        region("Decision"),
+        "You approved version 1 of your own draft for all 2 recipients. Any edit needs a new decision.",
+      );
+    });
+
+    it("does not say an approver can approve their own draft to a do-not-contact recipient", async () => {
+      const inbox = await commands.connectGoogleAccount(AVERY.userId);
+      const { draft_id } = await prepareAsAvery(
+        [write(MORGAN, "Intro")],
+        inbox,
+      );
+      await commands.restrictContact(MORGAN, "requested");
+
+      await openAs(AVERY, `/approvals/${draft_id}`);
+
+      await expect.element(button("Reject")).toBeVisible();
+      await expect.element(button("Approve")).not.toBeInTheDocument();
+      await expect
+        .element(page.getByText(/You can approve it/))
+        .not.toBeInTheDocument();
+    });
+
+    it("keeps the author's approval apart from the other decisions in the history", async () => {
+      const inbox = await commands.connectGoogleAccount(AVERY.userId);
+      const first = await prepareAsAvery([write(JORDAN, "First")], inbox);
+      await decide(first, "rejected", "Too long");
+      const second = await revise(first, [write(JORDAN, "Second")], AVERY);
+      await approve(second);
+      await revise(second, [write(JORDAN, "Third")], AVERY);
+      await openAs(AVERY, `/approvals/${first.draft_id}`);
+
+      await button("Show history").click();
+
+      await expect
+        .poll(() =>
+          page
+            .getByRole("list", { name: "Decision history" })
+            .getByRole("listitem")
+            .elements()
+            .map(({ textContent }) =>
+              textContent!.replace(/ at \d+:\d\d [AP]M/, " at TIME"),
+            ),
+        )
+        .toEqual([
+          "You approved your own draft (version 2) at TIME.",
+          'Version 1 was rejected by Avery Approver at TIME: "Too long"',
+        ]);
+    });
+
+    it.each([
+      {
+        situation: "sends from a teammate's inbox",
+        prepareDraft: async () =>
+          prepareAsAvery(
+            [write(JORDAN, "Intro")],
+            await commands.connectGoogleAccount(TAYLOR.userId),
+          ),
+        explanation:
+          "You wrote this draft, and it does not send from your own connected inbox. Another approver must decide.",
+      },
+      {
+        situation: "has no chosen inbox",
+        prepareDraft: () => prepareAsAvery([write(JORDAN, "Intro")], null),
+        explanation:
+          "You wrote this draft, and it does not send from your own connected inbox. Another approver must decide.",
+      },
+      {
+        situation: "was also prepared by a teammate who is not an approver",
+        prepareDraft: async () =>
+          revise(
+            await prepareAsAvery(
+              [write(JORDAN, "Intro")],
+              await commands.connectGoogleAccount(AVERY.userId),
+            ),
+            [write(JORDAN, "Second intro")],
+          ),
+        explanation:
+          "Another teammate also prepared a version of this draft. Another approver must decide.",
+      },
+    ])(
+      "leaves an approver's own draft to another approver when it $situation",
+      async ({ prepareDraft, explanation }) => {
+        const draft = await prepareDraft();
+
+        await openAs(AVERY, `/approvals/${draft.draft_id}`);
+
+        await expect.element(region("Decision")).toHaveTextContent(explanation);
+        await expect.element(decisionButtons()).not.toBeInTheDocument();
+        await expect.element(reasonField()).not.toBeInTheDocument();
+        expect((await approve(draft)).body).toMatchObject({
+          hint: "crm_approval_forbidden",
+        });
+        expect(await readDecisions()).toEqual([]);
+      },
+    );
 
     it("shows the empty state when no draft exists", async () => {
       await openAs(AVERY, "/approvals");
@@ -1686,6 +1865,37 @@ describe("Approvals in French", () => {
     await expectText(
       region("Décision"),
       "Vous avez approuvé la version 2 pour les 2 destinataires. Toute modification exige une nouvelle décision.",
+    );
+    expectNoRawKey();
+  });
+
+  it("explains the approver's own drafts in French", async () => {
+    const inbox = await commands.connectGoogleAccount(AVERY.userId);
+    const refused = await prepareAsAvery([write(MORGAN, "Intro")], null);
+    const allowed = await prepareAsAvery([write(JORDAN, "Update")], inbox);
+    const screen = await openAs(
+      AVERY,
+      `/approvals/${refused.draft_id}`,
+      i18nProvider,
+    );
+    await expectText(region("Décision"), "Un autre approbateur doit décider.");
+    expectNoRawKey();
+    await screen.unmount();
+    await openAs(AVERY, `/approvals/${allowed.draft_id}`, i18nProvider);
+    await expectText(region("Décision"), "Vous avez écrit ce brouillon.");
+
+    await button("Approuver").click();
+
+    await expect
+      .element(
+        page.getByText(
+          /Vous avez approuvé votre propre brouillon \(version 1\) à \d\d:\d\d\.$/,
+        ),
+      )
+      .toBeVisible();
+    await expectText(
+      region("Traités"),
+      "Vous avez approuvé votre propre brouillon, ",
     );
     expectNoRawKey();
   });

@@ -6,6 +6,7 @@ import { HttpError, type Identifier } from "ra-core";
 import type { Contact, Sale } from "../../types";
 import type { ApprovalFilters } from "./approval-filters";
 import type { ContactRestrictionCode } from "./compose-draft";
+import { getCurrentSession } from "./currentSession";
 import { getSupabaseClient } from "./supabase";
 
 export type ApprovalDecision = {
@@ -15,7 +16,12 @@ export type ApprovalDecision = {
   decidedAt: string;
   approver: string;
   versionNumber: number;
+  isSelfApproval: boolean;
+  isByCurrentUser: boolean;
 };
+
+export type DecisionDenialReason =
+  "not_approver" | "other_approver_inbox" | "other_approver_collaborator";
 
 type ApprovalVersion = {
   versionNumber: number;
@@ -51,6 +57,8 @@ export type ApprovalDraft = ApprovalVersion & {
   revisionId: Identifier;
   contentHash: string;
   canDecide: boolean;
+  isSelfApproval: boolean;
+  denialReason: DecisionDenialReason | null;
   channel: "email" | "text";
   decision: ApprovalDecision | null;
   recipients: ApprovalRecipient[];
@@ -79,6 +87,14 @@ type DecisionRow = {
   decided_at: string;
   decider_user_id: string;
   decider_sales_id: Identifier;
+  is_self_approval: boolean;
+};
+
+type DecisionAccessRow = {
+  can_decide: boolean;
+  is_self_approval: boolean;
+  denial_reason: DecisionDenialReason | null;
+  revision_id: Identifier;
 };
 
 type RevisionRow = {
@@ -136,7 +152,7 @@ const DECISION_ERROR_KEYS: Record<string, DecisionErrorKey> = {
 };
 
 const REVISION_COLUMNS =
-  "id, draft_id, revision_number, recipient_count, prepared_at, actor_id, actor_sales_id, decisions:crm_outreach_approval_decisions(id, decision, reason, decided_at, decider_user_id, decider_sales_id)";
+  "id, draft_id, revision_number, recipient_count, prepared_at, actor_id, actor_sales_id, decisions:crm_outreach_approval_decisions(id, decision, reason, decided_at, decider_user_id, decider_sales_id, is_self_approval)";
 
 export const readRows = async <Row>(
   query: PromiseLike<{
@@ -193,6 +209,7 @@ const toVersion = (revision: RevisionRow, names: Names): ApprovalVersion => ({
 const toDecision = (
   { revision_number, decisions: [row] }: RevisionRow,
   names: Names,
+  currentUserId: string | undefined,
 ): ApprovalDecision | null =>
   row
     ? {
@@ -202,6 +219,8 @@ const toDecision = (
         decidedAt: row.decided_at,
         approver: names.get(row.decider_sales_id) || row.decider_user_id,
         versionNumber: revision_number,
+        isSelfApproval: row.is_self_approval,
+        isByCurrentUser: row.decider_user_id === currentUserId,
       }
     : null;
 
@@ -350,7 +369,10 @@ export const fetchApprovalQueue = async (
       .order("id", { referencedTable: "recipients" })
       .limit(ADDRESS_PREVIEW_COUNT, { referencedTable: "recipients" }),
   );
-  const names = await readMemberNames(revisions);
+  const [names, session] = await Promise.all([
+    readMemberNames(revisions),
+    getCurrentSession(),
+  ]);
   const items = revisions.map((revision): ApprovalQueueItem => ({
     ...toVersion(revision, names),
     draftId: revision.draft_id,
@@ -358,7 +380,7 @@ export const fetchApprovalQueue = async (
       ({ recipient_address }) => recipient_address,
     ),
     subject: revision.recipients[0]?.subject ?? null,
-    decision: toDecision(revision, names),
+    decision: toDecision(revision, names, session?.userId),
   }));
   return {
     pending: sortNewestFirst(
@@ -372,16 +394,10 @@ export const fetchApprovalQueue = async (
   };
 };
 
-const isDesignatedApprover = async (): Promise<boolean> => {
-  const { data, error } = await getSupabaseClient().auth.getSession();
-  if (error) throw error;
-  const { actor_type, crm_role } = data.session?.user.app_metadata ?? {};
-  return crm_role === "approver" && actor_type !== "agent";
-};
-
 /** Returns null when the draft does not exist or is outside the member's scope. */
 export const fetchApprovalDraft = async (
   draftId: number,
+  canRetry = true,
 ): Promise<ApprovalDraft | null> => {
   const supabase = getSupabaseClient();
   const [draft] = await readRows<{
@@ -395,8 +411,11 @@ export const fetchApprovalDraft = async (
   );
   if (!draft) return null;
 
-  const [isApprover, revisions, recipients] = await Promise.all([
-    isDesignatedApprover(),
+  const [[access], session, revisions, recipients] = await Promise.all([
+    readRows<DecisionAccessRow>(
+      supabase.rpc("get_outreach_decision_access", { p_draft_id: draftId }),
+    ),
+    getCurrentSession(),
     readRows<DetailRevisionRow>(
       supabase
         .from("crm_outreach_draft_revisions")
@@ -414,6 +433,9 @@ export const fetchApprovalDraft = async (
         .order("id"),
     ),
   ]);
+  // The draft was revised between the two reads.
+  const isAccessCurrent = access.revision_id === draft.current_revision_id;
+  if (!isAccessCurrent && canRetry) return fetchApprovalDraft(draftId, false);
   const current = revisions.find(({ id }) => id === draft.current_revision_id);
   if (!current) return null;
 
@@ -434,13 +456,15 @@ export const fetchApprovalDraft = async (
         .order("reason_code"),
     ),
   ]);
-  const decision = toDecision(current, memberNames);
+  const decision = toDecision(current, memberNames, session?.userId);
   return {
     ...toVersion(current, memberNames),
     draftId,
     revisionId: current.id,
     contentHash: current.content_hash,
-    canDecide: isApprover && !decision,
+    canDecide: isAccessCurrent && access.can_decide && !decision,
+    isSelfApproval: isAccessCurrent && access.is_self_approval,
+    denialReason: access.denial_reason,
     channel: draft.channel,
     decision,
     recipients: recipients.map((recipient) => ({
@@ -460,7 +484,7 @@ export const fetchApprovalDraft = async (
       ],
     })),
     history: revisions
-      .map((revision) => toDecision(revision, memberNames))
+      .map((revision) => toDecision(revision, memberNames, session?.userId))
       .filter((decision) => decision !== null),
   };
 };
