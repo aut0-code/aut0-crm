@@ -1,8 +1,13 @@
 import {
   decideDelivery,
+  decideLiveDelivery,
   DeliveryPolicyError,
+  type DeliveryActor,
+  type DeliveryDenialCode,
   type DeliveryDeps,
   type DeliveryMessage,
+  type DeliveryRequest,
+  type LiveDeliveryMessage,
 } from "./deliveryPolicy.ts";
 
 export type DeliveryAttemptState =
@@ -13,6 +18,8 @@ export type ClaimAttemptInput = {
   draftId: number;
   revisionId: number;
   contentHash: string;
+  /** Set for live delivery, where each recipient has an attempt of their own. */
+  contactId?: number;
 };
 export type ClaimAttemptResult =
   | { attemptId: number; state: "claimed"; isNew: true }
@@ -29,18 +36,26 @@ export type OutboxStore = {
   settle: (input: SettleAttemptInput) => Promise<void>;
 };
 
-export type OutboxDeps = Pick<DeliveryDeps, "getEnv" | "loadSnapshot"> & {
-  /**
-   * Must not start a send once `signal` is aborted, because the attempt is
-   * already settled by then. A transport that waits before it sends must also
-   * check the policy again after that wait.
-   */
-  transport: (message: DeliveryMessage, signal: AbortSignal) => Promise<void>;
-  store: OutboxStore;
-  timeoutMs?: number;
-};
+export type OutboxDeps<Message extends DeliveryMessage = DeliveryMessage> =
+  Pick<DeliveryDeps, "getEnv" | "loadSnapshot"> & {
+    /**
+     * Must not start a send once `signal` is aborted, because the attempt is
+     * already settled by then. A transport that waits before it sends must also
+     * check the policy again after that wait.
+     */
+    transport: (message: Message, signal: AbortSignal) => Promise<void>;
+    store: OutboxStore;
+    timeoutMs?: number;
+  };
 
 export type OutboxReleaseResult = { attemptId: number; state: "sent" };
+export type RecipientReleaseResult = OutboxReleaseResult & {
+  contactId: number;
+};
+
+type MessageDecision<Message extends DeliveryMessage> =
+  | { allowed: true; request: DeliveryRequest; message: Message }
+  | { allowed: false; reason: DeliveryDenialCode };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -89,9 +104,9 @@ const ACCEPTANCE_UNKNOWN: AttemptOutcome = {
   failureCode: "acceptance_unknown",
 };
 
-const send = async (
-  message: DeliveryMessage,
-  transport: OutboxDeps["transport"],
+const send = async <Message extends DeliveryMessage>(
+  message: Message,
+  transport: OutboxDeps<Message>["transport"],
   signal: AbortSignal,
 ): Promise<AttemptOutcome> => {
   try {
@@ -104,10 +119,10 @@ const send = async (
   }
 };
 
-const sendWithin = async (
+const sendWithin = async <Message extends DeliveryMessage>(
   timeoutMs: number,
-  message: DeliveryMessage,
-  transport: OutboxDeps["transport"],
+  message: Message,
+  transport: OutboxDeps<Message>["transport"],
 ): Promise<AttemptOutcome> => {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,26 +160,27 @@ const settleAttempt = async (store: OutboxStore, input: SettleAttemptInput) => {
   }
 };
 
-/**
- * Sends an approved revision at most once unless the transport definitely
- * rejected it. Every call, including a retry, decides from a fresh read before
- * the claim and again after it, because restrictions can change while it waits.
- * An attempt that was never settled stays claimed and blocks another send.
- */
-export const releaseThroughOutbox = async (
+const releaseDecided = async <Message extends DeliveryMessage>(
   rawRequest: unknown,
-  deps: OutboxDeps,
+  decide: (request: unknown) => Promise<MessageDecision<Message>>,
+  deps: OutboxDeps<Message>,
+  recipient: Pick<ClaimAttemptInput, "contactId"> = {},
 ): Promise<OutboxReleaseResult> => {
   const { store, transport, timeoutMs = DEFAULT_TIMEOUT_MS } = deps;
   if (!(timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
     throw new RangeError("The delivery timeout is out of range");
   }
 
-  const decision = await decideDelivery(rawRequest, deps);
+  const decision = await decide(rawRequest);
   if (!decision.allowed) throw new DeliveryPolicyError(decision.reason);
 
   const { draftId, revisionId, contentHash } = decision.request;
-  const claim = await claimAttempt(store, { draftId, revisionId, contentHash });
+  const claim = await claimAttempt(store, {
+    draftId,
+    revisionId,
+    contentHash,
+    ...recipient,
+  });
   if (!claim.isNew) {
     throw new OutboxError(
       claim.state === "sent" ? "already_sent" : "reconciliation_required",
@@ -172,7 +188,7 @@ export const releaseThroughOutbox = async (
   }
 
   const { attemptId } = claim;
-  const recheck = await decideDelivery(decision.request, deps);
+  const recheck = await decide(decision.request);
   if (!recheck.allowed) {
     const failureCode = recheck.reason;
     await settleAttempt(store, { attemptId, state: "failed", failureCode });
@@ -188,4 +204,56 @@ export const releaseThroughOutbox = async (
     throw new OutboxError("delivery_unknown");
   }
   return { attemptId, state: "sent" };
+};
+
+/**
+ * Sends an approved revision at most once unless the transport definitely
+ * rejected it. Every call, including a retry, decides from a fresh read before
+ * the claim and again after it, because restrictions can change while it waits.
+ * An attempt that was never settled stays claimed and blocks another send.
+ */
+export const releaseThroughOutbox = (
+  rawRequest: unknown,
+  deps: OutboxDeps,
+): Promise<OutboxReleaseResult> =>
+  releaseDecided(rawRequest, (request) => decideDelivery(request, deps), deps);
+
+type RecipientOutboxDeps = OutboxDeps<LiveDeliveryMessage> & {
+  actor: DeliveryActor;
+};
+
+const decideRecipient = async (
+  rawRequest: unknown,
+  contactId: number,
+  deps: RecipientOutboxDeps,
+): Promise<MessageDecision<LiveDeliveryMessage>> => {
+  const decision = await decideLiveDelivery(rawRequest, deps);
+  if (!decision.allowed) return decision;
+  const recipient = decision.recipients.find(
+    (candidate) => candidate.contactId === contactId,
+  );
+  if (!recipient) return { allowed: false, reason: "recipient_not_allowed" };
+  return recipient.allowed
+    ? { ...recipient, request: decision.request }
+    : recipient;
+};
+
+/**
+ * Live counterpart of `releaseThroughOutbox`, with the same guarantees for one
+ * recipient of the revision. `rawRequest.to` still names every approved
+ * recipient, but only the message for `contactId` is claimed and sent. The
+ * store must claim by revision and contact.
+ */
+export const releaseRecipientThroughOutbox = async (
+  rawRequest: unknown,
+  contactId: number,
+  deps: RecipientOutboxDeps,
+): Promise<RecipientReleaseResult> => {
+  const released = await releaseDecided(
+    rawRequest,
+    (request) => decideRecipient(request, contactId, deps),
+    deps,
+    { contactId },
+  );
+  return { ...released, contactId };
 };
