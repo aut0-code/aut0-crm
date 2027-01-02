@@ -15,7 +15,8 @@ import type {
 
 const NOW = new Date("2027-01-01T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TIMEOUT_MS = 40;
+const SHORT_TIMEOUT_MS = 40;
+const SETTLE_MS = 80;
 const ACCOUNT_ID = "synthetic-account";
 const MESSAGE_PATH = /^messages\/./;
 const CURSOR_STORE_TOKEN = /^[A-Za-z0-9._~+/=-]{1,900}$/;
@@ -55,6 +56,8 @@ const selecting = (gmail: SyncSelection["gmail"]): SyncSelection => ({
   calendar: { calendarId: "synthetic-calendar" },
 });
 
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const expectPage = (result: ReadPageResult) => {
   if (!result.ok) throw new Error(`Expected a page, got ${result.reason}`);
   return result;
@@ -77,12 +80,12 @@ describe("createGmailReader", () => {
     gmail = createFakeGmail(options);
   };
 
-  const readPage = (overrides?: Partial<ReadPageRequest>) =>
+  const readPage = (overrides?: Partial<ReadPageRequest>, timeoutMs?: number) =>
     createGmailReader({
       getAccess,
       fetch: gmail.fetch,
       now: () => NOW,
-      timeoutMs: TIMEOUT_MS,
+      timeoutMs,
     }).readPage(requestFor(overrides));
 
   const readRun = async (overrides?: Partial<ReadPageRequest>) => {
@@ -114,12 +117,18 @@ describe("createGmailReader", () => {
     gmail.requests.forEach(({ path, url }) => {
       expect(path).toMatch(/^(?:profile|history|messages(?:\/[0-9a-f]+)?)$/);
       if (!MESSAGE_PATH.test(path)) return;
+      if (url.searchParams.get("format") === "minimal") {
+        expect([...url.searchParams]).toEqual([
+          ["format", "minimal"],
+          ["fields", "labelIds"],
+        ]);
+        return;
+      }
       expect(url.searchParams.getAll("format")).toEqual(["metadata"]);
       expect(url.searchParams.getAll("metadataHeaders").sort()).toEqual(
         [...METADATA_HEADERS].sort(),
       );
       expect(url.searchParams.get("fields")?.split(",").sort()).toEqual([
-        "historyId",
         "id",
         "internalDate",
         "labelIds",
@@ -134,7 +143,7 @@ describe("createGmailReader", () => {
       const inbox = Array.from({ length: 60 }, (_, index) =>
         gmail.deliver(["INBOX"], daysAgo(1 + index / 10)),
       ).flat();
-      const sent = Array.from({ length: 28 }, (_, index) =>
+      const sent = Array.from({ length: 48 }, (_, index) =>
         gmail.deliver(["SENT"], daysAgo(1 + index / 10)),
       ).flat();
       const [toSelf] = gmail.deliver(["INBOX", "SENT"], daysAgo(3));
@@ -143,8 +152,7 @@ describe("createGmailReader", () => {
       const startHistoryId = gmail.historyId;
       let arrived: string[] = [];
       gmail.onRequest(({ url }) => {
-        const isSentList = url.searchParams.get("labelIds") === "SENT";
-        if (isSentList && arrived.length === 0) {
+        if (url.searchParams.has("pageToken") && arrived.length === 0) {
           arrived = gmail.deliver(["INBOX"], NOW);
         }
       });
@@ -163,18 +171,58 @@ describe("createGmailReader", () => {
       expect(idsOf(nextRun)).toEqual(arrived);
     });
 
-    it("keeps a sent message that joins the inbox after the inbox was listed", async () => {
-      const [moved] = gmail.deliver(["SENT"], daysAgo(1));
-      gmail.onRequest(({ url }) => {
-        if (url.searchParams.get("labelIds") === "SENT") {
-          gmail.onRequest(() => {});
-          gmail.relabel(moved, ["INBOX", "SENT"]);
+    it.each([
+      {
+        change: "loses another label",
+        labelSets: [["INBOX", "SENT"]],
+      },
+      {
+        change: "moves between selected labels",
+        labelSets: [["INBOX"], ["SENT"]],
+      },
+    ])(
+      "returns a message once when it $change before every list request",
+      async ({ labelSets }) => {
+        const inbox = gmail.deliver(["INBOX"], daysAgo(1), 51);
+        const [changing] = gmail.deliver(["SENT", "UNREAD"], daysAgo(2));
+        let lists = 0;
+        gmail.onRequest(({ path }) => {
+          if (path !== "messages") return;
+          gmail.relabel(changing, labelSets[lists % labelSets.length]);
+          lists += 1;
+        });
+
+        const pages = await readRun();
+
+        expect(idsOf(pages).sort()).toEqual([...inbox, changing].sort());
+      },
+    );
+
+    it("leaves out a message that leaves the selection before its headers are read", async () => {
+      const [kept] = gmail.deliver(["INBOX"], daysAgo(1));
+      const [archived] = gmail.deliver(["INBOX"], daysAgo(2));
+      gmail.onRequest(({ path, url }) => {
+        const isHeaderRequest = url.searchParams.has("metadataHeaders");
+        if (path === `messages/${archived}` && isHeaderRequest) {
+          gmail.relabel(archived, []);
         }
       });
 
       const pages = await readRun();
 
-      expect(idsOf(pages)).toEqual([moved]);
+      expect(idsOf(pages)).toEqual([kept]);
+    });
+
+    it("reads trashed mail only when the trash is selected", async () => {
+      const [trashed] = gmail.deliver(["SENT", "TRASH"], daysAgo(1));
+
+      const unselected = await readRun();
+      const selected = await readRun({
+        selection: selecting({ labelIds: ["TRASH"] }),
+      });
+
+      expect(idsOf(unselected)).toEqual([]);
+      expect(idsOf(selected)).toEqual([trashed]);
     });
 
     it("finishes an empty mailbox with a checkpoint", async () => {
@@ -205,6 +253,24 @@ describe("createGmailReader", () => {
       },
     );
 
+    it.each([{ hasHistoryLabels: false }, { hasHistoryLabels: true }])(
+      "asks for no headers of a message outside the selection (%o)",
+      async (options) => {
+        useMailbox(options);
+        const checkpoint = gmail.historyId;
+        const [draft] = gmail.deliver(["DRAFT"], NOW);
+        const [selected] = gmail.deliver(["INBOX"], NOW);
+
+        await readRun({ checkpoint });
+
+        const headerPaths = gmail.requests
+          .filter(({ url }) => url.searchParams.has("metadataHeaders"))
+          .map(({ path }) => path);
+        expect(headerPaths).toEqual([`messages/${selected}`]);
+        expect(headerPaths).not.toContain(`messages/${draft}`);
+      },
+    );
+
     it("ends with a checkpoint that covers mail that arrives while it pages", async () => {
       const checkpoint = gmail.historyId;
       Array.from({ length: 51 }, () => gmail.deliver(["INBOX"], NOW));
@@ -226,7 +292,7 @@ describe("createGmailReader", () => {
 
       const pages = await readRun();
 
-      expect(pages.map(({ items }) => items.length)).toEqual([50, 50, 20, 0]);
+      expect(pages.map(({ items }) => items.length)).toEqual([50, 50, 20]);
       expect(gmail.peakInFlight).toBe(5);
     });
 
@@ -249,11 +315,63 @@ describe("createGmailReader", () => {
 
       await readPage();
       const requestsAtFailure = gmail.requests.length;
-      await new Promise((resolve) => setTimeout(resolve, TIMEOUT_MS));
+      await wait(SETTLE_MS);
 
       expect(gmail.requests).toHaveLength(requestsAtFailure);
       expect(requestsAtFailure).toBeLessThan(15);
     });
+
+    it("cancels the requests still in flight when one fails", async () => {
+      gmail.deliver(["INBOX"], daysAgo(1), 10);
+      gmail.interceptNext(MESSAGE_PATH, () => googleError(503));
+      Array.from({ length: 4 }, () => gmail.interceptNext(MESSAGE_PATH, hang));
+
+      const result = await readPage();
+
+      expect(result).toEqual({ ok: false, reason: "provider_unavailable" });
+      expect(gmail.inFlight).toBe(0);
+    });
+
+    it.each([
+      { step: "is rejected", rejectionMs: 50, refreshMs: 0, refreshes: 0 },
+      { step: "is refreshed", rejectionMs: 0, refreshMs: 50, refreshes: 1 },
+    ])(
+      "does not retry when the token $step after another request failed",
+      async ({ rejectionMs, refreshMs, refreshes }) => {
+        const failureMs = 10;
+        gmail.deliver(["INBOX"], daysAgo(1), 5);
+        gmail.interceptNext(MESSAGE_PATH, async () => {
+          await wait(failureMs);
+          return googleError(429, { headers: { "Retry-After": "120" } });
+        });
+        gmail.interceptNext(MESSAGE_PATH, async () => {
+          await wait(rejectionMs);
+          return googleError(401);
+        });
+        Array.from({ length: 3 }, () =>
+          gmail.interceptNext(MESSAGE_PATH, hang),
+        );
+        getAccess.mockImplementation(async (_accountId, rejectedToken) => {
+          if (!rejectedToken) return "token-1";
+          await wait(refreshMs);
+          return "token-2";
+        });
+
+        const result = await readPage();
+        await wait(SETTLE_MS);
+
+        expect(result).toEqual({
+          ok: false,
+          reason: "rate_limited",
+          retryAfterSeconds: 120,
+        });
+        const messageRequests = gmail.requests.filter(({ path }) =>
+          MESSAGE_PATH.test(path),
+        );
+        expect(messageRequests).toHaveLength(5);
+        expect(getAccess).toHaveBeenCalledTimes(1 + refreshes);
+      },
+    );
   });
 
   describe("payload", () => {
@@ -286,20 +404,27 @@ describe("createGmailReader", () => {
       ]);
     });
 
-    it("leaves out a message deleted between the list and the fetch", async () => {
-      const [kept] = gmail.deliver(["INBOX"], daysAgo(1));
-      const [deleted] = gmail.deliver(["INBOX"], daysAgo(2));
-      gmail.onRequest(({ path }) => {
-        if (MESSAGE_PATH.test(path)) gmail.remove(deleted);
-      });
+    it.each([
+      { request: "label check", format: "minimal" },
+      { request: "header request", format: "metadata" },
+    ])(
+      "leaves out a message deleted between the list and its $request",
+      async ({ format }) => {
+        const [kept] = gmail.deliver(["INBOX"], daysAgo(1));
+        const [deleted] = gmail.deliver(["INBOX"], daysAgo(2));
+        const answered: string[] = [];
+        gmail.onRequest(({ path, url }) => {
+          if (path !== `messages/${deleted}`) return;
+          answered.push(url.searchParams.get("format") ?? "");
+          if (answered.at(-1) === format) gmail.remove(deleted);
+        });
 
-      const pages = await readRun();
+        const pages = await readRun();
 
-      expect(idsOf(pages)).toEqual([kept]);
-      expect(gmail.requests.map(({ path }) => path)).toContain(
-        `messages/${deleted}`,
-      );
-    });
+        expect(idsOf(pages)).toEqual([kept]);
+        expect(answered.at(-1)).toBe(format);
+      },
+    );
   });
 
   describe("access", () => {
@@ -360,7 +485,7 @@ describe("createGmailReader", () => {
       googleError(403, { reason, headers: { "Retry-After": "30" } });
     const unavailable = { reason: "provider_unavailable" };
 
-    it.each([
+    const failures = [
       [
         "a 429 with a delay",
         () => googleError(429, { headers: { "Retry-After": "120" } }),
@@ -406,7 +531,6 @@ describe("createGmailReader", () => {
         { reason: "access_revoked" },
       ],
       ["a 503", () => googleError(503), unavailable],
-      ["a hung request", hang, unavailable],
       [
         "a failed connection",
         () => Promise.reject(new TypeError(SYNTHETIC_MARKER)),
@@ -419,16 +543,37 @@ describe("createGmailReader", () => {
       ],
       [
         "an unexpected JSON shape",
-        () => new Response(JSON.stringify({ id: SYNTHETIC_MARKER })),
+        () => new Response(JSON.stringify({ labelIds: SYNTHETIC_MARKER })),
         unavailable,
       ],
-    ] as const)("maps %s", async (_name, handler, failure) => {
-      gmail.deliver(["INBOX"], daysAgo(1), 3);
-      gmail.interceptNext(MESSAGE_PATH, handler);
+    ] as const;
 
-      const result = await readPage();
+    // A message goes straight to its header request when the history names its labels.
+    describe.each([
+      { request: "a label check", hasHistoryLabels: false },
+      { request: "a header request", hasHistoryLabels: true },
+    ])("on $request", ({ hasHistoryLabels }) => {
+      it.each(failures)("maps %s", async (_name, handler, failure) => {
+        useMailbox({ hasHistoryLabels });
+        const checkpoint = gmail.historyId;
+        gmail.deliver(["INBOX"], NOW, 3);
+        gmail.interceptNext(MESSAGE_PATH, handler);
 
-      expect(result).toEqual({ ok: false, ...failure });
+        const result = await readPage({ checkpoint });
+
+        expect(result).toEqual({ ok: false, ...failure });
+      });
+
+      it("maps a hung request", async () => {
+        useMailbox({ hasHistoryLabels });
+        const checkpoint = gmail.historyId;
+        gmail.deliver(["INBOX"], NOW);
+        gmail.interceptNext(MESSAGE_PATH, hang);
+
+        const result = await readPage({ checkpoint }, SHORT_TIMEOUT_MS);
+
+        expect(result).toEqual({ ok: false, ...unavailable });
+      });
     });
 
     it("reports cursor_expired when the history is gone", async () => {

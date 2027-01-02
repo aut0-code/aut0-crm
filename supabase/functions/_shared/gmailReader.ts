@@ -25,9 +25,15 @@ const METADATA_HEADERS = [
   "List-Unsubscribe",
   "Subject",
 ];
-// Without a mask, Google also returns `snippet`, which is body text.
-const MESSAGE_FIELDS =
-  "id,threadId,labelIds,historyId,internalDate,payload/headers";
+// Without a `fields` mask, Google also returns `snippet`, which is body text.
+const LABEL_PARAMS = { format: "minimal", fields: "labelIds" };
+const METADATA_PARAMS = {
+  format: "metadata",
+  metadataHeaders: METADATA_HEADERS,
+  fields: "id,threadId,labelIds,internalDate,payload/headers",
+};
+// Google leaves these out of a list unless asked.
+const HIDDEN_LABELS = ["SPAM", "TRASH"];
 const QUOTA_REASONS = [
   "rateLimitExceeded",
   "userRateLimitExceeded",
@@ -71,7 +77,6 @@ const messageSchema = z.object({
   id: z.string(),
   threadId: z.string(),
   labelIds: z.array(z.string()).default([]),
-  historyId: historyIdSchema,
   internalDate: z.string(),
   payload: z.object({
     headers: z
@@ -79,6 +84,7 @@ const messageSchema = z.object({
       .default([]),
   }),
 });
+const messageLabelsSchema = messageSchema.pick({ labelIds: true });
 const errorSchema = z.object({
   error: z.object({
     message: z.string().default(""),
@@ -90,7 +96,6 @@ const listPositionSchema = z.object({
   mode: z.literal("list"),
   checkpoint: historyIdSchema,
   afterSeconds: z.number().int(),
-  labelIndex: z.number().int().nonnegative(),
   gmailPageToken: z.string().nullable(),
 });
 const historyPositionSchema = z.object({
@@ -228,11 +233,17 @@ const createGmailClient = (
     }
   };
 
-  const send = async (url: URL, token: string): Promise<GmailResponse> => {
+  const send = async (
+    url: URL,
+    token: string,
+    cancelled?: AbortSignal,
+  ): Promise<GmailResponse> => {
+    cancelled?.throwIfAborted();
+    const timeout = AbortSignal.timeout(timeoutMs);
     try {
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: cancelled ? AbortSignal.any([cancelled, timeout]) : timeout,
       });
       const { status, headers } = response;
       return { status, headers, body: await response.text() };
@@ -242,16 +253,21 @@ const createGmailClient = (
   };
 
   return {
-    async request(path: string, params: GmailParams): Promise<GmailResponse> {
+    async request(
+      path: string,
+      params: GmailParams,
+      cancelled?: AbortSignal,
+    ): Promise<GmailResponse> {
       const url = toUrl(path, params);
       if (!refreshedToken) {
         initialToken ??= requestToken(accountId);
         const token = await initialToken;
-        const response = await send(url, token);
+        const response = await send(url, token, cancelled);
         if (response.status !== 401) return response;
+        cancelled?.throwIfAborted();
         refreshedToken ??= requestToken(accountId, token);
       }
-      return send(url, await refreshedToken);
+      return send(url, await refreshedToken, cancelled);
     },
     parse<T>(schema: z.ZodType<T>, response: GmailResponse): T {
       if (response.status !== 200) throw toReadError(response, now());
@@ -264,44 +280,54 @@ const createGmailClient = (
 
 type GmailClient = ReturnType<typeof createGmailClient>;
 
+/** The first failure cancels the rest, and nothing is still running when this settles. */
 const mapInFlight = async <T, R>(
   items: readonly T[],
-  run: (item: T) => Promise<R>,
+  run: (item: T, cancelled: AbortSignal) => Promise<R>,
 ): Promise<R[]> => {
   const results: R[] = [];
+  const batch = new AbortController();
   let next = 0;
   const work = async () => {
-    while (next < items.length) {
+    while (next < items.length && !batch.signal.aborted) {
       const index = next;
       next += 1;
       try {
-        results[index] = await run(items[index]);
+        results[index] = await run(items[index], batch.signal);
       } catch (error) {
-        next = items.length;
-        throw error;
+        batch.abort(error);
       }
     }
   };
   await Promise.all(Array.from({ length: MAX_REQUESTS_IN_FLIGHT }, work));
+  batch.signal.throwIfAborted();
   return results;
 };
 
-const fetchMessages = async (
+/**
+ * Asks for headers only once a message is known to be selected. `knownLabels`
+ * saves the label request for the messages it holds.
+ */
+const fetchSelectedMessages = async (
   client: GmailClient,
   ids: readonly string[],
+  labelIds: readonly string[],
+  knownLabels: ReadonlyMap<string, readonly string[] | undefined> = new Map(),
 ): Promise<GmailMessage[]> => {
-  const messages = await mapInFlight(ids, async (id) => {
-    const response = await client.request(
-      `messages/${encodeURIComponent(id)}`,
-      {
-        format: "metadata",
-        metadataHeaders: METADATA_HEADERS,
-        fields: MESSAGE_FIELDS,
-      },
-    );
-    return response.status === 404
-      ? null
-      : client.parse(messageSchema, response);
+  const isSelected = (labels: readonly string[]) =>
+    labels.some((label) => labelIds.includes(label));
+  const messages = await mapInFlight(ids, async (id, cancelled) => {
+    const get = async <T>(schema: z.ZodType<T>, params: GmailParams) => {
+      const path = `messages/${encodeURIComponent(id)}`;
+      const response = await client.request(path, params, cancelled);
+      return response.status === 404 ? null : client.parse(schema, response);
+    };
+    const known = knownLabels.get(id);
+    const labels =
+      known ?? (await get(messageLabelsSchema, LABEL_PARAMS))?.labelIds;
+    if (!labels || !isSelected(labels)) return null;
+    const message = await get(messageSchema, METADATA_PARAMS);
+    return message && isSelected(known ?? message.labelIds) ? message : null;
   });
   return messages.filter((message) => message !== null);
 };
@@ -347,50 +373,40 @@ const startFirstRun = async (
     mode: "list",
     checkpoint: historyId,
     afterSeconds: Math.floor(now.getTime() / 1000) - FIRST_RUN_SECONDS,
-    labelIndex: 0,
     gmailPageToken: null,
   };
 };
 
-/** Reads one label at a time, because Gmail lists only messages that have every label asked for. */
+/**
+ * Lists every recent message and then checks its labels. A list for one label
+ * misses or repeats a message whose labels change while the run is paging.
+ */
 const readListPage = async (
   client: GmailClient,
   labelIds: readonly string[],
   position: ListPosition,
 ): Promise<ReadPageResult> => {
-  const { checkpoint, afterSeconds, labelIndex, gmailPageToken } = position;
-  if (labelIndex >= labelIds.length) throw fail("cursor_expired");
+  const { checkpoint, afterSeconds, gmailPageToken } = position;
   const response = await client.request("messages", {
-    labelIds: labelIds[labelIndex],
     q: `after:${afterSeconds}`,
+    includeSpamTrash: String(
+      HIDDEN_LABELS.some((label) => labelIds.includes(label)),
+    ),
     maxResults: MAX_MESSAGES_PER_PAGE,
     pageToken: gmailPageToken,
   });
   if (isStalePageToken(response, position)) throw fail("cursor_expired");
   const list = client.parse(messageListSchema, response);
 
-  const earlierLabels = labelIds.slice(0, labelIndex);
-  // A message that changed during the run may have gained its earlier label after that label was listed.
-  const wasListedEarlier = (message: GmailMessage) =>
-    earlierLabels.some((label) => message.labelIds.includes(label)) &&
-    BigInt(message.historyId) <= BigInt(checkpoint);
-  const messages = await fetchMessages(
+  const messages = await fetchSelectedMessages(
     client,
     list.messages.map(({ id }) => id),
+    labelIds,
   );
-
-  const nextLabel =
-    labelIndex + 1 < labelIds.length
-      ? { ...position, labelIndex: labelIndex + 1, gmailPageToken: null }
-      : null;
   const next = list.nextPageToken
     ? { ...position, gmailPageToken: list.nextPageToken }
-    : nextLabel;
-  return toPage(
-    messages.filter((message) => !wasListedEarlier(message)),
-    next,
-    checkpoint,
-  );
+    : null;
+  return toPage(messages, next, checkpoint);
 };
 
 const readHistoryPage = async (
@@ -412,19 +428,19 @@ const readHistoryPage = async (
   // The first page's id also covers what arrives while later pages are read.
   const checkpoint = position.checkpoint ?? list.historyId;
 
-  // Google does not promise `labelIds` here, so the fetched message decides when they are missing.
+  // Google does not promise `labelIds` here.
   const historyLabels = new Map(
     list.history
       .flatMap(({ messagesAdded }) => messagesAdded)
       .map(({ message }) => [message.id, message.labelIds]),
   );
-  const isSelected = (labels: readonly string[]) =>
-    labels.some((label) => labelIds.includes(label));
   const end = coveredCount + MAX_MESSAGES_PER_PAGE;
-  const ids = [...historyLabels.keys()]
-    .slice(coveredCount, end)
-    .filter((id) => isSelected(historyLabels.get(id) ?? labelIds));
-  const messages = await fetchMessages(client, ids);
+  const messages = await fetchSelectedMessages(
+    client,
+    [...historyLabels.keys()].slice(coveredCount, end),
+    labelIds,
+    historyLabels,
+  );
 
   const nextGmailPage = list.nextPageToken
     ? {
@@ -438,13 +454,7 @@ const readHistoryPage = async (
     end < historyLabels.size
       ? { ...position, checkpoint, coveredCount: end }
       : nextGmailPage;
-  return toPage(
-    messages.filter((message) =>
-      isSelected(historyLabels.get(message.id) ?? message.labelIds),
-    ),
-    next,
-    checkpoint,
-  );
+  return toPage(messages, next, checkpoint);
 };
 
 const readGmailPage = async (
@@ -455,8 +465,7 @@ const readGmailPage = async (
   if (stream.source !== "gmail" || selection.gmail.query) {
     throw fail("provider_unavailable");
   }
-  // Page tokens hold a label's index, and a selection is the same in any label order.
-  const labelIds = [...new Set(selection.gmail.labelIds)].sort();
+  const { labelIds } = selection.gmail;
   const stored = pageToken === null ? null : decodePosition(pageToken);
   const client = createGmailClient(stream.accountId, deps);
 

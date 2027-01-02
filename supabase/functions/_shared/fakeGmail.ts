@@ -117,11 +117,16 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
     const [issuedFor, anchor] = params.get("pageToken")?.split("_") ?? [];
     if (!after || (issuedFor && issuedFor !== after)) return googleError(400);
     const labelIds = params.getAll("labelIds");
+    const hidden =
+      params.get("includeSpamTrash") === "true" ? [] : ["SPAM", "TRASH"];
     const sortKey = ({ id, receivedAt }: StoredMessage) => `${receivedAt}${id}`;
     const matches = [...messages.values()]
       .filter((message) => message.receivedAt > Number(after) * 1000)
       .filter((message) =>
         labelIds.every((label) => message.labelIds.includes(label)),
+      )
+      .filter(
+        (message) => !hidden.some((label) => message.labelIds.includes(label)),
       )
       .filter((message) => !anchor || sortKey(message) < anchor)
       .sort((a, b) => (sortKey(a) < sortKey(b) ? 1 : -1));
@@ -193,7 +198,7 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
     };
     requests.push(request);
     onRequest(request);
-    await delay(1);
+    await delay(1, undefined, { signal: init?.signal ?? undefined });
     if (request.token !== acceptedToken) return googleError(401);
     const interception = interceptions.find(({ path }) =>
       path.test(request.path),
@@ -218,6 +223,9 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
     requests,
     get historyId() {
       return String(historyId);
+    },
+    get inFlight() {
+      return inFlight;
     },
     get peakInFlight() {
       return peakInFlight;
