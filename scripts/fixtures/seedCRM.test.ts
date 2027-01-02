@@ -1,8 +1,21 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import {
   type Connection,
+  connectWithSupabaseCli,
   EXPECTED_COUNTS,
   identitiesOf,
   localDatabaseUrl,
@@ -475,5 +488,36 @@ describe("inputs", () => {
     "not a url",
   ])("refuses the API %j", (apiUrl) => {
     expect(() => localDatabaseUrl(apiUrl)).toThrow(/loopback/);
+  });
+});
+
+describe("the Supabase CLI connection", () => {
+  const ECHO_STDIN = `#!/usr/bin/env node
+const sql = require("node:fs").readFileSync(0, "utf8");
+process.stdout.write(JSON.stringify({ rows: [{ sql }] }));
+`;
+  let binDirectory: string;
+
+  beforeEach(() => {
+    binDirectory = mkdtempSync(path.join(tmpdir(), "fake-npx-"));
+    writeFileSync(path.join(binDirectory, "npx"), ECHO_STDIN, { mode: 0o755 });
+    vi.stubEnv("PATH", `${binDirectory}${path.delimiter}${process.env.PATH}`);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(binDirectory, { recursive: true });
+  });
+
+  it("delivers a statement longer than Linux allows in one argument", async () => {
+    const maxArgumentBytes = 128 * 1024;
+    const sql = `select '${"x".repeat(maxArgumentBytes)}'`;
+    const cli = connectWithSupabaseCli(
+      localDatabaseUrl("http://127.0.0.1:54341"),
+    );
+
+    const { rows } = await cli.query(sql);
+
+    expect(rows).toEqual([{ sql }]);
   });
 });
