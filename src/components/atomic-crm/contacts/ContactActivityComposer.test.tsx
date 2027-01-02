@@ -164,6 +164,8 @@ describe("contact activity composer", () => {
     "Patient Pat Sample (01/02/2025)",
     "Patient Pat Sample (01/02/2026)",
     "Patient Pat Sample D.O.B. 01/02/2001",
+    "Patient Pat Weeks (01/02/2026)",
+    "Patient Pat Billings (01/02/2026)",
   ])(
     "refuses patient details, keeps the text and names what to leave out: %s",
     async (text) => {
@@ -182,6 +184,20 @@ describe("contact activity composer", () => {
       expect(await readCalls()).toEqual([]);
     },
   );
+
+  it("saves a scheduling note with a date", async () => {
+    const schedulingText = "Patient intake walkthrough moved to 01/12/2027";
+    const { readCalls } = await renderContact();
+
+    await tab("Log a call").click();
+    await whatHappened.fill(schedulingText);
+    await saveCall.click();
+
+    await expect.element(page.getByText("Call saved")).toBeVisible();
+    expect((await readCalls()).map(({ summary }) => summary)).toEqual([
+      schedulingText,
+    ]);
+  });
 
   it.each([
     {

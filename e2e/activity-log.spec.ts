@@ -7,8 +7,11 @@ const PATIENT_TEXTS = [
   "Patient name Pat Sample, date of birth 01/02/1990",
   "Patient Pat Sample, born 01/02/1990",
   "Patient Pat Sample (01/02/2001)",
+  "Patient Pat Sample (01/02/2025)",
   "Patient Pat Sample (01/02/2026)",
   "Patient Pat Sample D.O.B. 01/02/2001",
+  "Patient Pat Weeks (01/02/2026)",
+  "Patient Pat Billings (01/02/2026)",
 ];
 
 const readEvents = async (contactId: number) => {
