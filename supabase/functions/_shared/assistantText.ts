@@ -10,83 +10,182 @@ const YEAR = String.raw`(?:19|20)\d\d`;
 const MONTH = String.raw`(?:0?[1-9]|1[0-2])`;
 const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const FULL_DATE = String.raw`(?:${YEAR}[-/.]${MONTH}[-/.]${DAY}|(?:${MONTH}[-/.]${DAY}|${DAY}[-/.]${MONTH})[-/.]${YEAR})(?![-/.]?\d)`;
-const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR}[-–/]${YEAR}(?![-/.]?\d))`;
-const AMOUNT = String.raw`\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d)`;
-const EMAIL = String.raw`[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]*[^\s@<>()[\],;:".!?]`;
-const GAP_CHAR = String.raw`[\s./()+·•\p{Pd}\p{Cf}]`;
-const LINE_OR_SENTENCE_END = String.raw`(?:[\r\n]|\.[\s)])`;
-const BREAK = String.raw`(?=${GAP_CHAR}{0,7}${LINE_OR_SENTENCE_END})${GAP_CHAR}{1,8}`;
-const anyCase = (word: string): string =>
-  [word, word[0].toUpperCase() + word.slice(1)].join("|");
-// Words that can follow a phone number, so they do not make it a count.
-const AFTER_PHONE = `(?:${String.raw`
-  a about after afternoons? ahead always and answers any anytime as asap ask
-  at because before between business\shours but by cell cheers connects
-  daily days direct does during evenings? ext extension fax first for fridays?
-  from gets goes handles has he helps her his home hours:?\s\d i if in is it
-  its just later line main mobile mondays? mornings? my nights? no now
-  number office on only or our picks please press questions\? re reaches
-  regarding rings saturdays? she since so speaks sundays? takes thanks? that the
-  then they this thursdays? to today tomorrow tonight tuesdays? until was we
-  wednesdays? weekdays? weekends? when whenever while with works? x yes you
-  your
-`
-  .trim()
-  .split(/\s+/)
-  .map(anyCase)
-  .join("|")})(?!\\p{L})`;
-const NOT_AFTER_PHONE = String.raw`(?!${AFTER_PHONE})\p{L}`;
-const COUNTED = String.raw`(?:(?:${NOT_AFTER_PHONE}[\p{L}'’-]*,? (?:and )?){0,3}(?!${AFTER_PHONE}|\p{Lu}\p{Ll})(?:\p{L}+(?<=[^siu]s)|people|staff)|of|on staff|are|have|were|asked|joined|left|replied)(?!\p{L})`;
-// A number that says what it counts, so it does not continue a phone number.
-const COUNT = String.raw`[1-9]\d{0,5}(?:\.\d{1,2})?(?:[-–][1-9]\d{0,5})?(?:\+?\s+${COUNTED}|\+?-?(?<!\d{4}\+?-?)${NOT_AFTER_PHONE}|\+? ?%)|[1-9]\s+${NOT_AFTER_PHONE}`;
-const NEXT_FACT = String.raw`(?:${DATE}|\d{1,2}:\d\d|\d{1,3},\d{3}|${COUNT})`;
-const GAP = String.raw`(?:(?!${LINE_OR_SENTENCE_END}|\((?:${NEXT_FACT}|[1-9]\d{0,2} \p{L}))${GAP_CHAR}){1,4}(?!${FULL_DATE})`;
-const ANY_GAP = String.raw`(?:${GAP}|${BREAK}(?!${NEXT_FACT}))?`;
-const digits = (count: number): string =>
-  String.raw`\p{Nd}(?:${ANY_GAP}\p{Nd}){${count - 1}}`;
-// The CRM accepts any phone number of 7 to 20 digits. Longer runs go too.
-// A sentence or line end stops a number written in a complete shape. It does not
-// stop any other number, unless a date, time or count follows, so when it is
-// unclear, the digits are removed.
-const COUNTRY_PHONE = String.raw`\(?\+\(?(?!1)${digits(10)}`;
-const TRUNK_PHONE = String.raw`\(?(?=0)(?!\d{4}(?:${GAP})?\d{4}${BREAK})${digits(9)}`;
-const COMPLETE_PHONE = [
-  String.raw`(?:${COUNTRY_PHONE}|${TRUNK_PHONE})(?:${GAP})?\p{Nd}`,
-  String.raw`[+(]{0,2}1${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{3}${ANY_GAP}\p{Nd}{4}(?!\p{Nd})`,
-  String.raw`\(?[1-9](?:(?:${GAP})?\p{Nd}){8}`,
-  String.raw`\(?[2-9]\d\d${ANY_GAP}(?:\d{3}${ANY_GAP})?\d{4}(?!\p{Nd})`,
-  String.raw`(?:0800|[1-9]\d{3})${ANY_GAP}\d{4}(?!\p{Nd})`,
-].join("|");
-const OPEN_PHONE = [
-  COUNTRY_PHONE,
-  TRUNK_PHONE,
-  String.raw`[+(]{0,2}${digits(7)}`,
-].join("|");
-const PHONE_CUE = String.raw`(?<![\p{L}\p{N}])(?:[Cc]alls?|[Cc]ell|[Cc]ontact|[Dd]ial|[Dd]irect|[Ff]ax|[Ll]ine|[Mm]obile|[Nn]umber|[Oo]ffice|[Pp]hone|[Rr]each|[Rr]ing|[Tt]el|[Tt]elephone|[Tt]ext|[Ww]hats[Aa]pp)(?!\p{L})[^\d.!?]{0,40}`;
-// After such a word, a break inside a phone number is part of it, even when the
-// last digits read as a count.
-const SPLIT = String.raw`\)?(?:${GAP}|${BREAK})(?!${DATE})`;
-const CUED_PHONE = String.raw`(?<=${PHONE_CUE})(?:(?:(?:1${SPLIT})?[2-9]\d\d(?:${SPLIT}\d{3})?|0[1-9]\d{1,2}${SPLIT}\d{3,4}|1[3-9]\d${SPLIT}\d{4}|[1-9]\d{3})${SPLIT}\d{4}|[2-9]\d\d${SPLIT}\d\d${SPLIT}\d\d|[6-9]\d{4}${SPLIT}\d{5})(?!\d)`;
-const PHONE = String.raw`(?:(?:${CUED_PHONE}|${COMPLETE_PHONE})(?:(?:${GAP})?\p{Nd})*|(?:${OPEN_PHONE})(?:${ANY_GAP}\p{Nd})*)`;
-// Two years in a row have as many digits as a phone number.
-const CLOSING_YEAR = String.raw`(?<!\d)${YEAR}(?:${BREAK}${YEAR})+(?!${ANY_GAP}\d)|(?<=\b(?:[Ii]n|[Ss]ince) )${YEAR}(?=${BREAK})`;
-// No phone number is grouped as four to six digits, then up to three, so these
-// are two numbers unless the text before them speaks of a phone. A year that
-// starts a sentence is its own number too.
-const LONE_NUMBER = String.raw`(?<!\d${GAP_CHAR}{0,8}|[+(]|${PHONE_CUE})[1-9]\d{3,5}(?=${BREAK}(?:[1-9]\d{0,2}(?!${ANY_GAP}\d)|${YEAR}\s+(?:had|has|is|was|will)(?!\p{L})))`;
-const KEPT = `(?<kept>${DATE}|${AMOUNT}|${CLOSING_YEAR}|${LONE_NUMBER})`;
+const YEAR_RANGE = String.raw`${YEAR}[-–/]${YEAR}(?![-/.]?\d)`;
+const DATE = String.raw`(?<!\d)(?:${FULL_DATE}|${YEAR_RANGE})`;
+const MAILBOX_CHAR = String.raw`[^\s@<>()[\],;:"]`;
+const DOMAIN = String.raw`@${MAILBOX_CHAR}*[^\s@<>()[\],;:".!?]`;
+const EMAIL = `${MAILBOX_CHAR}+${DOMAIN}`;
+const EMAIL_END = `${MAILBOX_CHAR}*${DOMAIN}`;
+const AMOUNT = String.raw`(?:\p{Sc} ?\d[\d,]*|(?<![\d,])\d{1,3}(?:,\d{3}){2,}(?!\d))(?!${EMAIL_END})`;
+const SEPARATOR = String.raw`[\s\p{Cf}./()+·•\p{Pd}]+`;
+const DIGIT_RUN = String.raw`(?!\({1,2}(?:${DATE}|${AMOUNT}))[+(]{0,2}\p{Nd}+(?:${SEPARATOR}\p{Nd}+)*`;
 const LINK = String.raw`[a-zA-Z][a-zA-Z\d+.-]*:\/\/\S*[^\s.,;:!?)"'’”]|(?<![\p{L}\p{N}])(?:(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:[/?#:]\S*[^\s.,;:!?)"'’”])?|@\w+)`;
 
-// Dates and amounts can have as many digits as a phone number, so each pattern
-// matches them too and its callers keep them.
-const EMAIL_OR_PHONE = new RegExp(`${EMAIL}|${KEPT}|${PHONE}`, "gu");
-const CONTACT_OR_LINK = new RegExp(`${EMAIL}|${LINK}|${KEPT}|${PHONE}`, "gu");
+const KEPT_OR_RUN = `(?<kept>${DATE}|${AMOUNT})|(?<run>${DIGIT_RUN})`;
+const EMAIL_OR_PHONE = new RegExp(`${EMAIL}|${KEPT_OR_RUN}`, "gu");
+const CONTACT_OR_LINK = new RegExp(`${EMAIL}|${LINK}|${KEPT_OR_RUN}`, "gu");
 
-const removeMatches = (text: string, pattern: RegExp): string =>
-  text.replace(pattern, (...match) => match.at(-1).kept ?? "[removed]");
+const MIN_PHONE_DIGITS = 7;
+const MAX_NORTH_AMERICAN_DIGITS = 11;
+const MAX_COUNT_DIGITS = 3;
+const NORTH_AMERICAN =
+  /^(?:(?:\+?1 )?[2-9]\d\d [2-9]\d\d \d{4}|(?:\+?1 ?)?[2-9]\d\d[2-9]\d{6}|[2-9]\d\d ?\d{4})$/;
+const SENTENCE_END = /\.[\s\p{Cf})]/u;
+const JOIN = new RegExp(
+  String.raw`(?<=\p{Nd})(${SEPARATOR})(?=(\p{Nd}+))`,
+  "gu",
+);
+const STARTS_WITH_DATE = new RegExp(`^${DATE}`, "u");
+const STARTS_WITH_YEAR_RANGE = new RegExp(`^${YEAR_RANGE}`, "u");
+const NEXT_CONTACT = new RegExp(`${EMAIL}|(?<run>${DIGIT_RUN})`, "uy");
+const REST_OF_EMAIL = new RegExp(EMAIL_END, "uy");
+const THOUSANDS = /(?<!\p{Nd}{4}),\d{3}(?!\d)/uy;
+const FIRST_TOKEN = /^(?:[+(]|\p{Nd}+)/u;
+const PLUS_OR_AREA_CODE_IN_PARENS = /\+|\(\p{Nd}+\)/u;
+// None of the next prefixes can end a time, decimal or longer number.
+const TRUNK_PREFIX = /(?<!\p{Nd}[:,./]?)0\p{Nd}{2}/gu;
+// A zero before a period is a count.
+const LEADING_ZERO = /(?<!\p{Nd}[:,./]?)0(?!\.)/gu;
+// Three digits and a year range read as a phone number grouped 3-4-4.
+const AREA_CODE = /(?<!\p{Nd}[:,./]?)\p{Nd}{3}[\s\p{Pd}]+$/gu;
+const PREFIX_CONTEXT_LENGTH = 2;
+
+type Span = { start: number; end: number };
+
+const countDigits = (text: string): number =>
+  text.replace(/\P{Nd}/gu, "").length;
+
+const isNorthAmerican = (phone: string): boolean =>
+  NORTH_AMERICAN.test(
+    phone.replace(/(?<=\p{Nd})\P{Nd}+/gu, " ").replaceAll("(", ""),
+  );
+
+const matchAt = (
+  pattern: RegExp,
+  text: string,
+  start: number,
+): RegExpExecArray | null => {
+  pattern.lastIndex = start;
+  return pattern.exec(text);
+};
+
+// A year range has the shape of a phone number's last eight digits, so weaker
+// prefixes count before it, unless a sentence ends between them.
+const hasPhonePrefix = (
+  textBefore: string,
+  head: string,
+  separator: string,
+  date: string,
+): boolean => {
+  const text = textBefore + head + separator;
+  const has = (prefix: RegExp): boolean =>
+    matchAt(prefix, text, textBefore.length) !== null;
+  if (PLUS_OR_AREA_CODE_IN_PARENS.test(head) || has(TRUNK_PREFIX)) return true;
+  if (SENTENCE_END.test(separator) || !STARTS_WITH_YEAR_RANGE.test(date)) {
+    return false;
+  }
+  return head.includes("(") || has(LEADING_ZERO) || has(AREA_CODE);
+};
+
+// Only North American numbers have a fixed length. Digits that follow any other
+// phone number may still be part of it.
+const splitRun = (
+  run: string,
+  textBefore: string,
+): { length: number; next: number } => {
+  for (const { index, 1: separator, 2: group } of run.matchAll(JOIN)) {
+    const head = run.slice(0, index);
+    const digitCount = countDigits(head);
+    if (digitCount > MAX_NORTH_AMERICAN_DIGITS) break;
+    const rest = run.slice(index + separator.length);
+    const isBeforeDate = STARTS_WITH_DATE.test(rest);
+    const isWholePhone =
+      SENTENCE_END.test(separator) &&
+      !SENTENCE_END.test(head) &&
+      (isBeforeDate || group.length <= MAX_COUNT_DIGITS) &&
+      isNorthAmerican(head);
+    const isShortNumber =
+      isBeforeDate &&
+      digitCount < MIN_PHONE_DIGITS &&
+      /\s/.test(separator) &&
+      !hasPhonePrefix(textBefore, head, separator, rest);
+    if (isWholePhone || isShortNumber) {
+      const opening = separator.match(/[+(]{0,2}$/)?.[0] ?? "";
+      return {
+        length: index,
+        next: index + separator.length - opening.length,
+      };
+    }
+  }
+  return { length: run.length, next: run.length };
+};
+
+const isPhoneLength = (text: string): boolean =>
+  countDigits(text) >= MIN_PHONE_DIGITS;
+
+const startsContact = (text: string, start: number): boolean => {
+  const match = matchAt(NEXT_CONTACT, text, start);
+  const run = match?.groups?.run;
+  if (!run) return match !== null;
+  return isPhoneLength(run.slice(0, splitRun(run, "").length));
+};
+
+// The run may end inside an email address or a number such as 1,200.
+const findPhoneEnd = (text: string, runEnd: number): number => {
+  const restOfEmail = matchAt(REST_OF_EMAIL, text, runEnd);
+  if (restOfEmail) return runEnd + restOfEmail[0].length;
+  let end = runEnd;
+  for (;;) {
+    const thousands = matchAt(THOUSANDS, text, end);
+    if (!thousands || startsContact(text, end + 1)) return end;
+    end += thousands[0].length;
+  }
+};
+
+const findContacts = (text: string, pattern: RegExp): Span[] => {
+  const contacts: Span[] = [];
+  let from = 0;
+  for (;;) {
+    const match = matchAt(pattern, text, from);
+    if (!match) return contacts;
+    const { 0: matched, index, groups } = match;
+    from = index + matched.length;
+    if (groups?.kept) continue;
+    if (!groups?.run) {
+      contacts.push({ start: index, end: from });
+      continue;
+    }
+    const contextStart = Math.max(
+      contacts.at(-1)?.end ?? 0,
+      index - PREFIX_CONTEXT_LENGTH,
+    );
+    const { length, next } = splitRun(matched, text.slice(contextStart, index));
+    const phone = matched.slice(0, length);
+    const isWholeRun = length === matched.length;
+    if (!isPhoneLength(phone)) {
+      // An email address can start at any later group of a short run.
+      const firstToken = matched.match(FIRST_TOKEN)?.[0] ?? matched;
+      from = index + (isWholeRun ? firstToken.length : next);
+      continue;
+    }
+    from = isWholeRun ? findPhoneEnd(text, from) : index + next;
+    const hasUnclosedParen = phone.startsWith("(") && !phone.includes(")");
+    contacts.push({
+      start: hasUnclosedParen ? index + 1 : index,
+      end: isWholeRun ? from : index + length,
+    });
+  }
+};
+
+const removeContacts = (text: string, pattern: RegExp): string => {
+  const contacts = findContacts(text, pattern);
+  return [0, ...contacts.map(({ end }) => end)]
+    .map((start, position) => text.slice(start, contacts[position]?.start))
+    .join("[removed]");
+};
 
 export const removeContactDetails = (text: string): string =>
-  isTimestamp(text) ? text : removeMatches(text, EMAIL_OR_PHONE);
+  isTimestamp(text) ? text : removeContacts(text, EMAIL_OR_PHONE);
 
 export const listStrings = (value: unknown): string[] => {
   if (typeof value === "string") return [value];
@@ -169,15 +268,16 @@ const listNameClaims = (
   });
 
 const listContactClaims = (text: string): Claim[] =>
-  [...text.matchAll(CONTACT_OR_LINK)]
-    .filter(({ groups }) => !groups?.kept)
-    .map(([contact]) => ({ text: contact, key: contact.toLowerCase() }));
+  findContacts(text, CONTACT_OR_LINK).map(({ start, end }) => {
+    const contact = text.slice(start, end);
+    return { text: contact, key: contact.toLowerCase() };
+  });
 
 const isHeld = ({ key }: Claim, known: Set<string>): boolean =>
   key !== undefined && known.has(key);
 
 const withoutContacts = (text: string): string =>
-  removeMatches(text, CONTACT_OR_LINK);
+  removeContacts(text, CONTACT_OR_LINK);
 
 // What the model was sent, except that a timestamp is evidence for its date only.
 const toEvidence = (text: string): string =>
