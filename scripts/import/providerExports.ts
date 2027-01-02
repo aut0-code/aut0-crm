@@ -1,22 +1,15 @@
 import { createHash } from "node:crypto";
 import {
-  type BigIntStats,
-  closeSync,
   existsSync,
-  fstatSync,
-  lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING, TEXT_REMOVED_HEADER } from "./columns.ts";
-import { parseEmail, parseExportBytes, parseExports } from "./parse.ts";
+import { parseEmail, parseExportBytes } from "./parse.ts";
 import {
   collapseSpaces,
   isKnownSpecialty,
@@ -33,6 +26,7 @@ import {
   toResearchKey,
 } from "./providerExportText.ts";
 import { type Reason, resolveImport } from "./resolve.ts";
+import { writeNewFiles } from "./writeNewFiles.ts";
 
 type SheetName = "master" | "working";
 type CanonicalHeader =
@@ -1272,43 +1266,10 @@ const assertNewEvidence = (
 const writeOutput = (name: string, write: () => void) => {
   try {
     write();
-  } catch (error) {
-    if (error instanceof ProviderExportError) throw error;
+  } catch {
     throw new ProviderExportError("unwritable_output", name);
   }
 };
-
-const isSameFile = (file: string, { dev, ino }: BigIntStats) => {
-  const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  return current?.dev === dev && current.ino === ino;
-};
-
-/**
- * Writes a new `file`, then runs `next`. If either fails, it removes the file, unless another one took its place.
- * The file stays open during `next`, so that no replacement can get its inode number.
- */
-const writeNewFile = (file: string, text: string, next?: () => void) => {
-  const handle = openSync(file, "wx", 0o600);
-  const created = fstatSync(handle, { bigint: true });
-  try {
-    try {
-      writeFileSync(handle, text);
-      next?.();
-    } finally {
-      closeSync(handle);
-    }
-  } catch (error) {
-    if (isSameFile(file, created)) rmSync(file, { force: true });
-    throw error;
-  }
-};
-
-const writePrivateFile = (
-  name: string,
-  file: string,
-  content: string,
-  next?: () => void,
-) => writeOutput(name, () => writeNewFile(path.resolve(file), content, next));
 
 type EvidenceSource = {
   mappingVersion: number;
@@ -1370,14 +1331,13 @@ export const convertProviderExports = ({
     }
   }
 
-  writeOutput(OUTPUT_DIRECTORY, () =>
-    mkdirSync(path.resolve(outputDir), { recursive: true }),
+  const resolvedImport = resolveImport(
+    parseExportBytes({
+      master: Buffer.from(outputs.master),
+      working: Buffer.from(outputs.working),
+    }),
+    EMPTY_CRM,
   );
-  writePrivateFile("master.csv", paths.master, outputs.master, () =>
-    writePrivateFile("working.csv", paths.working, outputs.working),
-  );
-
-  const resolvedImport = resolveImport(parseExports(paths), EMPTY_CRM);
   const resolved = summarizeResolved(resolvedImport);
   const isAccepted = ({ prospectId }: PendingReview<string>) =>
     resolved.accepted.includes(prospectId);
@@ -1422,9 +1382,25 @@ export const convertProviderExports = ({
     sourcePendingReview,
     resolved,
   };
-  if (evidenceFile !== undefined) {
-    writePrivateFile(EVIDENCE_FILE, evidenceFile, toEvidence(result));
-  }
+  writeOutput(OUTPUT_DIRECTORY, () =>
+    mkdirSync(path.resolve(outputDir), { recursive: true }),
+  );
+  writeNewFiles(
+    [
+      { label: "master.csv", file: paths.master, content: outputs.master },
+      { label: "working.csv", file: paths.working, content: outputs.working },
+      ...(evidenceFile === undefined
+        ? []
+        : [
+            {
+              label: EVIDENCE_FILE,
+              file: evidenceFile,
+              content: toEvidence(result),
+            },
+          ]),
+    ],
+    writeOutput,
+  );
   return result;
 };
 
