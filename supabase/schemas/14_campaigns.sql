@@ -622,13 +622,36 @@ grant execute on function
   crm_private.move_campaign_people(bigint, bigint)
 to authenticated, service_role;
 
+-- An agent account may carry only crm_role, which current_outreach_actor does not read.
+create or replace function crm_private.is_campaign_agent()
+returns boolean
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_actor constant record := crm_private.current_outreach_actor();
+begin
+  return v_actor.actor_type = 'agent' or (
+    v_actor.actor_sales_id is not null and exists (
+      select 1
+      from (
+        select auth.jwt() -> 'app_metadata' as app_metadata
+        union all
+        select account.raw_app_meta_data from auth.users as account where account.id = auth.uid()
+      ) as source
+      where 'agent' in (source.app_metadata ->> 'crm_role', source.app_metadata ->> 'actor_type')
+    )
+  );
+end;
+$$;
+
 create or replace function crm_private.check_campaign_status_move()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 declare
-  v_actor record;
   v_is_allowed boolean;
 begin
   if new.status is not distinct from old.status then
@@ -659,25 +682,11 @@ begin
     new.approved_content_hash := new.content_hash;
   end if;
 
-  -- An agent account may carry only crm_role, which current_outreach_actor does not read.
-  if new.status = 'running' then
-    v_actor := crm_private.current_outreach_actor();
-    if v_actor.actor_type = 'agent' or (
-      v_actor.actor_sales_id is not null and exists (
-        select 1
-        from (
-          select auth.jwt() -> 'app_metadata' as app_metadata
-          union all
-          select account.raw_app_meta_data from auth.users as account where account.id = auth.uid()
-        ) as source
-        where 'agent' in (source.app_metadata ->> 'crm_role', source.app_metadata ->> 'actor_type')
-      )
-    ) then
-      raise exception using
-        errcode = '42501',
-        message = 'an agent cannot start or resume a campaign',
-        hint = 'crm_campaign_agent_forbidden';
-    end if;
+  if new.status = 'running' and crm_private.is_campaign_agent() then
+    raise exception using
+      errcode = '42501',
+      message = 'an agent cannot start or resume a campaign',
+      hint = 'crm_campaign_agent_forbidden';
   end if;
   return new;
 end;
@@ -733,10 +742,92 @@ begin
   end if;
 
   insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id, fixture_run_id)
-  select campaign.id, v_actor.actor_type, v_actor.actor_id, v_actor.actor_sales_id, campaign.fixture_run_id
+  select
+    campaign.id,
+    case when crm_private.is_campaign_agent() then 'agent' else v_actor.actor_type end,
+    v_actor.actor_id,
+    v_actor.actor_sales_id,
+    campaign.fixture_run_id
   from public.crm_campaigns as campaign
   where campaign.id = p_campaign_id
   on conflict (campaign_id, actor_type, actor_id) do nothing;
+end;
+$$;
+
+-- Saving the same content again moves only updated_at, and a timestamp's text depends on the session time zone,
+-- so neither timestamp counts.
+create or replace function crm_private.campaign_version_of(p_campaign public.crm_campaigns)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select encode(extensions.digest(convert_to(jsonb_build_object(
+    'campaign', to_jsonb(p_campaign) - array['created_at', 'updated_at'],
+    'steps', (
+      select jsonb_agg(to_jsonb(step) order by step.id)
+      from public.crm_campaign_steps as step
+      where step.campaign_id = p_campaign.id
+    ),
+    'people', (
+      select jsonb_agg(to_jsonb(person) order by person.id)
+      from public.crm_campaign_people as person
+      where person.campaign_id = p_campaign.id
+    ),
+    'messages', (
+      select jsonb_agg(to_jsonb(message) order by message.id)
+      from public.crm_campaign_messages as message
+      where message.campaign_id = p_campaign.id
+    )
+  )::text, 'UTF8'), 'sha256'), 'hex');
+$$;
+
+create or replace function public.campaign_version(p_campaign_id bigint)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor constant record := crm_private.current_outreach_actor();
+  v_campaign public.crm_campaigns;
+begin
+  select * into v_campaign
+  from public.crm_campaigns as campaign
+  where campaign.id = p_campaign_id
+    and (
+      v_actor.actor_sales_id is null
+      or campaign.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+    );
+  if not found then
+    raise exception using errcode = 'P0002', message = 'campaign not found', hint = 'crm_campaign_not_found';
+  end if;
+  return crm_private.campaign_version_of(v_campaign);
+end;
+$$;
+
+create or replace function public.assert_campaign_version(p_campaign_id bigint, p_expected_version text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_campaign constant public.crm_campaigns := crm_private.lock_campaign(p_campaign_id);
+  v_version constant text := crm_private.campaign_version_of(v_campaign);
+begin
+  if (p_expected_version ~ '\S') is not true then
+    raise exception using
+      errcode = '22023', message = 'a campaign version is required', hint = 'crm_campaign_invalid';
+  end if;
+  if p_expected_version <> v_version then
+    raise exception using
+      errcode = '40001',
+      message = 'the campaign changed since it was read',
+      detail = v_version,
+      hint = 'crm_campaign_version_stale';
+  end if;
 end;
 $$;
 
@@ -832,6 +923,12 @@ begin
   if not found then
     raise exception using errcode = '22023', message = 'unknown campaign action', hint = 'crm_campaign_invalid';
   end if;
+  if v_to = 'running' and crm_private.is_campaign_agent() then
+    raise exception using
+      errcode = '42501',
+      message = 'an agent cannot start or resume a campaign',
+      hint = 'crm_campaign_agent_forbidden';
+  end if;
   if v_campaign.status <> all(v_from) then
     raise exception using
       errcode = '22023',
@@ -870,10 +967,20 @@ end;
 $$;
 
 revoke all on function
+  crm_private.is_campaign_agent(),
   crm_private.check_campaign_status_move(),
   crm_private.lock_campaign(bigint),
-  crm_private.note_campaign_change(bigint)
+  crm_private.note_campaign_change(bigint),
+  crm_private.campaign_version_of(public.crm_campaigns)
 from public, anon, authenticated, service_role;
+revoke all on function
+  public.campaign_version(bigint),
+  public.assert_campaign_version(bigint, text)
+from public, anon, authenticated, service_role;
+grant execute on function
+  public.campaign_version(bigint),
+  public.assert_campaign_version(bigint, text)
+to authenticated, service_role;
 revoke all on function
   public.submit_campaign(bigint),
   public.set_campaign_status(bigint, text),
@@ -896,10 +1003,24 @@ declare
     'id', 'name', 'audience_filter', 'goal', 'start_date', 'daily_new_people', 'sending_start_hour',
     'sending_end_hour', 'time_zone', 'sending_account_ids', 'postal_address', 'unsubscribe_line'
   ];
+  c_agent_forbidden_keys constant text[] := array[
+    'sending_account_ids', 'start_date', 'daily_new_people', 'sending_start_hour', 'sending_end_hour',
+    'time_zone', 'postal_address', 'unsubscribe_line'
+  ];
   v_actor constant record := crm_private.current_outreach_actor();
   v_is_valid boolean;
   v_campaign public.crm_campaigns;
 begin
+  if jsonb_typeof(p_campaign) = 'object'
+    and p_campaign ?| c_agent_forbidden_keys
+    and crm_private.is_campaign_agent()
+  then
+    raise exception using
+      errcode = '42501',
+      message = 'an agent cannot change a campaign''s inboxes or sending settings',
+      hint = 'crm_campaign_agent_forbidden';
+  end if;
+
   v_is_valid := case when jsonb_typeof(p_campaign) = 'object' then
     p_campaign - c_editable_keys = '{}'
     and (not p_campaign ? 'id' or p_campaign ->> 'id' ~ '^[0-9]{1,18}$')

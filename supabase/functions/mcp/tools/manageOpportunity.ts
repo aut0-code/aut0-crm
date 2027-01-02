@@ -149,7 +149,11 @@ interface WrittenDeal {
 export async function writeOnce(
   query: SqlQuery,
   request: KeyedRequest,
-  entityType: "crm_activity_events" | "deals" | "crm_outreach_draft_revisions",
+  entityType:
+    | "crm_activity_events"
+    | "deals"
+    | "crm_outreach_draft_revisions"
+    | "crm_campaigns",
   write: () => Promise<Written>,
 ): Promise<Written> {
   const claim = await claimRequest(query, request);

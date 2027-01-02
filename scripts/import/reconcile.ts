@@ -57,20 +57,26 @@ const isLoopbackUrl = (url: string, scheme = /./) => {
 const HOSTED_SELECTOR =
   /^(PGSERVICE(FILE)?|SUPABASE_(ACCESS_TOKEN|PROJECT_(ID|REF)))$/;
 
-/** The lane rule of `isHostedVariable` in scripts/factory-setup.sh, plus libpq host lists and service files. */
+const LOCAL_URL_VARIABLE = /^(CRM_BASE_URL|API_URL)$/;
+const CONNINFO_HOST = /\b(host(addr)?|service)\s*=/i;
+
+/**
+ * The lane rule of `isHostedVariable` in scripts/factory-setup.sh, plus libpq host lists, service files and
+ * connection strings, `*_HOSTNAME` and the app's own URLs. Those two URLs are matched by their whole name,
+ * because CI sets variables such as GITHUB_API_URL.
+ */
 const isNonlocalVariable = (name: string, value: string) => {
   if (HOSTED_SELECTOR.test(name)) return true;
   if (/^\s*postgres[^:]*:\/\//i.test(value)) return !isLoopbackUrl(value);
+  if (CONNINFO_HOST.test(value)) return true;
+  if (LOCAL_URL_VARIABLE.test(name)) return !isLoopbackUrl(value);
   if (!/SUPABASE|DATABASE|POSTGRES|^PG|^(DB|SB|S3|VITE)_/.test(name)) {
     return false;
   }
-  if (/HOST(ADDR)?$/.test(name)) {
+  if (/HOST(ADDR|NAME)?$/.test(name)) {
     return !/^\/[^,]*$/.test(value) && !isLoopback(value);
   }
-  const isAddress =
-    /UR[LI]$/.test(name) ||
-    value.includes("://") ||
-    /\b(host(addr)?|service)\s*=/i.test(value);
+  const isAddress = /UR[LI]$/.test(name) || value.includes("://");
   return isAddress && !isLoopbackUrl(value);
 };
 
@@ -460,6 +466,7 @@ const CHECKS = [
   "priority",
   "profile",
   "suppression",
+  "links",
   "eligibility",
   "delivery",
 ] as const;
@@ -481,6 +488,7 @@ type AppliedProspect = {
   isRelationshipEdited: boolean;
   isSuppressed: boolean;
   hasDraft: boolean;
+  firmLinks: { company_id: number }[] | null;
 };
 
 const APPLIED_PROSPECTS = `
@@ -489,8 +497,13 @@ const APPLIED_PROSPECTS = `
     exists (
       select 1 from public.crm_import_batch_rows working
       where working.batch_id = trace.batch_id and working.sheet = 'working' and working.source_id = trace.source_id
+        and working.contact_source_id = trace.contact_source_id
     ) as "isWorking",
-    origin.id is not null as "isBound",
+    coalesce(
+      origin.source = batch.source and origin.source_id = trace.source_id
+        and origin.fixture_run_id is not distinct from batch.fixture_run_id,
+      false
+    ) as "isBound",
     research.scores,
     research.sales_profile as "salesProfile",
     research.in_working_cohort as "inWorkingCohort",
@@ -506,8 +519,10 @@ const APPLIED_PROSPECTS = `
     exists (
       select 1 from public.crm_outreach_draft_recipients recipient
       where recipient.contact_id = origin.contact_id
-    ) as "hasDraft"
+    ) as "hasDraft",
+    research.firm_links as "firmLinks"
   from public.crm_import_batch_rows trace
+  join public.crm_import_batches batch on batch.id = trace.batch_id
   left join public.contact_sources origin on origin.id = trace.contact_source_id
   left join public.contact_research research
     on research.contact_id = origin.contact_id
@@ -517,9 +532,14 @@ const APPLIED_PROSPECTS = `
   where trace.batch_id = $1::bigint and trace.sheet = 'master'
   order by trace.source_id collate "C"`;
 
+type CompanyId = number | null;
+
 type ExpectedProspect = AppliedRow & {
   isWorking: boolean;
   workingPriority: number | null;
+  practiceId: CompanyId;
+  rcmFirm: string | null;
+  rcmFirmId: CompanyId;
 };
 
 /**
@@ -537,10 +557,15 @@ const readExpectedProspects = async (
     fixtureRunId,
   ]);
   const { companies } = rows[0].known as KnownRecords;
-  const { accepted, working } = resolveImport(staged, {
+  const { accepted, accounts, working } = resolveImport(staged, {
     contacts: [],
     companies,
   });
+  const companyIds = new Map(
+    accounts.map(({ key, companyId }) => [key, companyId]),
+  );
+  const findCompanyId = (key: string | null) =>
+    key === null ? null : (companyIds.get(key) ?? null);
   const valuesByRow = new Map(
     staged.master.map(({ row, values }) => [row, values]),
   );
@@ -548,24 +573,57 @@ const readExpectedProspects = async (
     working.map(({ sourceId, workingPriority }) => [sourceId, workingPriority]),
   );
   return new Map(
-    accepted.map(({ row, sourceId, practice }): [string, ExpectedProspect] => [
-      sourceId,
-      {
+    accepted.map(
+      ({ row, sourceId, practice, rcmFirm }): [string, ExpectedProspect] => [
         sourceId,
-        practice,
-        values: valuesByRow.get(row)!,
-        isWorking: priorities.has(sourceId),
-        workingPriority: priorities.get(sourceId) ?? null,
-      },
-    ]),
+        {
+          sourceId,
+          practice,
+          values: valuesByRow.get(row)!,
+          isWorking: priorities.has(sourceId),
+          workingPriority: priorities.get(sourceId) ?? null,
+          practiceId: findCompanyId(practice),
+          rcmFirm,
+          rcmFirmId: findCompanyId(rcmFirm),
+        },
+      ],
+    ),
   );
 };
+
+const toLinkKey = (rcmFirmId: CompanyId, practiceId: CompanyId) =>
+  `${rcmFirmId} ${practiceId}`;
+
+const readRcmLinks = async (
+  connection: Connection,
+  prospects: readonly ExpectedProspect[],
+): Promise<ReadonlySet<string>> => {
+  const practiceIds = prospects.flatMap(({ practiceId }) => practiceId ?? []);
+  const { rows } = await connection.query(
+    `select rcm_company_id::text || ' ' || practice_company_id::text as link
+     from public.rcm_practice_links
+     where practice_company_id = any($1::bigint[])`,
+    [[...new Set(practiceIds)]],
+  );
+  return new Set(rows.map(({ link }) => link as string));
+};
+
+const includesWorkbookLinks = (
+  { firmLinks }: AppliedProspect,
+  { practice, practiceId, rcmFirm, rcmFirmId }: ExpectedProspect,
+  rcmLinks: ReadonlySet<string>,
+) =>
+  practice === null ||
+  (firmLinks !== null &&
+    firmLinks.some((link) => link.company_id === practiceId) &&
+    (rcmFirm === null || rcmLinks.has(toLinkKey(rcmFirmId, practiceId))));
 
 const compareProspect = (
   applied: AppliedProspect,
   position: number,
   expected: ExpectedProspect | undefined,
   hasExpectedEligibility: boolean,
+  rcmLinks: ReadonlySet<string>,
 ): Outcome[] => {
   const toOutcome = (check: Check, isMatch: boolean): Outcome => ({
     check,
@@ -594,6 +652,7 @@ const compareProspect = (
       "suppression",
       applied.isSuppressed === (values.doNotContact === true),
     ),
+    toOutcome("links", includesWorkbookLinks(applied, expected, rcmLinks)),
     toOutcome("eligibility", hasExpectedEligibility),
     toOutcome("delivery", !applied.hasDraft),
   ];
@@ -638,6 +697,7 @@ const compareBatch = async ({
       batch.id,
       matched,
     );
+    const rcmLinks = await readRcmLinks(connection, matched);
     const { counts, workingRows } = batch;
     const isComplete =
       applied.length === counts.master_accepted &&
@@ -657,6 +717,7 @@ const compareBatch = async ({
           index + 1,
           expected.get(prospect.sourceId),
           !misreported.has(prospect.sourceId),
+          rcmLinks,
         ),
       ),
     ];
