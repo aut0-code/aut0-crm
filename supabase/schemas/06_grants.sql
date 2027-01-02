@@ -535,3 +535,60 @@ grant execute on function crm_private.import_account_key(text, text, text, text)
 
 revoke all on function public.apply_import_batch(jsonb) from public, anon, authenticated;
 grant execute on function public.apply_import_batch(jsonb) to service_role;
+
+revoke all on public.rcm_practice_links from public, anon, authenticated, service_role;
+grant select, insert, delete on public.rcm_practice_links to authenticated, service_role;
+
+revoke all on table public.crm_request_keys from public, anon, authenticated, service_role;
+grant select on table public.crm_request_keys to authenticated, service_role;
+
+revoke all on table public.crm_google_sync_cursors from public, anon, authenticated, service_role;
+grant select (
+  account_id, source, status, failure_count, next_attempt_at, last_error_code, last_synced_at
+) on table public.crm_google_sync_cursors to authenticated;
+
+revoke all on public.sales_report from public, anon, authenticated, service_role;
+grant select on public.sales_report to authenticated, service_role;
+
+revoke all on function
+  crm_private.report_totals(text),
+  crm_private.sales_report_for_run(text),
+  public.get_sales_report(boolean, text)
+from public, anon;
+grant execute on function
+  crm_private.report_totals(text),
+  crm_private.sales_report_for_run(text),
+  public.get_sales_report(boolean, text)
+to authenticated, service_role;
+
+revoke all on function crm_private.current_request_principal() from public, anon;
+grant execute on function crm_private.current_request_principal() to authenticated, service_role;
+
+revoke all on function crm_private.request_payload_hash(jsonb) from public, anon;
+grant execute on function crm_private.request_payload_hash(jsonb) to authenticated, service_role;
+
+revoke all on function crm_private.claim_request_key(text, text, text) from public, anon;
+grant execute on function crm_private.claim_request_key(text, text, text) to authenticated, service_role;
+
+revoke all on function crm_private.complete_request_key(text, text, text, text, bigint, uuid) from public, anon;
+grant execute on function crm_private.complete_request_key(text, text, text, text, bigint, uuid) to authenticated, service_role;
+
+revoke all on function crm_private.assert_command_payload(text, jsonb) from public, anon;
+grant execute on function crm_private.assert_command_payload(text, jsonb) to authenticated, service_role;
+
+revoke all on function public.execute_crm_command(text, text, jsonb) from public, anon;
+grant execute on function public.execute_crm_command(text, text, jsonb) to authenticated, service_role;
+
+revoke all on function crm_private.claim_google_sync_stream(text, text, integer)
+  from public, anon, authenticated;
+grant execute on function crm_private.claim_google_sync_stream(text, text, integer) to service_role;
+
+revoke all on function crm_private.advance_google_sync_cursor(text, text, uuid, text, text, boolean)
+  from public, anon, authenticated;
+grant execute on function crm_private.advance_google_sync_cursor(text, text, uuid, text, text, boolean)
+  to service_role;
+
+revoke all on function crm_private.fail_google_sync_stream(text, text, uuid, text, integer, boolean)
+  from public, anon, authenticated;
+grant execute on function crm_private.fail_google_sync_stream(text, text, uuid, text, integer, boolean)
+  to service_role;
