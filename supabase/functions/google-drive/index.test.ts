@@ -1272,4 +1272,371 @@ describe("crm_files", () => {
       expect(await contactOfFile()).toBe(CONTACT);
     });
   });
+
+  describe("crm_company_drive_folders", () => {
+    const FOLDER_ID = "synthetic-folder-1";
+    const OTHER_FOLDER_ID = "synthetic-folder-2";
+    const FOLDER_LINK = `https://drive.google.com/drive/folders/${FOLDER_ID}`;
+    const AS_SAM = { actor: SAM, account: SAM_EMAIL };
+    const AS_RUNNER = {
+      actor: RUNNER,
+      account: "runner@example.invalid",
+      company: RUN_COMPANY,
+    };
+
+    interface FolderCall {
+      actor?: string;
+      account?: string;
+      company?: number;
+      fileId?: string | null;
+      link?: string | null;
+    }
+
+    const accessArgs = async ({
+      actor = RILEY,
+      account = RILEY_EMAIL,
+      company = COMPANY,
+    }: FolderCall) => [
+      await salesIdOf(actor),
+      await toAccountId(account),
+      company,
+    ];
+
+    const reserve = async (call: FolderCall = {}) => {
+      const { fileId = FOLDER_ID } = call;
+      const [folder] = await query(
+        "select * from crm_private.reserve_company_drive_folder($1, $2, $3, $4)",
+        [...(await accessArgs(call)), fileId],
+      );
+      return folder;
+    };
+
+    const complete = async (call: FolderCall = {}) => {
+      const { fileId = FOLDER_ID, link = FOLDER_LINK } = call;
+      const [folder] = await query(
+        "select * from crm_private.complete_company_drive_folder($1, $2, $3, $4, $5)",
+        [...(await accessArgs(call)), fileId, link],
+      );
+      return folder;
+    };
+
+    const readContext = async (call: FolderCall = {}) => {
+      const [{ context }] = await query(
+        "select crm_private.get_company_drive_folder_context($1, $2, $3) as context",
+        await accessArgs(call),
+      );
+      return context;
+    };
+
+    const storedFolders = () =>
+      query("select * from public.crm_company_drive_folders order by id");
+
+    const insertFolder = (columns: Record<string, string>) => {
+      const row = {
+        company_id: `${COMPANY}`,
+        google_file_id: `'${FOLDER_ID}'`,
+        owner_account_id:
+          "(select min(account_id) from public.crm_google_accounts)",
+        created_by_sales_id: "(select min(id) from public.sales)",
+        ...columns,
+      };
+      return `insert into public.crm_company_drive_folders (${Object.keys(row)})
+        values (${Object.values(row)})`;
+    };
+
+    it("keeps one folder per company in each fixture scope", async () => {
+      await database.exec(insertFolder({}));
+      await database.exec(insertFolder({ fixture_run_id: `'${RUN}'` }));
+
+      for (const scope of ["null", `'${RUN}'`])
+        expect(
+          await attemptSql(
+            insertFolder({
+              google_file_id: `'${OTHER_FOLDER_ID}'`,
+              fixture_run_id: scope,
+            }),
+          ),
+        ).toMatchObject({ code: "23505" });
+      expect(await storedFolders()).toHaveLength(2);
+    });
+
+    it.each([
+      ["a created folder without a link", { status: "'created'" }],
+      ["a pending folder with a link", { web_view_link: `'${FOLDER_LINK}'` }],
+      ["an unknown status", { status: "'lost'" }],
+      ["a malformed folder ID", { google_file_id: "'short/../x'" }],
+      ...[
+        "https://example.invalid/x",
+        "http://drive.google.com/x",
+        "https://drive.google.com.evil.invalid/x",
+        "https://drive.google.com@evil.invalid/x",
+        "https://drive.google.com/",
+        FOLDER_LINK.padEnd(1201, "x"),
+      ].map((link): [string, Record<string, string>] => [
+        `the link ${link.slice(0, 50)}`,
+        { status: "'created'", web_view_link: `'${link}'` },
+      ]),
+    ] satisfies [string, Record<string, string>][])(
+      "refuses %s on the table itself",
+      async (_name, columns) => {
+        expect(await attemptSql(insertFolder(columns))).toMatchObject({
+          code: "23514",
+        });
+      },
+    );
+
+    it.each(["docs", "drive"])(
+      "accepts a created folder with a %s.google.com link",
+      async (host) => {
+        const link = `https://${host}.google.com/folders/${FOLDER_ID}`;
+
+        await database.exec(
+          insertFolder({ status: "'created'", web_view_link: `'${link}'` }),
+        );
+
+        expect(await storedFolders()).toMatchObject([{ web_view_link: link }]);
+      },
+    );
+
+    it("shows a member only the folders of their own fixture scope", async () => {
+      const folder = await reserve();
+      const runFolder = await reserve(AS_RUNNER);
+      await query(
+        "update public.sales set disabled = true where user_id = $1",
+        [DISABLED],
+      );
+      const foldersSeenBy = async (userId: string) => {
+        await become("authenticated", userId);
+        const folders = await storedFolders();
+        await database.exec("reset role");
+        return folders.map(({ id }) => id);
+      };
+
+      expect(await foldersSeenBy(SAM)).toEqual([folder.id]);
+      expect(await foldersSeenBy(RUNNER)).toEqual([runFolder.id]);
+      expect(await foldersSeenBy(DISABLED)).toEqual([]);
+      expect(await foldersSeenBy(NON_MEMBER)).toEqual([]);
+      await become("anon");
+      expect(
+        await attemptSql("select id from public.crm_company_drive_folders"),
+      ).toMatchObject({ code: "42501" });
+      await become("service_role");
+      expect(
+        await query(
+          "select fixture_run_id from public.crm_company_drive_folders order by 1",
+        ),
+      ).toEqual([{ fixture_run_id: RUN }, { fixture_run_id: null }]);
+      expect(
+        await attemptSql(
+          "select google_file_id from public.crm_company_drive_folders",
+        ),
+      ).toMatchObject({ code: "42501" });
+    });
+
+    it.each(["anon", "authenticated", "service_role"])(
+      "gives %s no way to write a Drive folder or call its functions",
+      async (role) => {
+        await reserve();
+        await become(role, role === "authenticated" ? RILEY : undefined);
+
+        for (const statement of [
+          "insert into public.crm_company_drive_folders default values",
+          "update public.crm_company_drive_folders set status = 'pending'",
+          "delete from public.crm_company_drive_folders",
+          "truncate public.crm_company_drive_folders",
+          "select nextval('public.crm_company_drive_folders_id_seq')",
+          `select crm_private.verify_drive_company_access(1, '', ${COMPANY})`,
+          `select crm_private.get_company_drive_folder_context(1, '', ${COMPANY})`,
+          `select crm_private.reserve_company_drive_folder(1, '', ${COMPANY}, '')`,
+          `select crm_private.complete_company_drive_folder(1, '', ${COMPANY}, '', '')`,
+        ])
+          expect({ statement, ...(await attemptSql(statement)) }).toMatchObject(
+            {
+              statement,
+              code: "42501",
+              message: expect.stringMatching(/^permission denied/),
+            },
+          );
+      },
+    );
+
+    it("reserves one pending folder and returns it again for another ID or account", async () => {
+      const first = await reserve();
+
+      expect(first).toMatchObject({
+        company_id: COMPANY,
+        google_file_id: FOLDER_ID,
+        owner_account_id: await toAccountId(RILEY_EMAIL),
+        status: "pending",
+        web_view_link: null,
+        created_by_sales_id: await salesIdOf(RILEY),
+        created_at: expect.any(Date),
+        fixture_run_id: null,
+      });
+      expect(await reserve()).toEqual(first);
+      expect(await reserve({ fileId: OTHER_FOLDER_ID })).toEqual(first);
+      expect(await reserve({ ...AS_SAM, fileId: OTHER_FOLDER_ID })).toEqual(
+        first,
+      );
+      expect(await storedFolders()).toEqual([first]);
+    });
+
+    it("reserves a separate folder for another company and for a fixture run", async () => {
+      const first = await reserve();
+
+      const other = await reserve({ company: OTHER_COMPANY });
+      const run = await reserve(AS_RUNNER);
+
+      expect(run).toMatchObject({ fixture_run_id: RUN });
+      expect(await storedFolders()).toEqual([first, other, run]);
+    });
+
+    it.each([
+      ["reserve", reserve],
+      ["complete", complete],
+      ["context", readContext],
+    ] as const)(
+      "refuses %s for an agent, a disabled member, another person's account and a company outside the scope",
+      async (_name, call) => {
+        const actor = { code: "42501", hint: "crm_file_actor_forbidden" };
+        const account = { code: "42501", hint: "crm_file_account_forbidden" };
+        const company = { code: "P0002", hint: "crm_file_company_not_found" };
+        await query(
+          "update public.sales set disabled = true where user_id = $1",
+          [DISABLED],
+        );
+
+        for (const [access, refusal] of [
+          [{ actor: AGENT, account: "agent@example.invalid" }, actor],
+          [{ actor: DISABLED, account: "disabled@example.invalid" }, actor],
+          [{ account: SAM_EMAIL }, account],
+          [{ company: RUN_COMPANY }, company],
+          [{ ...AS_RUNNER, company: COMPANY }, company],
+          [{ company: 999 }, company],
+        ] as const)
+          expect(await attempt(() => call(access))).toMatchObject(refusal);
+        await query(
+          "update public.crm_google_accounts set status = 'reconnect_needed', capabilities = '{}' where account_email = $1",
+          [RILEY_EMAIL],
+        );
+        expect(await attempt(() => call())).toMatchObject(account);
+        expect(await storedFolders()).toEqual([]);
+      },
+    );
+
+    it("takes one lock per company for both reserving and completing", async () => {
+      await database.exec(
+        insertFolder({
+          owner_account_id: `'${await toAccountId(RILEY_EMAIL)}'`,
+        }),
+      );
+      const locksOf = async (work: () => Promise<unknown>) => {
+        await database.exec("savepoint locks");
+        await work();
+        const locks = await query(
+          "select classid, objid from pg_locks where locktype = 'advisory' and granted",
+        );
+        await database.exec("rollback to savepoint locks");
+        return locks;
+      };
+
+      const reserving = await locksOf(reserve);
+      const completing = await locksOf(complete);
+      const otherCompany = await locksOf(() =>
+        reserve({ company: OTHER_COMPANY }),
+      );
+
+      expect(reserving).toHaveLength(1);
+      expect(completing).toEqual(reserving);
+      expect(otherCompany).toHaveLength(1);
+      expect(otherCompany).not.toEqual(reserving);
+    });
+
+    it("completes the reserved folder for its owner", async () => {
+      const reserved = await reserve();
+
+      const completed = await complete();
+
+      expect(completed).toEqual({
+        ...reserved,
+        status: "created",
+        web_view_link: FOLDER_LINK,
+      });
+      expect(await storedFolders()).toEqual([completed]);
+    });
+
+    it("refuses completion by another account, for another ID or without a reservation", async () => {
+      const reserved = await reserve();
+
+      expect(await attempt(() => complete(AS_SAM))).toMatchObject({
+        code: "42501",
+        hint: "crm_folder_pending_other_account",
+      });
+      for (const fileId of [OTHER_FOLDER_ID, null])
+        expect(await attempt(() => complete({ fileId }))).toMatchObject({
+          code: "22023",
+          hint: "crm_folder_mismatch",
+        });
+      expect(
+        await attempt(() => complete({ company: OTHER_COMPANY })),
+      ).toMatchObject({ code: "P0002", hint: "crm_folder_not_found" });
+      expect(await storedFolders()).toEqual([reserved]);
+    });
+
+    it("returns a created folder unchanged when it is completed or reserved again", async () => {
+      await reserve();
+      const created = await complete();
+
+      expect(await complete({ link: `${FOLDER_LINK}?usp=other` })).toEqual(
+        created,
+      );
+      expect(await complete(AS_SAM)).toEqual(created);
+      expect(await reserve({ ...AS_SAM, fileId: OTHER_FOLDER_ID })).toEqual(
+        created,
+      );
+      expect(await storedFolders()).toEqual([created]);
+    });
+
+    it("hides a refused folder ID or link", async () => {
+      const invalid = {
+        code: "22023",
+        message: "invalid drive folder row",
+        hint: "crm_folder_invalid",
+      };
+      const refusedIds = ["SYNTH-SECRET/../x", null];
+      const errors = [];
+      for (const fileId of refusedIds)
+        errors.push(await attempt(() => reserve({ fileId })));
+      const reserved = await reserve();
+      for (const fileId of refusedIds)
+        errors.push(await attempt(() => reserve({ fileId })));
+      for (const link of ["https://example.invalid/SYNTH-SECRET", null])
+        errors.push(await attempt(() => complete({ link })));
+
+      expect(errors).toHaveLength(6);
+      for (const error of errors) {
+        expect(error).toMatchObject(invalid);
+        expect(JSON.stringify(error)).not.toMatch(
+          /SYNTH-SECRET|synthetic-folder|example\.invalid/,
+        );
+      }
+      expect(await storedFolders()).toEqual([reserved]);
+    });
+
+    it("returns the company name and folder without its fixture scope", async () => {
+      expect(await readContext()).toEqual({
+        company_name: "Summit Ortho",
+        folder: null,
+      });
+
+      const { id } = await reserve();
+
+      const context = await readContext(AS_SAM);
+      expect(context).toMatchObject({
+        company_name: "Summit Ortho",
+        folder: { id, google_file_id: FOLDER_ID, status: "pending" },
+      });
+      expect(context).not.toHaveProperty("folder.fixture_run_id");
+    });
+  });
 });

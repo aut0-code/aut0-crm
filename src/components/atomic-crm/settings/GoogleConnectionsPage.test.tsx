@@ -60,6 +60,7 @@ let refusals: Partial<Record<Action, { status: number; code?: string }>>;
 let starts: Record<string, unknown>[];
 let disconnects: string[];
 let listGate: Promise<void>;
+let sendingReads: number;
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -83,6 +84,7 @@ const fakeGoogleConnect = async (init?: RequestInit) => {
         },
       });
     case "callback":
+      await vi.waitFor(() => expect(sendingReads).toBeGreaterThan(0));
       connections = [buildConnection()];
       return reply(200, { data: { connection: connections[0] } });
     default:
@@ -105,6 +107,24 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   );
   if (pathname === "/functions/v1/google-connect") {
     return fakeGoogleConnect(init);
+  }
+  if (pathname === "/rest/v1/rpc/get_campaign_sending") {
+    sendingReads += 1;
+    return reply(200, {
+      postal_address: null,
+      sending_start_hour: 8,
+      sending_end_hour: 17,
+      weekdays_only: true,
+      can_edit: false,
+      default_inbox: connections.length
+        ? {
+            account_id: "a".repeat(64),
+            account_email: OWN,
+            daily_limit: 40,
+            sent_today: 0,
+          }
+        : null,
+    });
   }
   return pathname === "/rest/v1/crm_google_sync_cursors"
     ? reply(200, [])
@@ -168,6 +188,7 @@ const connectGmailAndReturn = async (
     ...decision,
     state: consentUrl.searchParams.get("state")!,
   });
+  sendingReads = 0;
   return renderPage(size);
 };
 
@@ -211,6 +232,7 @@ beforeEach(() => {
   refusals = {};
   starts = [];
   disconnects = [];
+  sendingReads = 0;
   listGate = Promise.resolve();
   logout.mockClear();
   signInAsMember();
@@ -237,6 +259,9 @@ it.each(SIZES)(
       "Not connected",
     ]);
     await expect.element(card(screen, "Gmail")).toMatchTextContent(OWN);
+    await expect
+      .element(card(screen, "Campaign sending"))
+      .toMatchTextContent(OWN);
     await expect
       .element(screen.getByRole("heading", { name: "Google connections" }))
       .toHaveFocus();

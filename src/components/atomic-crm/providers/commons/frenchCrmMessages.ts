@@ -290,6 +290,8 @@ export const frenchCrmMessages = {
             "Ne pas contacter : un litige est en cours avec cette personne.",
           legal: "Ne pas contacter : restriction légale.",
           source_flag: "Ne pas contacter : signalé dans la source importée.",
+          unsubscribe:
+            "Ne pas contacter : cette personne s'est désabonnée d'une campagne.",
         },
         channel: {
           channel_restricted:
