@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
-import { createFakeGmail } from "../_shared/fakeGmail.ts";
+import { createFakeGmail, googleError } from "../_shared/fakeGmail.ts";
+import { GOOGLE_CAPABILITIES } from "../_shared/googleCapabilities.ts";
 import { GOOGLE_READ_SCOPES, toAccountId } from "../_shared/googleConsent.ts";
 import type { SyncReport } from "../_shared/googleSync.ts";
 import { installTestVault } from "../google-connect/testVault.ts";
@@ -132,7 +133,11 @@ const expectNoWork = () => {
 
 const connect = async (
   email: string,
-  { owner, syncedAt }: { owner: string; syncedAt?: string },
+  {
+    owner,
+    syncedAt,
+    scopes = GOOGLE_READ_SCOPES,
+  }: { owner: string; syncedAt?: string; scopes?: readonly string[] },
 ) => {
   const accountId = await toAccountId(email);
   const connectedAt = "2026-12-01T10:00:00.000Z";
@@ -145,7 +150,7 @@ const connect = async (
     `insert into public.crm_google_accounts
        (account_id, account_email, owner_sales_id, capabilities, status, connected_at)
      values ($1, $2, $3, $4, 'connected', $5)`,
-    [accountId, email, ownerSaleId, GOOGLE_READ_SCOPES, connectedAt],
+    [accountId, email, ownerSaleId, scopes, connectedAt],
   );
   const credentialRef = `credential-${email}`;
   const secrets = {
@@ -158,7 +163,7 @@ const connect = async (
       status: "connected",
       providerSubject: `subject-${email}`,
       credentialRef,
-      scopes: GOOGLE_READ_SCOPES,
+      scopes,
     },
     [`crm_google_credential:${credentialRef}`]: {
       accessToken: `access-${email}`,
@@ -174,8 +179,8 @@ const connect = async (
   }
   if (syncedAt) {
     await query(
-      `insert into public.crm_google_sync_cursors (account_id, source, last_synced_at)
-       values ($1, 'gmail', $2), ($1, 'calendar', $2)`,
+      `insert into public.crm_google_sync_cursors (account_id, source, last_synced_at, updated_at)
+       values ($1, 'gmail', $2, $2), ($1, 'calendar', $2, $2)`,
       [accountId, syncedAt],
     );
   }
@@ -384,7 +389,79 @@ describe("a scheduled call", () => {
 
     expect(startedAccounts(first)).toEqual(await accountIds(NEVER, EARLIER));
     expect(startedAccounts(second)).toEqual(
-      await accountIds(EARLIER, LATEST, NEVER),
+      await accountIds(LATEST, NEVER, EARLIER),
+    );
+  });
+
+  describe("when one account uses up the time limit in every run", () => {
+    const BUSY = NEVER;
+    const WAITING = EARLIER;
+
+    it.each<
+      [
+        string,
+        { scopes?: readonly string[]; beforeRun?: () => Promise<unknown> },
+      ]
+    >([
+      [
+        "allows only Gmail",
+        {
+          scopes: [
+            GOOGLE_CAPABILITIES.read_mail,
+            GOOGLE_CAPABILITIES.send_mail,
+          ],
+        },
+      ],
+      [
+        "has its calendar in backoff",
+        {
+          beforeRun: async () =>
+            query(
+              `insert into public.crm_google_sync_cursors
+                 (account_id, source, status, failure_count, last_error_code, next_attempt_at, updated_at)
+               values ($1, 'calendar', 'backoff', 1, 'rate_limited', now() + interval '1 hour', $2)
+               on conflict do nothing`,
+              [await toAccountId(BUSY), "2026-12-10T10:00:00.000Z"],
+            ),
+        },
+      ],
+      ["never gets as far as its calendar", {}],
+      [
+        "fails again after each backoff",
+        {
+          beforeRun: async () => {
+            await query(
+              "update public.crm_google_sync_cursors set next_attempt_at = null",
+            );
+            mailboxes.get(BUSY)!.interceptNext(/./, () => googleError(500));
+          },
+        },
+      ],
+    ])(
+      "still reaches the account behind one that %s",
+      async (_name, { scopes, beforeRun }) => {
+        const busy = await connect(BUSY, { owner: PEOPLE[0], scopes });
+        await connect(WAITING, {
+          owner: PEOPLE[1],
+          syncedAt: "2026-12-20T10:00:00.000Z",
+        });
+        busy.onRequest(() => {
+          clock = new Date(NOW.getTime() + 90_000);
+        });
+        const runs: unknown[] = [];
+
+        for (let run = 0; run < 3; run += 1) {
+          clock = NOW;
+          await beforeRun?.();
+          runs.push(startedAccounts(await call(withSecret(SECRET))));
+        }
+
+        expect(runs).toEqual([
+          await accountIds(BUSY),
+          await accountIds(WAITING, BUSY),
+          await accountIds(WAITING, BUSY),
+        ]);
+      },
     );
   });
 });

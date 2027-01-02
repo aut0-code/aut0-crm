@@ -2963,12 +2963,12 @@ describe("a live run", () => {
   describe("the account list", () => {
     const syncedAt = async (email: string, source: string, at: string) =>
       query(
-        `insert into public.crm_google_sync_cursors (account_id, source, last_synced_at)
-         values ($1, $2, $3)`,
+        `insert into public.crm_google_sync_cursors (account_id, source, last_synced_at, updated_at)
+         values ($1, $2, $3, $3)`,
         [await toAccountId(email), source, at],
       );
 
-    it("puts an account with a source that never synced first, then the one that waited longest", async () => {
+    it("puts an account that never ran first, then the one whose last turn is oldest", async () => {
       await register(SECOND, { connectedAt: "2026-12-01T10:00:00.000Z" });
       await syncedAt(SECOND, "gmail", "2026-12-20T10:00:00.000Z");
       await syncedAt(SECOND, "calendar", "2026-12-20T10:00:00.000Z");
@@ -2985,10 +2985,10 @@ describe("a live run", () => {
         connectedAt: "2026-12-03T10:00:00.000Z",
       });
 
-      expect(await listAccounts()).toEqual([SALES, COLLEAGUE, THIRD, SECOND]);
+      expect(await listAccounts()).toEqual([SALES, SECOND, THIRD, COLLEAGUE]);
       expect(await listAccounts(await saleIdOf(TEAMMATE))).toEqual([
-        THIRD,
         SECOND,
+        THIRD,
       ]);
     });
 
