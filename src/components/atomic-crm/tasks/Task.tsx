@@ -179,11 +179,9 @@ export const TaskActionsMenu = ({
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align="end">
           <DropdownMenuGroup>
-            {!isMobile && (
-              <DropdownMenuLabel className="px-2 whitespace-nowrap empty:hidden">
-                <TaskAssignee task={task} />
-              </DropdownMenuLabel>
-            )}
+            <DropdownMenuLabel className="px-4 whitespace-nowrap empty:hidden md:px-2">
+              <TaskAssignee task={task} />
+            </DropdownMenuLabel>
             {!isClosed && (
               <>
                 <DropdownMenuItem

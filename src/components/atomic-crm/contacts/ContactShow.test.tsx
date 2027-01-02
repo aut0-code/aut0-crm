@@ -872,16 +872,12 @@ describe("follow-ups saved by the server", () => {
           <ContactShow resource="contacts" id={1} />
         </StoryWrapper>,
       );
-      const checkbox = isMobile
-        ? screen.getByRole("checkbox")
-        : screen.getByRole("checkbox", { name: "Mark done: Call back" });
+      const checkbox = screen.getByRole("checkbox", {
+        name: "Mark done: Call back",
+      });
       await expect.element(checkbox).toBeVisible();
       const openActions = () =>
-        screen
-          .getByRole("button", {
-            name: isMobile ? "task actions" : "Call back",
-          })
-          .click();
+        screen.getByRole("button", { name: "Call back" }).click();
       return { screen, checkbox, openActions };
     };
 
