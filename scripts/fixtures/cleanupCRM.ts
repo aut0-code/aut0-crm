@@ -23,7 +23,12 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { type Connection, identitiesOf, localDatabaseUrl } from "./seedCRM.ts";
+import {
+  type Connection,
+  connectWithSupabaseCli,
+  identitiesOf,
+  localDatabaseUrl,
+} from "./seedCRM.ts";
 
 interface PlannedTable<Name extends string = string> {
   table: Name;
@@ -72,6 +77,11 @@ const accountRow = <Name extends string>(
 
 /** Every table that cleanup covers, children before their parents. */
 export const RUN_TABLES = [
+  marked("crm_private.calendar_write_requests"),
+  marked(
+    "crm_private.calendar_meeting_links",
+    compositeKey("fixture_run_id", "meeting_key", "account_id"),
+  ),
   marked("public.crm_meeting_guests"),
   marked("public.crm_meetings"),
   marked("public.crm_campaign_messages"),
@@ -681,57 +691,6 @@ export const clearRun = async (
     throw new Error(`The run is not clear: ${remaining} deleted rows remain.`);
   return { ...receipt, status: "cleared", remaining };
 };
-
-// The CLI reports a refused statement as JSON on stdout.
-const describeCliFailure = (output: unknown) => {
-  try {
-    return String(JSON.parse(String(output)).error.message);
-  } catch {
-    return "the Supabase CLI failed";
-  }
-};
-
-const runSupabaseQuery = (databaseUrl: string, sql: string) => {
-  try {
-    return execFileSync(
-      "npx",
-      [
-        "--no-install",
-        "supabase",
-        "db",
-        "query",
-        "--db-url",
-        databaseUrl,
-        "--output-format",
-        "json",
-        sql,
-      ],
-      {
-        cwd: REPOSITORY,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          SUPABASE_NO_UPDATE_NOTIFIER: "1",
-          SUPABASE_TELEMETRY_DISABLED: "1",
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-  } catch (error) {
-    // The original message quotes the whole statement.
-    throw new Error(describeCliFailure((error as { stdout?: unknown }).stdout));
-  }
-};
-
-const connectWithSupabaseCli = (databaseUrl: string): Connection => ({
-  query: async (sql) => {
-    const output = runSupabaseQuery(databaseUrl, sql);
-    // A statement without a result set prints its command tag instead of JSON.
-    if (!/^\s*[[{]/.test(output)) return { rows: [] };
-    const result = JSON.parse(output);
-    return { rows: Array.isArray(result) ? result : result.rows };
-  },
-});
 
 const readRevision = () =>
   execFileSync("git", ["describe", "--always", "--dirty", "--exclude=*"], {

@@ -374,17 +374,18 @@ const runSupabaseQuery = (databaseUrl: string, sql: string) => {
         databaseUrl,
         "--output-format",
         "json",
-        sql,
       ],
       {
         cwd: REPOSITORY,
         encoding: "utf8",
+        // The system caps the size of an argument, and a cleanup statement grows with the schema.
+        input: sql,
         env: {
           ...process.env,
           SUPABASE_NO_UPDATE_NOTIFIER: "1",
           SUPABASE_TELEMETRY_DISABLED: "1",
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: "pipe",
       },
     );
   } catch (error) {
