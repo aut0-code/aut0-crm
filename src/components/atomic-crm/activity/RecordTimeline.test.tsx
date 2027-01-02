@@ -106,6 +106,7 @@ const buildEntry = (
   draft_id: null,
   deal_id: null,
   event_id: LENAS_EVENT,
+  subject: null,
   ...overrides,
 });
 
@@ -822,7 +823,7 @@ describe("RecordTimeline", () => {
     await expect.element(page.getByText("No activity yet")).toBeVisible();
   });
 
-  it.each([320, 768, 1440, 1920])(
+  it.each([320, 390, 768, 1280, 1440, 1920])(
     "does not scroll sideways %i px wide",
     async (width) => {
       await page.viewport(width, 900);
@@ -830,6 +831,7 @@ describe("RecordTimeline", () => {
         EACH_GROUP.map((entry) => ({
           ...entry,
           summary: "unbroken".repeat(60),
+          subject: entry.entry_kind === "email" ? "unbroken".repeat(25) : null,
         })),
       );
       await expect.poll(() => items().elements().length).toBe(3);

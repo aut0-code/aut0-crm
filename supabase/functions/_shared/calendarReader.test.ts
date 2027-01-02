@@ -12,11 +12,9 @@ const INITIAL_TOKEN = "synthetic-access-1";
 const REFRESHED_TOKEN = "synthetic-access-2";
 const PRIVATE_MARKER = "synthetic private agenda";
 const STORED_TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]+$/;
-const MAX_STORED_TOKEN_LENGTH = 1024;
-const SELECTION_KEY_PREFIX_LENGTH = 65;
+const MAX_TOKEN_LENGTH = 1024;
 const WINDOW_PREFIX_LENGTH = 28;
-const LONGEST_GOOGLE_PAGE_TOKEN =
-  MAX_STORED_TOKEN_LENGTH - SELECTION_KEY_PREFIX_LENGTH - WINDOW_PREFIX_LENGTH;
+const LONGEST_GOOGLE_PAGE_TOKEN = MAX_TOKEN_LENGTH - WINDOW_PREFIX_LENGTH;
 
 const daysFromNow = (days: number, now = NOW) =>
   new Date(now.getTime() + days * DAY_MS).toISOString();
@@ -283,9 +281,7 @@ describe("first run", () => {
       buildRequest({ pageToken: nextPageToken }),
     );
 
-    expect(nextPageToken).toHaveLength(
-      MAX_STORED_TOKEN_LENGTH - SELECTION_KEY_PREFIX_LENGTH,
-    );
+    expect(nextPageToken).toHaveLength(MAX_TOKEN_LENGTH);
     expect(expectPage(last).checkpoint).toBe("sync-1");
   });
 });
