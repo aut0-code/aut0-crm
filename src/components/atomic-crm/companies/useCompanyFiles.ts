@@ -7,6 +7,11 @@ import { isSupabaseBackend, useRejectExpiredSession } from "./useAccountLinks";
 
 const MAX_DEMO_FILES = 1000;
 
+export const getCompanyFilesKey = (companyId: Identifier) => [
+  "company-files",
+  String(companyId),
+];
+
 export const useCompanyFiles = (companyId: Identifier) => {
   const dataProvider = useDataProvider();
   const rejectExpiredSession = useRejectExpiredSession();
@@ -21,7 +26,7 @@ export const useCompanyFiles = (companyId: Identifier) => {
   };
 
   return useQuery({
-    queryKey: ["company-files", String(companyId)],
+    queryKey: getCompanyFilesKey(companyId),
     queryFn: () =>
       isSupabaseBackend()
         ? fetchCompanyFiles(companyId).catch(rejectExpiredSession)

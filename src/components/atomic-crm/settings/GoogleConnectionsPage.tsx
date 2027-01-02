@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleUserRound, RotateCcw, Unlink } from "lucide-react";
 import { HttpError, useNotify, useTranslate } from "ra-core";
@@ -49,10 +50,10 @@ import {
 } from "./googleServices";
 import { SendingSettings } from "./SendingSettings";
 
-const PAGE_PATH = "/settings/google";
+export const GOOGLE_SETTINGS_PATH = "/settings/google";
 const TITLE = "crm.settings.sections.google_connections";
 
-const usePersonalConnections = (enabled: boolean) => {
+export const usePersonalConnections = (enabled: boolean) => {
   const rejectExpiredSession = useRejectExpiredSession();
   return useQuery({
     ...PRIVATE_QUERY_OPTIONS,
@@ -101,7 +102,7 @@ export const GoogleConnectionsPage = () => {
   );
 };
 
-GoogleConnectionsPage.path = PAGE_PATH;
+GoogleConnectionsPage.path = GOOGLE_SETTINGS_PATH;
 
 export const GoogleConnectionsPageMobile = () => {
   const translate = useTranslate();
@@ -128,7 +129,7 @@ export const GoogleConnectionsPageMobile = () => {
   );
 };
 
-GoogleConnectionsPageMobile.path = PAGE_PATH;
+GoogleConnectionsPageMobile.path = GOOGLE_SETTINGS_PATH;
 
 type ServicesProps = { headingRef: RefObject<HTMLHeadingElement | null> };
 
@@ -237,7 +238,7 @@ const useStartConsent = (accountEmail: string) => {
       onSuccess: ({ authorizationUrl, state }) => {
         const hasLeftPage = window.location.href !== pageUrl;
         if (hasLeftPage) return;
-        rememberGoogleConsent(state, `#${PAGE_PATH}`);
+        rememberGoogleConsent(state, `#${GOOGLE_SETTINGS_PATH}`);
         window.location.assign(authorizationUrl);
       },
     });

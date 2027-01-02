@@ -7,27 +7,60 @@ import {
   buildFile,
   StoryWrapper,
 } from "@/test/StoryWrapper";
-import type { CrmFile } from "../types";
+import { config } from "../root/config";
+import type { CrmCompanyDriveFolder, CrmFile } from "../types";
 
-const { serveFiles } = vi.hoisted(() => {
+const { google, serveFiles, serveFolder } = vi.hoisted(() => {
   window._atomicCrmConfig = {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
   };
-  return { serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>() };
+  return {
+    google: {
+      address: "olive@example.invalid",
+      connect: vi.fn<() => Response>(),
+      drive: vi.fn<(command: Record<string, unknown>) => Response>(),
+    },
+    serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>(),
+    serveFolder: vi.fn<() => Response>(),
+  };
 });
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
   const client = createClient("http://crm.invalid", "test-key", {
     auth: { persistSession: false },
     global: {
-      fetch: async (input) => {
+      fetch: async (input, init) => {
         const url = new URL(String(input));
-        return url.pathname === "/rest/v1/crm_files"
-          ? serveFiles(url)
-          : Response.json([]);
+        const user = { id: "synthetic-user", email: google.address };
+        switch (url.pathname) {
+          case "/auth/v1/token":
+            return Response.json({
+              access_token: "synthetic-session",
+              refresh_token: "synthetic-refresh",
+              token_type: "bearer",
+              expires_in: 3600,
+              user,
+            });
+          case "/auth/v1/user":
+            return Response.json(user);
+          case "/rest/v1/crm_files":
+            return serveFiles(url);
+          case "/rest/v1/crm_company_drive_folders":
+            return serveFolder();
+          case "/functions/v1/google-connect":
+            return google.connect();
+          case "/functions/v1/google-drive":
+            return google.drive(JSON.parse(String(init?.body)));
+          default:
+            return Response.json([]);
+        }
       },
     },
+  });
+  await client.auth.signInWithPassword({
+    email: google.address,
+    password: "synthetic-password",
   });
   return { getSupabaseClient: () => client };
 });
@@ -39,6 +72,8 @@ const SIZES = [
   { device: "desktop", ...DESKTOP },
   { device: "a phone", ...PHONE },
 ];
+const PICKER_SCRIPT = 'script[src="https://apis.google.com/js/api.js"]';
+const FOLDER_LINK = "https://drive.google.com/drive/folders/synthetic-folder-1";
 const PILOT = buildDeal({ id: 5, company_id: 1, name: "Acme pilot" });
 
 const serveRows = (rows: CrmFile[]) =>
@@ -51,13 +86,56 @@ const serveRows = (rows: CrmFile[]) =>
     ),
   );
 
+const refuse = (status: number, code: string) =>
+  Response.json({ status, code, message: "raw error" }, { status });
+
+const serveConnections = (
+  ...connections: { accountEmail: string; status?: string }[]
+) =>
+  google.connect.mockImplementation(() =>
+    Response.json({
+      data: {
+        connections: connections.map((connection, index) => ({
+          accountId: `synthetic-account-${index}`,
+          status: "connected",
+          scopes: ["https://www.googleapis.com/auth/drive.file"],
+          connectedAt: "2026-12-01T09:00:00.000Z",
+          disconnectedAt: null,
+          reconnectReason: null,
+          isDesignated: false,
+          isOwn: true,
+          ownerName: "Olive Member",
+          ...connection,
+        })),
+      },
+    }),
+  );
+
+const buildFolder = (
+  overrides: Partial<CrmCompanyDriveFolder> = {},
+): CrmCompanyDriveFolder => ({
+  id: 1,
+  company_id: 1,
+  google_file_id: "synthetic-folder-1",
+  owner_account_id: "synthetic-account",
+  status: "created",
+  web_view_link: FOLDER_LINK,
+  created_by_sales_id: 0,
+  created_at: "2026-12-01T09:00:00.000Z",
+  ...overrides,
+});
+
 const renderFiles = async ({
   width,
   height,
-}: Pick<(typeof SIZES)[number], "width" | "height"> = DESKTOP) => {
-  await page.viewport(width, height);
+  routing,
+}: Partial<(typeof SIZES)[number]> & {
+  routing?: "hash";
+} = DESKTOP) => {
+  await page.viewport(width ?? DESKTOP.width, height ?? DESKTOP.height);
   return render(
     <StoryWrapper
+      routing={routing}
       data={{ companies: [buildCompany({ id: 1 })], deals: [PILOT] }}
       initialEntries={["/companies/1/show/files"]}
     >
@@ -77,8 +155,13 @@ const expectNoSidewaysScroll = (width: number) =>
 describe("CompanyFiles", () => {
   beforeEach(() => {
     serveRows([]);
+    serveConnections();
+    serveFolder.mockImplementation(() => Response.json([]));
+    config.googlePickerApiKey = "synthetic-picker-key";
+    config.googleCloudProjectNumber = "123456789012";
     return async () => {
-      serveFiles.mockReset();
+      vi.resetAllMocks();
+      vi.restoreAllMocks();
       await page.viewport(DESKTOP.width, DESKTOP.height);
     };
   });
@@ -256,4 +339,311 @@ describe("CompanyFiles", () => {
       await expect.element(file).toHaveFocus();
     },
   );
+
+  describe("Google Drive", () => {
+    type PickerAnswer = { action: string; docs?: object[] };
+
+    const PICKED_FILE = { id: "synthetic-picked-1", name: "Signed agreement" };
+    const PICKED = { action: "picked", docs: [PICKED_FILE] };
+
+    const attachButton = (screen: Screen) =>
+      screen.getByRole("button", { name: "Attach from Drive" });
+    const createButton = (screen: Screen) =>
+      screen.getByRole("button", { name: "Create folder" });
+    const openFolder = (screen: Screen) =>
+      screen.getByRole("link", { name: "Open in Drive" });
+
+    const fakeGoogle = (answer: PickerAnswer, { failedLoads = 0 } = {}) => {
+      const settings: Record<string, unknown> = {};
+      let failuresLeft = failedLoads;
+
+      class DocsView {
+        setIncludeFolders = () => this;
+      }
+      class PickerBuilder {
+        callback = (_answer: PickerAnswer) => {};
+        set = (name: string) => (value: unknown) => {
+          settings[name] = value;
+          return this;
+        };
+        addView = () => this;
+        setOAuthToken = this.set("token");
+        setDeveloperKey = this.set("key");
+        setAppId = this.set("projectNumber");
+        setLocale = this.set("locale");
+        setCallback = (callback: (answer: PickerAnswer) => void) => {
+          this.callback = callback;
+          return this;
+        };
+        build = () => ({
+          setVisible: () => this.callback(answer),
+          dispose: () => {},
+        });
+      }
+
+      const append = document.head.append.bind(document.head);
+      vi.spyOn(document.head, "append").mockImplementation((...nodes) => {
+        const script = nodes[0] as HTMLScriptElement;
+        script.type = "text/plain";
+        append(script);
+        setTimeout(() => {
+          if (failuresLeft > 0) {
+            failuresLeft -= 1;
+            script.dispatchEvent(new Event("error"));
+            return;
+          }
+          Object.assign(window, {
+            gapi: {
+              load: (_name: string, options: { callback: () => void }) =>
+                options.callback(),
+            },
+            google: {
+              picker: {
+                Action: { PICKED: "picked", CANCEL: "cancel", ERROR: "error" },
+                DocsView,
+                PickerBuilder,
+              },
+            },
+          });
+          script.dispatchEvent(new Event("load"));
+        });
+      });
+      return settings;
+    };
+
+    const serveDrive = (attach: () => Response) =>
+      google.drive.mockImplementation(({ action }) =>
+        action === "picker_token"
+          ? Response.json({
+              data: {
+                accessToken: "synthetic-picker-token",
+                expiresAt: "2027-01-02T10:00:00.000Z",
+              },
+            })
+          : attach(),
+      );
+
+    beforeEach(() => () => {
+      document.querySelectorAll(PICKER_SCRIPT).forEach((node) => node.remove());
+      delete window.gapi;
+      delete window.google;
+    });
+
+    it.each(SIZES)(
+      "hides Attach from Drive and links to Google settings when Drive is not connected on $device",
+      async ({ width, height }) => {
+        const initialUrl = window.location.href;
+        window.history.replaceState(null, "", "#/companies/1/show/files");
+        serveConnections({ accountEmail: "olive.former@example.invalid" });
+
+        const screen = await renderFiles({ width, height, routing: "hash" });
+
+        await expect
+          .element(screen.getByText("Google Drive is not connected."))
+          .toBeVisible();
+        await expect
+          .element(screen.getByText("No files yet"))
+          .toBeInTheDocument();
+        await expect.element(attachButton(screen)).not.toBeInTheDocument();
+        await expect.element(createButton(screen)).not.toBeInTheDocument();
+        expectNoSidewaysScroll(width);
+        await screen
+          .getByRole("link", { name: "Open Google settings" })
+          .click();
+        expect(window.location.hash).toBe("#/settings/google");
+        window.history.replaceState(null, "", initialUrl);
+      },
+    );
+
+    it("loads the Google picker script only when Attach is pressed", async () => {
+      const settings = fakeGoogle(PICKED);
+      serveConnections({ accountEmail: google.address });
+      serveDrive(() => {
+        serveRows([buildFile({ name: PICKED_FILE.name, deal_id: PILOT.id })]);
+        return Response.json({ data: {} });
+      });
+      const screen = await renderFiles();
+      await expect.element(attachButton(screen)).toBeVisible();
+      expect(document.querySelector(PICKER_SCRIPT)).toBeNull();
+
+      await attachButton(screen).click();
+
+      const dialog = screen.getByRole("dialog");
+      await expect.element(dialog.getByText(PICKED_FILE.name)).toBeVisible();
+      expect(document.querySelector(PICKER_SCRIPT)).not.toBeNull();
+      expect(settings).toEqual({
+        token: "synthetic-picker-token",
+        key: "synthetic-picker-key",
+        projectNumber: "123456789012",
+        locale: "en",
+      });
+      await dialog.getByRole("combobox", { name: "Deal (optional)" }).click();
+      await screen.getByRole("option", { name: "Acme pilot" }).click();
+      await dialog.getByRole("button", { name: "Attach" }).click();
+      await expect.element(fileRow(screen, PICKED_FILE.name)).toBeVisible();
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(attachButton(screen)).toHaveFocus();
+      expect(google.drive.mock.calls.map(([command]) => command)).toEqual([
+        { action: "picker_token", account_email: google.address },
+        {
+          action: "attach",
+          account_email: google.address,
+          file_id: PICKED_FILE.id,
+          company_id: 1,
+          deal_id: PILOT.id,
+        },
+      ]);
+    });
+
+    it("explains a failed picker, opens it on the next press, and attaches nothing after a cancel", async () => {
+      fakeGoogle({ action: "cancel" }, { failedLoads: 1 });
+      serveConnections({ accountEmail: google.address });
+      serveDrive(() => Response.json({ data: {} }));
+      const screen = await renderFiles();
+      await attachButton(screen).click();
+      const message = screen.getByText(
+        "Google's file picker could not be opened. Try again.",
+      );
+      await expect.element(message).toBeVisible();
+
+      await attachButton(screen).click();
+
+      await expect.element(message).not.toBeInTheDocument();
+      await expect.element(attachButton(screen)).toBeEnabled();
+      await expect.element(attachButton(screen)).toHaveFocus();
+      await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+      expect(google.drive).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "attach" }),
+      );
+    });
+
+    it.each([
+      {
+        code: "file_unavailable",
+        message: "You cannot open this file in Google Drive.",
+      },
+      {
+        code: "reconnect_required",
+        message: "Google Drive needs to be connected again.",
+      },
+      {
+        code: "internal_error",
+        message: "The file could not be attached. Try again.",
+      },
+    ])(
+      "keeps the dialog open and explains $code when the file is refused",
+      async ({ code, message }) => {
+        fakeGoogle(PICKED);
+        serveConnections({ accountEmail: google.address });
+        serveDrive(() => refuse(409, code));
+        const screen = await renderFiles();
+        await attachButton(screen).click();
+        const dialog = screen.getByRole("dialog");
+
+        await dialog.getByRole("button", { name: "Attach" }).click();
+
+        await expect.element(dialog.getByText(message)).toBeVisible();
+        expect(
+          dialog.getByRole("link", { name: "Open Google settings" }).elements(),
+        ).toHaveLength(code === "reconnect_required" ? 1 : 0);
+      },
+    );
+
+    it.each(["googlePickerApiKey", "googleCloudProjectNumber"] as const)(
+      "hides Attach from Drive without %s",
+      async (key) => {
+        config[key] = undefined;
+        serveConnections({ accountEmail: google.address });
+
+        const screen = await renderFiles();
+
+        await expect.element(createButton(screen)).toBeVisible();
+        await expect.element(attachButton(screen)).not.toBeInTheDocument();
+      },
+    );
+
+    it("creates the company folder after a failed try and then offers Open in Drive", async () => {
+      serveConnections({ accountEmail: google.address });
+      google.drive.mockImplementationOnce(() => refuse(409, "folder_pending"));
+      google.drive.mockImplementationOnce(() => {
+        serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+        return Response.json({ data: {} });
+      });
+      const screen = await renderFiles();
+      await createButton(screen).click();
+      await expect
+        .element(
+          screen.getByText("A teammate is already creating this folder."),
+        )
+        .toBeVisible();
+
+      await createButton(screen).click();
+
+      await expect
+        .element(openFolder(screen))
+        .toHaveAttribute("href", FOLDER_LINK);
+      await expect.element(createButton(screen)).not.toBeInTheDocument();
+      const command = {
+        action: "create_folder",
+        account_email: google.address,
+        company_id: 1,
+      };
+      expect(google.drive.mock.calls).toEqual([[command], [command]]);
+    });
+
+    it("shows Open in Drive for an existing folder without a Drive connection", async () => {
+      serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+
+      const screen = await renderFiles();
+
+      const link = openFolder(screen);
+      await expect.element(link).toHaveAttribute("href", FOLDER_LINK);
+      await expect.element(link).toHaveAttribute("target", "_blank");
+      await expect.element(link).toHaveAttribute("rel", "noopener noreferrer");
+      await expect
+        .element(screen.getByText("Google Drive is not connected."))
+        .toBeVisible();
+    });
+
+    it("offers Retry, not a missing connection, when the Drive connection cannot be checked", async () => {
+      google.connect.mockImplementation(() => refuse(500, "storage_error"));
+      const screen = await renderFiles();
+      await expect
+        .element(
+          screen.getByText(
+            "Your Google Drive connection could not be checked.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("Google Drive is not connected."))
+        .not.toBeInTheDocument();
+      serveConnections({ accountEmail: google.address });
+
+      await screen.getByRole("button", { name: "Retry" }).click();
+
+      await expect.element(attachButton(screen)).toBeVisible();
+    });
+
+    it(
+      "shows Retry when the Drive folder cannot be loaded",
+      { timeout: QUERY_RETRIES_TIMEOUT_MS * 2 },
+      async () => {
+        serveConnections({ accountEmail: google.address });
+        serveFolder.mockImplementation(() => refuse(500, "raw"));
+        const screen = await renderFiles();
+        await expect
+          .element(screen.getByText("The Drive folder could not be loaded."), {
+            timeout: QUERY_RETRIES_TIMEOUT_MS,
+          })
+          .toBeVisible();
+        await expect.element(createButton(screen)).not.toBeInTheDocument();
+        serveFolder.mockImplementation(() => Response.json([buildFolder()]));
+
+        await screen.getByRole("button", { name: "Retry" }).click();
+
+        await expect.element(openFolder(screen)).toBeVisible();
+      },
+    );
+  });
 });

@@ -1522,7 +1522,10 @@ describe("CompanyShow account roster and billing links", () => {
       await expect
         .element(files.getByRole("link", { name: "Pilot agreement" }))
         .toBeVisible();
-      expect(boxOf(files.element()).width).toBe(boxOf(region("tabs")).width);
+      const folderCard = boxOf(region("drive-folder"));
+      expect(boxOf(files.element()).left).toBe(boxOf(region("tabs")).left);
+      expect(boxOf(files.element()).right).toBeLessThan(folderCard.left);
+      expect(folderCard.right).toBe(boxOf(region("tabs")).right);
 
       await openTab("Overview", showPath);
       await expect.poll(() => region("details")).not.toBeNull();
