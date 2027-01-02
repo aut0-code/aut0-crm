@@ -202,17 +202,21 @@ const restrictContact = async (
 
 const resetHeldReplies = async (
   context: Context,
-  replies: { sourceEventId: string; summary: string }[],
+  replies: {
+    sourceEventId: string;
+    summary: string;
+    subject?: string;
+  }[],
 ) => {
   const database = await openDatabase(context);
   await database.exec(
     "delete from public.crm_match_queue; delete from public.crm_activity_events; delete from public.deals;",
   );
-  for (const { sourceEventId, summary } of replies) {
+  for (const { sourceEventId, summary, subject = null } of replies) {
     await database.query(
-      `insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary)
-       values ('gmail', $1, 'email', 'inbound', now() - interval '1 hour', $2)`,
-      [sourceEventId, summary],
+      `insert into public.crm_match_queue (source, source_event_id, channel, direction, occurred_at, summary, subject)
+       values ('gmail', $1, 'email', 'inbound', now() - interval '1 hour', $2, $3)`,
+      [sourceEventId, summary, subject],
     );
   }
 };

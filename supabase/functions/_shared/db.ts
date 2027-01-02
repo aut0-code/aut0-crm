@@ -13,8 +13,7 @@ import {
 } from "../_vendor/esm/kysely.js";
 
 export { CompiledQuery };
-import type { PoolClient } from "../_vendor/esm/postgres.js";
-import { Pool } from "../_vendor/esm/postgres.js";
+import { Client } from "../_vendor/esm/postgres.js";
 
 // Database schema types
 export interface ContactsTable {
@@ -88,29 +87,38 @@ interface Database {
   deals: DealsTable;
 }
 
-// Deno Postgres Driver for Kysely
+/**
+ * Deno Postgres driver for Kysely. It shares one client, which connects on
+ * first use. The vendored `Pool` is not used: it loses its client when a
+ * connection fails, so every later query waits forever.
+ */
 class DenoPostgresDriver implements Driver {
-  private pool: Pool;
-  private connections = new WeakMap<PoolClient, DatabaseConnection>();
+  private client: Client;
+  private lastRelease: Promise<void> = Promise.resolve();
 
-  constructor(pool: Pool) {
-    this.pool = pool;
+  constructor(client: Client) {
+    this.client = client;
   }
 
   async init(): Promise<void> {
-    // Connection pool is already initialized
+    // The client connects when a query first acquires it
   }
 
   async acquireConnection(): Promise<DatabaseConnection> {
-    const client = await this.pool.connect();
-    let connection = this.connections.get(client);
+    const previousRelease = this.lastRelease;
+    let release = () => {};
+    this.lastRelease = new Promise((resolve) => {
+      release = resolve;
+    });
+    await previousRelease;
 
-    if (!connection) {
-      connection = new DenoPostgresConnection(client);
-      this.connections.set(client, connection);
+    try {
+      await this.client.connect();
+    } catch (error) {
+      release();
+      throw error;
     }
-
-    return connection;
+    return new DenoPostgresConnection(this.client, release);
   }
 
   async beginTransaction(connection: DatabaseConnection): Promise<void> {
@@ -130,15 +138,17 @@ class DenoPostgresDriver implements Driver {
   }
 
   async destroy(): Promise<void> {
-    await this.pool.end();
+    await this.client.end();
   }
 }
 
 class DenoPostgresConnection implements DatabaseConnection {
-  private client: PoolClient;
+  private client: Client;
+  readonly release: () => void;
 
-  constructor(client: PoolClient) {
+  constructor(client: Client, release: () => void) {
     this.client = client;
+    this.release = release;
   }
 
   async executeQuery<O>(compiledQuery: CompiledQuery): Promise<QueryResult<O>> {
@@ -169,25 +179,20 @@ class DenoPostgresConnection implements DatabaseConnection {
   ): AsyncIterableIterator<QueryResult<O>> {
     throw new Error("Deno Postgres driver does not support streaming");
   }
-
-  release() {
-    this.client.release();
-  }
 }
 
-// Create connection pool
 // Use SUPABASE_DB_URL if available (production), otherwise fall back to local dev connection string
 const connectionString =
   Deno.env.get("SUPABASE_DB_URL") ||
   "postgresql://postgres:postgres@db:5432/postgres";
 
-const pool = new Pool(connectionString, 1); // Single connection for edge functions
+const client = new Client(connectionString);
 
 // Create and export Kysely instance
 export const db = new Kysely<Database>({
   dialect: {
     createAdapter: () => new PostgresAdapter(),
-    createDriver: () => new DenoPostgresDriver(pool),
+    createDriver: () => new DenoPostgresDriver(client),
     createIntrospector: (db: Kysely<any>) => new PostgresIntrospector(db),
     createQueryCompiler: () => new PostgresQueryCompiler(),
   },

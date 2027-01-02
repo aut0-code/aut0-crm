@@ -596,7 +596,7 @@ describe("createGmailReader", () => {
     });
 
     describe("a Gmail page token near the limit of the cursor store", () => {
-      const LONGEST_ENCODED_POSITION = 956;
+      const LONGEST_ENCODED_POSITION = 1024;
       const LONGEST_POSITION = (LONGEST_ENCODED_POSITION / 4) * 3;
 
       const readPageWithGmailToken = (length: number) => {

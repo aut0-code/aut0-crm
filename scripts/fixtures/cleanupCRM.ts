@@ -77,6 +77,11 @@ const accountRow = <Name extends string>(
 
 /** Every table that cleanup covers, children before their parents. */
 export const RUN_TABLES = [
+  marked("crm_private.calendar_write_requests"),
+  marked(
+    "crm_private.calendar_meeting_links",
+    compositeKey("fixture_run_id", "meeting_key", "account_id"),
+  ),
   marked("public.crm_meeting_guests"),
   marked("public.crm_meetings"),
   marked("public.crm_campaign_messages"),

@@ -588,6 +588,7 @@ describe("company timeline", () => {
       deal_id: null,
       event_id: null,
       inbox_address: null,
+      subject: null,
     };
     const rows: CompanyTimelineEntry[] = [
       {
