@@ -767,6 +767,457 @@ describe("attach", () => {
   });
 });
 
+describe("create_folder", () => {
+  const COMPANY = 501;
+  const RUN_COMPANY = 502;
+  const RUN = "run-create-folder";
+  const COMPANY_NAME = "Summit Ortho Inc.";
+  const FOLDER_ID = "synthetic-folder-1";
+  const FOLDER_LINK = `https://drive.google.com/drive/folders/${FOLDER_ID}`;
+  const FOLDER_TYPE = "application/vnd.google-apps.folder";
+  const REFRESHED_TOKEN = "SYNTH-TEST-ACCESS-REFRESHED";
+  const FILE_PARAMS = {
+    fields: "id,name,mimeType,webViewLink,trashed",
+    supportsAllDrives: "true",
+  };
+  const GENERATE = "GET /drive/v3/files/generateIds";
+  const CREATE = "POST /drive/v3/files";
+  const READ = `GET /drive/v3/files/${FOLDER_ID}`;
+  const AS_SAM = { account_email: SAM_EMAIL };
+
+  const requestFolder = (input: object = {}, user = RILEY) =>
+    post(
+      user,
+      JSON.stringify({
+        action: "create_folder",
+        account_email: RILEY_EMAIL,
+        company_id: COMPANY,
+        ...input,
+      }),
+    );
+
+  const storedFolders = () =>
+    query("select * from public.crm_company_drive_folders order by id");
+
+  const expectOneFolder = async (status: "pending" | "created") => {
+    expect(fakeDrive.folders()).toHaveLength(1);
+    expect(await storedFolders()).toMatchObject([
+      { status, google_file_id: fakeDrive.folders()[0].id },
+    ]);
+  };
+
+  const driveCalls = () =>
+    fakeDrive.requests.map(({ method, url }) => `${method} ${url.pathname}`);
+
+  const reserveFor = async (owner: string, accountEmail: string) =>
+    query(
+      `insert into public.crm_company_drive_folders
+         (company_id, google_file_id, owner_account_id, created_by_sales_id)
+       values ($1, $2, $3, $4)`,
+      [
+        COMPANY,
+        FOLDER_ID,
+        await toAccountId(accountEmail),
+        await salesIdOf(owner),
+      ],
+    );
+
+  const onDriveCall = (
+    pathname: string,
+    work: (answer: Response) => Promise<Response | void>,
+  ) => {
+    const answer = fakeDrive.fetch;
+    vi.spyOn(fakeDrive, "fetch").mockImplementation(async (input, init) => {
+      const response = await answer(input, init);
+      return new URL(String(input)).pathname === pathname
+        ? ((await work(response)) ?? response)
+        : response;
+    });
+  };
+
+  const useRefreshedToken = () => {
+    refreshGrant.mockResolvedValue({
+      ok: true,
+      grant: { ...GRANT, accessToken: REFRESHED_TOKEN },
+    });
+    fakeDrive.acceptToken(REFRESHED_TOKEN);
+  };
+
+  beforeAll(() =>
+    database.exec(`
+      insert into public.fixture_runs (run_id) values ('${RUN}');
+      insert into public.companies (id, name, fixture_run_id) values
+        (${COMPANY}, '${COMPANY_NAME}', null), (${RUN_COMPANY}, 'Run Practice', '${RUN}');
+    `),
+  );
+
+  beforeEach(() => connect(RILEY_EMAIL, RILEY));
+
+  afterEach(async () => {
+    await database.exec("delete from public.crm_company_drive_folders");
+    await query("update public.companies set name = $1 where id = $2", [
+      COMPANY_NAME,
+      COMPANY,
+    ]);
+  });
+
+  afterAll(() =>
+    database.exec(`
+      delete from public.companies where id in (${COMPANY}, ${RUN_COMPANY});
+      delete from public.fixture_runs where run_id = '${RUN}';
+    `),
+  );
+
+  it("creating the folder twice leaves one folder", async () => {
+    const first = await requestFolder();
+
+    const text = await first.text();
+    expect(first.status).toBe(200);
+    expect(first.headers.get("Cache-Control")).toBe("no-store");
+    expect(text).not.toContain("SYNTH-");
+    const { data } = JSON.parse(text);
+    expect(data).toMatchObject({
+      company_id: COMPANY,
+      google_file_id: FOLDER_ID,
+      owner_account_id: await toAccountId(RILEY_EMAIL),
+      created_by_sales_id: await salesIdOf(RILEY),
+      status: "created",
+      web_view_link: FOLDER_LINK,
+    });
+    expect(data).not.toHaveProperty("fixture_run_id");
+    const calls = fakeDrive.requests.map(({ method, url, token, body }) => ({
+      method,
+      address: `${url.origin}${url.pathname}`,
+      params: Object.fromEntries(url.searchParams),
+      token,
+      body,
+    }));
+    expect(calls).toEqual([
+      {
+        method: "GET",
+        address: "https://www.googleapis.com/drive/v3/files/generateIds",
+        params: { count: "1", space: "drive" },
+        token: GRANT.accessToken,
+        body: undefined,
+      },
+      {
+        method: "POST",
+        address: "https://www.googleapis.com/drive/v3/files",
+        params: FILE_PARAMS,
+        token: GRANT.accessToken,
+        body: { id: FOLDER_ID, name: COMPANY_NAME, mimeType: FOLDER_TYPE },
+      },
+    ]);
+
+    const second = await requestFolder();
+
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ data });
+    expect(fakeDrive.requests).toHaveLength(calls.length);
+    await expectOneFolder("created");
+    expect(logs).toEqual(Array(2).fill('google-drive {"outcome":"ok"}'));
+  });
+
+  it("a retry after a lost answer leaves one folder", async () => {
+    fakeDrive.loseNextCreateAnswer();
+
+    await expectRefusal(await requestFolder(), 502, "provider_error");
+    await expectOneFolder("pending");
+
+    const retry = await requestFolder();
+
+    expect(retry.status).toBe(200);
+    expect((await retry.json()).data).toMatchObject({
+      google_file_id: FOLDER_ID,
+      status: "created",
+      web_view_link: FOLDER_LINK,
+    });
+    expect(driveCalls()).toEqual([GENERATE, CREATE, CREATE, READ]);
+    await expectOneFolder("created");
+  });
+
+  it("two concurrent creates leave one folder", async () => {
+    let waiting = 0;
+    let release = () => {};
+    const bothHaveAnId = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onDriveCall("/drive/v3/files/generateIds", async () => {
+      waiting += 1;
+      if (waiting === 2) release();
+      await bothHaveAnId;
+    });
+
+    const responses = await Promise.all([requestFolder(), requestFolder()]);
+
+    expect(responses.map(({ status }) => status)).toEqual([200, 200]);
+    const [first, second] = await Promise.all(
+      responses.map((response) => response.json()),
+    );
+    expect(second).toEqual(first);
+    expect(driveCalls().filter((call) => call === GENERATE)).toHaveLength(2);
+    const createdIds = fakeDrive.requests
+      .filter(({ method }) => method === "POST")
+      .map(({ body }) => (body as { id: string }).id);
+    expect(createdIds).toEqual(Array(2).fill(first.data.google_file_id));
+    await expectOneFolder("created");
+  });
+
+  it("refuses another account until the folder is created, then returns it", async () => {
+    await connect(SAM_EMAIL, SAM);
+    await reserveFor(RILEY, RILEY_EMAIL);
+
+    await expectRefusal(
+      await requestFolder(AS_SAM, SAM),
+      409,
+      "folder_pending",
+    );
+    expect(fakeDrive.requests).toEqual([]);
+
+    const created = await (await requestFolder()).json();
+    const calls = driveCalls();
+    const response = await requestFolder(AS_SAM, SAM);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(created);
+    expect(calls).toEqual([CREATE]);
+    expect(driveCalls()).toEqual(calls);
+    await expectOneFolder("created");
+  });
+
+  it("creates nothing when another account reserves the folder first", async () => {
+    await connect(SAM_EMAIL, SAM);
+    onDriveCall("/drive/v3/files/generateIds", async () => {
+      await reserveFor(SAM, SAM_EMAIL);
+    });
+
+    await expectRefusal(await requestFolder(), 409, "folder_pending");
+    expect(driveCalls()).toEqual([GENERATE]);
+    expect(await storedFolders()).toMatchObject([
+      { owner_account_id: await toAccountId(SAM_EMAIL), status: "pending" },
+    ]);
+  });
+
+  it.each([
+    ["sensitive text", "Patient name: Synthetic Person"],
+    ["only invisible characters", "\u200b"],
+    ["a line break", "Summit\nOrtho"],
+    ["a control character", "Summit\u0085Ortho"],
+    ["more than 200 characters", "n".repeat(201)],
+  ])("names the folder Folder for a name with %s", async (_name, name) => {
+    await query("update public.companies set name = $1 where id = $2", [
+      name,
+      COMPANY,
+    ]);
+
+    const response = await requestFolder();
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain(name);
+    expect(fakeDrive.folders()).toMatchObject([{ name: "Folder" }]);
+    expect(JSON.stringify(fakeDrive.requests)).not.toContain(name);
+    expect(logs.join("\n")).not.toContain(name);
+  });
+
+  it("uses one refreshed token for the rest of the request", async () => {
+    useRefreshedToken();
+
+    const response = await requestFolder();
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("SYNTH-");
+    expect(driveCalls()).toEqual([GENERATE, GENERATE, CREATE]);
+    expect(fakeDrive.requests.map(({ token }) => token)).toEqual([
+      GRANT.accessToken,
+      REFRESHED_TOKEN,
+      REFRESHED_TOKEN,
+    ]);
+    expect(refreshGrant).toHaveBeenCalledTimes(1);
+    await expectOneFolder("created");
+  });
+
+  it("refreshes once when Google refuses the token for the new folder", async () => {
+    await reserveFor(RILEY, RILEY_EMAIL);
+    useRefreshedToken();
+
+    expect((await requestFolder()).status).toBe(200);
+    expect(driveCalls()).toEqual([CREATE, CREATE]);
+    await expectOneFolder("created");
+  });
+
+  it("refreshes only once in a request", async () => {
+    useRefreshedToken();
+    onDriveCall("/drive/v3/files/generateIds", async ({ ok }) => {
+      if (ok) fakeDrive.acceptToken("no-token-is-accepted");
+    });
+
+    await expectRefusal(await requestFolder(), 502, "provider_error");
+    expect(driveCalls()).toEqual([GENERATE, GENERATE, CREATE]);
+    expect(refreshGrant).toHaveBeenCalledTimes(1);
+    expect(await storedFolders()).toMatchObject([{ status: "pending" }]);
+  });
+
+  it.each([
+    ["in the trash", { trashed: true }, 502, "provider_error"],
+    ["with another ID", { id: "synthetic-folder-9" }, 502, "provider_error"],
+    [
+      "that is not a folder",
+      { mimeType: "application/pdf" },
+      502,
+      "provider_error",
+    ],
+    [
+      "with a link to another host",
+      { webViewLink: "https://drive.google.com.evil.example/folders/1" },
+      422,
+      "link_refused",
+    ],
+    ["without a link", { webViewLink: undefined }, 422, "link_refused"],
+  ])(
+    "keeps the folder pending when Google holds one %s",
+    async (_name, change, status, code) => {
+      await reserveFor(RILEY, RILEY_EMAIL);
+      fakeDrive.addFile(
+        {
+          id: FOLDER_ID,
+          name: COMPANY_NAME,
+          mimeType: FOLDER_TYPE,
+          webViewLink: FOLDER_LINK,
+          trashed: false,
+          ...change,
+        },
+        FOLDER_ID,
+      );
+
+      await expectRefusal(await requestFolder(), status, code);
+      expect(driveCalls()).toEqual([CREATE, READ]);
+      expect(await storedFolders()).toMatchObject([{ status: "pending" }]);
+    },
+  );
+
+  it("keeps the folder pending when the new folder has a refused link", async () => {
+    onDriveCall("/drive/v3/files", async (answer) =>
+      Response.json({
+        ...(await answer.json()),
+        webViewLink: "https://evil.example/folders/1",
+      }),
+    );
+
+    await expectRefusal(await requestFolder(), 422, "link_refused");
+    await expectOneFolder("pending");
+  });
+
+  it("reserves nothing when Google gives no ID", async () => {
+    fakeDrive.failNext(500);
+
+    await expectRefusal(await requestFolder(), 502, "provider_error");
+    expect(driveCalls()).toEqual([GENERATE]);
+    expect(await storedFolders()).toEqual([]);
+  });
+
+  it.each([
+    ["a malformed ID", { ids: ["../SYNTH-SECRET"] }],
+    ["an empty list", { ids: [] }],
+  ])("reserves nothing when Google answers %s", async (_name, body) => {
+    onDriveCall("/drive/v3/files/generateIds", async () => Response.json(body));
+
+    await expectRefusal(await requestFolder(), 502, "provider_error");
+    expect(driveCalls()).toEqual([GENERATE]);
+    expect(await storedFolders()).toEqual([]);
+  });
+
+  it.each([403, 429, 500])(
+    "hides Google's %i answer and finishes on a retry",
+    async (status) => {
+      await reserveFor(RILEY, RILEY_EMAIL);
+      fakeDrive.failNext(status);
+
+      await expectRefusal(await requestFolder(), 502, "provider_error");
+      expect(await storedFolders()).toMatchObject([{ status: "pending" }]);
+
+      expect((await requestFolder()).status).toBe(200);
+      await expectOneFolder("created");
+    },
+  );
+
+  it("keeps the folder pending when the account is disconnected while Google answers", async () => {
+    onDriveCall("/drive/v3/files", async () => {
+      await query(
+        `update public.crm_google_accounts
+         set status = 'disconnected', capabilities = '{}', disconnected_at = now()`,
+      );
+    });
+
+    await expectRefusal(await requestFolder(), 403, "capability_missing");
+    await expectOneFolder("pending");
+  });
+
+  it.each([
+    ["an agent", {}, AGENT, 403, "human_required"],
+    ["another person's account", AS_SAM, RILEY, 403, "account_not_designated"],
+    [
+      "a shared account of a teammate",
+      { account_email: SHARED },
+      RILEY,
+      409,
+      "account_owned_elsewhere",
+    ],
+    [
+      "an unknown company",
+      { company_id: 599 },
+      RILEY,
+      404,
+      "company_not_found",
+    ],
+    [
+      "a company of a test run",
+      { company_id: RUN_COMPANY },
+      RILEY,
+      404,
+      "company_not_found",
+    ],
+    [
+      "a company that is not a number",
+      { company_id: "501" },
+      RILEY,
+      400,
+      "invalid_input",
+    ],
+    [
+      "a name from the browser",
+      { name: "Chosen by the browser" },
+      RILEY,
+      400,
+      "invalid_input",
+    ],
+  ])(
+    "refuses %s before asking Google",
+    async (_name, input, user, status, code) => {
+      await connect(SAM_EMAIL, SAM);
+      await connect(SHARED, SAM);
+
+      await expectRefusal(await requestFolder(input, user), status, code);
+      expect(fakeDrive.requests).toEqual([]);
+      expect(await storedFolders()).toEqual([]);
+    },
+  );
+
+  it("refuses an account without Drive access before asking Google", async () => {
+    await connect(RILEY_EMAIL, RILEY, GOOGLE_READ_SCOPES);
+
+    await expectRefusal(await requestFolder(), 403, "capability_missing");
+    expect(fakeDrive.requests).toEqual([]);
+  });
+
+  it("the fake Drive refuses to list files", async () => {
+    await expect(
+      fakeDrive.fetch("https://www.googleapis.com/drive/v3/files", {
+        headers: { Authorization: `Bearer ${GRANT.accessToken}` },
+      }),
+    ).rejects.toThrow("The fake Drive only reads one file by its ID");
+  });
+});
+
 describe("google-drive requests", () => {
   it("refuses an agent session", async () => {
     await expectRefusal(
