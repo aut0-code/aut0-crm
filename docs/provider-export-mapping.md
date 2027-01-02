@@ -14,12 +14,9 @@ node scripts/import/providerExports.ts scripts/import/fixtures/provider-exports 
 
 This converts the fictional fixtures. **With real exports, both directories are private.** Keep them outside the repository, and never put a value from them in a ticket, log or commit.
 
-The command converts the exports, then runs the result through the import's real parser and resolver, against an empty CRM. It prints JSON with the mapping versions, SHA-256 digests and counts, without IDs or cell values:
+The command converts the exports, then runs the result through the import's real parser and resolver, against an empty CRM. It prints the evidence as JSON, without IDs or cell values. Give a third argument to [write it to a file](#reconciliation-and-evidence) instead.
 
-- `exceptions` counts what the converter flagged in each source file.
-- `counts` is the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
-
-`convertProviderExports` returns the same, plus the accepted IDs, the working priorities, the source row of every held prospect, a [`review` list](#review) and a private reference to every [summary](#sales-summaries), [specialty](#specialties) and [source](#sources-that-wait-for-review) that waits for review.
+`convertProviderExports` returns the same fields, plus the accepted IDs, the working priorities, the source row of every held prospect, a [`review` list](#review) and a private reference to every [summary](#sales-summaries), [specialty](#specialties) and [source](#sources-that-wait-for-review) that waits for review.
 
 Equivalent exports give byte-identical output. The order of rows and columns, LF or CRLF line endings and spaces around a value make no difference.
 
@@ -111,7 +108,12 @@ A defective file stops the whole run with exit code 1, before anything is writte
 | `unknown_column` | A column is not in the table above, or a cell lies past the header row. A column that is blank throughout, header included, is ignored. |
 | `uneven_row` | A row that is not blank ends before the last declared column, or has more cells than the header row. A comma too few or too many moves values into other columns, such as a `Yes` out of `do_not_contact`. |
 | `input_changed` | A file was edited during the run. Export again. |
-| `output_exists` | The output directory holds an earlier result. Use an empty one. |
+| `output_exists` | The output directory holds an earlier result, or the evidence file exists. Use an empty directory and a new file. |
+| `output_not_separate` | The output directory is the input directory or inside it. Only the command checks this. |
+| `evidence_not_separate` | The evidence file would be in the input or output directory. See [Reconciliation and evidence](#reconciliation-and-evidence). |
+| `unwritable_output` | The output directory or a file cannot be written, or the directory of the evidence file does not exist. The message never has the path. This is the one refusal that can leave a file behind, so use a new output directory. |
+
+The command prints any other failure as `unexpected_error` only, because the system's own message can have a private path.
 
 ## Exceptions
 
@@ -125,6 +127,7 @@ A held prospect is in neither output file, and neither are its working rows. The
 | `unrepresentable_link` | A firm link is not `RCM`, or names no firm. |
 | `quarantined` | The ID or the NPI is in `npi_quarantine.csv`. |
 | `shared_npi` | Two IDs claim one NPI. |
+| `suppression_conflict` | The rows of one ID in `prospects.csv` have different answers in `do_not_contact`, and one of them is or may be a `Yes`. See [Suppression](#suppression). |
 | `sensitive_text` | A cell that would be written, or several summaries or sources of one ID together, look like patient or dispute details, raw mail, an attachment or unrelated mail. See [Sensitive text](#sensitive-text). |
 | `unreviewed_text` | The `facility_name`, `group_name`, `city` or `state`, or the `firm_name` of an `RCM` link, does not have the [form of a name](#practices-firms-and-places). This usually [stops the import](#when-validation-stops-the-import), but a [`Yes` can still be written](#a-yes-with-unreviewed-text). A prospect that is held as `sensitive_text` never gets this code. |
 | `unverifiable_channel` | The phone or email is also listed for a practice with another name, city or state, or the prospect names no practice. Every prospect with that phone or email is held, because the export does not say whose it is. The Unicode and Punycode forms of an email domain count as the same. So do two emails that the parser stores as one, such as domains that differ only in a capital or final Greek sigma. |
@@ -147,9 +150,29 @@ The other codes only count. They hold nothing:
 
 Everything else goes to the real parser and resolver unchanged, and they reject it: missing, duplicate and conflicting IDs, malformed values, and working IDs without a prospect.
 
+### Suppression
+
+A `Yes` in `do_not_contact` is never lost without a hold:
+
+- **Only `prospects.csv` decides it.** The working list, profiles, firm links and quarantine can neither set nor clear it. It also stays if the prospect has blank fields.
+- **Nothing in the output permits a send.** `rank`, `Did we reach out to them?` and `Do we know them?` never change Do Not Contact. Only the CRM's `contact_outreach_eligibility` view says who can be reached.
+- **A conflict is never settled by guessing.** If the rows of one ID answer `Yes` and No, `Yes` and blank, or `Yes` and something unreadable, all of them are held as `suppression_conflict`. An answer other than Yes, No or blank counts as a possible `Yes`. A No and a blank are not such a conflict. The resolver rejects them as `conflicting_source_id`.
+- **A possible `Yes` counts for every row that an ID or NPI joins to it**, also for a row that answers No. The join can pass through several rows of `prospects.csv` and `npi_quarantine.csv`: if one row of an ID has the `Yes` and another has the NPI, the `Yes` also counts for other IDs with that NPI. A blank ID or NPI joins nothing. So the `Yes` protects the colleagues at each practice that any of those rows names, as `held_suppression`.
+- **An unreviewed practice in a conflict stops the import.** If joined rows disagree about a `Yes`, of one ID or of several, and one of them has a practice, city or state without the [right form](#practices-firms-and-places), nobody can be matched to it, so everybody else is held as `held_suppression`.
+
+For a phone or email that the `Yes` shares:
+
+| The other prospect is | Result |
+| --- | --- |
+| At the same practice, and the import accepts the `Yes` | Both are accepted, and the `Yes` closes the channels of the practice. |
+| At the same practice, and the `Yes` is held or rejected | The other one is held as `held_suppression`. |
+| At another practice or place | Both are held as `unverifiable_channel`. |
+
+An RCM firm does not pass a `Yes` on to its other clients.
+
 ### Review
 
-`convertProviderExports` returns a `review` list with the `file`, the `row` and the `codes` of each flagged row, never an ID or a cell value. It is private, so the command prints only the counts.
+`convertProviderExports` returns a `review` list with the `file`, the `row` and the `codes` of each flagged row, never an ID or a cell value. The [evidence](#reconciliation-and-evidence) shows the same: the counts by file in `exceptions`, and the file, row and codes of each flagged row in `reconciliation`.
 
 | Code | Meaning |
 | --- | --- |
@@ -308,6 +331,33 @@ A source fails as a whole, also if only one part of it does, and is left out of 
 - `field`: always `research_source`.
 - `digest`: the SHA-256 of the cell exactly as it is in the export, spaces and line breaks included, with every line break as LF.
 
+## Reconciliation and evidence
+
+The evidence has only these fields:
+
+- `mappingVersion` and `canonicalVersion`.
+- `digests`: the SHA-256 of each input and output file.
+- `exceptions`: how often the converter used each [code](#exceptions), by source file.
+- `counts`: the resolver's own result for the converted files, by reason. The [runbook](import-runbook.md#exceptions) explains each reason.
+- `reconciliation`: one entry for each row that is not blank in the five files, with its `file`, `row`, `outcome` and `codes`. The `row` is the record's number in the file, with the header as 1.
+
+| Outcome | Meaning |
+| --- | --- |
+| `accepted` | The resolver accepts the row, or the prospect of a profile or firm link. A value of it can still be left out, as its codes or the `*_pending_review` counts show. |
+| `rejected` | The resolver rejects it, and the codes have its reasons. If rows of one ID are equal, one is accepted and each other is a `duplicate_row`. |
+| `held` | The converter holds the row or its prospect. A matched row of `npi_quarantine.csv` is `held` as `quarantined`. |
+| `unmatched` | The row has no key or matches no prospect, and is not held. |
+
+The codes are the converter's and the resolver's. The three `*_pending_review` codes do not count rows, so they are only in `exceptions`. `summary_pending_review` and `specialty_pending_review` count each ID once. `source_pending_review` counts each different failed value of an ID, so one ID with three of them counts as 3. A `Yes` that is [written without its unreviewed text](#a-yes-with-unreviewed-text) is `accepted` with the code `unreviewed_text`.
+
+To keep the evidence apart from the private files, give a third argument. The command then prints nothing:
+
+```sh
+node scripts/import/providerExports.ts <inputDir> <outputDir> <evidenceFile>
+```
+
+The file must be new, its directory must exist, and it must not be in the input or output directory. The command also finds these directories through a link, a bind mount or another letter case of their name. Only its owner can read it. If you redirect the printed evidence instead, the command cannot check where it goes.
+
 ## Limits
 
 - The privacy screen cannot recognize every sensitive sentence. A patient's name without a word such as name, as in `Patient Synthetic Alder`, or without the word patient is not found. Neither is an alias without one of the listed phrases, as in `The patient uses Alder`, or a note in a link whose words are joined by other characters than spaces, such as hyphens, or pluses in a path. A report ID that is itself one word of a note, such as a name in `/report/Alder`, passes as a source. Read the sources in a preview before an import. Such a sentence in a `profile_summary` is not written, but it does not hold the prospect.
@@ -319,4 +369,4 @@ A source fails as a whole, also if only one part of it does, and is left out of 
 - A phone without an area code, or with an extension, does not match the same phone written without that difference.
 - A direct phone or email needs a source column that says so, and the exports have none.
 - The screen reads several summaries together in code unit order and two at a time. A sensitive sentence that is split over three or more rows in another order is not found. No summary is written in any case.
-- Combining RCM firms, reconciliation by source row and suppression across files are later steps of this work.
+- Combining RCM firms is a later step of this work.

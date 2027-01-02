@@ -31,9 +31,7 @@ const LIST_PARAMS = {
   maxResults: "250",
   fields: `timeZone,nextPageToken,nextSyncToken,items(${EVENT_FIELDS})`,
 };
-const MAX_CURSOR_COLUMN_LENGTH = 1024;
-const SELECTION_KEY_PREFIX_LENGTH = 65;
-const MAX_TOKEN_LENGTH = MAX_CURSOR_COLUMN_LENGTH - SELECTION_KEY_PREFIX_LENGTH;
+const MAX_TOKEN_LENGTH = 1024;
 const CURSOR_CHARACTERS = /^[A-Za-z0-9._~+/=-]+$/;
 const FIRST_RUN_PAGE_TOKEN = /^(\d{13})\.(\d{13})\.(.+)$/;
 const QUOTA_REASONS = [

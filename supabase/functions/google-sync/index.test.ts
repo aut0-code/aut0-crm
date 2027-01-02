@@ -585,6 +585,17 @@ describe("an approved replay", () => {
       ["calendar", "failed", "provider_unavailable"],
     ]);
   });
+
+  it("a replay with the same account written twice reports each stream once", async () => {
+    env.GOOGLE_DESIGNATED_ACCOUNTS = "Sales@Example.test, sales@example.test";
+
+    const answer = await call({ handler: deployed });
+
+    expect(readReports(answer)).toEqual([
+      ["gmail", "failed", "provider_unavailable"],
+      ["calendar", "failed", "provider_unavailable"],
+    ]);
+  });
 });
 
 describe("capture through the Gmail reader", () => {

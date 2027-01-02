@@ -21,6 +21,7 @@ export type Reply = {
   id: Identifier;
   channel: ReplyChannel;
   occurredAt: string;
+  emailSubject: string | null;
   summary: string;
   sourceUrl: string | null;
 };
@@ -58,6 +59,7 @@ type ReplyRow = {
   id: Identifier;
   channel: ReplyChannel;
   occurred_at: string;
+  subject: string | null;
   summary: string;
   source_url: string | null;
 };
@@ -95,7 +97,7 @@ const ERROR_KEYS: Record<string, ReplyReviewErrorKey> = {
   crm_activity_conflict: "conflict",
 };
 
-const REPLY_COLUMNS = "id, channel, occurred_at, summary, source_url";
+const REPLY_COLUMNS = "id, channel, occurred_at, subject, summary, source_url";
 const EVENT_COLUMNS = `${REPLY_COLUMNS}, source, source_event_id, direction, contact_id, company_id, deal_id, interest`;
 
 const getOldestShown = () => subDays(new Date(), SHOWN_DAYS).toISOString();
@@ -112,12 +114,14 @@ const toReply = ({
   id,
   channel,
   occurred_at,
+  subject,
   summary,
   source_url,
 }: ReplyRow): Reply => ({
   id,
   channel,
   occurredAt: occurred_at,
+  emailSubject: subject,
   summary,
   sourceUrl: source_url,
 });
