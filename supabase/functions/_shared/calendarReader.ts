@@ -157,7 +157,7 @@ const toRetryAfterSeconds = (
   return Number.isNaN(seconds) ? undefined : Math.max(seconds, 0);
 };
 
-const isQuotaError = (body: string): boolean =>
+export const isQuotaError = (body: string): boolean =>
   parseJson(errorSchema, body)?.error.errors.some(({ reason }) =>
     QUOTA_REASONS.includes(reason),
   ) ?? false;
