@@ -23,13 +23,18 @@ const record = (
   status: CopyStatus,
   version: number | null,
   meeting = MEETING,
-) => recordCopy({ meeting, account }, { status, version }, query);
+) =>
+  recordCopy(
+    { meeting, account },
+    { status, version, isCancelled: status === "cancelled" },
+    query,
+  );
 
 const storedCopies = async () => {
   const { rows } = await database.query(
     `select account_key as account, status, version::int as version,
        private_version::int as "privateVersion",
-       undated_closures as "undatedClosures"
+       undated_closures as "undatedClosures", is_cancelled as "isCancelled"
      from public.crm_calendar_copies where meeting_key = $1 order by account_key`,
     [MEETING],
   );
@@ -42,7 +47,15 @@ const copy = (
   version: number,
   undatedClosures: CopyStatus[] = [],
   privateVersion = status === "private" ? version : null,
-) => ({ account, status, version, privateVersion, undatedClosures });
+  isCancelled = status === "cancelled",
+) => ({
+  account,
+  status,
+  version,
+  privateVersion,
+  undatedClosures,
+  isCancelled,
+});
 
 beforeAll(async () => {
   database = await createTestDatabase();
@@ -221,8 +234,12 @@ describe("recordCopy", () => {
   });
 
   it.each([
-    ["a dated", 2000, copy(SALES, "private", 2000, [], 1000)],
-    ["an undated", null, copy(SALES, "private", 1000, ["cancelled"])],
+    ["a dated", 2000, copy(SALES, "private", 2000, [], 1000, true)],
+    [
+      "an undated",
+      null,
+      copy(SALES, "private", 1000, ["cancelled"], 1000, true),
+    ],
   ])(
     "keeps a private copy private after %s cancellation",
     async (_label, version, expected) => {
@@ -235,6 +252,17 @@ describe("recordCopy", () => {
     },
   );
 
+  it("keeps a private copy cancelled until a newer private version", async () => {
+    await record(SALES, "private", 1000);
+    await record(SALES, "cancelled", null);
+
+    const replayed = await record(SALES, "private", 1000);
+    const renewed = await record(SALES, "private", 2000);
+
+    expect(replayed?.copies).toMatchObject([{ isCancelled: true }]);
+    expect(renewed?.copies).toMatchObject([{ isCancelled: false }]);
+  });
+
   it("dates an undated private copy no later than its cancellation", async () => {
     await record(SALES, "private", null);
 
@@ -242,7 +270,7 @@ describe("recordCopy", () => {
     await record(SALES, "cancelled", 3000);
 
     expect(await storedCopies()).toEqual([
-      copy(SALES, "private", 3000, ["private"], 2000),
+      copy(SALES, "private", 3000, ["private"], 2000, true),
     ]);
   });
 
@@ -1035,7 +1063,6 @@ describe("captureCalendarPage", () => {
     it.each<[string, unknown]>([
       ["cancelled", cancelled("2026-01-07T09:00:00Z")],
       ["unrelated", moved({ guests: { [STRANGER]: "accepted" } })],
-      ["unreadable", moved({ end: null })],
     ])(
       "ignores an older acceptance when the newer version is %s and stored no activity",
       async (_label, newer) => {
@@ -1048,6 +1075,19 @@ describe("captureCalendarPage", () => {
         expect(await readDeals()).toEqual([]);
       },
     );
+
+    it("captures a readable version after an unreadable one, which stores nothing (#408 f-1)", async () => {
+      await capture([moved({ end: null })]);
+      const copies = await query(
+        "select 1 from public.crm_calendar_copies",
+        [],
+      );
+
+      await capture([accepted()]);
+
+      expect(copies.rows).toEqual([]);
+      expect(await readSummaries()).toEqual(matching(ACCEPTED));
+    });
   });
 
   describe("organizer and guest copies", () => {

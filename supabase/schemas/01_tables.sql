@@ -621,6 +621,8 @@ create table public.crm_calendar_copies (
   private_version bigint
     constraint crm_calendar_copies_private_version_check
     check ((status = 'private') = (private_version is not null) and private_version between 0 and version),
+  -- A private copy keeps its status when it is cancelled.
+  is_cancelled boolean not null default false,
   primary key (meeting_key, account_key)
 );
 
@@ -823,12 +825,16 @@ create table crm_private.calendar_held_meetings (
 
 -- What the guest lists of a meeting last showed: its teammates, and the responses of guests whose own
 -- address identifies one contact. A later partial list leaves some of them out. The guest keys are
--- hashes of addresses, so no API role reads them.
+-- hashes of addresses, so no API role reads them. For the meeting record, meeting_guests holds the last
+-- response of every outside guest and the accounts that showed them, and expired_guests the meeting
+-- version at which a guest's address was deleted after its 30 days.
 create table crm_private.calendar_guest_lists (
   fixture_run_id text references public.fixture_runs(run_id),
   meeting_key text not null,
   teammate_ids bigint[] not null,
   guest_responses jsonb not null,
+  meeting_guests jsonb not null default '[]',
+  expired_guests jsonb not null default '[]',
   constraint calendar_guest_lists_meeting_key
     unique nulls not distinct (fixture_run_id, meeting_key)
 );

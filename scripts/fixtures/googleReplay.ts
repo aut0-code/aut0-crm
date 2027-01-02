@@ -129,7 +129,8 @@ const toMeeting = (
     status: "confirmed",
     updated,
     visibility,
-    summary: secret(marker, "TITLE"),
+    // Capture may store the title of a meeting, but never that of a private one.
+    summary: visibility ? secret(marker, "TITLE") : "Synthetic intro call",
     description: secret(marker, "DESCRIPTION"),
     location: secret(marker, "LOCATION"),
     htmlLink: `https://www.google.com/calendar/event?eid=${base64(id + marker)}`,
