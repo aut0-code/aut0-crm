@@ -21,12 +21,13 @@ import { applyImport, digestExports } from "./apply.ts";
 import { SOURCE_MAPPING } from "./columns.ts";
 import syntheticWorkbook from "./fixtures/synthetic.json" with { type: "json" };
 import { parseExports } from "./parse.ts";
-import { previewImport } from "./preview.ts";
+import { type Connection, previewImport } from "./preview.ts";
 import {
   convertProviderExports,
   PROVIDER_EXPORT_MAPPING,
   ProviderExportError,
 } from "./providerExports.ts";
+import type * as ProviderExportText from "./providerExportText.ts";
 import {
   collapseSpaces,
   hasPrivacyReason,
@@ -40,6 +41,14 @@ import { resolveImport } from "./resolve.ts";
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof Fs>();
   return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
+
+vi.mock("./providerExportText.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof ProviderExportText>();
+  return {
+    ...actual,
+    readSourceReference: vi.fn(actual.readSourceReference),
+  };
 });
 
 type FileKey = keyof typeof PROVIDER_EXPORT_MAPPING.files;
@@ -122,12 +131,11 @@ const readAccepted = () =>
     { contacts: [], companies: [] },
   ).accepted.map(({ sourceId }) => sourceId);
 
-const runCli = () =>
-  spawnSync(
-    process.execPath,
-    ["scripts/import/providerExports.ts", inputDir, outputDir],
-    { cwd: path.join(import.meta.dirname, "../.."), encoding: "utf8" },
-  );
+const runCli = (from = inputDir, to = outputDir) =>
+  spawnSync(process.execPath, ["scripts/import/providerExports.ts", from, to], {
+    cwd: path.join(import.meta.dirname, "../.."),
+    encoding: "utf8",
+  });
 
 const readOutputs = () => readOutput("master") + readOutput("working");
 
@@ -3318,5 +3326,729 @@ describe("i1-free-text", () => {
         expect(readAccepted()).toEqual(["SYN-U"]);
       });
     });
+  });
+});
+
+// Test output must not hold a generated cell: name a case by its label and compare booleans.
+describe("i1-default-blank-e2e", () => {
+  type CaseField = "profile_summary" | "specialty" | "research_source";
+  type PrivacyCase = {
+    label: string;
+    field: CaseField;
+    cell: string;
+    isBlocked: boolean;
+  };
+  type Variant = readonly [label: string, text: string];
+
+  const CASE_FIELDS: readonly CaseField[] = [
+    "profile_summary",
+    "specialty",
+    "research_source",
+  ];
+  const SENTENCES: readonly Variant[] = [
+    ["active", "Staff {active} {subject} {as} {canary}{place}"],
+    ["passive", "{subject} {passive} {as} {canary}{place}"],
+    ["alias-first", "{as} {canary}, {subject} {passive}{place}"],
+    ["alias-first-active", "{as} {canary}{place} staff {active} {subject}"],
+    ["object-fronted", "{subject} is whom staff {active} {as} {canary}{place}"],
+    ["place-between", "Staff {active} {subject}{place} {as} {canary}"],
+    ["job", "Listed {as} {canary}, she {active} {subject}{place}"],
+  ];
+  const TENSES: readonly (readonly [...Variant, passive: string])[] = [
+    ["past", "registered", "was registered"],
+    ["present", "lists", "is listed"],
+    ["progressive", "is registering", "is being registered"],
+    ["future", "will address", "will be addressed"],
+    ["perfect", "has signed", "has been signed"],
+  ];
+  const SUBJECTS: readonly Variant[] = [
+    ["patient", "the patient"],
+    ["relative", "her cousin"],
+    ["inpatient", "the new inpatient"],
+    ["practice", "the new inpatient practice"],
+    ["coordinator", "an outpatient services coordinator"],
+    ["outpatients", "two outpatients"],
+    ["surgeon", "the surgeon"],
+  ];
+  const PLACES: readonly Variant[] = [
+    ["no-place", ""],
+    ["at", " at the clinic"],
+    ["after", " after lunch"],
+    ["with", " with help from the nurse"],
+  ];
+  const JOINS: readonly Variant[] = [
+    ["and", " and"],
+    ["comma-then", ", and then"],
+    ["semicolon", ";"],
+    ["period", "."],
+    ["dash", " \u2014"],
+    ["quote", '", "'],
+  ];
+  const BREAKS: readonly Variant[] = [
+    ["space", " "],
+    ["lf", "\n"],
+    ["crlf", "\r\n"],
+    ["blank-line", "\n\n"],
+    ["tab", "\t"],
+  ];
+  const CANARIES: readonly Variant[] = [
+    ["plain", SECRET],
+    ["percent", "TEST%2DCANARY"],
+    ["double-percent", "TEST%252DCANARY"],
+    ["full-width", "ＴＥＳＴ－ＣＡＮＡＲＹ"],
+    ["html", "TEST&#45;CANARY"],
+    ["soft-hyphen", "TEST\u00ad-CANARY"],
+    ["link", `${LINK}report/7?q=TEST%2DCANARY`],
+  ];
+
+  const MAX_VARIANTS = 7;
+  const range = (length: number) => Array.from({ length }, (_, index) => index);
+
+  const buildPairwiseCells = () =>
+    range(MAX_VARIANTS * MAX_VARIANTS).map((index) => {
+      const first = Math.floor(index / MAX_VARIANTS);
+      const second = index % MAX_VARIANTS;
+      const pick = <T>(variants: readonly T[], dimension: number) =>
+        variants[
+          ((first + dimension * second) % MAX_VARIANTS) % variants.length
+        ];
+      const sentence = pick(SENTENCES, 0);
+      const tense = pick(TENSES, 1);
+      const subject = pick(SUBJECTS, 2);
+      const place = pick(PLACES, 3);
+      const join = pick(JOINS, 4);
+      const line = pick(BREAKS, 5);
+      const canary = pick(CANARIES, 6);
+      const clause = sentence[1]
+        .replace("{active}", tense[1])
+        .replace("{passive}", tense[2])
+        .replace("{subject}", subject[1])
+        .replace("{as}", index % 2 === 0 ? "under" : "as")
+        .replace("{place}", place[1])
+        .replace("{canary}", canary[1]);
+      return {
+        label: [sentence, tense, subject, place, join, line, canary]
+          .map(([label]) => label)
+          .join("/"),
+        cell: `${clause}${join[1]}${line[1]}repeat the breathing exercises`,
+      };
+    });
+
+  const GENERATED = CASE_FIELDS.flatMap((field) =>
+    buildPairwiseCells().map(({ label, cell }): PrivacyCase => ({
+      label: `${field}/${label}`,
+      field,
+      cell,
+      isBlocked: isSensitiveText(cell),
+    })),
+  );
+
+  const SCREENED = `After registering her under ${SECRET}, I watch as the inpatient groups with peers and practices breathing exercises`;
+  const NEWLINE_ALIAS = `${LINK}report/7?q=patient%20\ngoes%20by%20${SECRET}`;
+  const JOB_DESCRIPTIONS = [
+    "Listed as an outpatient services coordinator",
+    "Listed as a consultant, she helped an outpatient practice and offset the costs of expansion",
+  ];
+  const HAND_LABELLED: readonly PrivacyCase[] = [
+    {
+      label: "the ac-2 summary of the nurse",
+      field: "profile_summary",
+      cell: `After registering her under ${SECRET}, I helped the nurse and the new inpatient practice and repeat the breathing exercises`,
+      isBlocked: false,
+    },
+    {
+      label: "the ac-2 original summary",
+      field: "profile_summary",
+      cell: `After registering her under ${SECRET}, I help the new inpatient practice and repeat the breathing exercises`,
+      isBlocked: false,
+    },
+    {
+      label: "the ac-2 f-1 sentence as a summary",
+      field: "profile_summary",
+      cell: SCREENED,
+      isBlocked: true,
+    },
+    {
+      label: "the ac-2 f-1 sentence as a specialty",
+      field: "specialty",
+      cell: SCREENED,
+      isBlocked: true,
+    },
+    ...JOB_DESCRIPTIONS.map((cell, index): PrivacyCase => ({
+      label: `the ac-3 f-2 job description ${index + 1}`,
+      field: "profile_summary",
+      cell,
+      isBlocked: false,
+    })),
+    {
+      label: "the #478 split link as a source",
+      field: "research_source",
+      cell: NEWLINE_ALIAS,
+      isBlocked: false,
+    },
+    {
+      label: "the #478 split link as a summary",
+      field: "profile_summary",
+      cell: NEWLINE_ALIAS,
+      isBlocked: false,
+    },
+  ];
+
+  const toNumberedCase = (privacyCase: PrivacyCase, index: number) => {
+    const number = String(index + 1).padStart(3, "0");
+    return {
+      ...privacyCase,
+      id: `SYN-G${number}`,
+      npi: `0000001${number}`,
+      practice: `Generated Clinic ${number}`,
+      firm: `Generated Partners ${number}`,
+    };
+  };
+  const CASES = [...HAND_LABELLED, ...GENERATED].map(toNumberedCase);
+  type NumberedCase = (typeof CASES)[number];
+  const PINNED_CASES = CASES.slice(0, HAND_LABELLED.length);
+  const GENERATED_CASES = CASES.slice(HAND_LABELLED.length);
+  const ACCEPTED_CASES = CASES.filter(({ isBlocked }) => !isBlocked);
+  const BLOCKED_CASES = CASES.filter(({ isBlocked }) => isBlocked);
+
+  const FIXTURE_SHEETS = readFixtures();
+  const WORKBOOK: Sheets = {
+    ...FIXTURE_SHEETS,
+    prospects: [
+      ...FIXTURE_SHEETS.prospects,
+      ...CASES.map(({ id, npi, practice, field, cell }) => {
+        const cells: Record<string, string> = {
+          prospect_id: id,
+          npi,
+          provider_name: "Synthetic Generated",
+          facility_name: practice,
+          city: "Testville",
+          state: "MA",
+          specialty: "Surgery",
+          lead_score: "50",
+          do_not_contact: "No",
+          research_source: "Synthetic directory",
+          ...(field === "profile_summary" ? {} : { [field]: cell }),
+        };
+        return FIXTURE_SHEETS.prospects[0].map((header) => cells[header] ?? "");
+      }),
+    ],
+    working: [
+      ...FIXTURE_SHEETS.working,
+      ...CASES.map(({ id }, index) => [id, String(index + 10), "", ""]),
+    ],
+    profiles: [
+      ...FIXTURE_SHEETS.profiles,
+      ...CASES.filter(({ field }) => field === "profile_summary").map(
+        ({ id, cell }) => [id, cell, ""],
+      ),
+    ],
+    firmLinks: [
+      ...FIXTURE_SHEETS.firmLinks,
+      ...CASES.map(({ id, firm }) => [id, firm, "RCM"]),
+    ],
+  };
+
+  const decodePercent = (text: string) =>
+    text.replace(/(?:%[\da-f]{2})+/gi, (codes) => {
+      try {
+        return decodeURIComponent(codes);
+      } catch {
+        return codes;
+      }
+    });
+
+  const leaksCanary = (text: string) =>
+    range(10)
+      .reduce(decodePercent, text.normalize("NFKC"))
+      .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^a-z]/g, "")
+      .includes("testcanary");
+
+  const listLeaks = (artifacts: Record<string, string>) =>
+    Object.keys(artifacts).filter((name) => leaksCanary(artifacts[name]));
+
+  const parseRecords = (csv: string) =>
+    Papa.parse<Record<string, string>>(csv.trim(), { header: true }).data;
+
+  const captureOutputSilently = async <T>(work: () => T | Promise<T>) => {
+    const printed: string[] = [];
+    const record = (...values: unknown[]) => {
+      printed.push(values.map(String).join(" "));
+      return true;
+    };
+    const spies = [
+      ...(["debug", "error", "info", "log", "warn"] as const).map((method) =>
+        vi.spyOn(console, method).mockImplementation(record),
+      ),
+      vi.spyOn(process.stdout, "write").mockImplementation(record),
+      vi.spyOn(process.stderr, "write").mockImplementation(record),
+    ];
+    try {
+      return { value: await work(), printed: printed.join("\n") };
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  };
+
+  let sharedRoot: string;
+
+  const convertWorkbook = async (name: string) => {
+    const from = path.join(sharedRoot, name, "in");
+    const to = path.join(sharedRoot, name, "out");
+    fs.mkdirSync(from, { recursive: true });
+    for (const key of FILE_KEYS) {
+      fs.writeFileSync(path.join(from, nameOf(key)), toCsv(WORKBOOK[key]));
+    }
+    const { value: result, printed } = await captureOutputSilently(() =>
+      convertProviderExports({ inputDir: from, outputDir: to }),
+    );
+    const master = readOutput("master", to);
+    const working = readOutput("working", to);
+    return {
+      from,
+      paths: {
+        master: path.join(to, "master.csv"),
+        working: path.join(to, "working.csv"),
+      },
+      result,
+      master,
+      working,
+      records: new Map(
+        parseRecords(master).map((record) => [record["Prospect ID"], record]),
+      ),
+      artifacts: { master, working, result: JSON.stringify(result), printed },
+    };
+  };
+
+  let workbook: Awaited<ReturnType<typeof convertWorkbook>>;
+
+  beforeAll(async () => {
+    sharedRoot = fs.mkdtempSync(path.join(tmpdir(), "default-blank-"));
+    workbook = await convertWorkbook("first");
+  }, 60_000);
+
+  afterAll(() => fs.rmSync(sharedRoot, { recursive: true }));
+
+  const FIELD_OUTCOMES = {
+    profile_summary: {
+      header: "Sales Profile",
+      code: "summary_pending_review",
+    },
+    specialty: {
+      header: "Specialty",
+      code: "specialty_pending_review",
+    },
+    research_source: {
+      header: "Research Source",
+      code: "source_pending_review",
+    },
+  } as const;
+
+  const listReferences = (id: string) =>
+    [
+      ...workbook.result.summaryPendingReview,
+      ...workbook.result.specialtyPendingReview,
+      ...workbook.result.sourcePendingReview,
+    ].filter(({ prospectId }) => prospectId === id);
+
+  const listHolds = ({ id }: NumberedCase) =>
+    workbook.result.held.flatMap(({ file, row, codes }) =>
+      WORKBOOK[file][row - 1][0] === id ? [{ file, codes }] : [],
+    );
+
+  const expectAccepted = (privacyCase: NumberedCase) => {
+    const { id, npi, practice, firm, field, cell } = privacyCase;
+    const record = workbook.records.get(id) ?? {};
+    const { header } = FIELD_OUTCOMES[field];
+    const readCell =
+      field === "research_source"
+        ? cell.replaceAll("\r\n", "\n")
+        : collapseSpaces(cell);
+
+    expect(record[header] === "").toBe(true);
+    expect(leaksCanary(JSON.stringify([record, listReferences(id)]))).toBe(
+      false,
+    );
+    expect(record).toEqual({
+      ...Object.fromEntries(
+        SOURCE_MAPPING.master.map((column) => [column.header, ""]),
+      ),
+      "Prospect ID": id,
+      "First Name": "Synthetic",
+      "Last Name": "Generated",
+      NPI: npi,
+      "Practice Name": practice,
+      "Practice City": "Testville",
+      "Practice State": "MA",
+      "Research Score": "50",
+      "RCM Firm": firm,
+      "Do Not Contact": "No",
+      Specialty: field === "specialty" ? "" : "Surgery",
+      "Research Source":
+        field === "research_source" ? "" : "Synthetic directory",
+    });
+    expect(workbook.result.resolved.accepted).toContain(id);
+    expect(
+      workbook.result.resolved.working.some(({ sourceId }) => sourceId === id),
+    ).toBe(true);
+    expect(listReferences(id)).toEqual([
+      { prospectId: id, field, digest: sha256(readCell) },
+    ]);
+    expect(listHolds(privacyCase)).toEqual([]);
+  };
+
+  const expectBlocked = (privacyCase: NumberedCase) => {
+    const { id, firm } = privacyCase;
+    expect(listHolds(privacyCase)).toEqual([
+      { file: "prospects", codes: ["sensitive_text"] },
+      { file: "working", codes: ["held_prospect"] },
+    ]);
+    const written = workbook.master + workbook.working;
+    expect(written.includes(id)).toBe(false);
+    expect(written.includes(firm)).toBe(false);
+    expect(workbook.result.resolved.accepted).not.toContain(id);
+    expect(listReferences(id).length).toBe(0);
+  };
+
+  const expectOutcome = (privacyCase: NumberedCase) =>
+    (privacyCase.isBlocked ? expectBlocked : expectAccepted)(privacyCase);
+
+  it.each(PINNED_CASES)("pins $label, blocked: $isBlocked", expectOutcome);
+
+  it.each(GENERATED_CASES)(
+    "gives $label its outcome, blocked: $isBlocked",
+    expectOutcome,
+  );
+
+  it("generates both outcomes for each field, each with a readable canary", () => {
+    for (const field of CASE_FIELDS) {
+      const ofField = GENERATED_CASES.filter((item) => item.field === field);
+      const blocked = ofField.filter(({ isBlocked }) => isBlocked);
+      expect(blocked.length).toBeGreaterThanOrEqual(10);
+      expect(ofField.length - blocked.length).toBeGreaterThanOrEqual(10);
+    }
+    const unreadable = GENERATED_CASES.filter(({ cell }) => !leaksCanary(cell));
+    expect(unreadable.map(({ label }) => label)).toEqual([]);
+  });
+
+  it("generates every pair of two variants", () => {
+    const labels = buildPairwiseCells().map(({ label }) => label.split("/"));
+    const dimensions = [
+      SENTENCES,
+      TENSES,
+      SUBJECTS,
+      PLACES,
+      JOINS,
+      BREAKS,
+      CANARIES,
+    ];
+
+    dimensions.forEach((first, a) =>
+      dimensions.slice(a + 1).forEach((second, offset) => {
+        const pairs = labels.map((parts) => parts[a] + parts[a + 1 + offset]);
+        expect(new Set(pairs).size).toBe(first.length * second.length);
+      }),
+    );
+  });
+
+  it("the screen still holds the f-1 sentence and passes the f-2 ones", () => {
+    expect(isSensitiveText(SCREENED)).toBe(true);
+    expect(JOB_DESCRIPTIONS.map(isSensitiveText)).toEqual([false, false]);
+  });
+
+  it("keeps the canary out of both CSVs, the evidence and the logs", () => {
+    expect(listLeaks(workbook.artifacts)).toEqual([]);
+  });
+
+  it("counts each flag and leaves the fixture prospects as they were", () => {
+    const fixture = convert();
+    const isGenerated = (id: string) => id.startsWith("SYN-G");
+
+    const { result } = workbook;
+
+    for (const field of CASE_FIELDS) {
+      const { code } = FIELD_OUTCOMES[field];
+      const flagged = ACCEPTED_CASES.filter((item) => item.field === field);
+      expect(result.exceptions.prospects[code]).toBe(
+        flagged.length + (fixture.exceptions.prospects[code] ?? 0),
+      );
+    }
+    expect(result.resolved.accepted.filter((id) => !isGenerated(id))).toEqual(
+      fixture.resolved.accepted,
+    );
+    expect(
+      result.held.filter(
+        ({ file, row }) => !isGenerated(WORKBOOK[file][row - 1][0]),
+      ),
+    ).toEqual(fixture.held);
+  });
+
+  it("prints no canary, ID or digest of a reference from the command", () => {
+    const { status, stdout, stderr } = runCli(workbook.from);
+
+    expect(status).toBe(0);
+    expect(listLeaks({ stdout, stderr })).toEqual([]);
+    expect((stdout + stderr).includes("SYN-G")).toBe(false);
+    expect(
+      CASES.flatMap(({ id }) => listReferences(id)).filter((reference) =>
+        (stdout + stderr).includes(reference.digest),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each<[string, (csv: string) => Uint8Array]>([
+    ["CRLF", (csv) => Buffer.from(csv.replace(/\r?\n/g, "\r\n"))],
+    ["a byte order mark", (csv) => Buffer.from(`\ufeff${csv}`)],
+  ])("gives the same result for files with %s", (_, encode) => {
+    for (const key of FILE_KEYS) {
+      writeInput(key, encode(toCsv(WORKBOOK[key])));
+    }
+
+    const { digests, ...result } = convert();
+
+    const { digests: firstDigests, ...first } = workbook.result;
+    expect(digests.outputs).toEqual(firstDigests.outputs);
+    expect(JSON.stringify(result) === JSON.stringify(first)).toBe(true);
+  });
+
+  it("refuses UTF-16 files without a canary in the message", () => {
+    for (const key of FILE_KEYS) {
+      writeInput(key, Buffer.from(`\ufeff${toCsv(WORKBOOK[key])}`, "utf16le"));
+    }
+
+    const error = catchError(convert);
+
+    expect(error.code).toBe("invalid_encoding");
+    expect(leaksCanary(`${error.message}${error.stack}`)).toBe(false);
+    expect(fs.existsSync(outputDir)).toBe(false);
+  });
+
+  it("fails when the source check is bypassed", async () => {
+    vi.mocked(readSourceReference).mockImplementation(collapseSpaces);
+    let bypassed: typeof workbook;
+    try {
+      bypassed = await convertWorkbook("bypassed");
+    } finally {
+      vi.mocked(readSourceReference).mockReset();
+    }
+
+    expect(listLeaks(bypassed.artifacts)).toEqual(["master"]);
+    const copied = ACCEPTED_CASES.filter(({ id }) =>
+      leaksCanary(bypassed.records.get(id)?.["Research Source"] ?? ""),
+    );
+    expect(copied.map(({ label }) => label)).toEqual(
+      ACCEPTED_CASES.filter(({ field }) => field === "research_source").map(
+        ({ label }) => label,
+      ),
+    );
+    expect(readSourceReference(SECRET) === null).toBe(true);
+  });
+
+  describe("in the CRM", () => {
+    const SCOPE = { source: "workbook", fixtureRunId: null };
+    const APPLY_CALL = "public.apply_import_batch($1::jsonb)";
+    const SUMMARY_CASES = ACCEPTED_CASES.filter(
+      ({ field }) => field === "profile_summary",
+    );
+
+    type Paths = typeof workbook.paths;
+    type Batch = { prospects: { source_id: string; sales_profile: unknown }[] };
+
+    let template: PGliteInterface;
+    let database: PGliteInterface;
+
+    beforeAll(async () => {
+      template = await createTestDatabase();
+    }, 60_000);
+
+    afterAll(() => template.close());
+
+    beforeEach(async () => {
+      database = await template.clone();
+    }, 30_000);
+
+    afterEach(() => database.close());
+
+    const asServiceRole = async <T>(work: () => Promise<T>) => {
+      await database.exec("set role service_role");
+      try {
+        return await work();
+      } finally {
+        await database.exec("reset role");
+      }
+    };
+
+    const applyWorkbook = async (paths: Paths) => {
+      const { accepted, working } = resolveImport(parseExports(paths), {
+        contacts: [],
+        companies: [],
+      });
+      const batches: string[] = [];
+      const connection: Connection = {
+        query: (sql, params) => {
+          if (sql.includes(APPLY_CALL)) batches.push(params?.[0] as string);
+          return database.query(sql, params);
+        },
+      };
+      const input = {
+        paths,
+        expected: {
+          prospects: accepted.length,
+          working: working.length,
+          suppressed: 1,
+          missingNpi: 1,
+        },
+        connection,
+        scope: SCOPE,
+      };
+      const { value, printed } = await captureOutputSilently(async () => {
+        const preview = await previewImport(input);
+        const applied = await asServiceRole(() =>
+          applyImport({
+            ...input,
+            approval: {
+              inputDigest: digestExports(paths),
+              decisionDigest: preview.decisionDigest,
+              approvedBy: "operator-1",
+            },
+          }),
+        );
+        return { preview, applied };
+      });
+      const { preview, applied } = value;
+      return {
+        applied,
+        batches,
+        artifacts: {
+          preview: JSON.stringify(preview),
+          applied: JSON.stringify(applied),
+          batches: batches.join("\n"),
+          printed,
+        },
+      };
+    };
+
+    const readStored = async () => {
+      const { rows } = await database.query<{
+        id: string;
+        title: string | null;
+        hasProfile: boolean;
+      }>(`
+        select origin.source_id as id, contact.title,
+          research.sales_profile is not null as "hasProfile"
+        from public.contact_sources origin
+        join public.contacts contact on contact.id = origin.contact_id
+        join public.contact_research research on research.contact_id = contact.id
+        order by origin.source_id`);
+      return rows;
+    };
+
+    const listLeakingTables = async () => {
+      const { rows } = await database.query<{ name: string }>(`
+        select format('%I.%I', schemaname, tablename) as name
+        from pg_tables where schemaname not in ('pg_catalog', 'information_schema')`);
+      const found: string[] = [];
+      for (const { name } of rows) {
+        const { rows: items } = await database.query<{ text: string }>(
+          `select item::text as text from ${name} item`,
+        );
+        if (items.some(({ text }) => leaksCanary(text))) found.push(name);
+      }
+      return found;
+    };
+
+    const expectStoredOutcomes = async () => {
+      const stored = await readStored();
+      const storedById = new Map(stored.map((row) => [row.id, row]));
+      expect(stored.map(({ id }) => id)).toEqual(
+        workbook.result.resolved.accepted.toSorted(),
+      );
+      expect(stored.some(({ hasProfile }) => hasProfile)).toBe(false);
+      expect(BLOCKED_CASES.some(({ id }) => storedById.has(id))).toBe(false);
+      const unexpected = ACCEPTED_CASES.filter(({ id, field }) => {
+        const title = field === "specialty" ? null : "Surgery";
+        return storedById.get(id)?.title !== title;
+      });
+      expect(unexpected.map(({ label }) => label)).toEqual([]);
+      expect(await listLeakingTables()).toEqual([]);
+      return stored;
+    };
+
+    it("replays the converted workbook with the same blank, flagged and blocked outcomes", async () => {
+      const again = await convertWorkbook("again");
+      expect(
+        JSON.stringify(again.result) === JSON.stringify(workbook.result),
+      ).toBe(true);
+
+      const first = await applyWorkbook(workbook.paths);
+      const firstStored = await expectStoredOutcomes();
+      const replay = await applyWorkbook(again.paths);
+      const replayStored = await expectStoredOutcomes();
+
+      expect(first.applied.replayed).toBe(false);
+      expect(replay.applied).toMatchObject({
+        batchId: first.applied.batchId,
+        replayed: true,
+      });
+      expect(replay.batches).toEqual([]);
+      expect(replayStored).toEqual(firstStored);
+      expect(listLeaks(first.artifacts)).toEqual([]);
+      expect(listLeaks(replay.artifacts)).toEqual([]);
+    }, 60_000);
+
+    it("fails when a raw summary is copied, and no import or replay path stores it", async () => {
+      const summaries = new Map(
+        SUMMARY_CASES.map(({ id, cell }) => [id, collapseSpaces(cell)]),
+      );
+      const master = Papa.unparse(
+        parseRecords(workbook.master).map((record) => ({
+          ...record,
+          "Sales Profile": summaries.get(record["Prospect ID"]) ?? "",
+        })),
+      );
+      const paths = { ...workbook.paths, master: path.join(root, "raw.csv") };
+      fs.writeFileSync(paths.master, master);
+      expect(listLeaks({ ...workbook.artifacts, master })).toEqual(["master"]);
+      const staged = parseExports(paths).master.filter(
+        ({ values }) => values.salesProfile !== null,
+      );
+      expect(staged).toHaveLength(SUMMARY_CASES.length);
+
+      for (const isReplay of [false, true]) {
+        const { applied, artifacts } = await applyWorkbook(paths);
+        expect(applied.replayed).toBe(isReplay);
+        expect(listLeaks(artifacts)).toEqual([]);
+        await expectStoredOutcomes();
+      }
+    }, 60_000);
+
+    it("stores no summary from a direct call or replay of the batch function", async () => {
+      const { batches } = await applyWorkbook(workbook.paths);
+      await database.close();
+      database = await template.clone();
+      const batch: Batch = JSON.parse(batches[0]);
+      const summaries = new Map(
+        SUMMARY_CASES.map(({ id, cell }) => [id, cell]),
+      );
+      const withSummaries = JSON.stringify({
+        ...batch,
+        prospects: batch.prospects.map((prospect) => ({
+          ...prospect,
+          sales_profile: summaries.get(prospect.source_id) ?? null,
+        })),
+      });
+      expect(leaksCanary(withSummaries)).toBe(true);
+
+      for (const isReplay of [false, true]) {
+        const { rows } = await asServiceRole(() =>
+          database.query(`select replayed from ${APPLY_CALL}`, [withSummaries]),
+        );
+        expect(rows).toEqual([{ replayed: isReplay }]);
+        await expectStoredOutcomes();
+      }
+    }, 60_000);
   });
 });

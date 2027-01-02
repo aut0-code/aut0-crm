@@ -1,13 +1,27 @@
 import { z } from "../_vendor/esm/zod.js";
-import { removeContactDetails, timestamp } from "./assistantText.ts";
-import { MAX_SUMMARY_LENGTH } from "./salesPrivacy.ts";
+import {
+  findUnverified,
+  listStrings,
+  removeContactDetails,
+  timestamp,
+} from "./assistantText.ts";
+import {
+  BULK_MAIL_WORDING,
+  findTextReasons,
+  hasVisibleText,
+  MAX_SUMMARY_LENGTH,
+} from "./salesPrivacy.ts";
 
+const MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+const API_VERSION = "2026-10-21";
 const DEFAULT_MODEL = "claude-sonnet-5-6";
 const DEFAULT_DAILY_LIMIT = 50;
+const ATTEMPT_TIMEOUT_MS = 30_000;
 // Thinking cannot be turned off on the default model and counts toward this cap.
 const MAX_TOKENS = 4096;
 const MAX_FIELD_LENGTH = 200;
 const MAX_ACTIVITIES = 3;
+const TOO_MANY_REQUESTS = 429;
 
 export const ASSISTANT_TASKS = [
   "email_draft",
@@ -68,6 +82,25 @@ export const AssistantInput = z.discriminatedUnion("task", [
 ]);
 export type AssistantInput = z.infer<typeof AssistantInput>;
 
+const visibleText = (maxLength: number) =>
+  z.string().trim().max(maxLength).refine(hasVisibleText);
+const body = visibleText(2000);
+const listItem = visibleText(200);
+
+const OUTPUT_SCHEMAS = {
+  email_draft: z.strictObject({
+    subject: visibleText(150).regex(/^[^\r\n]*$/),
+    body,
+  }),
+  meeting_brief: z.strictObject({
+    summary: visibleText(800),
+    talking_points: z.array(listItem).max(5),
+    open_questions: z.array(listItem).max(3),
+  }),
+  reply_suggestion: z.strictObject({ body }),
+} as const satisfies Record<AssistantTask, z.ZodType>;
+export type AssistantOutput = z.infer<(typeof OUTPUT_SCHEMAS)[AssistantTask]>;
+
 const TEXT = { type: "string" };
 const TEXT_LIST = { type: "array", items: TEXT };
 const objectFormat = (properties: Record<string, object>) => ({
@@ -81,7 +114,7 @@ const objectFormat = (properties: Record<string, object>) => ({
 });
 
 // Structured outputs reject maxLength and maxItems, so the prompts state the
-// limits.
+// limits and OUTPUT_SCHEMAS enforces them.
 const OUTPUT_FORMATS: Record<AssistantTask, object> = {
   email_draft: objectFormat({ subject: TEXT, body: TEXT }),
   meeting_brief: objectFormat({
@@ -109,6 +142,36 @@ ${RULES}`,
 Keep the body under 1200 characters.
 ${RULES}`,
 };
+
+export type AssistantUsage = { inputTokens: number; outputTokens: number };
+type UpstreamErrorCode = "assistant_timeout" | "assistant_upstream_error";
+type OutputErrorCode =
+  "assistant_refused" | "assistant_invalid_output" | "assistant_output_refused";
+export type AssistantErrorCode =
+  | "assistant_off"
+  | "assistant_invalid_input"
+  | UpstreamErrorCode
+  | OutputErrorCode;
+
+type AcceptedOutput = {
+  ok: true;
+  output: AssistantOutput;
+  needsCheck: boolean;
+  unverified: string[];
+};
+type CheckedOutput = AcceptedOutput | { ok: false; code: OutputErrorCode };
+export type AssistantResult = (
+  AcceptedOutput | { ok: false; code: AssistantErrorCode }
+) & { usage: AssistantUsage; attempts: number };
+
+type Answer = {
+  kind: "answer";
+  stopReason: string | null;
+  text: string;
+  usage: AssistantUsage;
+};
+type Attempt =
+  Answer | { kind: "error"; code: UpstreamErrorCode; canRetry: boolean };
 
 const readDailyLimit = (value: string | undefined): number => {
   const limit = Number(value?.trim());
@@ -151,4 +214,154 @@ export const buildRequest = (
     ],
     output_config: { effort: "low", format: OUTPUT_FORMATS[task] },
   };
+};
+
+const messageSchema = z.object({
+  stop_reason: z.string().nullable(),
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+  usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }),
+});
+
+const upstreamError = (canRetry: boolean): Attempt => ({
+  kind: "error",
+  code: "assistant_upstream_error",
+  canRetry,
+});
+
+const readMessage = (message: unknown): Attempt => {
+  const parsed = messageSchema.safeParse(message);
+  if (!parsed.success) return upstreamError(false);
+  const { stop_reason, content, usage } = parsed.data;
+  return {
+    kind: "answer",
+    stopReason: stop_reason,
+    text: content.findLast(({ type }) => type === "text")?.text ?? "",
+    usage: {
+      inputTokens: usage.input_tokens,
+      outputTokens: usage.output_tokens,
+    },
+  };
+};
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+type ProviderOptions = {
+  apiKey: string;
+  fetch: typeof globalThis.fetch;
+  timeoutMs: number;
+};
+
+const post = async (
+  request: object,
+  { apiKey, fetch }: ProviderOptions,
+  signal: AbortSignal,
+): Promise<Attempt> => {
+  try {
+    const response = await fetch(MESSAGES_URL, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": API_VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(request),
+      signal,
+    });
+    const { ok, status } = response;
+    return ok
+      ? readMessage(parseJson(await response.text()))
+      : upstreamError(status === TOO_MANY_REQUESTS || status >= 500);
+  } catch {
+    return upstreamError(true);
+  }
+};
+
+const postWithin = async (
+  request: object,
+  options: ProviderOptions,
+): Promise<Attempt> => {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<Attempt>((resolve) => {
+    timer = setTimeout(() => {
+      resolve({ kind: "error", code: "assistant_timeout", canRetry: true });
+      controller.abort();
+    }, options.timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      post(request, options, controller.signal),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const postWithRetry = async (
+  request: object,
+  options: ProviderOptions,
+): Promise<{ attempt: Attempt; attempts: number }> => {
+  const attempt = await postWithin(request, options);
+  return attempt.kind === "error" && attempt.canRetry
+    ? { attempt: await postWithin(request, options), attempts: 2 }
+    : { attempt, attempts: 1 };
+};
+
+const isForbiddenInDraft = (pattern: RegExp): boolean =>
+  pattern !== BULK_MAIL_WORDING;
+const isRefusedText = (text: string): boolean =>
+  findTextReasons(text, isForbiddenInDraft).length > 0;
+
+const checkOutput = (
+  { task, ...data }: AssistantInput,
+  { stopReason, text }: Answer,
+): CheckedOutput => {
+  if (stopReason === "refusal") return { ok: false, code: "assistant_refused" };
+  const parsed = OUTPUT_SCHEMAS[task].safeParse(parseJson(text));
+  if (stopReason !== "end_turn" || !parsed.success) {
+    return { ok: false, code: "assistant_invalid_output" };
+  }
+  const output = parsed.data;
+  if (listStrings(output).some(isRefusedText)) {
+    return { ok: false, code: "assistant_output_refused" };
+  }
+  const unverified = findUnverified(output, data);
+  return { ok: true, output, needsCheck: unverified.length > 0, unverified };
+};
+
+const NO_USAGE: AssistantUsage = { inputTokens: 0, outputTokens: 0 };
+
+const notSent = (code: AssistantErrorCode): AssistantResult => ({
+  ok: false,
+  code,
+  usage: NO_USAGE,
+  attempts: 0,
+});
+
+export const generate = async (
+  config: AssistantConfig,
+  input: AssistantInput,
+  {
+    fetch = globalThis.fetch,
+    timeoutMs = ATTEMPT_TIMEOUT_MS,
+  }: Partial<Omit<ProviderOptions, "apiKey">> = {},
+): Promise<AssistantResult> => {
+  if (!config.enabled) return notSent("assistant_off");
+  const parsed = AssistantInput.safeParse(input);
+  if (!parsed.success) return notSent("assistant_invalid_input");
+
+  const { attempt, attempts } = await postWithRetry(
+    buildRequest(parsed.data, config),
+    { apiKey: config.apiKey, fetch, timeoutMs },
+  );
+  return attempt.kind === "error"
+    ? { ok: false, code: attempt.code, usage: NO_USAGE, attempts }
+    : { ...checkOutput(parsed.data, attempt), usage: attempt.usage, attempts };
 };
