@@ -18,7 +18,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const FIRST_RUN_PAST_MS = 30 * DAY_MS;
 const FIRST_RUN_AHEAD_MS = 90 * DAY_MS;
 const MAX_AHEAD_MS = 400 * DAY_MS;
-const UTC_OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+export const UTC_OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 // UTC+14, where a local time comes first. It stands in for a zone that is missing
 // or unknown, so that no meeting within the limit is dropped.
 const EARLIEST_TIME_ZONE = "Etc/GMT-14";
@@ -31,9 +31,7 @@ const LIST_PARAMS = {
   maxResults: "250",
   fields: `timeZone,nextPageToken,nextSyncToken,items(${EVENT_FIELDS})`,
 };
-const MAX_CURSOR_COLUMN_LENGTH = 1024;
-const SELECTION_KEY_PREFIX_LENGTH = 65;
-const MAX_TOKEN_LENGTH = MAX_CURSOR_COLUMN_LENGTH - SELECTION_KEY_PREFIX_LENGTH;
+const MAX_TOKEN_LENGTH = 1024;
 const CURSOR_CHARACTERS = /^[A-Za-z0-9._~+/=-]+$/;
 const FIRST_RUN_PAGE_TOKEN = /^(\d{13})\.(\d{13})\.(.+)$/;
 const QUOTA_REASONS = [
@@ -157,7 +155,7 @@ const toRetryAfterSeconds = (
   return Number.isNaN(seconds) ? undefined : Math.max(seconds, 0);
 };
 
-const isQuotaError = (body: string): boolean =>
+export const isQuotaError = (body: string): boolean =>
   parseJson(errorSchema, body)?.error.errors.some(({ reason }) =>
     QUOTA_REASONS.includes(reason),
   ) ?? false;

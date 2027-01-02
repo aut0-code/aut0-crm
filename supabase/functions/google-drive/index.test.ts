@@ -440,3 +440,460 @@ describe("google-drive requests", () => {
     );
   });
 });
+
+describe("crm_files", () => {
+  const RUNNER = "00000000-0000-4000-8000-000000009035";
+  const DISABLED = "00000000-0000-4000-8000-000000009036";
+  const NON_MEMBER = "00000000-0000-4000-8000-000000009037";
+  const RUN = "run-a";
+  const COMPANY = 101;
+  const OTHER_COMPANY = 102;
+  const RUN_COMPANY = 103;
+  const CONTACT = 201;
+  const KEPT_CONTACT = 202;
+  const LINKED_CONTACT = 203;
+  const OTHER_CONTACT = 204;
+  const RUN_CONTACT = 205;
+  const DEAL = 301;
+  const OTHER_DEAL = 302;
+  const FILE_ID = "synthetic-file-1";
+  const LINK = `https://docs.google.com/document/d/${FILE_ID}/edit?usp=drivesdk`;
+  const DOCUMENT = "application/vnd.google-apps.document";
+  const WORD =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  interface Attachment {
+    actor?: string;
+    account?: string;
+    company?: number;
+    deal?: number | null;
+    contact?: number | null;
+    fileId?: string | null;
+    name?: string | null;
+    mimeType?: string | null;
+    link?: string | null;
+  }
+
+  const attach = async ({
+    actor = RILEY,
+    account = RILEY_EMAIL,
+    company = COMPANY,
+    deal = null,
+    contact = null,
+    fileId = FILE_ID,
+    name = "Summit Ortho agreement",
+    mimeType = DOCUMENT,
+    link = LINK,
+  }: Attachment = {}) => {
+    const [file] = await query(
+      "select * from crm_private.attach_crm_file($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+      [
+        await salesIdOf(actor),
+        await toAccountId(account),
+        company,
+        deal,
+        contact,
+        fileId,
+        name,
+        mimeType,
+        link,
+      ],
+    );
+    return file;
+  };
+
+  const attempt = async (work: () => Promise<unknown>) => {
+    await database.exec("savepoint attempt");
+    const error = await work().then(
+      () => ({ code: "no error" }),
+      ({ code, message, detail, hint, where }) => ({
+        code,
+        message,
+        detail,
+        hint,
+        where,
+      }),
+    );
+    await database.exec("rollback to savepoint attempt");
+    return error;
+  };
+
+  const attemptSql = (sql: string) => attempt(() => database.exec(sql));
+
+  const become = async (role: string, userId?: string) => {
+    await database.exec("reset role");
+    await query("select set_config('request.jwt.claims', $1, true)", [
+      JSON.stringify({ role, sub: userId }),
+    ]);
+    await database.exec(`set local role ${role}`);
+  };
+
+  const filesSeenBy = async (userId: string) => {
+    await become("authenticated", userId);
+    const files = await query("select id from public.crm_files order by id");
+    await database.exec("reset role");
+    return files.map(({ id }) => id);
+  };
+
+  const contactOfFile = async () =>
+    (await query("select contact_id from public.crm_files"))[0].contact_id;
+
+  beforeEach(async () => {
+    await database.exec("begin");
+    await database.exec(`
+      insert into public.fixture_runs (run_id) values ('${RUN}');
+      insert into auth.users (id, email, is_sso_user) values
+        ('${RUNNER}', 'runner@example.invalid', true),
+        ('${DISABLED}', 'disabled@example.invalid', true),
+        ('${NON_MEMBER}', 'outsider@example.invalid', true);
+      delete from public.sales where user_id = '${NON_MEMBER}';
+      update public.sales set fixture_run_id = '${RUN}' where user_id = '${RUNNER}';
+      insert into public.companies (id, name, fixture_run_id) values
+        (${COMPANY}, 'Summit Ortho', null), (${OTHER_COMPANY}, 'Lakeside Spine', null),
+        (${RUN_COMPANY}, 'Run Practice', '${RUN}');
+      insert into public.contacts (id, last_name, company_id, fixture_run_id) values
+        (${CONTACT}, 'Provider', ${COMPANY}, null), (${KEPT_CONTACT}, 'Kept', ${OTHER_COMPANY}, null),
+        (${LINKED_CONTACT}, 'Linked', ${OTHER_COMPANY}, null), (${OTHER_CONTACT}, 'Other', ${OTHER_COMPANY}, null),
+        (${RUN_CONTACT}, 'Runner', ${RUN_COMPANY}, '${RUN}');
+      insert into public.contact_company_memberships (contact_id, company_id, role)
+      values (${LINKED_CONTACT}, ${COMPANY}, 'doctor');
+      insert into public.deals (id, name, company_id, stage) values
+        (${DEAL}, 'Pilot', ${COMPANY}, 'initial'), (${OTHER_DEAL}, 'Other pilot', ${OTHER_COMPANY}, 'initial');
+    `);
+    for (const [email, owner, run] of [
+      [RILEY_EMAIL, RILEY, null],
+      [SAM_EMAIL, SAM, null],
+      ["agent@example.invalid", AGENT, null],
+      ["disabled@example.invalid", DISABLED, null],
+      ["runner@example.invalid", RUNNER, RUN],
+    ] as const)
+      await query(
+        `insert into public.crm_google_accounts
+           (account_id, account_email, owner_sales_id, capabilities, status, connected_at, fixture_run_id)
+         values ($1, $2, $3, $4, 'connected', now(), $5)`,
+        [await toAccountId(email), email, await salesIdOf(owner), [DRIVE], run],
+      );
+  });
+
+  afterEach(() => database.exec("rollback"));
+
+  describe("attach_crm_file", () => {
+    it("stores the link for the person, account, company, deal and contact", async () => {
+      expect(await attach({ deal: DEAL, contact: CONTACT })).toMatchObject({
+        google_file_id: FILE_ID,
+        name: "Summit Ortho agreement",
+        mime_type: DOCUMENT,
+        web_view_link: LINK,
+        owner_account_id: await toAccountId(RILEY_EMAIL),
+        company_id: COMPANY,
+        deal_id: DEAL,
+        contact_id: CONTACT,
+        agreement_state: "none",
+        agreement_set_by_sales_id: null,
+        agreement_set_at: null,
+        attached_by_sales_id: await salesIdOf(RILEY),
+        attached_at: expect.any(Date),
+        fixture_run_id: null,
+      });
+      expect(
+        await attach({
+          actor: RUNNER,
+          account: "runner@example.invalid",
+          company: RUN_COMPANY,
+          contact: RUN_CONTACT,
+          link: `https://drive.google.com/file/d/${FILE_ID}/view`,
+        }),
+      ).toMatchObject({ fixture_run_id: RUN });
+    });
+
+    it("accepts a contact who belongs to the company through a membership", async () => {
+      expect(await attach({ contact: LINKED_CONTACT })).toMatchObject({
+        contact_id: LINKED_CONTACT,
+      });
+    });
+
+    it.each([
+      ["Signed agreement.PDF", "application/pdf", "Signed agreement"],
+      ["Offer brief.docx", WORD, "Offer brief"],
+      ["Office photo.jpeg", "IMAGE/JPEG", "Office photo"],
+      ["Patient name: Synthetic Person", DOCUMENT, "Document"],
+      ["Patient name: Synthetic Person.pdf", "application/pdf", "PDF"],
+      [
+        "Claim 20270101",
+        "application/vnd.google-apps.spreadsheet",
+        "Spreadsheet",
+      ],
+      [
+        "Claim 20270101",
+        "application/vnd.google-apps.presentation",
+        "Presentation",
+      ],
+      ["Claim 20270101", "application/vnd.google-apps.folder", "Folder"],
+      ["Claim 20270101", "video/mp4", "File"],
+      ["Agreement.pdf", WORD, "Document"],
+      ["Agreement.docx.pdf", "application/pdf", "PDF"],
+      ["Forwarded.eml", "message/rfc822", "File"],
+      ["Line\nbreak", DOCUMENT, "Document"],
+      ["n".repeat(201), DOCUMENT, "Document"],
+      [".pdf", "application/pdf", "PDF"],
+      [null, DOCUMENT, "Document"],
+    ])(
+      "stores the name %j of type %s as %s",
+      async (name, mimeType, stored) => {
+        expect(await attach({ name, mimeType })).toMatchObject({
+          name: stored,
+        });
+      },
+    );
+
+    it("keeps the agreement state, deal and contact when a file is attached again", async () => {
+      const first = await attach({ deal: DEAL, contact: CONTACT });
+      const samId = await salesIdOf(SAM);
+      await query(
+        "update public.crm_files set agreement_state = 'waiting', agreement_set_by_sales_id = $1, agreement_set_at = now()",
+        [samId],
+      );
+
+      const again = await attach({
+        actor: SAM,
+        account: SAM_EMAIL,
+        name: "Renamed agreement",
+      });
+
+      expect(again).toMatchObject({
+        id: first.id,
+        name: "Renamed agreement",
+        owner_account_id: await toAccountId(SAM_EMAIL),
+        attached_by_sales_id: samId,
+        deal_id: DEAL,
+        contact_id: CONTACT,
+        agreement_state: "waiting",
+        agreement_set_by_sales_id: samId,
+        agreement_set_at: expect.any(Date),
+      });
+      expect(await query("select id from public.crm_files")).toHaveLength(1);
+      expect(await attach({ company: OTHER_COMPANY })).not.toMatchObject({
+        id: first.id,
+      });
+    });
+
+    it("refuses an agent, a disabled member and an unknown member", async () => {
+      const forbidden = { code: "42501", hint: "crm_file_actor_forbidden" };
+      await query(
+        "update public.sales set disabled = true where user_id = $1",
+        [DISABLED],
+      );
+
+      for (const [actor, account] of [
+        [AGENT, "agent@example.invalid"],
+        [DISABLED, "disabled@example.invalid"],
+      ])
+        expect(await attempt(() => attach({ actor, account }))).toMatchObject(
+          forbidden,
+        );
+      await query(
+        `update auth.users set raw_app_meta_data = '{"actor_type": "agent"}' where id = $1`,
+        [RILEY],
+      );
+      expect(await attempt(() => attach())).toMatchObject(forbidden);
+      expect(
+        await attemptSql(
+          `select crm_private.attach_crm_file(-1, '', ${COMPANY}, null, null, '', '', '', '')`,
+        ),
+      ).toMatchObject(forbidden);
+    });
+
+    it("refuses an account that is not the person's own connected Drive account", async () => {
+      const forbidden = { code: "42501", hint: "crm_file_account_forbidden" };
+      const refusedAfter = async (change: string) => {
+        await database.exec("savepoint changed");
+        await database.exec(change);
+        expect(await attempt(() => attach())).toMatchObject(forbidden);
+        await database.exec("rollback to savepoint changed");
+      };
+
+      expect(await attempt(() => attach({ account: SAM_EMAIL }))).toMatchObject(
+        forbidden,
+      );
+      await refusedAfter(
+        "update public.crm_google_accounts set status = 'reconnect_needed', capabilities = '{}'",
+      );
+      await refusedAfter(
+        `update public.crm_google_accounts set capabilities = array['${GOOGLE_CAPABILITIES.read_mail}']`,
+      );
+      await refusedAfter(
+        `update public.crm_google_accounts set fixture_run_id = '${RUN}'`,
+      );
+      expect(await attempt(() => attach())).toEqual({ code: "no error" });
+    });
+
+    it("refuses a company, deal or contact outside the person's scope or the company", async () => {
+      const run = { actor: RUNNER, account: "runner@example.invalid" };
+      const company = { code: "P0002", hint: "crm_file_company_not_found" };
+      const deal = { code: "22023", hint: "crm_file_deal_invalid" };
+      const contact = { code: "22023", hint: "crm_file_contact_invalid" };
+
+      for (const [attachment, refusal] of [
+        [{ company: RUN_COMPANY }, company],
+        [{ company: 999 }, company],
+        [{ ...run, company: COMPANY }, company],
+        [{ deal: OTHER_DEAL }, deal],
+        [{ deal: 999 }, deal],
+        [{ contact: OTHER_CONTACT }, contact],
+        [{ contact: RUN_CONTACT }, contact],
+        [{ ...run, company: RUN_COMPANY, deal: DEAL }, deal],
+        [{ ...run, company: RUN_COMPANY, contact: CONTACT }, contact],
+      ] as const)
+        expect(await attempt(() => attach(attachment))).toMatchObject(refusal);
+    });
+
+    it.each([
+      ["another host", { link: "https://evil.example.invalid/SYNTH-SECRET" }],
+      [
+        "a lookalike host",
+        { link: "https://docs.google.com.evil.invalid/SYNTH-SECRET" },
+      ],
+      [
+        "a host behind user info",
+        { link: "https://docs.google.com@evil.invalid/SYNTH-SECRET" },
+      ],
+      ["a port", { link: "https://docs.google.com:8443/SYNTH-SECRET" }],
+      ["plain http", { link: "http://docs.google.com/SYNTH-SECRET" }],
+      ["a script link", { link: "javascript:SYNTH-SECRET" }],
+      ["a link with a space", { link: `${LINK} SYNTH-SECRET` }],
+      ["a link with a line break", { link: `${LINK}\nSYNTH-SECRET` }],
+      ["a link with a backslash", { link: `${LINK}\\SYNTH-SECRET` }],
+      ["a link without a path", { link: "https://drive.google.com/" }],
+      ["an oversized link", { link: LINK.padEnd(1201, "x") }],
+      ["no link", { link: null }],
+      ["a malformed file ID", { fileId: "SYNTH-SECRET/../x" }],
+      ["no file ID", { fileId: null }],
+      ["a malformed type", { mimeType: "SYNTH-SECRET" }],
+      ["no type", { mimeType: null }],
+    ] satisfies [string, Attachment][])(
+      "refuses %s without repeating the row",
+      async (_name, attachment) => {
+        const error = await attempt(() =>
+          attach({ name: "Row marker", ...attachment }),
+        );
+
+        expect(error).toMatchObject({
+          code: "22023",
+          message: "invalid crm file row",
+          hint: "crm_file_invalid",
+        });
+        expect(JSON.stringify(error)).not.toMatch(
+          /SYNTH-SECRET|Row marker|docs\.google|drive\.google/i,
+        );
+      },
+    );
+  });
+
+  it("refuses a sensitive name or a partial agreement on the table itself", async () => {
+    await attach();
+
+    for (const change of [
+      "name = 'Patient name: Synthetic Person'",
+      "name = 'Agreement.pdf'",
+      "name = E'Line\\nbreak'",
+      "web_view_link = 'https://example.invalid/file'",
+      "agreement_state = 'lost', agreement_set_at = now()",
+      "agreement_state = 'signed'",
+      "agreement_set_at = now()",
+    ])
+      expect(
+        await attemptSql(`update public.crm_files set ${change}`),
+      ).toMatchObject({ code: "23514" });
+  });
+
+  it("shows a member only the files of their own fixture scope", async () => {
+    const file = await attach();
+    const runFile = await attach({
+      actor: RUNNER,
+      account: "runner@example.invalid",
+      company: RUN_COMPANY,
+    });
+    await query("update public.sales set disabled = true where user_id = $1", [
+      DISABLED,
+    ]);
+
+    expect(await filesSeenBy(SAM)).toEqual([file.id]);
+    expect(await filesSeenBy(RUNNER)).toEqual([runFile.id]);
+    expect(await filesSeenBy(DISABLED)).toEqual([]);
+    expect(await filesSeenBy(NON_MEMBER)).toEqual([]);
+    await become("anon");
+    expect(await attemptSql("select id from public.crm_files")).toMatchObject({
+      code: "42501",
+    });
+    await become("service_role");
+    expect(
+      await query("select fixture_run_id from public.crm_files order by 1"),
+    ).toEqual([{ fixture_run_id: RUN }, { fixture_run_id: null }]);
+    expect(await attemptSql("select name from public.crm_files")).toMatchObject(
+      { code: "42501" },
+    );
+  });
+
+  it.each(["anon", "authenticated", "service_role"])(
+    "gives %s no way to write a file link",
+    async (role) => {
+      await attach();
+      await become(role, role === "authenticated" ? RILEY : undefined);
+
+      for (const write of [
+        "insert into public.crm_files default values",
+        "update public.crm_files set agreement_state = 'none'",
+        "delete from public.crm_files",
+        "truncate public.crm_files",
+        "select nextval('public.crm_files_id_seq')",
+        `select crm_private.attach_crm_file(1, '', ${COMPANY}, null, null, '', '', '', '')`,
+      ])
+        expect({ write, ...(await attemptSql(write)) }).toMatchObject({
+          write,
+          code: "42501",
+          message: expect.stringMatching(/^permission denied/),
+        });
+    },
+  );
+
+  describe("merging contacts", () => {
+    const move = (loser: number, winner: number) =>
+      `select crm_private.move_crm_files(${loser}, ${winner})`;
+
+    it.each([
+      ["authenticated", SAM],
+      ["service_role", undefined],
+    ])("moves the file to the kept contact as %s", async (role, userId) => {
+      await attach({ contact: CONTACT });
+      await become(role, userId);
+
+      await database.exec(
+        `select public.merge_contacts(${CONTACT}, ${KEPT_CONTACT})`,
+      );
+
+      await database.exec("reset role");
+      expect(await contactOfFile()).toBe(KEPT_CONTACT);
+    });
+
+    it("refuses a caller outside the contacts' scope and ignores a contact merged with itself", async () => {
+      await attach({ contact: CONTACT });
+
+      for (const [role, userId, loser, winner] of [
+        ["authenticated", SAM, CONTACT, RUN_CONTACT],
+        ["authenticated", RUNNER, CONTACT, KEPT_CONTACT],
+        ["authenticated", NON_MEMBER, CONTACT, CONTACT],
+        ["service_role", undefined, CONTACT, RUN_CONTACT],
+        ["anon", undefined, CONTACT, CONTACT],
+      ] as const) {
+        await become(role, userId);
+        expect(await attemptSql(move(loser, winner))).toMatchObject({
+          code: "42501",
+        });
+      }
+      await become("authenticated", SAM);
+      await database.exec(move(CONTACT, CONTACT));
+      await database.exec("reset role");
+      expect(await contactOfFile()).toBe(CONTACT);
+    });
+  });
+});
