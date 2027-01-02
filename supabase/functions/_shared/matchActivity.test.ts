@@ -55,6 +55,12 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Sales June 09. 11. 1990",
   "Sales June 09 11 1990",
   "Sales June 09, 11, 1990",
+  "Sales June 09 11:30 03",
+  "Sales June 09, 2027 03",
+  "Sales June 09 3pm 11",
+  "Sales June 09 3pm11",
+  "Sales June 09, 2027\u00bd",
+  "Sales June 09 \uff11\uff11 \uff11\uff19\uff19\uff10",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
@@ -78,6 +84,9 @@ const SALES_SUBJECTS = [
   "PTO policy and PTAN setup",
   "Our PTO policy",
   "Pricing review on 12 Sept",
+  "Pricing review on April 12, 2027",
+  "Demo June 1, 3pm PT",
+  "Demo June 1 15:30 PT",
   "NeoBank pricing for 2027",
   "Subscription options for Q1",
   "Description of our options",

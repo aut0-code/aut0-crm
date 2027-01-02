@@ -993,6 +993,16 @@ const UNLISTED_LABELS = [
   "Outpatient billing, April 12",
   "Demo June 32",
   "Demo June 0",
+  "Follow-up: Deck April 12. 03. 1990",
+  "Sales June 09. 11. 1990",
+  "Sales June 09 11 1990",
+  "Sales June 09, 11, 1990",
+  "Sales June 09 11:30 03",
+  "Sales June 09, 2027 03",
+  "Sales June 09 3pm 11",
+  "Sales June 09 3pm11",
+  "Sales June 09, 2027\u00bd",
+  "Sales June 09 \uff11\uff11 \uff11\uff19\uff19\uff10",
 ];
 
 const SALES_SUBJECTS = [
