@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import Papa from "papaparse";
 import { type Sheet, SOURCE_MAPPING, TEXT_REMOVED_HEADER } from "./columns.ts";
@@ -179,7 +185,10 @@ type ErrorCode =
   | "duplicate_column"
   | "unknown_column"
   | "input_changed"
-  | "output_exists";
+  | "output_exists"
+  | "output_not_separate"
+  | "evidence_not_separate"
+  | "unwritable_output";
 
 /** A refusal that names a file and position, and never a cell value. */
 export class ProviderExportError extends Error {
@@ -201,6 +210,7 @@ type HoldCode =
   | "unrepresentable_link"
   | "quarantined"
   | "shared_npi"
+  | "suppression_conflict"
   | "sensitive_text"
   | "unreviewed_text"
   | "unverifiable_channel"
@@ -221,7 +231,8 @@ type SourceRow = {
   failedSourceDigest: string | null;
 };
 
-type RowEvent = { file: FileKey; code: string };
+type CodeCount = { file: FileKey; code: string };
+type RowEvent = CodeCount & { row: number };
 type Flagged<Code> = { file: FileKey; row: number; codes: Code[] };
 type Held = Flagged<HoldCode>;
 type Review = Flagged<ReviewCode>;
@@ -556,9 +567,9 @@ const resolveInEmptyCrm = (prospects: readonly Prospect[]) => {
       toCanonicalCsv(
         "master",
         prospects.map(({ facts }) => facts),
-      ),
+      ).csv,
     ),
-    working: Buffer.from(toCanonicalCsv("working", [])),
+    working: Buffer.from(toCanonicalCsv("working", []).csv),
   });
   return resolveImport(staged, EMPTY_CRM);
 };
@@ -571,9 +582,25 @@ const resolvePractices = (prospects: readonly Prospect[]) => {
   );
 };
 
+const readAnswer = ({ cells }: SourceRow) => normalize(cells.do_not_contact);
+
 /** The parser reads only Yes and No, so any other answer could be a Yes. */
-const mayBeSuppressed = ({ source }: Prospect) =>
-  !["", "no"].includes(normalize(source.cells.do_not_contact));
+const mayBeYes = (source: SourceRow) =>
+  !["", "no"].includes(readAnswer(source));
+
+const hasSuppressionConflict = (copies: readonly SourceRow[]) =>
+  copies.some(mayBeYes) && new Set(copies.map(readAnswer)).size > 1;
+
+/** A Yes counts for every row with its ID or its NPI, whatever that row answers. */
+const createSuppressedCheck = (prospects: readonly Prospect[]) => {
+  const answers = prospects.map(({ source }) => source).filter(mayBeYes);
+  const owners = new Set(answers.map(ownerOf));
+  const npis = new Set(answers.map(({ cells }) => toNpi(cells.npi)));
+  return ({ source }: Prospect) => {
+    const npi = toNpi(source.cells.npi);
+    return owners.has(ownerOf(source)) || (npi !== null && npis.has(npi));
+  };
+};
 
 const differs = (a: string, b: string) =>
   a !== "" && b !== "" && normalize(a) !== normalize(b);
@@ -590,7 +617,8 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
   const practices = resolvePractices(prospects.filter(isKept));
   const findPractice = ({ source: { id } }: Prospect) =>
     id === null ? undefined : practices.get(id);
-  const suppressed = prospects.filter(mayBeSuppressed);
+  const isSuppressed = createSuppressedCheck(prospects);
+  const suppressed = prospects.filter(isSuppressed);
   const closed = new Set(suppressed.map(findPractice).filter(Boolean));
   const lost = Map.groupBy(
     suppressed
@@ -601,7 +629,7 @@ const createSuppressionCheck = (prospects: readonly Prospect[]) => {
     ({ name }) => name,
   );
   return (prospect: Prospect) =>
-    !mayBeSuppressed(prospect) &&
+    !isSuppressed(prospect) &&
     listChannels(prospect.source).length > 0 &&
     !closed.has(findPractice(prospect)) &&
     listNames(prospect.facts, "Practice Name").some((name) =>
@@ -670,6 +698,9 @@ const hasUnreviewedText = ({ cells }: SourceRow) =>
     ([header, isReviewed]) => cells[header] && !isReviewed(cells[header]),
   );
 
+const hidesConflictingYes = ({ source, codes }: Prospect) =>
+  codes.has("suppression_conflict") && hasUnreviewedText(source);
+
 const findValidationCodes = (
   { source, related, codes }: Prospect,
   copies: readonly Prospect[],
@@ -726,7 +757,7 @@ const toSuppressionOnly = (prospect: Prospect): Prospect => {
   const isHeldForText =
     prospect.codes.size === 1 && prospect.codes.has("unreviewed_text");
   const facts =
-    isHeldForText && mayBeSuppressed(prospect)
+    isHeldForText && mayBeYes(prospect.source)
       ? findSuppressionFacts(prospect)
       : null;
   return facts
@@ -743,7 +774,9 @@ const toSuppressionOnly = (prospect: Prospect): Prospect => {
  * A validation hold removes a prospect and also holds its namesakes. Its channels can
  * be the ones that a Yes closes, and the CRM can restrict a contact that the export
  * does not. So if the import could read one of them, everybody is held, unless each of
- * them is a Yes that the resolver accepts without its unreviewed text.
+ * them is a Yes that the resolver accepts without its unreviewed text. Everybody is
+ * also held if an ID with conflicting answers has an unreviewed practice or place,
+ * because nobody can be matched to it.
  */
 const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const byOwner = Map.groupBy(settled, ({ source }) => ownerOf(source));
@@ -764,7 +797,7 @@ const holdUnvalidated = (settled: readonly Prospect[]): Prospect[] => {
   const isComplete = settled.every(
     (prospect) => !isExpected(prospect) || isReadable(prospect),
   );
-  if (isComplete) return next;
+  if (isComplete && !settled.some(hidesConflictingYes)) return next;
   return holdDependents(validated).map((prospect) =>
     isKept(prospect)
       ? { ...prospect, codes: new Set(["held_suppression" as const]) }
@@ -845,11 +878,15 @@ const readProspects = (rows: Record<FileKey, SourceRow[]>): Prospect[] => {
     const hasUnverifiable = listChannels(source).some((channel) =>
       unverifiable.has(channel),
     );
+    const copies = byOwner.get(ownerOf(source)) ?? [];
     const codes = new Set<HoldCode>([
       ...findOwnCodes(source, facts, links),
       ...(isQuarantined ? ["quarantined" as const] : []),
       ...(isShared ? ["shared_npi" as const] : []),
-      ...findTextCodes([...(byOwner.get(ownerOf(source)) ?? []), ...related]),
+      ...(hasSuppressionConflict(copies)
+        ? ["suppression_conflict" as const]
+        : []),
+      ...findTextCodes([...copies, ...related]),
       ...(hasUnverifiable ? ["unverifiable_channel" as const] : []),
     ]);
     return { ...carrier, codes };
@@ -870,9 +907,18 @@ const toCanonicalCsv = (
     ...(isTextRemoved ? [TEXT_REMOVED_HEADER] : []),
   ];
   const rows = records
-    .map((facts) => headers.map((header) => readCellValue(facts, header)))
-    .toSorted((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
-  return `${Papa.unparse([headers, ...rows], { newline: "\n" })}\n`;
+    .map((facts, index) => ({
+      index,
+      cells: headers.map((header) => readCellValue(facts, header)),
+    }))
+    .toSorted((a, b) =>
+      compareText(JSON.stringify(a.cells), JSON.stringify(b.cells)),
+    );
+  const table = [headers, ...rows.map(({ cells }) => cells)];
+  return {
+    csv: `${Papa.unparse(table, { newline: "\n" })}\n`,
+    recordIndexes: rows.map(({ index }) => index),
+  };
 };
 
 const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
@@ -880,7 +926,7 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
   const npis = new Set(rows.prospects.map(({ cells }) => toNpi(cells.npi)));
 
   return FILE_KEYS.flatMap((file) =>
-    rows[file].flatMap(({ id, cells, missingLabels }) => {
+    rows[file].flatMap(({ row, id, cells, missingLabels }) => {
       const npi = file === "npiQuarantine" ? toNpi(cells.npi) : null;
       const isKeyless = id === null && npi === null;
       const isMatched =
@@ -888,23 +934,18 @@ const findRowEvents = (rows: Record<FileKey, SourceRow[]>): RowEvent[] => {
       const excluded = columnsOf(file).filter(
         ({ use, header }) => use === "exclude" && cells[header],
       );
-      return [
-        ...(isKeyless ? [{ file, code: "missing_key" }] : []),
-        ...(isKeyless || isMatched ? [] : [{ file, code: "orphan_row" }]),
-        ...excluded.map(({ header }) => ({
-          file,
-          code: `excluded_value:${header}`,
-        })),
-        ...missingLabels.map((header) => ({
-          file,
-          code: `missing_value_label:${header}`,
-        })),
+      const codes = [
+        ...(isKeyless ? ["missing_key"] : []),
+        ...(isKeyless || isMatched ? [] : ["orphan_row"]),
+        ...excluded.map(({ header }) => `excluded_value:${header}`),
+        ...missingLabels.map((header) => `missing_value_label:${header}`),
       ];
+      return codes.map((code) => ({ file, row, code }));
     }),
   );
 };
 
-const countEvents = (events: readonly RowEvent[]) =>
+const countEvents = (events: readonly CodeCount[]) =>
   mapFiles((file): Record<string, number> => {
     const codes = events
       .filter((event) => event.file === file)
@@ -992,6 +1033,74 @@ const listReviews = (
   );
 };
 
+type Resolved = ReturnType<typeof resolveImport>;
+type Written = Record<SheetName, readonly SourceRow[]>;
+type Outcome = "accepted" | "rejected" | "held" | "unmatched";
+type Reconciled = Flagged<string> & { outcome: Outcome };
+
+const readReasonsBySource = (
+  { accepted, working, rejected }: Resolved,
+  written: Written,
+) => {
+  const findSource = (sheet: SheetName, row: number) => written[sheet][row - 2];
+  return new Map<SourceRow, readonly Reason[]>([
+    ...accepted.map(({ row }) => [findSource("master", row), []] as const),
+    ...working.map(({ row }) => [findSource("working", row), []] as const),
+    ...rejected.map(
+      ({ sheet, row, reasons }) => [findSource(sheet, row), reasons] as const,
+    ),
+  ]);
+};
+
+const reconcileRows = (
+  rows: Record<FileKey, SourceRow[]>,
+  { held, events }: { held: readonly Held[]; events: readonly RowEvent[] },
+  results: ReadonlyMap<SourceRow, readonly Reason[]>,
+): Reconciled[] => {
+  const toKey = ({ file, row }: { file: FileKey; row: number }) =>
+    `${file}:${row}`;
+  const eventsByRow = Map.groupBy(events, toKey);
+  const heldRows = new Set(held.map(toKey));
+  const prospectsById = Map.groupBy(rows.prospects, ({ id }) => id);
+
+  const decide = (
+    source: SourceRow,
+    codes: readonly string[],
+  ): { outcome: Outcome; reasons: readonly string[] } => {
+    const result = results.get(source);
+    if (!result && heldRows.has(toKey(source))) {
+      return { outcome: "held", reasons: [] };
+    }
+    if (codes.includes("missing_key") || codes.includes("orphan_row")) {
+      return { outcome: "unmatched", reasons: result ?? [] };
+    }
+    if (source.file === "npiQuarantine") {
+      return { outcome: "held", reasons: ["quarantined"] };
+    }
+    const copies = prospectsById.get(source.id) ?? [];
+    if (!result && copies.some((copy) => heldRows.has(toKey(copy)))) {
+      return { outcome: "held", reasons: ["held_prospect"] };
+    }
+    const found = result
+      ? [result]
+      : copies.flatMap((copy) => [results.get(copy) ?? []]);
+    return found.some((reasons) => reasons.length === 0)
+      ? { outcome: "accepted", reasons: [] }
+      : { outcome: "rejected", reasons: found.flat() };
+  };
+
+  return FILE_KEYS.flatMap((file) =>
+    rows[file].map((source) => {
+      const own = (eventsByRow.get(toKey(source)) ?? []).map(
+        ({ code }) => code,
+      );
+      const { outcome, reasons } = decide(source, own);
+      const codes = [...new Set([...own, ...reasons])].toSorted(compareText);
+      return { file, row: source.row, outcome, codes };
+    }),
+  );
+};
+
 const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   const prospects = readProspects(rows);
   const writtenProspects = prospects.filter(isKept);
@@ -1021,10 +1130,23 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
   ];
 
   const reviews = listReviews(rows, keptProspects);
+  const writtenWorking = rows.working.filter((row) => !isWithheld(row));
+  const master = toCanonicalCsv(
+    "master",
+    writtenProspects.map(({ facts }) =>
+      facts.filter(({ to, value }) => isWritable(to, value)),
+    ),
+  );
+  const working = toCanonicalCsv("working", writtenWorking.map(listFacts));
+  const written: Written = {
+    master: master.recordIndexes.map((index) => writtenProspects[index].source),
+    working: working.recordIndexes.map((index) => writtenWorking[index]),
+  };
 
   return {
     held,
     reviews,
+    written,
     summaries: listPendingReview(
       keptProspects,
       "Sales Profile",
@@ -1034,55 +1156,115 @@ const convertRows = (rows: Record<FileKey, SourceRow[]>) => {
     sources: listSources(keptProspects),
     events: [
       ...findRowEvents(rows),
-      ...[...held, ...reviews].flatMap(({ file, codes }) =>
-        codes.map((code) => ({ file, code })),
+      ...[...held, ...reviews].flatMap(({ file, row, codes }) =>
+        codes.map((code) => ({ file, row, code })),
       ),
     ],
-    outputs: {
-      master: toCanonicalCsv(
-        "master",
-        writtenProspects.map(({ facts }) =>
-          facts.filter(({ to, value }) => isWritable(to, value)),
-        ),
-      ),
-      working: toCanonicalCsv(
-        "working",
-        rows.working.filter((row) => !isWithheld(row)).map(listFacts),
-      ),
-    },
+    outputs: { master: master.csv, working: working.csv },
   };
 };
 
-const resolveOutputs = (paths: Record<SheetName, string>) => {
-  const { accepted, working, counts } = resolveImport(
-    parseExports(paths),
-    EMPTY_CRM,
+const summarizeResolved = ({ accepted, working, counts }: Resolved) => ({
+  accepted: accepted.map(({ sourceId }) => sourceId),
+  working: working.map(({ sourceId, workingPriority }) => ({
+    sourceId,
+    workingPriority,
+  })),
+  counts,
+});
+
+const toRealPath = (target: string): string => {
+  const absolute = path.resolve(target);
+  const parent = path.dirname(absolute);
+  if (existsSync(absolute) || parent === absolute) {
+    return realpathSync(absolute);
+  }
+  return path.join(toRealPath(parent), path.basename(absolute));
+};
+
+const isInside = (target: string, directory: string) => {
+  const relative = path.relative(toRealPath(directory), toRealPath(target));
+  return relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative);
+};
+
+// An error names these instead of their paths, which are private.
+const OUTPUT_DIRECTORY = "the output directory";
+const EVIDENCE_FILE = "the evidence file";
+
+type Locations = { inputDir: string; outputDir: string; evidenceFile?: string };
+
+const assertNewEvidence = (
+  evidenceFile: string,
+  { inputDir, outputDir }: Locations,
+) => {
+  const evidenceDir = path.dirname(path.resolve(evidenceFile));
+  if (isInside(evidenceDir, inputDir) || isInside(evidenceDir, outputDir)) {
+    throw new ProviderExportError("evidence_not_separate", EVIDENCE_FILE);
+  }
+  if (!existsSync(evidenceDir)) {
+    throw new ProviderExportError("unwritable_output", EVIDENCE_FILE);
+  }
+  if (existsSync(path.resolve(evidenceFile))) {
+    throw new ProviderExportError("output_exists", EVIDENCE_FILE);
+  }
+};
+
+/** The system's own message has the private path. */
+const writeOutput = (name: string, write: () => void) => {
+  try {
+    write();
+  } catch {
+    throw new ProviderExportError("unwritable_output", name);
+  }
+};
+
+const writePrivateFile = (name: string, file: string, content: string) =>
+  writeOutput(name, () =>
+    writeFileSync(path.resolve(file), content, { flag: "wx", mode: 0o600 }),
   );
-  return {
-    accepted: accepted.map(({ sourceId }) => sourceId),
-    working: working.map(({ sourceId, workingPriority }) => ({
-      sourceId,
-      workingPriority,
-    })),
-    counts,
+
+type EvidenceSource = {
+  mappingVersion: number;
+  canonicalVersion: number;
+  digests: {
+    inputs: Record<FileKey, string>;
+    outputs: Record<SheetName, string>;
   };
+  exceptions: Record<FileKey, Record<string, number>>;
+  reconciliation: readonly Reconciled[];
+  resolved: Pick<Resolved, "counts">;
+};
+
+/** Names each field, so that a new private one stays out of the evidence. */
+const toEvidence = (result: EvidenceSource) => {
+  const evidence = {
+    mappingVersion: result.mappingVersion,
+    canonicalVersion: result.canonicalVersion,
+    digests: result.digests,
+    exceptions: result.exceptions,
+    counts: result.resolved.counts,
+    reconciliation: result.reconciliation,
+  };
+  return `${JSON.stringify(evidence, null, 2)}\n`;
 };
 
 /**
  * Converts the five provider exports in `inputDir` into the `master.csv` and
  * `working.csv` of the import, then parses and resolves them. It uses no database.
+ * The result is private. Only `evidenceFile` gets a part without private values.
  */
 export const convertProviderExports = ({
   inputDir,
   outputDir,
-}: {
-  inputDir: string;
-  outputDir: string;
-}) => {
+  evidenceFile,
+}: Locations) => {
   const paths = {
     master: path.join(outputDir, "master.csv"),
     working: path.join(outputDir, "working.csv"),
   };
+  if (evidenceFile !== undefined) {
+    assertNewEvidence(evidenceFile, { inputDir, outputDir });
+  }
   for (const output of Object.values(paths)) {
     if (existsSync(output)) {
       throw new ProviderExportError("output_exists", path.basename(output));
@@ -1091,8 +1273,9 @@ export const convertProviderExports = ({
 
   const inputs = mapFiles((file) => readInput(inputDir, file));
   const inputDigests = mapFiles((file) => digest(inputs[file]));
-  const { outputs, events, held, reviews, summaries, specialties, sources } =
-    convertRows(mapFiles((file) => readRows(file, inputs[file])));
+  const rows = mapFiles((file) => readRows(file, inputs[file]));
+  const converted = convertRows(rows);
+  const { outputs, held, reviews } = converted;
   for (const file of FILE_KEYS) {
     if (digest(readInput(inputDir, file)) !== inputDigests[file]) {
       const { filename } = PROVIDER_EXPORT_MAPPING.files[file];
@@ -1100,19 +1283,21 @@ export const convertProviderExports = ({
     }
   }
 
-  mkdirSync(outputDir, { recursive: true });
-  const privateNewFile = { flag: "wx", mode: 0o600 };
-  writeFileSync(paths.master, outputs.master, privateNewFile);
-  writeFileSync(paths.working, outputs.working, privateNewFile);
+  writeOutput(OUTPUT_DIRECTORY, () =>
+    mkdirSync(path.resolve(outputDir), { recursive: true }),
+  );
+  writePrivateFile("master.csv", paths.master, outputs.master);
+  writePrivateFile("working.csv", paths.working, outputs.working);
 
-  const resolved = resolveOutputs(paths);
+  const resolvedImport = resolveImport(parseExports(paths), EMPTY_CRM);
+  const resolved = summarizeResolved(resolvedImport);
   const isAccepted = ({ prospectId }: PendingReview<string>) =>
     resolved.accepted.includes(prospectId);
-  const summaryPendingReview = summaries.filter(isAccepted);
-  const specialtyPendingReview = specialties.filter(isAccepted);
-  const sourcePendingReview = sources.filter(isAccepted);
+  const summaryPendingReview = converted.summaries.filter(isAccepted);
+  const specialtyPendingReview = converted.specialties.filter(isAccepted);
+  const sourcePendingReview = converted.sources.filter(isAccepted);
 
-  return {
+  const result = {
     mappingVersion: PROVIDER_EXPORT_MAPPING.version,
     canonicalVersion: PROVIDER_EXPORT_MAPPING.canonicalVersion,
     digests: {
@@ -1123,20 +1308,25 @@ export const convertProviderExports = ({
       },
     },
     exceptions: countEvents([
-      ...events,
-      ...summaryPendingReview.map((): RowEvent => ({
+      ...converted.events,
+      ...summaryPendingReview.map((): CodeCount => ({
         file: "prospects",
         code: "summary_pending_review",
       })),
-      ...specialtyPendingReview.map((): RowEvent => ({
+      ...specialtyPendingReview.map((): CodeCount => ({
         file: "prospects",
         code: "specialty_pending_review",
       })),
-      ...sourcePendingReview.map((): RowEvent => ({
+      ...sourcePendingReview.map((): CodeCount => ({
         file: "prospects",
         code: "source_pending_review",
       })),
     ]),
+    reconciliation: reconcileRows(
+      rows,
+      converted,
+      readReasonsBySource(resolvedImport, converted.written),
+    ),
     held,
     review: reviews,
     summaryPendingReview,
@@ -1144,35 +1334,38 @@ export const convertProviderExports = ({
     sourcePendingReview,
     resolved,
   };
+  if (evidenceFile !== undefined) {
+    writePrivateFile(EVIDENCE_FILE, evidenceFile, toEvidence(result));
+  }
+  return result;
 };
 
-const runCommand = ([inputDir, outputDir]: readonly string[]) => {
-  if (!inputDir || !outputDir) {
-    throw new Error(
-      "Usage: node scripts/import/providerExports.ts <inputDir> <outputDir>",
+class UsageError extends Error {}
+
+const runCommand = ([inputDir, outputDir, evidenceFile]: readonly string[]) => {
+  if (!inputDir || !outputDir || evidenceFile === "") {
+    throw new UsageError(
+      "Usage: node scripts/import/providerExports.ts <inputDir> <outputDir> [<evidenceFile>]",
     );
   }
-  const {
-    held: _held,
-    review: _review,
-    summaryPendingReview: _summaryPendingReview,
-    specialtyPendingReview: _specialtyPendingReview,
-    sourcePendingReview: _sourcePendingReview,
-    resolved,
-    ...evidence
-  } = convertProviderExports({
+  if (isInside(outputDir, inputDir)) {
+    throw new ProviderExportError("output_not_separate", OUTPUT_DIRECTORY);
+  }
+  const result = convertProviderExports({
     inputDir,
     outputDir,
+    evidenceFile,
   });
-  return { ...evidence, counts: resolved.counts };
+  if (evidenceFile === undefined) process.stdout.write(toEvidence(result));
 };
 
 if (import.meta.main) {
   try {
-    const evidence = runCommand(process.argv.slice(2));
-    process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
+    runCommand(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(`${(error as Error).message}\n`);
+    const isSafe =
+      error instanceof ProviderExportError || error instanceof UsageError;
+    process.stderr.write(`${isSafe ? error.message : "unexpected_error"}\n`);
     process.exitCode = 1;
   }
 }

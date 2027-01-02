@@ -16,6 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { z } from "zod";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import { applyImport, digestExports } from "./apply.ts";
 import { SOURCE_MAPPING } from "./columns.ts";
@@ -868,7 +869,7 @@ describe("i1-format", () => {
         },
       );
 
-    it("converts the fixtures and prints only versions, digests and counts", () => {
+    it("converts the fixtures and prints only versions, digests, counts and positions", () => {
       const { status, stdout } = run(FIXTURES, outputDir);
 
       expect(status).toBe(0);
@@ -899,11 +900,15 @@ describe("i1-format", () => {
       expect(stderr).toBe("unknown_column in prospects.csv, column 15\n");
     });
 
-    it("exits 1 with its usage when a directory is missing", () => {
-      const { status, stderr } = run(FIXTURES);
+    it.each([
+      ["a directory is missing", () => [FIXTURES]],
+      ["the evidence file is blank", () => [FIXTURES, outputDir, ""]],
+    ])("exits 1 with its usage when %s", (_, listArgs) => {
+      const { status, stderr } = run(...listArgs());
 
       expect(status).toBe(1);
       expect(stderr).toContain("Usage:");
+      expect(fs.existsSync(outputDir)).toBe(false);
     });
   });
 });
@@ -1159,20 +1164,6 @@ describe("i1-identity", () => {
       expect(result.held).toContainEqual(HELD_COLLEAGUE);
       expect(result.resolved.counts.master.rejected).toBe(2);
       expect(result.resolved.accepted).not.toContain("SYN-P03");
-    });
-
-    it("is held when two rows of the suppressed ID conflict", () => {
-      const [, , , , suppressed] = prospects;
-      const conflicting = withCells([prospects[0], suppressed], 1, {
-        do_not_contact: "No",
-      })[1];
-
-      const result = convertSheets({ prospects: [...prospects, conflicting] });
-
-      expect(result.held).toContainEqual(HELD_COLLEAGUE);
-      expect(
-        result.resolved.counts.rejectedByReason.conflicting_source_id,
-      ).toBe(2);
     });
 
     it.each<[string, object]>([
@@ -4462,5 +4453,778 @@ describe("i1-default-blank-e2e", () => {
         await expectStoredOutcomes();
       }
     }, 60_000);
+  });
+});
+
+describe("i1-safety", () => {
+  const { prospects, working, profiles, firmLinks, npiQuarantine } =
+    readFixtures();
+  const NO_CHANNELS = { phone: "", email: "" };
+  const copyOf = (row: number, cells: object) =>
+    withCells(prospects, row, cells)[row];
+  const codesOf = (result: ReturnType<typeof convert>, row: number) =>
+    result.held.find((item) => item.file === "prospects" && item.row === row)
+      ?.codes;
+  const readAnswers = () => {
+    const staged = parseExports({
+      master: path.join(outputDir, "master.csv"),
+      working: path.join(outputDir, "working.csv"),
+    });
+    const answers = new Map(
+      staged.master.map(({ row, values }) => [row, values.doNotContact]),
+    );
+    return Object.fromEntries(
+      resolveImport(staged, { contacts: [], companies: [] }).accepted.map(
+        ({ row, sourceId }) => [sourceId, answers.get(row)],
+      ),
+    );
+  };
+
+  it("keeps a Yes through every join, missing value and priority or outreach flag", () => {
+    const result = convertSheets({
+      prospects: withCells(prospects, 5, {
+        do_not_contact: "Yes",
+        npi: "",
+        specialty: "",
+        city: "",
+      }),
+      working: withCells(working, 3, {
+        rank: "1",
+        "Did we reach out to them?": "Yes",
+        "Do we know them?": "Yes",
+      }),
+      profiles: [
+        ...profiles,
+        ["SYN-P05", "Asked for a call", "Synthetic registry"],
+        ["SYN-P05", "Cleared to contact", "Synthetic survey"],
+      ],
+      npiQuarantine: [...npiQuarantine, ["", "", "Cleared"]],
+    });
+
+    expect(result.resolved.working).toContainEqual({
+      sourceId: "SYN-P05",
+      workingPriority: 1,
+    });
+    expect(
+      readRecords("master").find((row) => row["Prospect ID"] === "SYN-P05"),
+    ).toMatchObject({
+      "Do Not Contact": "Yes",
+      "Known Relationship": "Yes",
+      "RCM Firm": "Fixture RCM Partners",
+    });
+    expect(readAnswers()).toEqual({
+      "SYN-P01": false,
+      "SYN-P02": null,
+      "SYN-P03": false,
+      "SYN-P04": true,
+      "SYN-P05": true,
+      "SYN-P08": false,
+    });
+  });
+
+  it.each([
+    ["Yes", "No"],
+    ["No", "Yes"],
+    ["Yes", ""],
+    ["Yes", "Y"],
+    ["No", "Y"],
+  ])("holds an ID that answers both %j and %j", (first, second) => {
+    const result = convertSheets({
+      prospects: [
+        ...withCells(prospects, 4, { do_not_contact: first }),
+        copyOf(4, { do_not_contact: second }),
+      ],
+      working: [...working, ["SYN-P04", "1", "Yes", "Yes"]],
+    });
+
+    expect(codesOf(result, 5)).toEqual(["suppression_conflict"]);
+    expect(codesOf(result, 11)).toEqual(["suppression_conflict"]);
+    expect(codesOf(result, 4)).toEqual(["held_suppression"]);
+    expect(result.held).toContainEqual({
+      file: "working",
+      row: 7,
+      codes: ["held_prospect"],
+    });
+    expect(readOutputs()).not.toMatch(/SYN-P0[34]/);
+    expect(Object.keys(readAnswers())).toEqual([
+      "SYN-P01",
+      "SYN-P02",
+      "SYN-P05",
+      "SYN-P08",
+    ]);
+  });
+
+  it("leaves a No and a blank of one ID to the resolver", () => {
+    const result = convertSheets({
+      prospects: [...prospects, copyOf(1, { do_not_contact: "" })],
+    });
+
+    expect(result.exceptions.prospects).not.toHaveProperty(
+      "suppression_conflict",
+    );
+    expect(result.resolved.counts.rejectedByReason.conflicting_source_id).toBe(
+      2,
+    );
+  });
+
+  it.each<[string, object, object]>([
+    [
+      "one row at each practice",
+      { do_not_contact: "Yes" },
+      { do_not_contact: "No", group_name: "Fixture Ear Clinic" },
+    ],
+    [
+      "the Yes at no practice",
+      { do_not_contact: "Yes", group_name: "" },
+      { do_not_contact: "No", group_name: "Fixture Ear Clinic" },
+    ],
+    [
+      "another ID for the NPI of the Yes",
+      { do_not_contact: "Yes" },
+      {
+        prospect_id: "SYN-P10",
+        do_not_contact: "No",
+        group_name: "Fixture Ear Clinic",
+      },
+    ],
+  ])(
+    "holds the mates of a No that conflicts with a Yes, with %s",
+    (_, yes, no) => {
+      const result = convertSheets({
+        prospects: [
+          ...withCells(prospects, 4, { ...NO_CHANNELS, ...yes }),
+          copyOf(4, { ...NO_CHANNELS, ...no }),
+        ],
+      });
+
+      expect(codesOf(result, 9)).toEqual(["held_suppression"]);
+      expect(codesOf(result, 10)).toEqual(["held_suppression"]);
+      expect(Object.keys(readAnswers())).not.toContain("SYN-P08");
+      expect(Object.keys(readAnswers())).toContain("SYN-P01");
+    },
+  );
+
+  it("holds the mates at both practices of a conflicting ID", () => {
+    const result = convertSheets({
+      prospects: [
+        ...withCells(prospects, 4, NO_CHANNELS),
+        copyOf(4, {
+          ...NO_CHANNELS,
+          do_not_contact: "No",
+          group_name: "Fixture Ear Clinic",
+        }),
+      ],
+    });
+
+    expect([4, 9, 10].map((row) => codesOf(result, row))).toEqual([
+      ["held_suppression"],
+      ["held_suppression"],
+      ["held_suppression"],
+    ]);
+  });
+
+  it.each([
+    ["city", "Testville 2"],
+    ["group_name", "Synthetic Alder Birch"],
+  ])(
+    "accepts nobody when a conflicting ID has an unreviewed %s",
+    (header, text) => {
+      const cells = { ...NO_CHANNELS, [header]: text };
+
+      const result = convertSheets({
+        prospects: [
+          ...withCells(prospects, 4, cells),
+          copyOf(4, { ...cells, do_not_contact: "No" }),
+        ],
+      });
+
+      expect(codesOf(result, 5)).toContain("suppression_conflict");
+      expect(result.resolved.accepted).toEqual([]);
+    },
+  );
+
+  it("holds everybody on a channel that a Yes shares with another place", () => {
+    const result = convertSheets({
+      prospects: withCells(prospects, 1, { email: "group@example.com" }),
+    });
+
+    expect([2, 4, 5].map((row) => codesOf(result, row))).toEqual([
+      ["unverifiable_channel"],
+      ["unverifiable_channel"],
+      ["unverifiable_channel"],
+    ]);
+  });
+
+  it("does not spread a Yes to the other clients of its RCM firm", () => {
+    convertSheets({
+      firmLinks: [...firmLinks, ["SYN-P04", "Fixture RCM Partners", "RCM"]],
+    });
+
+    expect(readAnswers()).toMatchObject({ "SYN-P04": true, "SYN-P05": false });
+  });
+
+  describe("in the CRM", () => {
+    let template: PGliteInterface;
+    let database: PGliteInterface;
+
+    beforeAll(async () => {
+      template = await createTestDatabase();
+    }, 60_000);
+
+    afterAll(() => template.close());
+
+    beforeEach(async () => {
+      database = await template.clone();
+    }, 30_000);
+
+    afterEach(() => database.close());
+
+    const importChannels = async (suppressed: number) => {
+      const input = {
+        paths: {
+          master: path.join(outputDir, "master.csv"),
+          working: path.join(outputDir, "working.csv"),
+        },
+        expected: { prospects: 6, working: 3, suppressed, missingNpi: 1 },
+        connection: database,
+        scope: { source: "workbook", fixtureRunId: null },
+      };
+      const { decisionDigest } = await previewImport(input);
+      await database.exec("set role service_role");
+      try {
+        await applyImport({
+          ...input,
+          approval: {
+            inputDigest: digestExports(input.paths),
+            decisionDigest,
+            approvedBy: "operator-1",
+          },
+        });
+      } finally {
+        await database.exec("reset role");
+      }
+      const { rows } = await database.query(`
+        select origin.source_id as id, channel.kind, channel.is_eligible as "isEligible",
+          channel.denial
+        from public.contact_outreach_eligibility channel
+        join public.contact_sources origin using (contact_id)
+        where origin.source_id in ('SYN-P03', 'SYN-P04')
+        order by origin.source_id, channel.kind`);
+      return rows;
+    };
+
+    it("denies the shared channels of a Yes to a ranked, contacted colleague", async () => {
+      convert();
+
+      expect(await importChannels(1)).toEqual(
+        ["SYN-P03", "SYN-P04"].flatMap((id) =>
+          ["email", "phone"].map((kind) => ({
+            id,
+            kind,
+            isEligible: false,
+            denial: "channel_restricted",
+          })),
+        ),
+      );
+    }, 60_000);
+
+    it("allows the same channels without the Yes", async () => {
+      convertSheets({
+        prospects: withCells(prospects, 4, { do_not_contact: "No" }),
+      });
+
+      expect(await importChannels(0)).toEqual(
+        ["SYN-P03", "SYN-P04"].flatMap((id) =>
+          ["email", "phone"].map((kind) => ({
+            id,
+            kind,
+            isEligible: true,
+            denial: null,
+          })),
+        ),
+      );
+    }, 60_000);
+  });
+});
+
+describe("i1-report", () => {
+  const fixtures = readFixtures();
+  const { prospects, working, profiles, firmLinks, npiQuarantine } = fixtures;
+
+  const count = z.number().int().nonnegative();
+  const sha = z.string().regex(/^[0-9a-f]{64}$/);
+  const code = z.enum([
+    "ambiguous_name",
+    "ambiguous_practice",
+    "ambiguous_rcm_firm",
+    "conflicting_source_id",
+    "duplicate_row",
+    "excluded_value:notes",
+    "excluded_value:quarantine_reason",
+    "held_namesake",
+    "held_prospect",
+    "held_suppression",
+    "malformed_value",
+    "missing_key",
+    "missing_source_id",
+    "missing_value_label:city",
+    "multiple_facts",
+    "orphan_row",
+    "quarantined",
+    "quarantined_prospect",
+    "sensitive_text",
+    "shared_npi",
+    "source_npi_conflict",
+    "source_pending_review",
+    "specialty_pending_review",
+    "summary_pending_review",
+    "suppression_conflict",
+    "undated_outreach",
+    "unlinked_source",
+    "unmatched_source_id",
+    "unreviewed_text",
+    "unverifiable_channel",
+  ]);
+  const byFile = <T extends z.ZodType>(value: T) =>
+    z.strictObject({
+      prospects: value,
+      working: value,
+      profiles: value,
+      firmLinks: value,
+      npiQuarantine: value,
+    });
+  const sheetCounts = z.strictObject({ accepted: count, rejected: count });
+  const EVIDENCE = z.strictObject({
+    mappingVersion: z.literal(2),
+    canonicalVersion: z.literal(1),
+    digests: z.strictObject({
+      inputs: byFile(sha),
+      outputs: z.strictObject({ master: sha, working: sha }),
+    }),
+    exceptions: byFile(z.partialRecord(code, count)),
+    counts: z.strictObject({
+      master: sheetCounts,
+      working: sheetCounts,
+      rejectedByReason: z.partialRecord(code, count),
+    }),
+    reconciliation: z.array(
+      z.strictObject({
+        file: z.enum(FILE_KEYS),
+        row: z.number().int().min(2),
+        outcome: z.enum(["accepted", "rejected", "held", "unmatched"]),
+        codes: z.array(code),
+      }),
+    ),
+  });
+
+  const keylessRow = (sheet: string[][], row: number, cells = {}) =>
+    withCells(sheet, row, { prospect_id: "", ...cells })[row];
+  const newProspect = (id: string, cells: object) =>
+    withCells(prospects, 1, {
+      prospect_id: id,
+      npi: "",
+      facility_name: "",
+      phone: "",
+      email: "",
+      notes: "",
+      ...cells,
+    })[1];
+
+  const MIXED: Sheets = {
+    prospects: [
+      ...prospects,
+      newProspect("", {}),
+      newProspect("SYN-P10", { do_not_contact: "Yes" }),
+      newProspect("SYN-P10", { do_not_contact: "No" }),
+      newProspect("SYN-P11", { lead_score: "n/a", city: "Unknown" }),
+      newProspect("SYN P12", {}),
+    ],
+    working: [
+      ...working,
+      ["SYN-P10", "6", "", ""],
+      ["SYN-P11", "7", "", ""],
+      ["", "8", "", ""],
+      ["", "", "Yes", ""],
+      ["SYN-P01", "2", "", ""],
+    ],
+    profiles: [
+      ...profiles,
+      ["SYN-P10", "", "Synthetic survey"],
+      ["SYN-P11", "", "Synthetic survey"],
+      ["SYN-P08", "", ""],
+      keylessRow(profiles, 1),
+    ],
+    firmLinks: [...firmLinks, ["SYN-P07", "Fixture RCM Partners", "RCM"]],
+    npiQuarantine: [
+      ...npiQuarantine,
+      ["SYN-P96", "", ""],
+      ["", "", "No key at all"],
+    ],
+  };
+
+  const FIXTURE_OUTCOMES = {
+    prospects: [
+      "2 accepted excluded_value:notes",
+      "3 accepted",
+      "4 accepted",
+      "5 accepted",
+      "6 accepted",
+      "7 held ambiguous_name",
+      "8 held quarantined",
+      "9 accepted",
+      "10 rejected duplicate_row",
+    ],
+    working: [
+      "2 accepted undated_outreach",
+      "3 accepted undated_outreach",
+      "4 accepted",
+      "5 held held_prospect",
+      "6 unmatched orphan_row unmatched_source_id",
+    ],
+    profiles: [
+      "2 accepted unlinked_source",
+      "3 accepted unlinked_source",
+      "4 unmatched orphan_row",
+    ],
+    firmLinks: ["2 accepted", "3 unmatched orphan_row"],
+    npiQuarantine: ["2 held excluded_value:quarantine_reason quarantined"],
+  };
+
+  const listOutcomes = ({
+    reconciliation,
+  }: Pick<ReturnType<typeof convert>, "reconciliation">) =>
+    Object.fromEntries(
+      FILE_KEYS.map((key) => [
+        key,
+        reconciliation
+          .filter(({ file }) => file === key)
+          .map(({ row, outcome, codes }) => [row, outcome, ...codes].join(" ")),
+      ]),
+    );
+
+  it("gives each fixture row one outcome", () => {
+    expect(listOutcomes(convert())).toEqual(FIXTURE_OUTCOMES);
+  });
+
+  it("gives each held, rejected, duplicate, orphan and keyless row one outcome", () => {
+    const result = convertSheets(MIXED);
+
+    expect(listOutcomes(result)).toEqual({
+      prospects: [
+        ...FIXTURE_OUTCOMES.prospects,
+        "11 unmatched missing_key missing_source_id",
+        "12 held suppression_conflict",
+        "13 held suppression_conflict",
+        "14 rejected malformed_value missing_value_label:city",
+        "15 rejected malformed_value",
+      ],
+      working: [
+        "2 accepted undated_outreach",
+        "3 accepted undated_outreach",
+        ...FIXTURE_OUTCOMES.working.slice(2),
+        "7 held held_prospect",
+        "8 rejected quarantined_prospect",
+        "9 unmatched missing_key missing_source_id",
+        "10 unmatched missing_key undated_outreach",
+        "11 rejected duplicate_row",
+      ],
+      profiles: [
+        ...FIXTURE_OUTCOMES.profiles,
+        "5 held held_prospect",
+        "6 rejected malformed_value unlinked_source",
+        "7 accepted",
+        "8 unmatched missing_key",
+      ],
+      firmLinks: [...FIXTURE_OUTCOMES.firmLinks, "4 held held_prospect"],
+      npiQuarantine: [
+        ...FIXTURE_OUTCOMES.npiQuarantine,
+        "3 unmatched orphan_row",
+        "4 unmatched excluded_value:quarantine_reason missing_key",
+      ],
+    });
+  });
+
+  it("agrees with the counts of the resolver and the converter", () => {
+    const { reconciliation, resolved, exceptions, held } = convertSheets(MIXED);
+
+    const countRows = (file: FileKey, outcome: string) =>
+      reconciliation.filter(
+        (item) => item.file === file && item.outcome === outcome,
+      ).length;
+    for (const key of FILE_KEYS) {
+      expect(
+        reconciliation.filter(({ file }) => file === key).map(({ row }) => row),
+      ).toEqual(MIXED[key].slice(1).map((_, index) => index + 2));
+      const listed = reconciliation
+        .filter(({ file }) => file === key)
+        .flatMap(({ codes }) => codes);
+      for (const [name, total] of Object.entries(exceptions[key])) {
+        if (name === "summary_pending_review") continue;
+        expect([name, listed.filter((item) => item === name).length]).toEqual([
+          name,
+          total,
+        ]);
+      }
+    }
+    for (const [file, sheet] of [
+      ["prospects", "master"],
+      ["working", "working"],
+    ] as const) {
+      expect(countRows(file, "accepted")).toBe(resolved.counts[sheet].accepted);
+      expect(countRows(file, "held")).toBe(
+        held.filter((item) => item.file === file).length,
+      );
+    }
+  });
+
+  it("accepts a Yes that is written without its unreviewed text, and holds its links", () => {
+    const result = convertSheets({
+      prospects: withCells(prospects, 5, { do_not_contact: "Yes" }),
+      firmLinks: [...firmLinks, ["SYN-P04", "Synthetic Alder Birch", "RCM"]],
+    });
+
+    expect(result.resolved.accepted).toContain("SYN-P04");
+    expect(listOutcomes(result)).toMatchObject({
+      prospects: expect.arrayContaining(["5 accepted unreviewed_text"]),
+      firmLinks: expect.arrayContaining(["4 held held_prospect"]),
+    });
+  });
+
+  describe("without a private value", () => {
+    const TOKEN = "RPTCANARY";
+    const LEAK = /rptcanary|977319773|555\D*977\D*3197|group@|SYN-/i;
+    const PRIVATE: Sheets = {
+      prospects: [
+        ...prospects,
+        withCells(prospects, 1, {
+          prospect_id: `SYN-${TOKEN}`,
+          npi: "0977319773",
+          provider_name: `Synthetic ${TOKEN}`,
+          facility_name: `${TOKEN} Clinic`,
+          group_name: `${TOKEN} Clinic`,
+          city: TOKEN,
+          specialty: TOKEN,
+          phone: "555-977-3197",
+          email: `${TOKEN}@example.com`,
+          research_source: TOKEN,
+          notes: TOKEN,
+        })[1],
+        newProspect(`SYN ${TOKEN}`, {
+          lead_score: TOKEN,
+          do_not_contact: TOKEN,
+        }),
+      ],
+      working: [
+        ...working,
+        [`SYN-${TOKEN}`, TOKEN, TOKEN, TOKEN],
+        [TOKEN, TOKEN, TOKEN, TOKEN],
+      ],
+      profiles: [...profiles, [`SYN-${TOKEN}`, TOKEN, TOKEN]],
+      firmLinks: [...firmLinks, [`SYN-${TOKEN}`, `${TOKEN} Partners`, "RCM"]],
+      npiQuarantine: [...npiQuarantine, [TOKEN, "977319773", TOKEN]],
+    };
+
+    let from: string;
+    let to: string;
+    let evidenceDir: string;
+    let evidenceFile: string;
+
+    beforeEach(() => {
+      from = path.join(root, `${TOKEN}-in`);
+      to = path.join(root, `${TOKEN}-out`);
+      evidenceDir = path.join(root, "evidence");
+      evidenceFile = path.join(evidenceDir, `${TOKEN}.json`);
+      fs.mkdirSync(from);
+      fs.mkdirSync(evidenceDir);
+      for (const key of FILE_KEYS) writePrivate(key, toCsv(PRIVATE[key]));
+    });
+
+    const writePrivate = (key: FileKey, content: string | Uint8Array) =>
+      fs.writeFileSync(path.join(from, nameOf(key)), content);
+
+    const run = (args: string[], env = {}) =>
+      spawnSync(
+        process.execPath,
+        ["scripts/import/providerExports.ts", ...args],
+        {
+          cwd: path.join(import.meta.dirname, "../.."),
+          encoding: "utf8",
+          env: { ...process.env, ...env },
+        },
+      );
+
+    const listFiles = (directory: string) =>
+      fs.existsSync(directory) ? fs.readdirSync(directory).toSorted() : null;
+
+    it("prints only allowed fields, positions, codes and digests", () => {
+      const { status, stdout, stderr } = run([from, to]);
+
+      expect(status).toBe(0);
+      expect(stderr).toBe("");
+      const evidence = EVIDENCE.parse(JSON.parse(stdout));
+      expect(evidence.reconciliation).toHaveLength(
+        FILE_KEYS.reduce((sum, key) => sum + PRIVATE[key].length - 1, 0),
+      );
+      expect(stdout).not.toMatch(LEAK);
+      expect(fs.readFileSync(path.join(to, "master.csv"), "utf8")).toMatch(
+        LEAK,
+      );
+    });
+
+    it("writes the same evidence to a separate private file and prints nothing", () => {
+      const printed = run([from, path.join(root, "first")]).stdout;
+
+      const { status, stdout, stderr } = run([from, to, evidenceFile]);
+
+      expect([status, stdout, stderr]).toEqual([0, "", ""]);
+      const evidence = fs.readFileSync(evidenceFile, "utf8");
+      expect(evidence).toBe(printed);
+      expect(evidence).not.toMatch(LEAK);
+      expect(fs.statSync(evidenceFile).mode & 0o777).toBe(0o600);
+      expect(listFiles(evidenceDir)).toEqual([`${TOKEN}.json`]);
+      expect(listFiles(to)).toEqual(["master.csv", "working.csv"]);
+      expect(listFiles(from)).toEqual(FILE_KEYS.map(nameOf).toSorted());
+    });
+
+    const [header, ...records] = PRIVATE.prospects;
+    it.each<[string, () => void]>([
+      [
+        "unknown_column in prospects.csv, column 15",
+        () =>
+          writePrivate(
+            "prospects",
+            toCsv([[...header, TOKEN], ...records.map((r) => [...r, TOKEN])]),
+          ),
+      ],
+      [
+        "uneven_row in prospects.csv, row 2",
+        () => writePrivate("prospects", toCsv([header, [TOKEN], ...records])),
+      ],
+      [
+        "malformed_csv in prospects.csv, row 2",
+        () =>
+          writePrivate("prospects", `${header.join(",")}\n${TOKEN} "${TOKEN}`),
+      ],
+      [
+        "invalid_encoding in prospects.csv",
+        () =>
+          writePrivate(
+            "prospects",
+            Buffer.from(`\ufeff${toCsv(PRIVATE.prospects)}`, "utf16le"),
+          ),
+      ],
+      [
+        "unreadable_file in prospects.csv",
+        () => fs.rmSync(path.join(from, "prospects.csv")),
+      ],
+      [
+        "output_exists in master.csv",
+        () => {
+          fs.mkdirSync(to);
+          fs.writeFileSync(path.join(to, "master.csv"), TOKEN);
+        },
+      ],
+      [
+        "output_exists in the evidence file",
+        () => fs.writeFileSync(evidenceFile, TOKEN),
+      ],
+      [
+        "unwritable_output in the evidence file",
+        () => fs.rmSync(evidenceDir, { recursive: true }),
+      ],
+      [
+        "unwritable_output in the output directory",
+        () => fs.writeFileSync(to, TOKEN),
+      ],
+      [
+        "unwritable_output in master.csv",
+        () => {
+          fs.mkdirSync(to);
+          fs.symlinkSync(
+            path.join(root, `${TOKEN}-absent`),
+            path.join(to, "master.csv"),
+          );
+        },
+      ],
+      [
+        "evidence_not_separate in the evidence file",
+        () => {
+          evidenceFile = path.join(from, `${TOKEN}.json`);
+        },
+      ],
+    ])("refuses with %s", (message, arrange) => {
+      arrange();
+
+      const error = catchError(() =>
+        convertProviderExports({ inputDir: from, outputDir: to, evidenceFile }),
+      );
+      const { status, stdout, stderr } = run([from, to, evidenceFile]);
+
+      expect(error).toBeInstanceOf(ProviderExportError);
+      expect([status, stdout, stderr]).toEqual([1, "", `${message}\n`]);
+      expect(error.message).toBe(message);
+      expect(`${error.stack}${JSON.stringify(error)}`).not.toMatch(LEAK);
+      expect(error.cause).toBeUndefined();
+    });
+
+    it("refuses an output directory in the input directory", () => {
+      const { status, stdout, stderr } = run([from, path.join(from, TOKEN)]);
+
+      expect([status, stdout, stderr]).toEqual([
+        1,
+        "",
+        "output_not_separate in the output directory\n",
+      ]);
+      expect(listFiles(from)).toEqual(FILE_KEYS.map(nameOf).toSorted());
+    });
+
+    it("never writes evidence through a link that its path steps back out of", () => {
+      fs.mkdirSync(path.join(to, "sub"), { recursive: true });
+      fs.symlinkSync(path.join(to, "sub"), path.join(root, "link"));
+
+      const { status } = run([from, to, `${root}/link/../evidence.json`]);
+
+      expect(status).toBe(0);
+      expect(listFiles(to)).toEqual(["master.csv", "sub", "working.csv"]);
+      expect(fs.existsSync(path.join(root, "evidence.json"))).toBe(true);
+    });
+
+    it("prints a fixed code for an error that it does not know", () => {
+      const preload = `Map.groupBy = () => { throw new Error("${TOKEN}"); };`;
+
+      const { status, stdout, stderr } = run([from, to], {
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}`,
+      });
+
+      expect([status, stdout, stderr]).toEqual([1, "", "unexpected_error\n"]);
+    });
+
+    it.each<[string, () => string]>([
+      ["the output directory", () => path.join(to, "evidence.json")],
+      [
+        "a directory in the output directory",
+        () => path.join(to, "sub", "evidence.json"),
+      ],
+      ["the input directory", () => path.join(from, "evidence.json")],
+      [
+        "a link to the input directory",
+        () => {
+          fs.symlinkSync(from, path.join(root, "link"));
+          return path.join(root, "link", "evidence.json");
+        },
+      ],
+    ])("refuses evidence in %s before it writes anything", (_, locate) => {
+      const target = locate();
+
+      const { status, stdout, stderr } = run([from, to, target]);
+
+      expect([status, stdout, stderr]).toEqual([
+        1,
+        "",
+        "evidence_not_separate in the evidence file\n",
+      ]);
+      expect(listFiles(to)).toBeNull();
+      expect(listFiles(from)).toEqual(FILE_KEYS.map(nameOf).toSorted());
+    });
   });
 });
