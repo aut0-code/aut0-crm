@@ -17,6 +17,7 @@ import {
 } from "../_shared/deliveryPolicy.ts";
 import {
   GOOGLE_CAPABILITIES,
+  GoogleConsentError,
   isCapabilityScope,
   parseAccountEmail,
   toAccountId,
@@ -31,6 +32,14 @@ import {
 } from "../_shared/outbox.ts";
 import type { HumanPrincipal } from "../_shared/principal.ts";
 import { createErrorResponse } from "../_shared/utils.ts";
+import { createLiveGoogleProvider } from "../google-connect/liveProvider.ts";
+import {
+  sendLive,
+  type LiveDeliveryDeps,
+  type LiveRecipientResult,
+  type LiveSendState,
+} from "./liveDelivery.ts";
+import { createVaultConsentStore } from "./vaultConsentStore.ts";
 
 const MAX_BODY_LENGTH = 16_384;
 
@@ -63,6 +72,7 @@ class GoogleDeliveryError extends Error {
 const toRedactedError = (error: unknown) =>
   error instanceof GoogleDeliveryError ||
   error instanceof DeliveryPolicyError ||
+  error instanceof GoogleConsentError ||
   error instanceof OutboxError
     ? error
     : new GoogleDeliveryError("internal_error");
@@ -185,24 +195,44 @@ const assertSendGrant = async (sender: SenderAccount, now: () => Date) => {
 };
 
 type SnapshotIds = Parameters<DeliveryDeps["loadSnapshot"]>[0];
+type ActorSnapshot = DeliverySnapshot & Pick<LiveSendState, "senderName">;
 
 const actorScopedSnapshot = (
   actorUserId: string,
   { draftId, revisionId }: SnapshotIds,
-) => sql<{ snapshot: DeliverySnapshot }>`
+) => sql<{ snapshot: ActorSnapshot }>`
       select jsonb_build_object(
         'currentRevisionId', revision.id,
         'currentContentHash', revision.content_hash,
+        'senderAccountId', (
+          select account.account_id
+          from public.crm_google_accounts as account
+          where account.account_id = revision.sender_account_id
+            and account.owner_sales_id = actor.id
+            and account.status = 'connected'
+            and ${GOOGLE_CAPABILITIES.send_mail} = any(account.capabilities)
+            and account.fixture_run_id is not distinct from draft.fixture_run_id
+        ),
+        'senderName', nullif(btrim(concat_ws(' ', actor.first_name, actor.last_name)), ''),
+        'authorSalesId', revision.actor_sales_id,
+        'approverUserId', (
+          select decision.decider_user_id
+          from public.crm_outreach_approval_decisions as decision
+          where decision.draft_id = draft.id and decision.revision_id = ${revisionId}
+        ),
         'recipients', (
           select coalesce(jsonb_agg(jsonb_build_object(
             'contactId', recipient.contact_id,
+            'contactName', nullif(btrim(concat_ws(' ', contact.first_name, contact.last_name)), ''),
+            'companyId', coalesce(recipient.company_id, contact.company_id),
+            'dealId', recipient.deal_id,
             'address', recipient.recipient_address,
             'subject', recipient.subject,
             'body', recipient.body,
             'currentAddresses', (
               select coalesce(jsonb_agg(channel.value), '[]')
               from public.contact_reachable_channels as channel
-              where channel.contact_id = recipient.contact_id
+              where channel.contact_id in (select crm_private.contact_merge_chain(recipient.contact_id))
                 and channel.kind = 'email'
                 and channel.scope = recipient.channel_scope
                 and channel.company_id is not distinct from recipient.company_id
@@ -210,10 +240,11 @@ const actorScopedSnapshot = (
             'isRestricted', crm_private.is_restricted_channel('email', recipient.recipient_address)
               or exists (
                 select 1 from public.contact_restrictions as restriction
-                where restriction.contact_id = recipient.contact_id
+                where restriction.contact_id in (select crm_private.contact_merge_chain(recipient.contact_id))
               )
-          )), '[]')
+          ) order by recipient.id), '[]')
           from public.crm_outreach_draft_recipients as recipient
+          left join public.contacts as contact on contact.id = recipient.contact_id
           where recipient.revision_id = revision.id
         ),
         'approval', (
@@ -247,7 +278,7 @@ const actorScopedSnapshot = (
     `;
 
 type SendState = {
-  snapshot: DeliverySnapshot | null;
+  snapshot: ActorSnapshot | null;
   connection: string;
   credential: string | null;
 };
@@ -286,10 +317,10 @@ type ClaimRow = {
 };
 
 const outboxStore: OutboxStore = {
-  async claim({ draftId, revisionId, contentHash }) {
+  async claim({ draftId, revisionId, contentHash, contactId = null }) {
     const { rows } = await sql<ClaimRow>`
       select attempt_id, state, is_new
-      from public.claim_delivery_attempt(${draftId}, ${revisionId}, ${contentHash})
+      from public.claim_delivery_attempt(${draftId}, ${revisionId}, ${contentHash}, ${contactId})
     `.execute(db);
     const [{ attempt_id, state, is_new }] = rows;
     const attemptId = Number(attempt_id);
@@ -331,6 +362,8 @@ const providerAnswerSchema = z.object({
 type GoogleDeliveryDeps = Pick<DeliveryDeps, "getEnv" | "now"> & {
   provider: GoogleDeliveryProvider;
   timeoutMs?: number;
+  live?: Pick<LiveDeliveryDeps, "fetch"> &
+    Pick<LiveDeliveryDeps["consent"], "store" | "provider">;
 };
 
 type DeliveryEvent = {
@@ -352,19 +385,25 @@ const parseBody = async (req: Request): Promise<unknown> => {
   }
 };
 
-const deliver = async (
-  req: Request,
+const isLiveMode = (getEnv: GetEnv) =>
+  getEnv("GOOGLE_DELIVERY_MODE") === "live";
+
+const createSnapshotLoader =
+  (userId: string): DeliveryDeps["loadSnapshot"] =>
+  async (ids) => {
+    const { rows } = await actorScopedSnapshot(userId, ids).execute(db);
+    return rows[0]?.snapshot ?? null;
+  };
+
+const deliverTest = async (
+  body: unknown,
   { userId, saleId }: HumanPrincipal,
   { getEnv, now, provider, timeoutMs }: GoogleDeliveryDeps,
   event: DeliveryEvent,
 ) => {
-  const body = await parseBody(req);
   assertTestMode(getEnv);
 
-  const loadSnapshot: DeliveryDeps["loadSnapshot"] = async (ids) => {
-    const { rows } = await actorScopedSnapshot(userId, ids).execute(db);
-    return rows[0]?.snapshot ?? null;
-  };
+  const loadSnapshot = createSnapshotLoader(userId);
   const decision = await decideDelivery(body, { getEnv, loadSnapshot });
   if (decision.request) {
     event.draftId = decision.request.draftId;
@@ -419,6 +458,48 @@ const deliver = async (
   return { ...event, state, actorUserId: userId };
 };
 
+const deliverLive = (
+  body: unknown,
+  { userId, saleId }: HumanPrincipal,
+  { getEnv, now, live, timeoutMs }: GoogleDeliveryDeps,
+  event: DeliveryEvent,
+  onResult: LiveDeliveryDeps["onResult"],
+) => {
+  if (!live) throw new DeliveryPolicyError("config_invalid");
+  const { fetch, store, provider } = live;
+  return sendLive(body, {
+    getEnv,
+    fetch,
+    timeoutMs,
+    consent: { store, provider, now },
+    actor: { userId, saleId },
+    store: outboxStore,
+    loadSnapshot: createSnapshotLoader(userId),
+    async readSendState(request, sender) {
+      const current = await readSendState(userId, request, sender.accountId);
+      parseSendConnection(current?.connection, sender);
+      parseSecret(current?.credential, sendGrantSchema);
+      const snapshot = current?.snapshot ?? null;
+      return { snapshot, senderName: snapshot?.senderName ?? null };
+    },
+    toErrorCode: (error) => toRedactedError(error).code,
+    onRequest: ({ draftId, revisionId }) => {
+      event.draftId = draftId;
+      event.revisionId = revisionId;
+    },
+    onResult,
+  });
+};
+
+const toDataResponse = (data: object) =>
+  new Response(JSON.stringify({ data }), {
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      ...corsHeaders,
+    },
+  });
+
 const respond = async (
   req: Request,
   principal: HumanPrincipal,
@@ -432,16 +513,21 @@ const respond = async (
       ...event,
       ...outcome,
     });
+  const logRecipient = ({ state, ...result }: LiveRecipientResult) => {
+    const isDelivered = state === "sent" || state === "already_sent";
+    const write = isDelivered ? console.warn : console.error;
+    write("google-delivery", log({ ...result, outcome: state }));
+  };
   try {
-    const data = await deliver(req, principal, deps, event);
+    const body = await parseBody(req);
+    if (isLiveMode(deps.getEnv)) {
+      return toDataResponse(
+        await deliverLive(body, principal, deps, event, logRecipient),
+      );
+    }
+    const data = await deliverTest(body, principal, deps, event);
     console.warn("google-delivery", log({ outcome: "sent" }));
-    return new Response(JSON.stringify({ data }), {
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-        ...corsHeaders,
-      },
-    });
+    return toDataResponse(data);
   } catch (error) {
     const { status, message, code } = toRedactedError(error);
     console.error("google-delivery", log({ outcome: "refused", code }));
@@ -458,7 +544,8 @@ export const createGoogleDeliveryHandler =
           if (req.method !== "POST") {
             return createErrorResponse(405, "Method Not Allowed");
           }
-          return PrincipalMiddleware("approve")(
+          const action = isLiveMode(deps.getEnv) ? "edit" : "approve";
+          return PrincipalMiddleware(action)(
             req,
             user,
             async (req, principal) =>
@@ -472,10 +559,18 @@ export const createGoogleDeliveryHandler =
       ),
     );
 
+const getEnv: GetEnv = (name) => Deno.env.get(name);
+const now = () => new Date();
+
 Deno.serve(
   createGoogleDeliveryHandler({
-    getEnv: (name) => Deno.env.get(name),
+    getEnv,
+    now,
     provider: unavailableProvider,
-    now: () => new Date(),
+    live: {
+      fetch: globalThis.fetch,
+      store: createVaultConsentStore(),
+      provider: createLiveGoogleProvider({ getEnv, now }),
+    },
   }),
 );

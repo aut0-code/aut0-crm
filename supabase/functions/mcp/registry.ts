@@ -22,6 +22,23 @@ export const FORBIDDEN_OUTREACH_TOOL_NAMES: readonly string[] = [
   "change_approvers",
 ];
 
+export const FORBIDDEN_CAMPAIGN_TOOL_NAMES: readonly string[] = [
+  "approve_campaign",
+  "reject_campaign",
+  "decide_campaign",
+  "start_campaign",
+  "resume_campaign",
+  "send_campaign",
+  "set_campaign_status",
+  "set_campaign_inboxes",
+  "change_campaign_inboxes",
+  "update_campaign_inboxes",
+  "set_sending_settings",
+  "change_sending_settings",
+  "update_campaign_settings",
+  "save_campaign_settings",
+];
+
 export type ToolAction = Exclude<PrincipalAction, "approve">;
 
 const TOOL_ACTIONS: readonly ToolAction[] = ["read", "edit"];
@@ -46,6 +63,9 @@ function assertValidCatalog(
     }
     if (FORBIDDEN_OUTREACH_TOOL_NAMES.includes(name)) {
       throw new Error(`Outreach authority tool "${name}" is not allowed`);
+    }
+    if (FORBIDDEN_CAMPAIGN_TOOL_NAMES.includes(name)) {
+      throw new Error(`Campaign authority tool "${name}" is not allowed`);
     }
     if (GENERIC_SQL_TOOL_NAMES.includes(name)) {
       throw new Error(`Generic SQL tool "${name}" is not allowed`);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import {
   afterAll,
@@ -28,14 +29,18 @@ const CORRELATION_ID = "00000000-0000-4000-8000-00000000000c";
 const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "crm_private.calendar_write_requests": 0,
   "crm_private.calendar_meeting_links": 0,
+  "public.crm_files": 0,
   "public.crm_meeting_guests": 0,
   "public.crm_meetings": 0,
+  "crm_private.campaign_unsubscribe_tokens": 0,
   "public.crm_campaign_messages": 0,
   "public.crm_campaign_people": 0,
   "public.crm_campaign_steps": 0,
   "public.crm_campaign_decisions": 0,
   "public.crm_campaign_preparers": 0,
   "public.crm_campaigns": 0,
+  "public.crm_campaign_sending_settings": 0,
+  "public.crm_campaign_inbox_limits": 0,
   "public.crm_delivery_attempts": 0,
   "public.crm_outreach_approval_decisions": 0,
   "public.crm_outreach_draft_recipients": 1,
@@ -180,6 +185,22 @@ const addInbox = (salesId: string, runId: string | null) => `
   select encode(sha256('member@example.invalid'), 'hex'), 'member@example.invalid', ${salesId}, '{}', 'reconnect_needed', now(), ${runId ? `'${runId}'` : "null"};
 `;
 
+const INBOX_ID = createHash("sha256")
+  .update("member@example.invalid")
+  .digest("hex");
+const addInboxLimit = (dailyLimit: number, runId: string | null) => `
+  insert into public.crm_campaign_inbox_limits (account_id, daily_limit, fixture_run_id)
+  values ('${INBOX_ID}', ${dailyLimit}, ${runId ? `'${runId}'` : "null"});
+`;
+const moveInbox = (from: string, to: string) => {
+  const record = (salesId: string, status: string, disconnectedAt: string) =>
+    `select crm_private.record_google_account('${INBOX_ID}', 'member@example.invalid', ${salesId}, '{}', '${status}', now(), ${disconnectedAt});`;
+  return (
+    record(from, "disconnected", "now()") +
+    record(to, "reconnect_needed", "null")
+  );
+};
+
 const RUN_CAMPAIGN = `(select id from public.crm_campaigns where fixture_run_id = '${RUN}')`;
 const ADD_CAMPAIGN = `
   insert into public.crm_campaigns (name, audience_filter, sending_account_ids, owner_sales_id, fixture_run_id)
@@ -197,14 +218,21 @@ const ADD_CAMPAIGN = `
   values (${RUN_CAMPAIGN}, 1, '${"a".repeat(64)}', 'approved', now(), '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
   insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id, fixture_run_id)
   values (${RUN_CAMPAIGN}, 'human', '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
+  select crm_private.issue_campaign_unsubscribe_token(id) from public.crm_campaign_people;
+  insert into public.crm_campaign_sending_settings (postal_address, fixture_run_id) values ('1 Synthetic Way', '${RUN}');
+  insert into public.crm_campaign_inbox_limits (account_id, fixture_run_id)
+  select account_id, fixture_run_id from public.crm_google_accounts where fixture_run_id = '${RUN}';
 `;
 const CAMPAIGN_COUNTS = {
+  "crm_private.campaign_unsubscribe_tokens": 1,
   "public.crm_campaign_messages": 1,
   "public.crm_campaign_people": 1,
   "public.crm_campaign_steps": 1,
   "public.crm_campaign_decisions": 1,
   "public.crm_campaign_preparers": 1,
   "public.crm_campaigns": 1,
+  "public.crm_campaign_sending_settings": 1,
+  "public.crm_campaign_inbox_limits": 1,
 };
 
 const ADD_MEETING = `
@@ -228,6 +256,13 @@ const MEETING_COUNTS = {
   "public.crm_meeting_guests": 1,
   "public.crm_meetings": 1,
 };
+
+const addFile = (runId: string | null) => `
+  insert into public.crm_files (google_file_id, name, mime_type, web_view_link, owner_account_id, company_id, attached_by_sales_id, fixture_run_id)
+  select 'synthetic-file', 'Agreement', 'application/pdf', 'https://drive.google.com/file/d/synthetic-file/view',
+    account_id, ${companyOf(RUN)}, owner_sales_id, ${runId ? `'${runId}'` : "null"}
+  from public.crm_google_accounts;
+`;
 
 const addAccount = (email: string, runId: string | null) => `
   insert into auth.users (id, email) values ('${STRAY_USER}', '${email}');
@@ -380,6 +415,7 @@ describe("previewCleanup", () => {
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
       ${ADD_CALENDAR_WRITE}
+      ${addFile(RUN)}
       ${addDecision(memberOf(RUN), identitiesOf(RUN)[0].userId)}
       ${ADD_DELIVERY_ATTEMPT}
       ${addMatch({})}
@@ -396,6 +432,7 @@ describe("previewCleanup", () => {
       ...EXPECTED_PREVIEW,
       ...CAMPAIGN_COUNTS,
       ...MEETING_COUNTS,
+      "public.crm_files": 1,
       "public.crm_delivery_attempts": 1,
       "public.crm_outreach_approval_decisions": 1,
       "public.contact_identifiers": 1,
@@ -460,6 +497,11 @@ describe("refusals", () => {
       name: "an unmarked contact on a run company",
       plant: `insert into public.contacts (last_name, company_id) values ('Unmarked', ${companyOf(RUN)})`,
       refusals: [missing("public.contacts")],
+    },
+    {
+      name: "an unmarked file link on a run company",
+      plant: `${addInbox(memberOf(RUN), RUN)} ${addFile(null)}`,
+      refusals: [crossRun("public.crm_files"), missing("public.crm_files")],
     },
     {
       name: "an ordinary task on a run contact",
@@ -800,7 +842,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision, a delivery attempt, a second revision, a campaign, a meeting and an assistant request", async () => {
+  it("clears a run after a decision, a delivery attempt, a second revision, a campaign, a meeting, a file link and an assistant request", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -814,6 +856,7 @@ describe("clearRun", () => {
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
       ${ADD_CALENDAR_WRITE}
+      ${addFile(RUN)}
       select crm_private.claim_assistant_request(${memberOf(RUN)}, 'email_draft', 1);
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
@@ -832,6 +875,7 @@ describe("clearRun", () => {
         expect(deleted).toMatchObject({
           ...CAMPAIGN_COUNTS,
           ...MEETING_COUNTS,
+          "public.crm_files": 1,
           "crm_private.assistant_requests": 1,
           "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
@@ -862,6 +906,70 @@ describe("clearRun", () => {
       },
     );
   });
+
+  const inboxLimits = () =>
+    rowsOf(
+      "select daily_limit, fixture_run_id from public.crm_campaign_inbox_limits order by daily_limit",
+    );
+
+  it.each([
+    { name: "the workspace", from: ORDINARY_MEMBER, scope: null },
+    { name: "another run", from: memberOf(OTHER_RUN), scope: OTHER_RUN },
+  ])(
+    "clears a run that saved a limit for an inbox it took over from $name",
+    async ({ from, scope }) => {
+      await withPlanted(
+        addInbox(from, scope) + addInboxLimit(55, scope),
+        async () => {
+          await database.exec(moveInbox(from, memberOf(RUN)));
+          const unsaved = await previewUnchanged(RUN);
+          await database.exec(`
+            update public.sales set administrator = true where id = ${memberOf(RUN)};
+            select set_config('request.jwt.claims', '{"role": "authenticated", "sub": "${accountOf(RUN)}"}', true);
+            select public.save_campaign_sending('{"account_id": "${INBOX_ID}", "daily_limit": 32}');
+            select set_config('request.jwt.claims', '', true);
+            update public.sales set administrator = false where id = ${memberOf(RUN)};`);
+
+          const { status, deleted } = await clear(RUN, autocommitting());
+
+          expect(unsaved.refusals).toEqual([]);
+          expect(unsaved.counts["public.crm_campaign_inbox_limits"]).toBe(0);
+          expect(status).toBe("cleared");
+          expect(deleted).toMatchObject({
+            "public.crm_campaign_inbox_limits": 1,
+            "public.crm_google_accounts": 1,
+          });
+          expect(await inboxLimits()).toEqual([
+            { daily_limit: 55, fixture_run_id: scope },
+          ]);
+        },
+      );
+    },
+  );
+
+  it.each([
+    { name: "the workspace", to: ORDINARY_MEMBER },
+    { name: "another run", to: memberOf(OTHER_RUN) },
+  ])(
+    "clears a run that saved a limit for an inbox $name took over",
+    async ({ to }) => {
+      await withPlanted(
+        addInbox(memberOf(RUN), RUN) + addInboxLimit(55, RUN),
+        async () => {
+          await database.exec(moveInbox(memberOf(RUN), to));
+
+          const { status, deleted } = await clear(RUN, autocommitting());
+
+          expect(status).toBe("cleared");
+          expect(deleted).toMatchObject({
+            "public.crm_campaign_inbox_limits": 1,
+            "public.crm_google_accounts": 0,
+          });
+          expect(await inboxLimits()).toEqual([]);
+        },
+      );
+    },
+  );
 
   // A session insert takes RowShareLock on auth.users, which only this mode and stronger ones block.
   it("holds a lock that blocks new sessions until it commits", async () => {

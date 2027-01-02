@@ -160,8 +160,8 @@ create table public.contact_channels (
 create table public.contact_restrictions (
     id bigint generated always as identity primary key,
     contact_id bigint not null,
-    source text not null check (source in ('manual', 'import', 'inbound_reply')),
-    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag')),
+    source text not null check (source in ('manual', 'import', 'inbound_reply', 'unsubscribe_link')),
+    reason_code text not null check (reason_code in ('requested', 'dispute', 'legal', 'source_flag', 'unsubscribe')),
     restricted_at timestamp with time zone not null default clock_timestamp(),
     restricted_by uuid default auth.uid(),
     unique (contact_id, source, reason_code)
@@ -1185,7 +1185,7 @@ create table public.crm_request_keys (
     check (result_entity_type in (
       'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
       'tasks', 'tags', 'sales', 'configuration', 'crm_activity_events',
-      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers'
+      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers', 'crm_campaigns'
     )),
   result_entity_id bigint not null,
   correlation_id uuid not null,
