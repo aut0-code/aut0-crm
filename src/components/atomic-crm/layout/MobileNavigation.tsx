@@ -23,6 +23,7 @@ import { useState } from "react";
 import { ApprovalQueue } from "../dashboard/ApprovalQueue";
 import { ChangelogPage } from "../misc/ChangelogPage";
 import { NoteCreateSheet } from "../notes/NoteCreateSheet";
+import { GoogleConnectionsPageMobile } from "../settings/GoogleConnectionsPage";
 import { ProfilePage } from "../settings/ProfilePage";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { TaskCreateSheet } from "../tasks/TaskCreateSheet";
@@ -63,6 +64,7 @@ const MORE: Tab = {
     "/deals/*",
     ProfilePage.path,
     SettingsPageMobile.path,
+    GoogleConnectionsPageMobile.path,
     ChangelogPage.path,
   ],
   label: "crm.layout.more",

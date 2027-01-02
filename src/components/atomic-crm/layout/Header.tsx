@@ -1,4 +1,4 @@
-import { FileText, Settings, Upload, User, Users } from "lucide-react";
+import { FileText, Link2, Settings, Upload, User, Users } from "lucide-react";
 import { CanAccess, useTranslate, useUserMenu } from "ra-core";
 import { Link, matchPath, useLocation } from "react-router";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -6,6 +6,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useDataImportContext } from "../dataImport/DataImportProvider";
 import { ImportPage } from "../misc/ImportPage";
 import { ChangelogPage } from "../misc/ChangelogPage";
+import { GoogleConnectionsPage } from "../settings/GoogleConnectionsPage";
 
 export const UserMenuEntries = () => (
   <>
@@ -16,6 +17,7 @@ export const UserMenuEntries = () => (
     <CanAccess resource="configuration" action="edit">
       <SettingsMenu />
     </CanAccess>
+    <GoogleConnectionsMenu />
     <ImportFromJsonMenuItem />
     <ImportCompaniesMenuItem />
     <ChangelogMenuItem />
@@ -69,6 +71,23 @@ const SettingsMenu = () => {
     >
       <Settings />
       {translate("crm.settings.title")}
+    </DropdownMenuItem>
+  );
+};
+
+const GoogleConnectionsMenu = () => {
+  const translate = useTranslate();
+  const userMenuContext = useUserMenu();
+  if (!userMenuContext) {
+    throw new Error("<GoogleConnectionsMenu> must be used inside <UserMenu>");
+  }
+  return (
+    <DropdownMenuItem
+      onClick={userMenuContext.onClose}
+      render={<Link to={GoogleConnectionsPage.path} />}
+    >
+      <Link2 />
+      {translate("crm.settings.sections.google_connections")}
     </DropdownMenuItem>
   );
 };

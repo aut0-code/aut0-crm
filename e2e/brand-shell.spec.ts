@@ -29,11 +29,13 @@ const MORE_PAGES = [
   ["Deals", "/deals"],
   ["Profile", "/profile"],
   ["Settings", "/settings"],
+  ["Google connections", "/settings/google"],
 ];
 const MENU_PAGES = [
   ["Profile", "/profile"],
   ["Users", "/sales"],
   ["Settings", "/settings"],
+  ["Google connections", "/settings/google"],
   ["Import data", "/import"],
   ["Changelog", "/changelog"],
 ];
@@ -192,6 +194,7 @@ test("opens every section from the sidebar and the person card menu at 1280 by 8
     "Profile",
     "Users",
     "Settings",
+    "Google connections",
     "Import data",
     "Changelog",
     "Log out",
@@ -207,6 +210,7 @@ test("opens every section from the sidebar and the person card menu at 1280 by 8
   await personCard(page, "Morgan Member Member").click();
   await expect(page.getByRole("menuitem")).toHaveText([
     "Profile",
+    "Google connections",
     "Import data",
     "Changelog",
     "Log out",

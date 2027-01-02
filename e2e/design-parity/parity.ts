@@ -271,6 +271,27 @@ const capture = async (
     : element.screenshot(options);
 };
 
+/**
+ * Rows that hold a card added after the design was approved, where the drawing is
+ * empty. Every drawn row is still compared, at the normal tolerance.
+ */
+const ADDED_ROWS: Record<string, { top: number; bottom: number }> = {
+  // The Google connections card (#968), between the last card and the tab bar.
+  "phone-more": { top: 470, bottom: 544 },
+};
+
+const withoutAddedRows = (image: Buffer, screen: string): Buffer => {
+  const added = ADDED_ROWS[screen];
+  if (!added) return image;
+  const { top, bottom } = added;
+  const source = PNG.sync.read(image);
+  const { width, height } = source;
+  const kept = new PNG({ width, height: height - (bottom - top) });
+  PNG.bitblt(source, kept, 0, 0, width, top, 0, 0);
+  PNG.bitblt(source, kept, 0, bottom, width, height - bottom, 0, top);
+  return PNG.sync.write(kept);
+};
+
 const diffOfPaddedImages = (actual: Buffer, reference: Buffer): Buffer => {
   const images = [actual, reference].map((image) => PNG.sync.read(image));
   const width = Math.max(...images.map((image) => image.width));
@@ -298,8 +319,10 @@ export const compareRegion = async ({
   region,
   theme,
 }: CompareOptions) => {
-  const actual = await capture(page, region, theme);
-  const reference = referenceOf(screen, region, theme);
+  const [actual, reference] = [
+    await capture(page, region, theme),
+    referenceOf(screen, region, theme),
+  ].map((image) => (region ? image : withoutAddedRows(image, screen)));
   const { pass, reason, diff } = compareImages(actual, reference);
   if (pass) return;
 

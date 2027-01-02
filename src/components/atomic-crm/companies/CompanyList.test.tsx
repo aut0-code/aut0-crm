@@ -259,7 +259,8 @@ describe("CompanyList", () => {
     await button("Providers").click();
     await expect.element(button("Clear filters")).toBeVisible();
 
-    await searchField().fill("Cedar");
+    // No provider matches, so the button stays even if the search runs before the click.
+    await searchField().fill("Granite");
     await button("Clear filters").click();
     await waitForSearchDebounce();
 
