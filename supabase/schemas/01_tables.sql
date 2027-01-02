@@ -1259,6 +1259,10 @@ create index crm_activity_events_company_timeline_idx
   on public.crm_activity_events (company_id, occurred_at, id);
 create index crm_activity_events_deal_timeline_idx
   on public.crm_activity_events (deal_id, occurred_at, id);
+create index crm_activity_events_recent_idx
+  on public.crm_activity_events (occurred_at desc, id desc);
+create index contact_notes_recent_idx on public.contact_notes (date desc, id desc);
+create index deals_recent_idx on public.deals (created_at desc, id desc);
 create index crm_outreach_drafts_fixture_run_id_idx
   on public.crm_outreach_drafts (fixture_run_id) where fixture_run_id is not null;
 create index crm_outreach_draft_revisions_fixture_run_id_idx
