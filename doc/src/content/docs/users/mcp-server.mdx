@@ -3,7 +3,7 @@ title: MCP Server
 description: This document explains how to use MCP Server in Atomic CRM.
 ---
 
-You can find and edit prospects, log sales activity, move deals, prepare outreach drafts and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
+You can find and edit prospects, log sales activity, move deals, prepare outreach drafts and campaigns, and work with the tasks stored in your Atomic CRM instance using an AI assistant like Claude Desktop or Visual Studio Code, thanks to the MCP Server.
 
 The Atomic CRM MCP server is powered by Supabase Edge Functions and Supabase OAuth, and requires no installation. Your administrator must first enable the OAuth server on the Supabase instance (see [Enabling The OAuth Server](../../developers/supabase-configuration#enabling-the-oauth-server)).
 
@@ -165,9 +165,20 @@ Teammates can also prepare outreach drafts, for one provider or an exact batch:
 
 Your assistant can write and revise a draft and read its state: pending, approved or rejected. It cannot approve, reject or send one, or choose who approves. An approval covers one exact version, so any change starts again as pending, even a change back to an approved version. The draft also shows which recipients must not be contacted, and which addresses are retired or not on file. Drafts must not contain patient or dispute details, raw email, quoted threads or attachments: the request is refused when they are detected.
 
-Agent accounts need the `crm:read` scope to connect, find prospects, list tasks, and read timelines and outreach drafts, and the `crm:edit` scope as well to save prospects, log activity, manage deals, prepare outreach drafts and complete tasks. Without `crm:edit`, the widget is read-only.
+Teammates can also prepare an email campaign, with a personal message for each person:
 
-The MCP server only gives access to prospects, logged activity, deal participants and stages, outreach drafts, and tasks. To delete contacts or companies, to edit other deal fields, or to work with notes, use the Atomic CRM web app.
+- "Which of these providers could be in a campaign, and why are the others left out?"
+- "Draft a campaign for Sam's inbox to these providers, with two emails a week apart."
+- "Write a personal message for each person, then send the campaign for approval."
+- "Has the spring campaign been approved yet?"
+
+Your assistant can preview the audience, create and revise a draft, write the messages of up to 50 people in one call, and send the campaign for approval. The campaign sends from the inbox of the owner you name, who must be a teammate with a connected inbox. If someone else changes the campaign after your assistant read it, the change is refused and your assistant must read the campaign again. Retrying the same request does not repeat it. The campaign shows who prepared it, including the assistant's account if it is an agent.
+
+Your assistant cannot approve, start, resume or send a campaign, or change its inboxes or sending settings: a person does that in the CRM. Changing the emails or messages of a submitted or approved campaign, or replacing its people, returns it to draft, so it needs approval again. Taking someone out does not. Messages must not contain patient or dispute details, quoted mail or unsubscribe text: the request is refused when they are detected.
+
+Agent accounts need the `crm:read` scope to connect, find prospects, list tasks, preview campaign audiences, and read timelines, outreach drafts and campaigns, and the `crm:edit` scope as well to save prospects, log activity, manage deals, prepare outreach drafts and campaigns, and complete tasks. Without `crm:edit`, the widget is read-only.
+
+The MCP server only gives access to prospects, logged activity, deal participants and stages, outreach drafts, campaigns, and tasks. To delete contacts or companies, to edit other deal fields, or to work with notes, use the Atomic CRM web app.
 
 Finally, if you have other connectors set up, you can ask the AI assistant to combine your tasks with data from other sources. For example:
 
