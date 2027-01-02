@@ -355,10 +355,23 @@ export type BuiltCampaignPeople = {
   excludedCounts: CampaignExcludedCounts;
 };
 
-export type SaveCampaignInput = {
-  id?: Identifier;
+type CampaignChanges = {
   name?: string;
   audienceFilter?: Record<string, unknown>;
+  /** Replaces the campaign's people, which also deletes the messages written for them. */
+  contactIds?: Identifier[];
+};
+
+export type SaveCampaignInput = CampaignChanges &
+  (
+    | { id: Identifier; version: string; requestKey?: undefined }
+    | { id?: undefined; version?: undefined; requestKey: string }
+  );
+
+export type SavedCampaignResult = {
+  campaignId: Identifier;
+  /** An earlier try with this request key already saved other content, which is kept. */
+  isConflict: boolean;
 };
 
 export type CampaignAudienceState = {
@@ -440,14 +453,26 @@ export const previewCampaignPeople = async (
   };
 };
 
-export const saveCampaign = ({
+/** Saves everything or nothing. A change needs the version it is based on. */
+export const saveCampaign = async ({
   id,
   name,
   audienceFilter,
-}: SaveCampaignInput): Promise<Identifier> =>
-  callCampaignFunction("save_campaign", {
+  contactIds,
+  version,
+  requestKey,
+}: SaveCampaignInput): Promise<SavedCampaignResult> => {
+  const saved = await callCampaignFunction<{
+    campaign_id: Identifier;
+    is_conflict: boolean;
+  }>("save_campaign_draft", {
     p_campaign: { id, name, audience_filter: audienceFilter },
+    p_contact_ids: contactIds,
+    p_expected_version: version,
+    p_request_key: requestKey,
   });
+  return { campaignId: saved.campaign_id, isConflict: saved.is_conflict };
+};
 
 /** Replaces the campaign's people, which also deletes the messages written for them. */
 export const buildCampaignPeople = async (
@@ -476,15 +501,6 @@ export const buildCampaignPeople = async (
     excludedCounts: built.excluded,
   };
 };
-
-export const assertCampaignVersion = (
-  campaignId: Identifier,
-  version: string,
-): Promise<void> =>
-  callCampaignFunction("assert_campaign_version", {
-    p_campaign_id: campaignId,
-    p_expected_version: version,
-  });
 
 const CAMPAIGN_ERROR_KEYS: Record<string, string> = {
   crm_campaign_not_found: "not_found",

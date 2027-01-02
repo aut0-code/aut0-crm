@@ -1,7 +1,6 @@
 import { HttpError } from "ra-core";
 
 import {
-  assertCampaignVersion,
   buildCampaignPeople,
   fetchCampaign,
   fetchCampaignSummaries,
@@ -286,19 +285,33 @@ describe("campaign functions", () => {
     });
   });
 
-  it("creates a campaign without an id, and sends only the settings that change", async () => {
-    answerWith({ save_campaign: () => Response.json(7) });
+  it("saves a campaign, its people and its version check in one request, with only the settings that change", async () => {
+    answerWith({
+      save_campaign_draft: () =>
+        Response.json({ campaign_id: 7, is_conflict: false }),
+    });
 
-    expect(await saveCampaign({ name: "New", audienceFilter: { v: 1 } })).toBe(
-      7,
-    );
+    expect(
+      await saveCampaign({
+        requestKey: "draft-1",
+        name: "New",
+        audienceFilter: { v: 1 },
+        contactIds: [3, 4],
+      }),
+    ).toEqual({ campaignId: 7, isConflict: false });
     expect(readSentBody()).toEqual({
       p_campaign: { name: "New", audience_filter: { v: 1 } },
+      p_contact_ids: [3, 4],
+      p_request_key: "draft-1",
     });
 
     fetchMock.mockClear();
-    await saveCampaign({ id: 7, name: "Renamed" });
-    expect(readSentBody()).toEqual({ p_campaign: { id: 7, name: "Renamed" } });
+    await saveCampaign({ id: 7, version: "v1", name: "Renamed" });
+    expect(readSentBody()).toEqual({
+      p_campaign: { id: 7, name: "Renamed" },
+      p_expected_version: "v1",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("builds the people of a campaign", async () => {
@@ -343,11 +356,11 @@ describe("campaign functions", () => {
     ["something_new", "save"],
   ])("explains a refusal with the hint %s as %s", async (hint, key) => {
     answerWith({
-      assert_campaign_version: () =>
+      save_campaign_draft: () =>
         Response.json({ code: "22023", hint, message: "" }, { status: 400 }),
     });
 
-    const failure = await assertCampaignVersion(7, "v1").catch(
+    const failure = await saveCampaign({ id: 7, version: "v1" }).catch(
       (error) => error,
     );
 

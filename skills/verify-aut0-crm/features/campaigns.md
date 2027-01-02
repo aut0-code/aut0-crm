@@ -4,12 +4,12 @@ A teammate opens the campaign list, sees the state of each campaign and who prep
 
 ## Source paths
 
-- `src/components/atomic-crm/campaigns/CampaignList.tsx`, `CampaignRows.tsx`, `CampaignBuilder.tsx`, `CampaignForm.tsx`, `campaignDraft.ts`
+- `src/components/atomic-crm/campaigns/CampaignList.tsx`, `CampaignRows.tsx`, `CampaignBuilder.tsx`, `CampaignForm.tsx`, `campaignDraft.ts`, `useDraftKey.ts`
 - **Start a campaign** in `src/components/atomic-crm/contacts/ContactSelectionBar.tsx`
 - `src/components/atomic-crm/providers/supabase/campaigns.ts`
 - `src/components/atomic-crm/providers/commons/messages/campaigns.ts`
 - `#/campaigns`, `#/campaigns/create` and `#/campaigns/:id` in `src/components/atomic-crm/root/CRM.tsx`
-- `public.save_campaign`, `public.build_campaign_people`, `public.set_campaign_steps`, `public.set_campaign_messages` and `public.submit_campaign` in `supabase/schemas/14_campaigns.sql`
+- `public.save_campaign_draft`, `public.save_campaign`, `public.build_campaign_people`, `public.set_campaign_steps`, `public.set_campaign_messages` and `public.submit_campaign` in `supabase/schemas/14_campaigns.sql`
 
 ## How to get to it
 
@@ -113,7 +113,7 @@ Continue at 1280×800 as Riley, after step 6.
 7. Press **New campaign**. The page at `#/campaigns/create` has the title `New campaign` and the breadcrumb `Campaigns > New campaign`. Press **Save draft** without a name: the page says `Enter a campaign name.` and the name field has the focus.
 8. Type `From list <marker>` and reload before saving. The name is still there, and the independent read below does not list it. Using only the keyboard, move to **Save draft**, which shows its focus, and press Enter. The address becomes `#/campaigns/<id>`. Reload: the name is still there.
 9. Open `#/contacts`, select `Jordan Prospect-<marker>` and `Morgan Prospect-<marker>`, and press **Start a campaign** in the selection bar. The builder says `2 selected contacts`. Name the campaign `From contacts <marker>` and press **Save draft**.
-10. Change that name, block requests to `/rest/v1/rpc/save_campaign` and press **Save draft**. The page says `The campaign could not be saved.` and keeps the new name, also after a reload. Unblock the requests and save: the name is saved.
+10. Change that name, block requests to `/rest/v1/rpc/save_campaign_draft` and press **Save draft**. The page says `The campaign could not be saved.` and keeps the new name, also after a reload. Unblock the requests and save: the name is saved.
 11. Open `#/campaigns/999999999`. The page says `Campaign not found` and links to all campaigns.
 12. Repeat steps 7 and 9 in the other theme, without saving. All text stays readable, the focus is visible and nothing scrolls sideways. There is no **Send for approval**, no preview and no mention of AI.
 

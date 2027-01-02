@@ -25,8 +25,12 @@ const en = {
     clear: "Clear selection",
     over_limit:
       "A campaign can have at most %{max} people. Select fewer contacts to save it.",
+    left_out:
+      "This campaign is past the draft stage, so its contacts stay as they are. Your change to the selection will not be saved.",
   },
   conflict: {
+    created:
+      "An earlier try already saved this campaign with other content. Your changes are still here.",
     keep: "Keep my changes",
     drop: "Use the saved version",
   },
@@ -112,8 +116,12 @@ const fr = {
     clear: "Effacer la sélection",
     over_limit:
       "Une campagne compte au plus %{max} personnes. Sélectionnez moins de contacts pour l’enregistrer.",
+    left_out:
+      "Cette campagne n’est plus un brouillon, ses contacts restent donc inchangés. Votre modification de la sélection ne sera pas enregistrée.",
   },
   conflict: {
+    created:
+      "Un essai précédent a déjà enregistré cette campagne avec un autre contenu. Vos modifications sont toujours là.",
     keep: "Garder mes modifications",
     drop: "Utiliser la version enregistrée",
   },

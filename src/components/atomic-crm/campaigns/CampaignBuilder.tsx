@@ -16,8 +16,6 @@ import { MobileBackButton } from "../misc/MobileBackButton";
 import { MobileTitle } from "../misc/MobileTitle";
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
 import {
-  assertCampaignVersion,
-  buildCampaignPeople,
   fetchCampaign,
   readAudienceFilter,
   readContactIds,
@@ -29,12 +27,15 @@ import {
 import { PRIVATE_QUERY_OPTIONS } from "../settings/GoogleConnections";
 import {
   clearDraft,
+  getDraftId,
   getDraftKey,
+  getDraftScope,
   readDraft,
   writeDraft,
   type CampaignDraft,
 } from "./campaignDraft";
 import { CampaignForm } from "./CampaignForm";
+import { useDraftKey } from "./useDraftKey";
 import { useTranslateCampaigns } from "./useTranslateCampaigns";
 
 const LIST_PATH = "/campaigns";
@@ -60,19 +61,56 @@ export const CampaignBuilder = () => {
       />
     );
   }
-  if (isPending) {
-    return (
-      <CampaignForm
-        title={translate(id ? "edit" : "new")}
-        placeholder={<ListSkeleton aria-label={translate("loading_one")} />}
-      />
-    );
-  }
-  const draftKey = getDraftKey(identity?.id, id);
-  return id ? (
-    <SavedCampaign key={draftKey} campaignId={id} draftKey={draftKey} />
+  if (isPending) return <LoadingCampaign campaignId={id} />;
+  const scope = getDraftScope(identity?.id, id);
+  return (
+    <CampaignEditor
+      key={scope}
+      scope={scope}
+      ownerId={identity?.id}
+      campaignId={id}
+    />
+  );
+};
+
+const LoadingCampaign = ({ campaignId }: { campaignId?: string }) => {
+  const translate = useTranslateCampaigns();
+  return (
+    <CampaignForm
+      title={translate(campaignId ? "edit" : "new")}
+      placeholder={<ListSkeleton aria-label={translate("loading_one")} />}
+    />
+  );
+};
+
+const CampaignEditor = ({
+  scope,
+  ownerId,
+  campaignId,
+}: {
+  scope: string;
+  ownerId?: Identifier;
+  campaignId?: string;
+}) => {
+  const location = useLocation();
+  const [contactIds] = useState(() =>
+    campaignId ? [] : readIncomingContactIds(location),
+  );
+  const draftKey = useDraftKey(
+    scope,
+    ({ audience }) =>
+      contactIds.length === 0 ||
+      String(audience.selectedContactIds) === String(contactIds),
+  );
+  if (!draftKey) return <LoadingCampaign campaignId={campaignId} />;
+  return campaignId ? (
+    <SavedCampaign campaignId={campaignId} draftKey={draftKey} />
   ) : (
-    <NewCampaign key={draftKey} draftKey={draftKey} />
+    <NewCampaign
+      ownerId={ownerId}
+      draftKey={draftKey}
+      contactIds={contactIds}
+    />
   );
 };
 
@@ -92,33 +130,29 @@ const readIncomingContactIds = ({
   );
 };
 
-const startDraft = (
-  draftKey: string,
-  incomingContactIds: number[],
-): CampaignDraft => {
-  const stored = readDraft(draftKey);
-  const isSameSelection =
-    String(stored?.audience.selectedContactIds) === String(incomingContactIds);
-  if (stored && (incomingContactIds.length === 0 || isSameSelection)) {
-    return stored;
-  }
-  return {
-    name: "",
-    audience: {
-      contacts: {},
-      selectedContactIds: incomingContactIds.length ? incomingContactIds : null,
-      extra: {},
-    },
-    mustBuildPeople: true,
-  };
-};
+const createDraft = (contactIds: number[]): CampaignDraft => ({
+  name: "",
+  audience: {
+    contacts: {},
+    selectedContactIds: contactIds.length ? contactIds : null,
+    extra: {},
+  },
+  mustBuildPeople: true,
+});
 
-const NewCampaign = ({ draftKey }: { draftKey: string }) => {
+const NewCampaign = ({
+  ownerId,
+  draftKey,
+  contactIds,
+}: {
+  ownerId?: Identifier;
+  draftKey: string;
+  contactIds: number[];
+}) => {
   const translate = useTranslateCampaigns();
-  const location = useLocation();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState(() =>
-    startDraft(draftKey, readIncomingContactIds(location)),
+  const [draft, setDraft] = useState(
+    () => readDraft(draftKey) ?? createDraft(contactIds),
   );
 
   const changeDraft = (next: CampaignDraft) => {
@@ -126,17 +160,28 @@ const NewCampaign = ({ draftKey }: { draftKey: string }) => {
     writeDraft(draftKey, next);
   };
 
+  const openSaved = (campaignId: Identifier) =>
+    navigate(`${LIST_PATH}/${campaignId}`, {
+      replace: true,
+      state: { isFromCreate: true },
+    });
+
   const save = async (name: string) => {
-    const id = await saveCampaign({
-      id: draft.pendingId,
+    const draftId = getDraftId(draftKey);
+    const { campaignId, isConflict } = await saveCampaign({
+      requestKey: draftId,
       name,
       audienceFilter: writeAudienceFilter(draft.audience),
+      contactIds: draft.audience.selectedContactIds ?? [],
     });
-    // A retry after a failure below must not create a second campaign.
-    changeDraft({ ...draft, pendingId: id });
-    await buildCampaignPeople(id, draft.audience.selectedContactIds ?? []);
+    if (isConflict) {
+      // The page of that campaign shows both versions and lets the user choose.
+      const scope = getDraftScope(ownerId, campaignId);
+      writeDraft(getDraftKey(scope, draftId), draft);
+    }
     clearDraft(draftKey);
-    return id;
+    if (!isConflict) return campaignId;
+    openSaved(campaignId);
   };
 
   return (
@@ -154,12 +199,7 @@ const NewCampaign = ({ draftKey }: { draftKey: string }) => {
         }
       }}
       onSave={save}
-      onSaved={(id) =>
-        navigate(`${LIST_PATH}/${id}`, {
-          replace: true,
-          state: { isJustSaved: true },
-        })
-      }
+      onSaved={openSaved}
     />
   );
 };
@@ -192,14 +232,14 @@ const SavedCampaign = ({
 }) => {
   const translate = useTranslateCampaigns();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const isJustSaved = useLocation().state?.isJustSaved === true;
+  const isFromCreate = useLocation().state?.isFromCreate === true;
   const { data, error, isFetching, refetch } = useCampaign(campaignId);
   const [edits, setEdits] = useState(() => readDraft(draftKey));
 
   useEffect(() => {
     // The Save draft button of the previous page had the focus.
-    if (isJustSaved) headingRef.current?.focus();
-  }, [isJustSaved]);
+    if (isFromCreate) headingRef.current?.focus();
+  }, [isFromCreate]);
 
   if (data === null || !isCampaignId(campaignId)) {
     return (
@@ -232,7 +272,22 @@ const SavedCampaign = ({
 
   const saved = toDraft(data);
   const isFinished = data.status === "finished";
-  const draft = (!isFinished && edits) || saved;
+  const canChangePeople = PEOPLE_EDITABLE_STATUSES.includes(data.status);
+  const isAudienceEdited =
+    edits?.mustBuildPeople === true &&
+    String(edits.audience.selectedContactIds) !==
+      String(saved.audience.selectedContactIds);
+  const mustBuildPeople = canChangePeople && isAudienceEdited;
+  // A save whose answer was lost leaves edits that match the saved campaign.
+  const hasEdits = edits?.name !== saved.name || isAudienceEdited;
+  const draft =
+    edits && hasEdits && !isFinished
+      ? {
+          ...edits,
+          mustBuildPeople,
+          audience: mustBuildPeople ? edits.audience : saved.audience,
+        }
+      : saved;
 
   const dropEdits = () => {
     clearDraft(draftKey);
@@ -245,34 +300,26 @@ const SavedCampaign = ({
   };
 
   const save = async (name: string): Promise<Identifier> => {
-    if (!edits) return campaignId;
+    if (draft === saved) {
+      dropEdits();
+      return campaignId;
+    }
     try {
-      await assertCampaignVersion(campaignId, draft.baseVersion ?? "");
+      await saveCampaign({
+        id: campaignId,
+        version: draft.baseVersion ?? "",
+        name,
+        ...(mustBuildPeople && {
+          audienceFilter: writeAudienceFilter({
+            ...draft.audience,
+            extra: saved.audience.extra,
+          }),
+          contactIds: draft.audience.selectedContactIds ?? [],
+        }),
+      });
     } catch (failure) {
       await refetch();
       throw failure;
-    }
-    if (draft.mustBuildPeople) {
-      await saveCampaign({
-        id: campaignId,
-        name,
-        audienceFilter: writeAudienceFilter({
-          ...draft.audience,
-          extra: saved.audience.extra,
-        }),
-      });
-      // A retry after a failure below must not take this save for a teammate's.
-      const { data: reread } = await refetch();
-      changeEdits({
-        ...draft,
-        baseVersion: reread?.version ?? draft.baseVersion,
-      });
-      await buildCampaignPeople(
-        campaignId,
-        draft.audience.selectedContactIds ?? [],
-      );
-    } else {
-      await saveCampaign({ id: campaignId, name });
     }
     clearDraft(draftKey);
     await refetch();
@@ -287,16 +334,29 @@ const SavedCampaign = ({
       headingRef={headingRef}
       draft={draft}
       isReadOnly={isFinished}
-      canChangePeople={PEOPLE_EDITABLE_STATUSES.includes(data.status)}
-      hasConflict={draft.baseVersion !== saved.baseVersion}
+      canChangePeople={canChangePeople}
+      isAudienceLeftOut={isAudienceEdited && !canChangePeople && !isFinished}
+      conflict={getConflict(draft, saved)}
       onKeepChanges={() =>
-        changeEdits({ ...draft, baseVersion: saved.baseVersion })
+        changeEdits({
+          ...(canChangePeople ? draft : (edits ?? saved)),
+          baseVersion: saved.baseVersion,
+        })
       }
       onDropChanges={dropEdits}
-      onChange={changeEdits}
+      onChange={(next) =>
+        changeEdits(
+          canChangePeople ? next : { ...(edits ?? saved), name: next.name },
+        )
+      }
       onSave={save}
     />
   );
+};
+
+const getConflict = (draft: CampaignDraft, saved: CampaignDraft) => {
+  if (draft.baseVersion === saved.baseVersion) return undefined;
+  return draft.baseVersion ? "errors.stale" : "conflict.created";
 };
 
 const LoadError = ({ onRetry }: { onRetry: () => void }) => {

@@ -1727,6 +1727,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/campaigns/useDraftKey.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/campaigns/campaignDraft.ts",
           "type": "registry:component"
         },

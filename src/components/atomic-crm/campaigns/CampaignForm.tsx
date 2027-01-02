@@ -42,11 +42,14 @@ type CampaignFormProps = {
   draft?: CampaignDraft;
   isReadOnly?: boolean;
   canChangePeople?: boolean;
-  hasConflict?: boolean;
+  /** The user changed the people of a campaign that no longer accepts it. */
+  isAudienceLeftOut?: boolean;
+  conflict?: "errors.stale" | "conflict.created";
   onKeepChanges?: () => void;
   onDropChanges?: () => void;
   onChange?: (draft: CampaignDraft) => void;
-  onSave?: (name: string) => Promise<Identifier>;
+  /** Resolves without an id when the changes still need the user's decision. */
+  onSave?: (name: string) => Promise<Identifier | undefined>;
   onSaved?: (campaignId: Identifier) => void;
 };
 
@@ -108,8 +111,9 @@ export const CampaignForm = ({
           onSubmit={(name) =>
             mutate(name, {
               onSuccess: (campaignId) => {
+                if (campaignId === undefined) return;
                 notify("crm.campaigns.saved");
-                if (campaignId !== undefined) onSaved?.(campaignId);
+                onSaved?.(campaignId);
               },
             })
           }
@@ -142,7 +146,8 @@ const CampaignFields = ({
   error,
   isReadOnly,
   canChangePeople = true,
-  hasConflict,
+  isAudienceLeftOut,
+  conflict,
   onKeepChanges,
   onDropChanges,
   onChange,
@@ -156,7 +161,7 @@ const CampaignFields = ({
   const nameErrorId = useId();
   const [isNameChecked, setIsNameChecked] = useState(false);
   const nameProblem = isNameChecked ? getNameProblem(draft.name) : null;
-  const isConflictShown = hasConflict && !isPending;
+  const isConflictShown = conflict && !isPending;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -209,7 +214,12 @@ const CampaignFields = ({
             </div>
           }
         >
-          {translate("errors.stale")}
+          {translate(conflict)}
+        </AlertBanner>
+      )}
+      {isAudienceLeftOut && (
+        <AlertBanner tone="warning">
+          {translate("audience.left_out")}
         </AlertBanner>
       )}
       {error && !isPending && !isConflictShown && (
