@@ -47,6 +47,7 @@ import {
   type OtherAccount,
   type ServiceStatus,
 } from "./googleServices";
+import { SendingSettings } from "./SendingSettings";
 
 const PAGE_PATH = "/settings/google";
 const TITLE = "crm.settings.sections.google_connections";
@@ -92,8 +93,9 @@ export const GoogleConnectionsPage = () => {
         subtitle={translate("crm.google_connections.subtitle")}
         headingRef={headingRef}
       />
-      <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
+      <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr]">
         <Services headingRef={headingRef} />
+        <SendingSettings />
       </div>
     </div>
   );
@@ -119,6 +121,7 @@ export const GoogleConnectionsPageMobile = () => {
             {translate("crm.google_connections.subtitle")}
           </p>
           <Services headingRef={headingRef} />
+          <SendingSettings />
         </div>
       </MobileContent>
     </>

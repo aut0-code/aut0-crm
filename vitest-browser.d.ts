@@ -13,5 +13,6 @@ declare module "vitest/internal/browser" {
       replies: { sourceEventId: string; summary: string; subject?: string }[],
     ): Promise<void>;
     holdMeeting(summary: string): Promise<void>;
+    resetCampaignSending(): Promise<void>;
   }
 }

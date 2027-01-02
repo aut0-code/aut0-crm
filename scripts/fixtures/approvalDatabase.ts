@@ -144,6 +144,13 @@ const toCall = (name: string, args: Record<string, unknown>) => ({
   ),
 });
 
+/** As PostgREST does, answers with the bare value of a function that returns a scalar. */
+const toAnswerBody = (name: string, rows: Record<string, unknown>[]) => {
+  const [row] = rows;
+  const isScalar = rows.length === 1 && Object.keys(row).join() === name;
+  return isScalar ? row[name] : rows;
+};
+
 const requestCrm = async (
   context: Context,
   userId: string,
@@ -166,8 +173,11 @@ const requestCrm = async (
         [userId],
       );
       await transaction.exec("set local role authenticated");
-      const { rows } = await transaction.query(text, values);
-      return { status: 200, body: rows };
+      const { rows } = await transaction.query<Record<string, unknown>>(
+        text,
+        values,
+      );
+      return { status: 200, body: rpc ? toAnswerBody(name, rows) : rows };
     });
   } catch (error) {
     const { code, message, hint } = error as Record<string, string | undefined>;
@@ -242,6 +252,21 @@ const holdMeeting = async (context: Context, summary: string) => {
   );
 };
 
+const resetCampaignSending = async (context: Context) => {
+  await (
+    await openDatabase(context)
+  ).exec(`
+    delete from public.crm_campaign_sending_settings;
+    delete from public.crm_campaign_inbox_limits;
+    insert into public.crm_google_accounts
+      (account_id, account_email, owner_sales_id, capabilities, status, connected_at)
+    select encode(sha256(convert_to(email, 'UTF8')), 'hex'), email, id,
+      array['https://www.googleapis.com/auth/gmail.send'], 'connected', now()
+    from public.sales where user_id = '${PREPARER}'
+    on conflict do nothing;
+  `);
+};
+
 export const approvalCommands = {
   requestCrm,
   readSavedRows,
@@ -249,4 +274,5 @@ export const approvalCommands = {
   restrictContact,
   resetHeldReplies,
   holdMeeting,
+  resetCampaignSending,
 };
