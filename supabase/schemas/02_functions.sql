@@ -3646,7 +3646,7 @@ begin
       errcode = '22023', message = 'aut0-app has no transport for this record',
       hint = 'crm_customer_setup_transport_unavailable';
   end if;
-  if p_request_id is null or (p_operation in ('link_customer')) is not true then
+  if p_request_id is null or (p_operation in ('link_customer', 'invite')) is not true then
     raise exception using
       errcode = '22023', message = 'unsupported aut0-app request', hint = 'crm_aut0_app_contract';
   end if;
@@ -3722,7 +3722,7 @@ begin
   from public.crm_customer_setup_requests
   where request_id = (p_response ->> 'request_id')::uuid
   for update;
-  if coalesce(v_request.app_org_id, v_customer.app_org_id) <> v_org_id then
+  if v_request.kind = 'link_customer' and coalesce(v_request.app_org_id, v_customer.app_org_id) <> v_org_id then
     raise exception using
       errcode = '22023', message = 'customer is linked to another aut0-app org', hint = 'crm_aut0_app_org_conflict';
   end if;
@@ -3730,7 +3730,7 @@ begin
     return v_request;
   end if;
 
-  if p_response ->> 'result' = 'succeeded' then
+  if v_request.kind = 'link_customer' and p_response ->> 'result' = 'succeeded' then
     begin
       update public.crm_customers
       set app_org_id = v_org_id, app_linked_at = now(), updated_at = now()
