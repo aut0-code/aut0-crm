@@ -2599,8 +2599,32 @@ end;
 $$;
 
 -- The approver role comes from auth.users, because a JWT outlives a revoked role.
-create or replace function crm_private.assert_outreach_decider(
+create or replace function crm_private.is_active_outreach_approver(p_sales_id bigint)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.sales as member
+    join auth.users as account on account.id = member.user_id
+    where member.id = p_sales_id
+      and not member.disabled
+      and account.raw_app_meta_data ->> 'crm_role' = 'approver'
+      and account.raw_app_meta_data ->> 'actor_type' is distinct from 'agent'
+      and account.deleted_at is null
+      and (account.banned_until is null or account.banned_until <= now())
+  );
+$$;
+
+create or replace function crm_private.evaluate_outreach_decider(
   p_draft_id bigint,
+  out can_decide boolean,
+  out is_preparer boolean,
+  out is_self_approval boolean,
+  out denial_reason text,
+  out revision_id bigint,
   out user_id uuid,
   out sales_id bigint
 )
@@ -2611,32 +2635,70 @@ as $$
 declare
   v_actor constant record := crm_private.current_outreach_actor();
 begin
-  if v_actor.actor_type <> 'human'
-    or auth.jwt() -> 'app_metadata' ->> 'crm_role' = 'agent'
-    or not exists (
+  user_id := auth.uid();
+  sales_id := v_actor.actor_sales_id;
+  revision_id := (select draft.current_revision_id from public.crm_outreach_drafts as draft where draft.id = p_draft_id);
+  is_preparer := exists (
+    select 1
+    from public.crm_outreach_draft_revisions as revision
+    where revision.draft_id = p_draft_id
+      and (revision.actor_id = v_actor.actor_id or revision.actor_sales_id = v_actor.actor_sales_id)
+  );
+
+  denial_reason := case
+    when v_actor.actor_type <> 'human'
+      or auth.jwt() -> 'app_metadata' ->> 'crm_role' = 'agent'
+      or not crm_private.is_active_outreach_approver(v_actor.actor_sales_id)
+    then 'not_approver'
+    when not is_preparer then null
+    when not exists (
       select 1
-      from auth.users as account
-      where account.id = auth.uid()
-        and account.raw_app_meta_data ->> 'crm_role' = 'approver'
-        and account.raw_app_meta_data ->> 'actor_type' is distinct from 'agent'
-        and account.deleted_at is null
-        and (account.banned_until is null or account.banned_until <= now())
-    )
-    or exists (
+      from public.crm_outreach_drafts as draft
+      join public.crm_outreach_draft_revisions as revision on revision.id = draft.current_revision_id
+      join public.crm_google_accounts as account on account.account_id = revision.sender_account_id
+      where draft.id = p_draft_id
+        and draft.channel = 'email'
+        and account.owner_sales_id = v_actor.actor_sales_id
+        and account.status = 'connected'
+        and 'https://www.googleapis.com/auth/gmail.send' = any(account.capabilities)
+        and account.fixture_run_id is not distinct from draft.fixture_run_id
+    ) then 'other_approver_inbox'
+    when exists (
       select 1
       from public.crm_outreach_draft_revisions as revision
       where revision.draft_id = p_draft_id
-        and (revision.actor_id = v_actor.actor_id or revision.actor_sales_id = v_actor.actor_sales_id)
-    )
-  then
+        and revision.actor_type <> 'agent'
+        and not crm_private.is_active_outreach_approver(revision.actor_sales_id)
+    ) then 'other_approver_collaborator'
+  end;
+  can_decide := denial_reason is null;
+  is_self_approval := can_decide and is_preparer;
+end;
+$$;
+
+create or replace function crm_private.assert_outreach_decider(
+  p_draft_id bigint,
+  out user_id uuid,
+  out sales_id bigint,
+  out is_self_approval boolean
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_access constant record := crm_private.evaluate_outreach_decider(p_draft_id);
+begin
+  if not v_access.can_decide then
     raise exception using
       errcode = '42501',
       message = 'only a designated human who did not prepare the draft can decide it',
       hint = 'crm_approval_forbidden';
   end if;
 
-  user_id := auth.uid();
-  sales_id := v_actor.actor_sales_id;
+  user_id := v_access.user_id;
+  sales_id := v_access.sales_id;
+  is_self_approval := v_access.is_self_approval;
 end;
 $$;
 
@@ -2701,6 +2763,7 @@ begin
   end if;
 
   new.decider_sales_id := v_decider.sales_id;
+  new.is_self_approval := v_decider.is_self_approval and new.decision = 'approved';
   new.decided_at := clock_timestamp();
   return new;
 end;
@@ -2714,6 +2777,31 @@ set search_path = ''
 as $$
 begin
   raise exception using errcode = '42501', message = 'outreach decisions are immutable';
+end;
+$$;
+
+create or replace function public.get_outreach_decision_access(p_draft_id bigint)
+returns table (can_decide boolean, is_preparer boolean, is_self_approval boolean, denial_reason text, revision_id bigint)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_access constant record := crm_private.evaluate_outreach_decider(p_draft_id);
+begin
+  if not exists (
+    select 1
+    from public.crm_outreach_drafts as draft
+    where draft.id = p_draft_id
+      and draft.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+  ) then
+    raise exception using errcode = 'P0002', message = 'outreach draft not found', hint = 'crm_draft_not_found';
+  end if;
+
+  return query
+  select
+    v_access.can_decide, v_access.is_preparer, v_access.is_self_approval, v_access.denial_reason, v_access.revision_id;
 end;
 $$;
 

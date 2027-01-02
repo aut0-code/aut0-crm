@@ -386,11 +386,12 @@ language sql
 as $$
   select format(
     'insert into public.crm_outreach_approval_decisions (%1$s) select %1$s from jsonb_populate_record(null::public.crm_outreach_approval_decisions, %2$L)',
-    'draft_id, revision_id, content_hash, recipient_count, decision, decided_at, decider_user_id, decider_sales_id, fixture_run_id',
+    'draft_id, revision_id, content_hash, recipient_count, decision, decided_at, decider_user_id, decider_sales_id, fixture_run_id, is_self_approval',
     jsonb_build_object(
       'draft_id', revision.draft_id, 'revision_id', revision.id, 'content_hash', revision.content_hash,
       'recipient_count', revision.recipient_count, 'decision', 'approved', 'decided_at', '2001-01-01',
-      'decider_user_id', people.user_id, 'decider_sales_id', coalesce(sales.id, -1)
+      'decider_user_id', people.user_id, 'decider_sales_id', coalesce(sales.id, -1),
+      'is_self_approval', false
     ) || p_changes
   )
   from public.crm_outreach_draft_revisions as revision, people left join public.sales using (user_id)
@@ -759,6 +760,331 @@ select is(
   'a retry of an approval from before the restriction returns the stored decision'
 )
 from public.crm_outreach_approval_state join drafts using (draft_id) where name = 'follow-up';
+
+create temporary table inboxes as
+select name, encode(sha256(convert_to(replace(name, ' ', '-') || '@example.invalid', 'UTF8')), 'hex') as account_id,
+  owner, status, scope
+from (values
+  ('approver inbox', 'approver', 'connected', 'gmail.send'),
+  ('approver other inbox', 'approver', 'connected', 'gmail.send'),
+  ('approver disconnected inbox', 'approver', 'disconnected', null),
+  ('approver expired inbox', 'approver', 'reconnect_needed', null),
+  ('approver calendar inbox', 'approver', 'connected', 'calendar.events'),
+  ('approver rescoped inbox', 'approver', 'connected', 'gmail.send'),
+  ('second approver inbox', 'second approver', 'connected', 'gmail.send'),
+  ('teammate inbox', 'teammate', 'connected', 'gmail.send'),
+  ('agent inbox', 'agent', 'connected', 'gmail.send'),
+  ('marked agent inbox', 'approver account marked as an agent', 'connected', 'gmail.send'),
+  ('agent session inbox', 'agent session of an approver', 'connected', 'gmail.send')
+) as listed(name, owner, status, scope);
+insert into public.crm_google_accounts (
+  account_id, account_email, owner_sales_id, capabilities, status, connected_at, disconnected_at
+)
+select
+  account_id, replace(inboxes.name, ' ', '-') || '@example.invalid', sales.id,
+  array_remove(array['https://www.googleapis.com/auth/' || scope], null), status, now(),
+  case when status = 'disconnected' then now() end
+from inboxes join people on people.name = owner join public.sales using (user_id);
+
+create function pg_temp.inbox(p_name text)
+returns text
+language sql
+as $$ select account_id from inboxes where name = p_name $$;
+
+create function pg_temp.draft_from(p_person text, p_inbox text)
+returns bigint
+language plpgsql
+as $$
+declare
+  v_draft_id bigint;
+  v_draft constant jsonb := jsonb_build_object(
+    'recipients', jsonb_build_array(pg_temp.message(-91)), 'sender_account_id', pg_temp.inbox(p_inbox)
+  );
+begin
+  perform pg_temp.become(p_person, 'authenticated');
+  select draft_id into v_draft_id from public.create_outreach_draft(v_draft);
+  perform set_config('role', 'none', true);
+  return v_draft_id;
+end;
+$$;
+
+create function pg_temp.revise_from(p_person text, p_draft_id bigint, p_inbox text, p_role text default 'authenticated')
+returns bigint
+language plpgsql
+as $$
+declare
+  v_current constant bigint := pg_temp.head(p_draft_id);
+  v_inbox constant text := pg_temp.inbox(p_inbox);
+  v_recipients constant jsonb := jsonb_build_array(pg_temp.message(-91, '{"body": "Revised note"}'));
+begin
+  perform pg_temp.become(p_person, p_role);
+  perform set_config('crm.audit_actor_type', 'system', true);
+  perform public.revise_outreach_draft(p_draft_id, v_current, v_recipients, v_inbox);
+  perform set_config('role', 'none', true);
+  return p_draft_id;
+end;
+$$;
+
+create function pg_temp.access_as(p_person text, p_draft_id bigint)
+returns jsonb
+language plpgsql
+as $$
+declare
+  v_access jsonb;
+begin
+  perform pg_temp.become(p_person, 'authenticated');
+  select jsonb_agg(to_jsonb(access)) into v_access from public.get_outreach_decision_access(p_draft_id) as access;
+  perform set_config('role', 'none', true);
+  return v_access;
+end;
+$$;
+
+create function pg_temp.access(
+  p_draft_id bigint, p_can_decide boolean, p_is_preparer boolean, p_is_self_approval boolean, p_denial_reason text
+)
+returns jsonb
+language sql
+as $$
+  select jsonb_build_array(jsonb_build_object(
+    'can_decide', p_can_decide, 'is_preparer', p_is_preparer, 'is_self_approval', p_is_self_approval,
+    'denial_reason', p_denial_reason, 'revision_id', pg_temp.head(p_draft_id)
+  ));
+$$;
+
+create temporary table own_drafts (name text primary key, draft_id bigint);
+insert into own_drafts values
+  ('a draft only they prepared', pg_temp.draft_from('approver', 'approver inbox')),
+  ('a draft an agent revised', pg_temp.revise_from(
+    'agent', pg_temp.draft_from('approver', 'approver inbox'), 'approver inbox'
+  )),
+  ('an agent draft they revised', pg_temp.revise_from(
+    'approver', pg_temp.draft_from('agent', 'approver inbox'), 'approver inbox'
+  )),
+  ('a draft another approver revised', pg_temp.revise_from(
+    'second approver', pg_temp.draft_from('approver', 'approver inbox'), 'approver inbox'
+  ));
+
+select is(
+  pg_temp.access_as('approver', draft_id), pg_temp.access(draft_id, true, true, true, null),
+  format('the server offers an approver with their own inbox the decision on %s', name)
+)
+from own_drafts;
+select is(
+  pg_temp.access_as('second approver', draft_id), pg_temp.access(draft_id, true, false, false, null),
+  format('the server offers another approver a plain decision on %s', name)
+)
+from own_drafts where name <> 'a draft another approver revised';
+
+savepoint undecided;
+select results_eq(
+  format('select decision, is_self_approval from pg_temp.decide(%L, %s, %L)', person, pg_temp.head(draft_id), decision),
+  format('values (%L::text, %L::boolean)', decision, is_self_approval),
+  format('%s: %s by the %s', name, decision, person)
+)
+from own_drafts
+join (values
+  ('approver', 'approved', 'a draft only they prepared', true),
+  ('approver', 'approved', 'a draft an agent revised', true),
+  ('approver', 'approved', 'a draft another approver revised', true),
+  ('approver', 'rejected', 'an agent draft they revised', false)
+) as decisions(person, decision, name, is_self_approval) using (name);
+select is(
+  (pg_temp.decide('approver', pg_temp.head(draft_id), 'approved')).is_self_approval, true,
+  'a retry of a self-approval returns the stored decision'
+)
+from own_drafts where name = 'a draft only they prepared';
+rollback to savepoint undecided;
+
+select is(
+  (pg_temp.decide('second approver', pg_temp.head(draft_id), 'approved')).is_self_approval, false,
+  'an approval by someone who did not prepare the draft is not a self-approval'
+)
+from own_drafts where name = 'a draft only they prepared';
+rollback to savepoint undecided;
+
+select is(
+  pg_temp.outcome_as(person, 'authenticated', format(
+    'select pg_temp.insert_as_owner(%L)',
+    pg_temp.insert_sql(pg_temp.head(draft_id), person, jsonb_build_object('is_self_approval', claimed))
+  )),
+  'accepted', format('an insert by the %s can claim is_self_approval = %s', person, claimed)
+)
+from own_drafts
+join (values
+  ('a draft only they prepared', 'second approver', true), ('a draft an agent revised', 'approver', false)
+) as forged(name, person, claimed) using (name);
+select results_eq(
+  $$
+    select own_drafts.name, decision.is_self_approval
+    from public.crm_outreach_approval_decisions as decision join own_drafts using (draft_id) order by 1
+  $$,
+  $$ values ('a draft an agent revised', true), ('a draft only they prepared', false) $$,
+  'the stored value comes from the rule and not from the insert'
+);
+rollback to savepoint undecided;
+
+create temporary table refused_drafts (name text primary key, draft_id bigint, denial_reason text);
+insert into refused_drafts values
+  ('sends from another person''s inbox', pg_temp.draft_from('approver', 'second approver inbox'), 'other_approver_inbox'),
+  ('has no chosen inbox', pg_temp.draft_from('approver', null), 'other_approver_inbox'),
+  ('sends from a disconnected inbox', pg_temp.draft_from('approver', 'approver disconnected inbox'), 'other_approver_inbox'),
+  ('sends from an inbox to reconnect', pg_temp.draft_from('approver', 'approver expired inbox'), 'other_approver_inbox'),
+  ('sends from an inbox that cannot send', pg_temp.draft_from('approver', 'approver calendar inbox'), 'other_approver_inbox'),
+  ('sends from an inbox of another fixture run', pg_temp.draft_from('approver', 'approver rescoped inbox'), 'other_approver_inbox'),
+  ('moved from their inbox to another one', pg_temp.revise_from(
+    'approver', pg_temp.draft_from('approver', 'approver inbox'), 'teammate inbox'
+  ), 'other_approver_inbox'),
+  ('was revised by a teammate', pg_temp.revise_from(
+    'teammate', pg_temp.draft_from('approver', 'approver inbox'), 'approver inbox'
+  ), 'other_approver_collaborator'),
+  ('was started by a teammate', pg_temp.revise_from(
+    'approver', pg_temp.draft_from('teammate', 'approver inbox'), 'approver inbox'
+  ), 'other_approver_collaborator'),
+  ('was revised by the system', pg_temp.revise_from(
+    'approver', pg_temp.draft_from('approver', 'approver inbox'), 'approver inbox', 'service_role'
+  ), 'other_approver_collaborator');
+update public.crm_google_accounts set fixture_run_id = 'approval-decision-test'
+where account_id = pg_temp.inbox('approver rescoped inbox');
+
+select pg_temp.become('approver', 'authenticated');
+create temporary table text_draft as
+select * from public.create_outreach_draft(
+  '{"channel": "text", "recipients": [{"contact_id": -91, "recipient_address": "+1 555 010 0191", "body": "Test note"}]}'
+);
+reset role;
+insert into refused_drafts select 'is a text', draft_id, 'other_approver_inbox' from text_draft;
+
+select is(
+  pg_temp.access_as('approver', draft_id), pg_temp.access(draft_id, false, true, false, denial_reason),
+  format('the server does not offer an approver the decision on their draft that %s', name)
+)
+from refused_drafts;
+select is(
+  pg_temp.outcome(format('select pg_temp.decide(%L, %s, %L)', 'approver', pg_temp.head(draft_id), decision)),
+  pg_temp.forbidden(), format('the RPC refuses an approver their own draft that %s: %s', name, decision)
+)
+from refused_drafts, unnest(array['approved', 'rejected']) as decision;
+select is(
+  pg_temp.outcome_as('approver', 'authenticated', format(
+    'select pg_temp.insert_as_owner(%L)', pg_temp.insert_sql(pg_temp.head(draft_id), 'approver')
+  )),
+  pg_temp.forbidden(), format('an insert that skips the RPC refuses an approver their own draft that %s', name)
+)
+from refused_drafts;
+select is(
+  (pg_temp.decide('second approver', pg_temp.head(draft_id), 'approved')).is_self_approval, false,
+  format('a different approver can still approve a draft that %s', name)
+)
+from refused_drafts;
+
+savepoint approver_lost_role;
+update auth.users set raw_app_meta_data = '{}'
+where id = (select user_id from people where name = 'second approver');
+select is(
+  pg_temp.access_as('approver', draft_id), pg_temp.access(draft_id, false, true, false, 'other_approver_collaborator'),
+  'a reviser who is no longer an approver blocks the self-approval'
+)
+from own_drafts where name = 'a draft another approver revised';
+rollback to savepoint approver_lost_role;
+
+create temporary table unauthorized_drafts as
+select owner as person, pg_temp.draft_from(owner, name) as draft_id
+from inboxes
+where owner in ('teammate', 'agent', 'agent session of an approver', 'approver account marked as an agent');
+select is(
+  pg_temp.access_as(person, draft_id), pg_temp.access(draft_id, false, true, false, 'not_approver'),
+  format('the server does not offer the %s the decision on a draft from their own inbox', person)
+)
+from unauthorized_drafts;
+select is(
+  pg_temp.outcome(format('select pg_temp.decide(%L, %s, %L)', person, pg_temp.head(draft_id), 'approved')),
+  pg_temp.forbidden(), format('the RPC refuses the %s a draft from their own inbox', person)
+)
+from unauthorized_drafts;
+select is(
+  pg_temp.outcome_as(person, 'authenticated', format(
+    'select pg_temp.insert_as_owner(%L)', pg_temp.insert_sql(pg_temp.head(draft_id), person)
+  )),
+  pg_temp.forbidden(), format('an insert that skips the RPC refuses the %s a draft from their own inbox', person)
+)
+from unauthorized_drafts;
+
+select is(
+  pg_temp.outcome(format('select pg_temp.access_as(%L, %s)', person, draft_id)), expected,
+  format('the %s cannot read the decision access of %s', person, name)
+)
+from (
+  select person, draft_id, 'a draft outside their scope' as name, expected
+  from own_drafts, (values
+    ('approver in another fixture run', 'P0002|outreach draft not found|crm_draft_not_found'),
+    ('uninvited user', '42501|unauthorized caller')
+  ) as outsiders(person, expected)
+  where own_drafts.name = 'a draft only they prepared'
+  union all
+  values
+    ('approver', -1, 'a draft that does not exist', 'P0002|outreach draft not found|crm_draft_not_found'),
+    ('uninvited user', -1, 'a draft that does not exist', '42501|unauthorized caller')
+) as attempts;
+select function_privs_are(
+  'public', 'get_outreach_decision_access', array['bigint'], role_name, privileges,
+  format('%s has only %s on the decision access', role_name, privileges)
+)
+from (values
+  ('anon', '{}'::text[]), ('authenticated', '{EXECUTE}'), ('service_role', '{}')
+) as roles(role_name, privileges);
+select function_privs_are(
+  'crm_private', function_name, array['bigint'], role_name, '{}'::text[],
+  format('%s cannot run %s', role_name, function_name)
+)
+from unnest(array['anon', 'authenticated', 'service_role']) as role_name,
+  unnest(array['is_active_outreach_approver', 'evaluate_outreach_decider', 'assert_outreach_decider']) as function_name;
+
+create temporary table moved as
+select decision.* from own_drafts, pg_temp.decide('approver', pg_temp.head(draft_id), 'approved') as decision
+where name = 'a draft only they prepared';
+create function pg_temp.moved_state()
+returns table (is_approved boolean, decision_id bigint, old_revision_claim text)
+language sql
+as $$
+  select state.is_approved, state.decision_id, pg_temp.outcome_as('approver', 'service_role', format(
+    'select public.claim_delivery_attempt(%s, %s, %L)', moved.draft_id, moved.revision_id, moved.content_hash
+  ))
+  from moved join public.crm_outreach_approval_state as state using (draft_id);
+$$;
+savepoint claimed;
+select results_eq(
+  'select * from pg_temp.moved_state()', $$ select true, id, 'accepted' from moved $$,
+  'a self-approved draft can be delivered'
+);
+rollback to savepoint claimed;
+
+select pg_temp.revise_from('approver', draft_id, 'approver other inbox') from moved;
+select results_eq(
+  'select * from pg_temp.moved_state()',
+  $$ values (false, null::bigint, '42501|only the approved current draft revision can be delivered|crm_delivery_not_approved') $$,
+  'a change to another inbox of the same person withdraws the self-approval'
+);
+select is(
+  (pg_temp.decide('approver', pg_temp.head(draft_id), 'approved')).is_self_approval, true,
+  'the author can approve again from their other inbox'
+)
+from moved;
+
+select pg_temp.revise_from('approver', draft_id, 'teammate inbox') from moved;
+select results_eq(
+  'select is_approved, decision_id from pg_temp.moved_state()', 'values (false, null::bigint)',
+  'a change to the inbox of another person withdraws the self-approval'
+);
+select is(
+  pg_temp.outcome(format('select pg_temp.decide(%L, %s, %L)', 'approver', pg_temp.head(draft_id), 'approved')),
+  pg_temp.forbidden(), 'the author cannot approve once the draft sends from another inbox'
+)
+from moved;
+select is(
+  (pg_temp.decide('second approver', pg_temp.head(draft_id), 'approved')).is_self_approval, false,
+  'a different approver decides once the draft sends from another inbox'
+)
+from moved;
 
 select * from finish();
 

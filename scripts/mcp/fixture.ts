@@ -43,9 +43,9 @@ export const CONTROLS: Record<string, SourceEdit | { sql: string }> = {
   "approver-check": {
     sql: `
       create or replace function crm_private.assert_outreach_decider(
-        p_draft_id bigint, out user_id uuid, out sales_id bigint
+        p_draft_id bigint, out user_id uuid, out sales_id bigint, out is_self_approval boolean
       ) language sql stable set search_path = '' as $$
-        select auth.uid(), id from public.sales where user_id = auth.uid()
+        select auth.uid(), id, false from public.sales where user_id = auth.uid()
       $$;`,
   },
 };

@@ -170,10 +170,15 @@ grant execute on function
 to authenticated, service_role;
 
 revoke all on function
+  crm_private.is_active_outreach_approver(bigint),
+  crm_private.evaluate_outreach_decider(bigint),
   crm_private.assert_outreach_decider(bigint),
   crm_private.enforce_outreach_decision_insert(),
   crm_private.reject_outreach_decision_mutation()
 from public, anon, authenticated, service_role;
+
+revoke all on function public.get_outreach_decision_access(bigint) from public, anon, authenticated, service_role;
+grant execute on function public.get_outreach_decision_access(bigint) to authenticated;
 
 revoke all on function public.decide_outreach_draft(bigint, bigint, text, text, text)
 from public, anon, authenticated, service_role;
