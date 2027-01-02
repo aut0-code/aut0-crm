@@ -144,7 +144,7 @@ const BODY = "SYNTH-BODY";
 const MESSAGE_ID = "synthetic-message-1";
 const NOW = new Date("2026-12-28T10:00:00.000Z");
 const LATER = "2026-12-28T11:00:00.000Z";
-const TIMEOUT_MS = 50;
+const SLOW_READ_MS = 100;
 
 const GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send";
 const READ_SCOPES = [
@@ -477,6 +477,13 @@ const beforeLastRead = async (
   onReadsAfterClaim((position) => (position === last ? change() : undefined));
 };
 
+/**
+ * Keeps the send timeout from passing until a test runs the timers. A short
+ * real one would also cover database work, which a busy machine slows down.
+ */
+const holdSendTimeout = () =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
 // PGlite runs queries in order, so each one lets a late request take a step.
 const LATE_STEPS = 10;
 const finishLateWork = async () => {
@@ -498,7 +505,6 @@ const createHandler = () =>
     getEnv: (name) => env[name],
     provider: { sendTestMessage },
     now: () => NOW,
-    timeoutMs: TIMEOUT_MS,
     live: {
       fetch: fakeGmail,
       store: vaultConsentStore.createVaultConsentStore(),
@@ -626,6 +632,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   expect(fetchSpy).not.toHaveBeenCalled();
   for (const text of exposed) {
@@ -726,7 +733,13 @@ describe("an approved test message", () => {
   });
 
   it.each([
-    ["never answers", () => new Promise<never>(() => {})],
+    [
+      "never answers",
+      () => {
+        vi.runAllTimers();
+        return new Promise<never>(() => {});
+      },
+    ],
     [
       "fails without a clear rejection",
       async () => {
@@ -740,6 +753,7 @@ describe("an approved test message", () => {
   ])("blocks a retry when the provider %s", async (_name, respond) => {
     const request = toRequest(await approve([recipient(EVENTS)]));
     sendTestMessage.mockImplementationOnce(respond);
+    holdSendTimeout();
 
     const first = await post(request);
     const retry = await post(request);
@@ -1352,7 +1366,11 @@ describe("the delivery boundary", () => {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
-      await beforeLastRead(() => held);
+      await beforeLastRead(() => {
+        vi.runAllTimers();
+        return held;
+      });
+      holdSendTimeout();
 
       const answer = await post(request);
       await change();
@@ -1393,6 +1411,39 @@ describe("the delivery boundary", () => {
     expect(exposed.join("\n")).toContain(`"messageId":"${MESSAGE_ID}"`);
     expect(retry.body.code).toBe("reconciliation_required");
     expect(sendTestMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a slow database", () => {
+  const readSlowlyAfterClaim = () =>
+    onReadsAfterClaim(
+      () => new Promise((resolve) => setTimeout(resolve, SLOW_READ_MS)),
+    );
+
+  it("does not stop a test-mode send", async () => {
+    const request = toRequest(await approve([recipient(EVENTS)]));
+    readSlowlyAfterClaim();
+
+    const answer = await post(request);
+
+    expect(answer.status).toBe(200);
+    expect(await readLastAttempt()).toEqual({
+      state: "sent",
+      failure_code: null,
+    });
+  });
+
+  it("does not stop a live send", async () => {
+    await connectInbox(TEAMMATE, AUTHOR_INBOX);
+    env = { ...LIVE_ENV };
+    const request = await approveLive([EVENTS]);
+    readSlowlyAfterClaim();
+
+    const answer = await post(request, { user: TEAMMATE });
+
+    expect(readRecipients(answer)).toEqual([
+      expect.objectContaining({ contactId: 4602, state: "sent" }),
+    ]);
   });
 });
 
