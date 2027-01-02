@@ -9,9 +9,6 @@ export const SECOND_DOCTOR = "second.doctor@example.invalid";
 export const OFFICE = "office@example.invalid";
 
 export const FIXTURE = `
-  alter table auth.users
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_app_meta_data) values
     ('${GROK}', 'grok@example.invalid', false,
       '{"crm_role":"agent","crm_agent_id":"synthetic-grok","crm_scopes":["crm:read","crm:edit"]}'),

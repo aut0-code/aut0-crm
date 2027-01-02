@@ -25,9 +25,6 @@ const MISSING = 999_999;
 const OFFICE_EMAIL = "office@example.invalid";
 
 const FIXTURES = `
-  alter table auth.users
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
   insert into auth.users (id, email, is_sso_user, raw_app_meta_data) values
     ('${AGENT}', 'agent@example.invalid', false, '{"crm_role":"agent"}'),
     ('${COLLEAGUE}', 'colleague@example.invalid', true, '{}'),
