@@ -490,6 +490,9 @@ grant select on table public.contact_timeline to authenticated, service_role;
 revoke all on table public.company_timeline from public, anon, authenticated, service_role;
 grant select on table public.company_timeline to authenticated, service_role;
 
+revoke all on table public.team_activity, public.quiet_deals from public, anon, authenticated, service_role;
+grant select on table public.team_activity, public.quiet_deals to authenticated, service_role;
+
 grant all on table public.init_state to anon;
 grant all on table public.init_state to authenticated;
 grant all on table public.init_state to service_role;
@@ -534,6 +537,13 @@ alter default privileges for role postgres in schema public revoke all on functi
 
 revoke all on function public.overdue_tasks(text, timestamptz) from public, anon;
 grant execute on function public.overdue_tasks(text, timestamptz) to authenticated, service_role;
+
+revoke all on function
+  public.team_activity_counts(timestamptz, timestamptz, text[], text, text, bigint, text[])
+from public, anon;
+grant execute on function
+  public.team_activity_counts(timestamptz, timestamptz, text[], text, text, bigint, text[])
+to authenticated, service_role;
 
 revoke all on table public.crm_import_batches, public.crm_import_batch_rows from public, anon, authenticated, service_role;
 revoke all on sequence public.crm_import_batches_id_seq from public, anon, authenticated, service_role;

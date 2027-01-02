@@ -5081,3 +5081,56 @@ begin
   end if;
 end;
 $$;
+
+-- A null filter matches everything. A team_activity list matches these counts when it leaves out contact_added.
+create or replace function public.team_activity_counts(
+  p_since timestamptz,
+  p_until timestamptz default null,
+  p_entry_kinds text[] default null,
+  p_direction text default null,
+  p_actor_kind text default null,
+  p_actor_sales_id bigint default null,
+  p_origins text[] default null
+)
+returns table (
+  total bigint,
+  emails_sent bigint,
+  replies bigint,
+  interested_replies bigint,
+  calls_and_texts bigint,
+  conversations bigint,
+  meetings_held bigint,
+  meetings_accepted bigint
+)
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  return query
+  select
+    count(*),
+    count(*) filter (where entry.entry_kind = 'email' and entry.direction = 'outbound'),
+    count(*) filter (where entry.entry_kind = 'email' and entry.direction = 'inbound'),
+    count(*) filter (
+      where entry.entry_kind = 'email' and entry.direction = 'inbound' and entry.interest = 'expressed'
+    ),
+    count(*) filter (where entry.entry_kind in ('call', 'text')),
+    count(*) filter (where entry.entry_kind = 'call' and entry.outcome = 'spoke'),
+    count(*) filter (
+      where entry.entry_kind = 'meeting'
+        and entry.occurred_at <= now()
+        and entry.outcome is distinct from 'did_not_show'
+    ),
+    count(*) filter (where entry.interest = 'meeting_accepted')
+  from public.team_activity as entry
+  where entry.entry_kind <> 'contact_added'
+    and (p_since is null or entry.occurred_at >= p_since)
+    and (p_until is null or entry.occurred_at < p_until)
+    and (p_entry_kinds is null or entry.entry_kind = any (p_entry_kinds))
+    and (p_direction is null or entry.direction = p_direction)
+    and (p_actor_kind is null or entry.actor_kind = p_actor_kind)
+    and (p_actor_sales_id is null or entry.actor_sales_id = p_actor_sales_id)
+    and (p_origins is null or entry.origin = any (p_origins));
+end;
+$$;
