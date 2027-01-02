@@ -48,8 +48,10 @@ const UNSTORABLE_CHAR = /[\p{Cc}\p{Cs}]/u;
 // only the words below.
 const BUSINESS_TERM = String.raw`billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?`;
 // April and June are also names, so a month needs its own day or year. It has none after a comma, as in
-// "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990" or "June 09:30".
-const MONTH_DATE = String.raw`(?<![,\uFF0C\u3001][^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\d|\s*[/:\p{Pd}]|[^\s\p{L}\p{N}]+\d)`;
+// "Deck, April 12", or before the rest of another date or time, as in "April 12/31/1990", "April 12. 03. 1990"
+// or "June 09:30". Only a year or a clock time may be the next number, as in "April 12, 2027" or "June 1 3pm".
+const YEAR_OR_TIME = String.raw`[\s,]+((19|20)\d{2}(?!\d)|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d(?!\d))`;
+const MONTH_DATE = String.raw`(?<![,\uFF0C\u3001][^\p{L}\p{N}]*)(january|february|march|april|may|june|july|august|september|october|november|december)\s+(0?[1-9]|[12]\d|3[01]|(19|20)\d{2})(?!\d|\s*[/:\p{Pd}]|(?!${YEAR_OR_TIME})[^\p{L}\p{N}]+\d)`;
 const SAFE_WORD = String.raw`and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH_DATE}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team`;
 const INPATIENT_TERM = String.raw`(in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(${BUSINESS_TERM})`;
 const PACIFIC_TIME = String.raw`(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t`;

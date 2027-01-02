@@ -1020,6 +1020,8 @@ const SALES_SUBJECTS = [
   "Demo on June 1",
   "Demo June 31 at 3pm PT",
   "Pricing review on April 12, 2027",
+  "Demo June 1, 3pm PT",
+  "Demo June 1 15:30 PT",
   "Outpatient billing for May 2027.",
   "NeoBank pricing for 2027",
   "NeoBank's onboarding plan and next steps",

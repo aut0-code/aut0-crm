@@ -51,6 +51,10 @@ const UNLISTED_LABEL_SUBJECTS = [
   "Follow-up: Deck, April 12/31/1990",
   "Follow-up: Sales, June 09:30",
   "Sales June 09:30",
+  "Follow-up: Deck April 12. 03. 1990",
+  "Sales June 09. 11. 1990",
+  "Sales June 09 11 1990",
+  "Sales June 09, 11, 1990",
 ];
 const SALES_SUBJECTS = [
   SUBJECT,
