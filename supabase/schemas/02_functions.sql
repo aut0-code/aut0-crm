@@ -3800,7 +3800,7 @@ begin
       errcode = '22023', message = 'aut0-app has no transport for this record',
       hint = 'crm_customer_setup_transport_unavailable';
   end if;
-  if p_request_id is null or (p_operation in ('link_customer', 'invite')) is not true then
+  if p_request_id is null or (p_operation in ('link_customer', 'invite', 'progress')) is not true then
     raise exception using
       errcode = '22023', message = 'unsupported aut0-app request', hint = 'crm_aut0_app_contract';
   end if;

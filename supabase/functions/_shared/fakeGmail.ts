@@ -100,6 +100,7 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
   let interceptions: Interception[] = [];
   let onRequest: (request: FakeGmailRequest) => void = () => {};
   let acceptedToken = "token-1";
+  let pageLimit = Infinity;
   let historyId = 1000;
   let oldestHistoryId = 0;
   let delivered = 0;
@@ -130,7 +131,10 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
       )
       .filter((message) => !anchor || sortKey(message) < anchor)
       .sort((a, b) => (sortKey(a) < sortKey(b) ? 1 : -1));
-    const page = matches.slice(0, Number(params.get("maxResults") ?? 100));
+    const page = matches.slice(
+      0,
+      Math.min(pageLimit, Number(params.get("maxResults") ?? 100)),
+    );
     const last = page.at(-1);
     return json({
       ...(page.length > 0 && {
@@ -261,6 +265,10 @@ export const createFakeGmail = ({ hasHistoryLabels = false } = {}) => {
     },
     acceptOnly(token: string) {
       acceptedToken = token;
+    },
+    /** Lists fewer messages per page than `maxResults` asks for, as Gmail may. */
+    limitPages(size: number) {
+      pageLimit = size;
     },
     /** Answers the next request whose path matches instead of the mailbox. */
     interceptNext(path: RegExp, handler: Handler) {
