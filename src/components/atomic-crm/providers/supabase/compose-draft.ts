@@ -6,7 +6,7 @@ import { getSupabaseClient } from "./supabase";
 export type SessionActor = "human" | "agent";
 
 export type ContactRestrictionCode =
-  "requested" | "dispute" | "legal" | "source_flag";
+  "requested" | "dispute" | "legal" | "source_flag" | "unsubscribe";
 
 export type ChannelRestriction =
   | "contact_restricted"

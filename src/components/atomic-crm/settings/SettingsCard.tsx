@@ -7,12 +7,14 @@ export const SettingsCard = ({
   title,
   description,
   headingRef,
+  action,
   children,
 }: {
   id?: string;
   title: string;
   description?: string;
   headingRef?: Ref<HTMLHeadingElement>;
+  action?: ReactNode;
   children: ReactNode;
 }) => {
   const headingId = useId();
@@ -22,18 +24,23 @@ export const SettingsCard = ({
       aria-labelledby={headingId}
       className="flex flex-col gap-4 rounded-xl border bg-card p-5 text-[14.5px] leading-[1.45] text-card-foreground"
     >
-      <div>
-        <h2
-          id={headingId}
-          ref={headingRef}
-          tabIndex={headingRef ? -1 : undefined}
-          className="text-[18px] font-semibold tracking-[-0.01em]"
-        >
-          {title}
-        </h2>
-        {description && (
-          <p className="mt-1 text-[15px] text-foreground-soft">{description}</p>
-        )}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            id={headingId}
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
+            className="text-[18px] font-semibold tracking-[-0.01em]"
+          >
+            {title}
+          </h2>
+          {description && (
+            <p className="mt-1 text-[15px] text-foreground-soft">
+              {description}
+            </p>
+          )}
+        </div>
+        {action}
       </div>
       {children}
     </section>
