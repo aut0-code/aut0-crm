@@ -9,6 +9,11 @@ import {
 
 type SqlFiles = Record<string, string>;
 
+const REPO_SQL_DIRS = [
+  path.resolve("supabase/migrations"),
+  path.resolve("supabase/schemas"),
+] as const;
+
 const dirs: string[] = [];
 
 const fixture = (
@@ -36,6 +41,10 @@ afterEach(() => {
 describe("schemaInventoryProblems", () => {
   const inventory = (migrations: SqlFiles, schemas: SqlFiles) =>
     schemaInventoryProblems(...fixture(migrations, schemas));
+
+  it("finds every object the repository's migrations create declared in its schemas", () => {
+    expect(schemaInventoryProblems(...REPO_SQL_DIRS)).toEqual([]);
+  });
 
   it("accepts a table declared in both the migration and the schema", () => {
     const problems = inventory(
@@ -180,6 +189,10 @@ describe("schemaParityProblems", { timeout: 60_000 }, () => {
     );
 
   const NOTES = "create table public.notes (id bigint, body text);";
+
+  it("finds no difference between the repository's migrations and schemas", async () => {
+    expect(await schemaParityProblems(...REPO_SQL_DIRS)).toEqual([]);
+  });
 
   it("accepts schemas that reach the migrations' catalog by another route", async () => {
     const problems = await parity(

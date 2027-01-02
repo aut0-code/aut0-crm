@@ -206,6 +206,10 @@ create or replace trigger zz_enforce_account_link_scope
     after insert or update on public.contact_company_memberships
     for each row execute function crm_private.enforce_account_link_scope();
 
+create or replace trigger zz_enforce_account_link_scope
+    after insert or update on public.rcm_practice_links
+    for each row execute function crm_private.enforce_account_link_scope();
+
 create or replace trigger zz_enforce_activity_participant_scope
   before insert or update on public.crm_activity_participants
   for each row execute function crm_private.enforce_activity_participant_scope();
