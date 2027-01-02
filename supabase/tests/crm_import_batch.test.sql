@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(85);
+select plan(87);
 
 create function pg_temp.run_as(p_role text, p_sql text)
 returns jsonb
@@ -371,9 +371,14 @@ select results_eq(
   'the merged rows lead to the surviving contact'
 );
 
+select is(
+  pg_temp.run_as(api_role, $$delete from public.contact_sources where source_id = 'P-004' returning to_jsonb(id)$$) ->> 'error',
+  '42501', format('%s cannot delete an imported source that has research', api_role)
+)
+from unnest(array['authenticated', 'service_role']) as api_role;
+
 set local role authenticated;
 delete from public.contacts where id = (select contact_id from imported where source_id = 'P-003');
-delete from public.contact_sources where contact_id = (select contact_id from imported where source_id = 'P-004');
 update public.contacts set company_id = null where id = (select contact_id from imported where source_id = 'P-002');
 delete from public.contact_company_memberships where contact_id = (select contact_id from imported where source_id = 'P-002');
 delete from public.contact_identifiers where contact_id = (select contact_id from imported where source_id = 'P-002');

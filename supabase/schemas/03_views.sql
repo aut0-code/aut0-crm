@@ -306,8 +306,14 @@ select
   ], null) as edited_fields,
   (
     select coalesce(jsonb_agg(jsonb_build_object('company_id', link.company_id, 'role', link.role) order by link.company_id), '[]')
-    from public.contact_company_memberships link
-    where link.contact_id = co.id
+    from (
+      select company_id, role from public.contact_company_memberships where contact_id = co.id
+      union all
+      select co.company_id, null
+      where co.company_id is not null and not exists (
+        select 1 from public.contact_company_memberships where contact_id = co.id and company_id = co.company_id
+      )
+    ) as link
   ) as firm_links
 from public.contacts co
 left join (
