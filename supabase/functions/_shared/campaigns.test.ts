@@ -1390,4 +1390,307 @@ describe("campaign lifecycle", () => {
       }).toEqual({ role, code: "42501" });
     }
   });
+
+  const SECOND_STEP = 202;
+  const TWO_STEPS = [
+    { day_offset: 0, purpose: "Introduce the service" },
+    { day_offset: 3, purpose: "Follow up" },
+  ];
+  const TWO_STEP_CAMPAIGN = `
+    ${READY} ${addInbox(SECOND_INBOX)} ${TWO_ADDRESSES}
+    insert into public.crm_campaign_steps (id, campaign_id, step_order, day_offset, purpose)
+    overriding system value values (${SECOND_STEP}, ${CAMPAIGN}, 2, 3, 'Follow up');
+    insert into public.crm_campaign_messages (campaign_id, person_id, step_id, subject, body)
+    values (${CAMPAIGN}, ${CAMPAIGN}, ${SECOND_STEP}, '${SUBJECT}', '${BODY}');`;
+  const LIMIT_EXCEEDED = {
+    code: "22023",
+    hint: "crm_campaign_limit_exceeded",
+  };
+  const setSteps = (steps: unknown, campaign = CAMPAIGN) =>
+    `select public.set_campaign_steps(${campaign}, '${JSON.stringify(steps)}') as steps;`;
+  const setMessages = (messages: unknown, campaign = CAMPAIGN) =>
+    `select public.set_campaign_messages(${campaign}, '${JSON.stringify(messages)}');`;
+  const message = (change: Record<string, unknown> = {}) => ({
+    person_id: CAMPAIGN,
+    step_id: CAMPAIGN,
+    subject: SUBJECT,
+    body: BODY,
+    ...change,
+  });
+  const savedSteps = () =>
+    rowsOf(`
+      select id, step_order, day_offset, purpose from public.crm_campaign_steps
+      where campaign_id = ${CAMPAIGN} order by step_order`);
+  const savedMessages = () =>
+    rowsOf(`
+      select person_id, step_id, subject, body from public.crm_campaign_messages
+      where campaign_id = ${CAMPAIGN} order by person_id, step_id`);
+
+  it("a content change returns a seeded approved campaign to draft", async () => {
+    await database.exec(TWO_STEP_CAMPAIGN);
+    for (const change of [
+      setMessages([message({ body: BODY.replace("short", "quick") })]),
+      setAddress("Desk@Example.test"),
+      save({
+        id: CAMPAIGN,
+        sending_account_ids: [inboxId(INBOX), inboxId(SECOND_INBOX)],
+      }),
+      setSteps([
+        { day_offset: 0, purpose: "Follow up" },
+        { day_offset: 3, purpose: "Introduce the service" },
+      ]),
+    ]) {
+      await database.exec(`reset role; ${seedStatus("approved")}`);
+      expect(await campaignState()).toEqual(STILL_APPROVED);
+      await become("authenticated", MEMBER);
+      await database.exec(change);
+
+      expect({ change, ...(await campaignState()) }).toEqual({
+        change,
+        ...BACK_TO_DRAFT,
+      });
+    }
+
+    await database.exec(`reset role; ${seedStatus("approved")}`);
+    const [{ id: stepId }] = await savedSteps();
+    await become("authenticated", MEMBER);
+    const unsafe = setMessages([
+      message({ step_id: stepId, body: "Patient name: Jane Roe" }),
+    ]);
+    expect(await failureOf(unsafe)).toEqual(INVALID);
+    expect(await errorOf(unsafe)).toEqual({
+      code: "22023",
+      message: "invalid campaign message",
+    });
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+  });
+
+  it.each(["needs_approval", "running", "paused", "rejected"])(
+    "a step or message change returns a %s campaign to draft",
+    async (status) => {
+      await database.exec(TWO_STEP_CAMPAIGN);
+      for (const change of [
+        setMessages([message({ subject: "A new subject" })]),
+        setSteps([TWO_STEPS[0], { ...TWO_STEPS[1], day_offset: 4 }]),
+      ]) {
+        await database.exec(`reset role; ${seedStatus(status)}`);
+        await become("authenticated", MEMBER, AGENT);
+        await database.exec(change);
+
+        expect({ change, ...(await campaignState()) }).toEqual({
+          change,
+          ...BACK_TO_DRAFT,
+        });
+      }
+      expect(
+        await rowsOf(
+          `select actor_type from public.crm_campaign_preparers where campaign_id = ${CAMPAIGN} order by id`,
+        ),
+      ).toEqual([{ actor_type: "human" }, { actor_type: "agent" }]);
+    },
+  );
+
+  it("replacing the steps drops their messages, and saving the same steps again changes nothing", async () => {
+    await database.exec(`${TWO_STEP_CAMPAIGN} ${seedStatus("approved")}`);
+    const messages = await savedMessages();
+    await become("authenticated", MEMBER);
+
+    expect(await rowsOf(setSteps(TWO_STEPS))).toEqual([
+      {
+        steps: [
+          { step_id: CAMPAIGN, step_order: 1 },
+          { step_id: SECOND_STEP, step_order: 2 },
+        ],
+      },
+    ]);
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+    expect(await savedMessages()).toEqual(messages);
+
+    const fiveSteps = [0, 2, 5, 9, 365].map((day_offset, index) => ({
+      day_offset,
+      purpose: `Touch ${index + 1}`,
+    }));
+    await become("authenticated", MEMBER);
+    const [{ steps }] = await rowsOf(setSteps(fiveSteps));
+    await database.exec("reset role");
+    const saved = await savedSteps();
+    expect(saved).toEqual(
+      fiveSteps.map((step, index) => ({
+        ...step,
+        id: expect.any(Number),
+        step_order: index + 1,
+      })),
+    );
+    expect(steps).toEqual(
+      saved.map(({ id, step_order }) => ({ step_id: id, step_order })),
+    );
+    expect(await savedMessages()).toEqual([]);
+  });
+
+  it("setting steps refuses invalid, finished or out-of-scope changes without echoing the text", async () => {
+    await database.exec(`${TWO_STEP_CAMPAIGN} ${seedStatus("approved")}`);
+    const [first, second] = TWO_STEPS;
+    await become("authenticated", MEMBER);
+
+    for (const steps of [
+      null,
+      {},
+      "steps",
+      [],
+      [null],
+      ["step"],
+      [[]],
+      [{ day_offset: 0 }],
+      [{ purpose: "Follow up" }],
+      [{ ...first, step_order: 1 }],
+      [{ ...first, day_offset: "0" }],
+      [{ ...first, day_offset: 1.5 }],
+      [{ ...first, day_offset: -1 }],
+      [{ ...first, day_offset: 366 }],
+      [{ ...first, day_offset: null }],
+      [{ ...first, purpose: null }],
+      [{ ...first, purpose: 7 }],
+      [{ ...first, purpose: " " }],
+      [{ ...first, purpose: "a".repeat(201) }],
+      [{ ...first, purpose: "Patient name: Jane Roe" }],
+      [second, first],
+      [first, { ...second, day_offset: 0 }],
+      [first, {}],
+    ]) {
+      const call = setSteps(steps);
+      expect({ steps, failure: await failureOf(call) }).toEqual({
+        steps,
+        failure: INVALID,
+      });
+      expect((await errorOf(call)).message).toBe("invalid campaign steps");
+    }
+    expect(
+      await failureOf(`select public.set_campaign_steps(${CAMPAIGN}, null)`),
+    ).toEqual(INVALID);
+    expect(
+      await failureOf(
+        setSteps(
+          Array.from({ length: 6 }, (_, day_offset) => ({
+            ...first,
+            day_offset,
+          })),
+        ),
+      ),
+    ).toEqual(LIMIT_EXCEEDED);
+    expect(await failureOf(setSteps(TWO_STEPS, RUN_CAMPAIGN))).toEqual(
+      NOT_FOUND,
+    );
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+
+    await database.exec(seedStatus("finished"));
+    await become("authenticated", MEMBER);
+    expect(await failureOf(setSteps(TWO_STEPS))).toEqual(STATUS_INVALID);
+    for (const [role, userId] of [["anon"], ["authenticated", NON_MEMBER]]) {
+      await become(role, userId);
+      expect({ role, code: await codeOf(setSteps(TWO_STEPS)) }).toEqual({
+        role,
+        code: "42501",
+      });
+    }
+  });
+
+  it("setting messages adds and updates several at once, and saving the same text again changes nothing", async () => {
+    await database.exec(`
+      ${TWO_STEP_CAMPAIGN}
+      delete from public.crm_campaign_messages where step_id = ${SECOND_STEP};
+      ${seedStatus("approved")}`);
+    await become("authenticated", MEMBER);
+
+    for (const unchanged of [[], [message()]]) {
+      await database.exec(setMessages(unchanged));
+      expect(await campaignState()).toEqual(STILL_APPROVED);
+      await become("authenticated", MEMBER);
+    }
+
+    const messages = [
+      message({ subject: "A new subject" }),
+      message({ step_id: SECOND_STEP, body: "Did you see my last note?" }),
+    ];
+    await database.exec(setMessages(messages));
+
+    expect(await campaignState()).toEqual(BACK_TO_DRAFT);
+    expect(await savedMessages()).toEqual(messages);
+  });
+
+  it("setting messages refuses invalid, finished or out-of-scope changes without echoing the text", async () => {
+    await database.exec(`
+      ${TWO_STEP_CAMPAIGN}
+      insert into public.contacts (id, last_name) values (301, 'Provider'), (302, 'Provider');
+      insert into public.crm_campaign_people (id, campaign_id, contact_id, chosen_address, state, stop_reason)
+      overriding system value values
+        (301, ${CAMPAIGN}, 301, 'removed@example.test', 'removed', null),
+        (302, ${CAMPAIGN}, 302, 'stopped@example.test', 'stopped', 'restricted');
+      ${seedStatus("approved")}`);
+    const messages = await savedMessages();
+    await become("authenticated", MEMBER);
+
+    for (const refused of [
+      null,
+      {},
+      "messages",
+      [null],
+      ["message"],
+      [[]],
+      [{ person_id: CAMPAIGN, step_id: CAMPAIGN, subject: SUBJECT }],
+      [message({ campaign_id: CAMPAIGN })],
+      [message({ person_id: `${CAMPAIGN}` })],
+      [message({ person_id: null })],
+      [message({ person_id: 1.5 })],
+      [message({ step_id: -1 })],
+      [message({ subject: null })],
+      [message({ subject: " " })],
+      [message({ subject: "Hello\nthere" })],
+      [message({ subject: "a".repeat(201) })],
+      [message({ subject: "Patient name: Jane Roe" })],
+      [message({ subject: "Automatic reply" })],
+      [message({ body: 7 })],
+      [message({ body: "" })],
+      [message({ body: "a ".repeat(2001) })],
+      [message({ body: "Click here to UNSUBSCRIBE" })],
+      [message({ person_id: RUN_CAMPAIGN })],
+      [message({ person_id: 301 })],
+      [message({ person_id: 302 })],
+      [message({ step_id: RUN_CAMPAIGN })],
+      [message({ body: "First" }), message({ body: "Second" })],
+      [
+        message({ body: "Changed" }),
+        message({ step_id: SECOND_STEP, body: "" }),
+      ],
+    ]) {
+      const call = setMessages(refused);
+      expect({ refused, failure: await failureOf(call) }).toEqual({
+        refused,
+        failure: INVALID,
+      });
+      expect((await errorOf(call)).message).toBe("invalid campaign message");
+    }
+    expect(
+      await failureOf(`select public.set_campaign_messages(${CAMPAIGN}, null)`),
+    ).toEqual(INVALID);
+    expect(
+      await failureOf(setMessages(Array.from({ length: 5001 }, () => null))),
+    ).toEqual(LIMIT_EXCEEDED);
+    expect(await failureOf(setMessages([message()], RUN_CAMPAIGN))).toEqual(
+      NOT_FOUND,
+    );
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+    expect(await savedMessages()).toEqual(messages);
+
+    await database.exec(seedStatus("finished"));
+    await become("authenticated", MEMBER);
+    for (const call of [setMessages([message()]), setMessages([])])
+      expect(await failureOf(call)).toEqual(STATUS_INVALID);
+    for (const [role, userId] of [["anon"], ["authenticated", NON_MEMBER]]) {
+      await become(role, userId);
+      expect({ role, code: await codeOf(setMessages([message()])) }).toEqual({
+        role,
+        code: "42501",
+      });
+    }
+  });
 });
