@@ -149,10 +149,15 @@ where member.user_id = '00000000-0000-4000-8000-000000059501';
 update public.deals set stage = 'won', signed_on = '2027-01-02', signature_evidence = 'Synthetic signed agreement'
 where id in (-2, -1);
 
+insert into public.crm_customer_setup_requests
+  (setup_id, customer_id, kind, attempt, state, requested_at, settled_at, app_org_id, org_status, fixture_run_id)
+select id, customer_id, 'link_customer', 1, 'succeeded', '2027-01-02', '2027-01-02', 'org-synthetic-created', 'created',
+  fixture_run_id
+from public.crm_customer_setups where deal_id = -1;
 select pg_temp.invite(-1, -11, 'succeeded', '2027-01-03T08:00Z', '2027-01-03T10:00Z') \g /dev/null
 select pg_temp.invite(-1, -12, 'succeeded', '2027-01-03T08:00Z', '2027-01-03T09:00Z') \g /dev/null
 select pg_temp.invite(-1, -13, 'pending', '2027-01-03T08:00Z') \g /dev/null
-select pg_temp.invite(-1, -14, 'failed', '2027-01-03T08:00Z', '2027-01-03T09:00Z', 'recipient_unavailable') \g /dev/null
+select pg_temp.invite(-1, -14, 'failed', '2027-01-03T08:00Z', '2027-01-03T08:30Z', 'recipient_unavailable') \g /dev/null
 select pg_temp.invite(-1, -15, 'blocked', '2027-01-03T08:00Z', '2027-01-03T09:00Z', 'contact_restricted') \g /dev/null
 
 create temporary table before_ingest as
