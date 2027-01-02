@@ -1,7 +1,62 @@
 alter table public.crm_import_batch_rows
   drop constraint crm_import_batch_rows_outcome_check,
   add constraint crm_import_batch_rows_outcome_check
-    check (outcome in ('created', 'matched', 'quarantined'));
+    check (outcome in ('created', 'matched', 'quarantined')),
+  add column denied_company_id bigint references public.companies(id) on delete set null,
+  add column denied_channels text[],
+  add constraint crm_import_batch_rows_denial_check
+    check (
+      array_position(denied_channels, null) is null
+      and (outcome = 'quarantined' or num_nonnulls(denied_company_id, denied_channels) = 0)
+    );
+
+create index crm_import_batch_rows_denied_idx
+  on public.crm_import_batch_rows (denied_company_id) where denied_channels is not null;
+
+-- SECURITY DEFINER: a restriction outside the caller's fixture scope still denies the channel.
+create or replace function crm_private.is_restricted_channel(kind text, channel_key text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_kind text := kind;
+  v_key text := crm_private.channel_key(kind, channel_key);
+begin
+  if (current_setting('role', true) = 'authenticated' or session_user = 'authenticated')
+    and not crm_private.is_crm_member() then
+    raise exception 'CRM membership required' using errcode = '42501';
+  end if;
+
+  return exists (
+    select 1
+    from public.contact_channel_entries entry
+    where entry.kind = v_kind
+      and entry.channel_key = v_key
+      and (
+        entry.contact_id = any (array(select contact_id from public.contact_restrictions))
+        or entry.company_id = any (array(
+          select link.company_id
+          from public.contact_restrictions restriction
+          join (
+            select id as contact_id, company_id from public.contacts
+            union all
+            select contact_id, company_id from public.contact_company_memberships
+          ) as link on link.contact_id = restriction.contact_id
+          union all
+          select denied_company_id from public.crm_import_batch_rows where denied_channels is not null
+        ))
+      )
+  ) or exists (
+    select 1
+    from public.crm_import_batch_rows
+    where denied_channels is not null
+      and v_kind || ':' || v_key = any (denied_channels)
+  );
+end;
+$$;
 
 create or replace function public.apply_import_batch(p_batch jsonb)
 returns table (batch_id bigint, replayed boolean)
@@ -231,16 +286,27 @@ begin
           having not bool_or(origin.source_id = v_prospect.source_id)
         )
       then
-        insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome)
-        select v_batch.id, sheet, v_prospect.source_id, 'quarantined'
-        from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
-        where sheet is not null;
-
         insert into public.contact_restrictions (contact_id, source, reason_code)
         select person.id, 'import', 'source_flag'
         from unnest(v_npi_holders || v_contact_id) as person(id)
         where v_prospect.do_not_contact and person.id is not null
         on conflict do nothing;
+
+        -- No contact is bound to carry the row's channels and practice, so a restricted row's trace denies them.
+        insert into public.crm_import_batch_rows (batch_id, sheet, source_id, outcome, denied_company_id, denied_channels)
+        select v_batch.id, sheet, v_prospect.source_id, 'quarantined', denial.company_id, denial.channels
+        from unnest(array['master', case when v_prospect.in_working_sheet then 'working' end]) as sheet
+        left join (
+          select v_company_id, array(
+            select channel.kind || ':' || crm_private.channel_key(channel.kind, channel.value)
+            from jsonb_to_recordset(v_prospect.channels) as channel(kind text, value text)
+          )
+          where exists (
+            select 1 from public.contact_restrictions as restriction
+            where restriction.contact_id = any (v_npi_holders || v_contact_id)
+          )
+        ) as denial(company_id, channels) on true
+        where sheet is not null;
         continue;
       end if;
 

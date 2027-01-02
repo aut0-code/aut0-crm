@@ -606,6 +606,14 @@ create table public.crm_import_batch_rows (
   outcome text not null
     constraint crm_import_batch_rows_outcome_check
     check (outcome in ('created', 'matched', 'quarantined')),
+  -- Set when a quarantined row may belong to a restricted person: its practice, and its own channels as kind:channel_key.
+  denied_company_id bigint references public.companies(id) on delete set null,
+  denied_channels text[],
+  constraint crm_import_batch_rows_denial_check
+    check (
+      array_position(denied_channels, null) is null
+      and (outcome = 'quarantined' or num_nonnulls(denied_company_id, denied_channels) = 0)
+    ),
   primary key (batch_id, sheet, source_id)
 );
 
@@ -1127,6 +1135,8 @@ create index crm_outreach_draft_recipients_contact_id_idx
 create index crm_outreach_draft_recipients_fixture_run_id_idx
   on public.crm_outreach_draft_recipients (fixture_run_id) where fixture_run_id is not null;
 create index crm_import_batch_rows_contact_source_id_idx on public.crm_import_batch_rows (contact_source_id);
+create index crm_import_batch_rows_denied_idx
+  on public.crm_import_batch_rows (denied_company_id) where denied_channels is not null;
 create index crm_outreach_approval_decisions_fixture_run_id_idx
   on public.crm_outreach_approval_decisions (fixture_run_id) where fixture_run_id is not null;
 -- A reconciling attempt may have reached the recipient, so it stays live and blocks another one.

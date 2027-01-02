@@ -13,12 +13,15 @@ import {
 } from "vitest";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import { applyImport, digestExports } from "./apply.ts";
+import { findEligibilityMismatches } from "./eligibility.ts";
 import fixture from "./fixtures/synthetic.json" with { type: "json" };
+import { parseExports } from "./parse.ts";
 import { type Connection, previewImport } from "./preview.ts";
 
 const SCOPE = { source: "workbook", fixtureRunId: null };
 const EXPECTED = { prospects: 6, working: 4, suppressed: 2, missingNpi: 2 };
 const NPI = "0000000101";
+const DO_NOT_CONTACT = { "Do Not Contact": "Yes" };
 
 let template: PGliteInterface;
 let database: PGliteInterface;
@@ -31,7 +34,7 @@ beforeAll(async () => {
 afterAll(() => template.close());
 
 beforeEach(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "import-integrity-"));
+  dir = mkdtempSync(path.join(tmpdir(), "import-quarantine-"));
   database = await template.clone();
 }, 30_000);
 
@@ -49,6 +52,11 @@ const addContact = (id: number, npi: string, fixtureRunId?: string) =>
     values (${id}, 'Known', 'Contact', '{}', ${fixtureRunId ? `'${fixtureRunId}'` : "null"});
     insert into public.contact_identifiers (contact_id, type, value) values (${id}, 'npi', '${npi}')`);
 
+const restrictContact = (id: number) =>
+  database.exec(`
+    insert into public.contact_restrictions (contact_id, source, reason_code)
+    values (${id}, 'manual', 'requested')`);
+
 describe("stale import batch (#305 f-4)", () => {
   const writeSheet = (sheet: "master" | "working", rows: string[][]) => {
     const file = path.join(dir, `${sheet}.csv`);
@@ -56,14 +64,20 @@ describe("stale import batch (#305 f-4)", () => {
     return file;
   };
 
-  const captureUnsentBatch = async ({ doNotContact = "No" } = {}) => {
-    const flag = fixture.master[0].indexOf("Do Not Contact");
+  const editRow = (row: string[], cells: Record<string, string> = {}) =>
+    Object.entries(cells).reduce(
+      (edited, [column, value]) =>
+        edited.with(fixture.master[0].indexOf(column), value),
+      row,
+    );
+
+  const captureUnsentBatch = async (
+    edits: Record<string, Record<string, string>> = {},
+  ) => {
     const paths = {
       master: writeSheet(
         "master",
-        fixture.master.map((row) =>
-          row[0] === "SYN-0001" ? row.with(flag, doNotContact) : row,
-        ),
+        fixture.master.map((row) => editRow(row, edits[row[0]])),
       ),
       working: writeSheet("working", fixture.working),
     };
@@ -148,9 +162,7 @@ describe("stale import batch (#305 f-4)", () => {
   it("quarantines a new prospect whose NPI a restricted contact gained since", async () => {
     const batch = await captureUnsentBatch();
     await addContact(901, NPI);
-    await database.exec(`
-      insert into public.contact_restrictions (contact_id, source, reason_code)
-      values (901, 'manual', 'requested')`);
+    await restrictContact(901);
 
     await applyBatch(batch);
 
@@ -178,7 +190,7 @@ describe("stale import batch (#305 f-4)", () => {
 
   it("restricts the matched contact and the new NPI holder when the row says do not contact", async () => {
     await addContact(901, NPI);
-    const batch = await captureUnsentBatch({ doNotContact: "Yes" });
+    const batch = await captureUnsentBatch({ "SYN-0001": DO_NOT_CONTACT });
     await addContact(902, NPI);
 
     await applyBatch(batch);
@@ -233,7 +245,7 @@ describe("stale import batch (#305 f-4)", () => {
   });
 
   it("writes nothing when a batch with a quarantined row is applied again", async () => {
-    const batch = await captureUnsentBatch({ doNotContact: "Yes" });
+    const batch = await captureUnsentBatch({ "SYN-0001": DO_NOT_CONTACT });
     await addContact(901, NPI);
     const readAll = async () => [
       await readRow(),
@@ -253,5 +265,124 @@ describe("stale import batch (#305 f-4)", () => {
     expect([first, second]).toEqual([{ replayed: false }, { replayed: true }]);
     expect(stored[0]).toEqual(QUARANTINED);
     expect(await readAll()).toEqual(stored);
+  });
+
+  describe("channels that a colleague shares with the quarantined row", () => {
+    const SAME_DIRECT_EMAIL = {
+      "SYN-0002": { "Direct Email": "alder@example.com" },
+    };
+
+    const readColleague = () =>
+      queryAll(`
+        select scope, value, is_eligible
+        from public.contact_outreach_eligibility
+        join public.contact_sources using (contact_id)
+        where source_id = 'SYN-0002' order by scope, value`);
+
+    const channelsWith = (isEligible: boolean) =>
+      [
+        ["direct", "alder@example.com"],
+        ["shared", "5550100"],
+        ["shared", "office@example.com"],
+      ].map(([scope, value]) => ({ scope, value, is_eligible: isEligible }));
+
+    const listMismatches = async () => {
+      const [{ id }] = await queryAll(
+        "select id::text from public.crm_import_batches",
+      );
+      const { master } = parseExports({
+        master: path.join(dir, "master.csv"),
+        working: path.join(dir, "working.csv"),
+      });
+      const rows = master
+        .filter(({ values }) =>
+          ["SYN-0001", "SYN-0002"].includes(values.sourceId ?? ""),
+        )
+        .map(({ values }) => ({
+          sourceId: values.sourceId!,
+          practice: "group",
+          values,
+        }));
+      return [
+        ...(await findEligibilityMismatches(database, id as string, rows)),
+      ];
+    };
+
+    it.each([
+      {
+        reason: "the row says do not contact",
+        prepare: () =>
+          captureUnsentBatch({
+            ...SAME_DIRECT_EMAIL,
+            "SYN-0001": DO_NOT_CONTACT,
+          }),
+        change: () => addContact(901, NPI),
+      },
+      {
+        reason: "its matched contact is restricted",
+        prepare: async () => {
+          await addContact(901, NPI);
+          return captureUnsentBatch(SAME_DIRECT_EMAIL);
+        },
+        change: async () => {
+          await addContact(902, NPI);
+          await restrictContact(901);
+        },
+      },
+      {
+        reason: "the new NPI holder is restricted",
+        prepare: () => captureUnsentBatch(SAME_DIRECT_EMAIL),
+        change: async () => {
+          await addContact(901, NPI);
+          await restrictContact(901);
+        },
+      },
+    ])(
+      "stay denied after an apply and a replay when $reason",
+      async ({ prepare, change }) => {
+        const batch = await prepare();
+        await change();
+
+        await applyBatch(batch);
+        const applied = await readColleague();
+        await applyBatch(batch);
+
+        expect(await readRow()).toEqual(QUARANTINED);
+        expect(applied).toEqual(channelsWith(false));
+        expect(await readColleague()).toEqual(channelsWith(false));
+        expect(await listMismatches()).toEqual(["SYN-0001"]);
+      },
+    );
+
+    it("stay eligible when nothing restricts the row", async () => {
+      const batch = await captureUnsentBatch(SAME_DIRECT_EMAIL);
+      await addContact(901, NPI);
+
+      await applyBatch(batch);
+
+      expect(await readRow()).toEqual(QUARANTINED);
+      expect(await readColleague()).toEqual(channelsWith(true));
+    });
+  });
+
+  it("refuses a restricted row whose channel cannot be denied", async () => {
+    const batch = JSON.parse(
+      (await captureUnsentBatch({ "SYN-0001": DO_NOT_CONTACT })) as string,
+    );
+    const [first, ...others] = batch.prospects;
+    await addContact(901, NPI);
+
+    const unusable = {
+      ...batch,
+      prospects: [
+        { ...first, channels: [{ kind: "email", value: "unknown" }] },
+        ...others,
+      ],
+    };
+
+    await expect(applyBatch(JSON.stringify(unusable))).rejects.toMatchObject({
+      code: "23514",
+      detail: "prospect 1",
+    });
   });
 });
