@@ -15,6 +15,7 @@ import {
   type GoogleSyncAccess,
   type GoogleSyncReader,
   type GoogleSyncSink,
+  type GoogleSyncSource,
   type SyncReport,
   type SyncSelection,
 } from "../_shared/googleSync.ts";
@@ -162,6 +163,15 @@ const unavailableReader: GoogleSyncReader = {
     throw new Error("Google sync has no provider");
   },
 };
+
+export const readerBySource = (
+  readers: Partial<Record<GoogleSyncSource, GoogleSyncReader>>,
+): GoogleSyncReader => ({
+  async readPage(request) {
+    const reader = readers[request.stream.source] ?? unavailableReader;
+    return reader.readPage(request);
+  },
+});
 
 const runReplay = ({ getEnv, reader }: GoogleSyncHandlerDeps) => {
   const { accounts, selection } = loadServerConfig(getEnv);

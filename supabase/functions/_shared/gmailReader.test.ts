@@ -595,6 +595,39 @@ describe("createGmailReader", () => {
       expect(result).toEqual({ ok: false, reason: "cursor_expired" });
     });
 
+    describe("a Gmail page token near the limit of the cursor store", () => {
+      const LONGEST_ENCODED_POSITION = 956;
+      const LONGEST_POSITION = (LONGEST_ENCODED_POSITION / 4) * 3;
+
+      const readPageWithGmailToken = (length: number) => {
+        gmail.interceptNext(/^messages$/, () =>
+          Response.json({ nextPageToken: "t".repeat(length) }),
+        );
+        return readPage();
+      };
+
+      const findLongestGmailToken = async () => {
+        const { nextPageToken } = expectPage(await readPageWithGmailToken(1));
+        return LONGEST_POSITION - atob(nextPageToken ?? "").length + 1;
+      };
+
+      it("is returned while the stored position still fits", async () => {
+        const longest = await findLongestGmailToken();
+
+        const page = expectPage(await readPageWithGmailToken(longest));
+
+        expect(page.nextPageToken).toHaveLength(LONGEST_ENCODED_POSITION);
+      });
+
+      it("reports provider_unavailable when the stored position is too long", async () => {
+        const longest = await findLongestGmailToken();
+
+        const result = await readPageWithGmailToken(longest + 1);
+
+        expect(result).toEqual({ ok: false, reason: "provider_unavailable" });
+      });
+    });
+
     it.each(["not-a-token", btoa("{}")])(
       "reports cursor_expired for the unreadable page token %s",
       async (pageToken) => {
