@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   cpSync,
@@ -8,8 +9,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { inspect } from "node:util";
 import type { PGliteInterface } from "@electric-sql/pglite";
 import Papa from "papaparse";
 import {
@@ -25,7 +28,21 @@ import {
 } from "vitest";
 import { createTestDatabase } from "../../supabase/functions/mcp/testDatabase.ts";
 import {
+  type Evidence,
+  type EvidenceKind,
+  type Ledger,
+  type Outcome,
+  type OutcomeId,
+  RELEASE_IDS,
+} from "../acceptance/ledger.ts";
+import {
+  assertCleanupEvidence,
+  assertOperatorEntry,
   assertPreviewReadyForApply,
+  assertReleaseEvidence,
+  assertRestorableBackup,
+  assertUnambiguousTarget,
+  OperatorGateError,
   type OperatorPreview,
   OperatorPreviewError,
   previewOperatorImport,
@@ -33,6 +50,15 @@ import {
 import { computeBindingDigest } from "./operatorApproval.ts";
 import type { Connection } from "./preview.ts";
 import { convertProviderExports } from "./providerExports.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  return {
+    ...fs,
+    rmSync: vi.fn(fs.rmSync),
+    writeFileSync: vi.fn(fs.writeFileSync),
+  };
+});
 
 type Input = Parameters<typeof previewOperatorImport>[0];
 
@@ -180,7 +206,10 @@ const catchRefusal = async (run: () => unknown) => {
   try {
     await run();
   } catch (error) {
-    if (error instanceof OperatorPreviewError) {
+    if (
+      error instanceof OperatorPreviewError ||
+      error instanceof OperatorGateError
+    ) {
       return { code: error.code, names: error.names };
     }
     throw error;
@@ -730,7 +759,1019 @@ describe("assertPreviewReadyForApply", () => {
   });
 });
 
+// Every private value below contains "canary", so one search shows whether a refusal repeats any of them.
+const ENTRY = {
+  actorType: "human",
+  actorId: "canary-operator",
+  channel: "operator_cli",
+  interactiveConfirmation: true,
+};
+const HOST = "db.canaryref.supabase.co";
+const POOLER = "canary-1.pooler.supabase.com";
+const TARGET = {
+  environment: "staging" as const,
+  projectRef: "canaryref",
+  databaseHost: HOST,
+  databaseName: "template1",
+};
+const OTHER_TARGET = { ...TARGET, projectRef: "canaryother" };
+const DATABASE_URL = `postgresql://postgres:canary-password@${HOST}:5432/template1`;
+const OTHER_URL = "postgresql://postgres:canary-password@canary-other/db";
+const OPERATOR_ENV = {
+  DATABASE_URL,
+  PGHOST: HOST,
+  SUPABASE_URL: "https://canaryref.supabase.co",
+  SUPABASE_PROJECT_REF: "canaryref",
+  SMTP_PASSWORD: "canary-smtp",
+};
+const OTHER_REVISION = "b".repeat(40);
+const SHA256 = "c".repeat(64);
+const HOUR_MS = 3_600_000;
+
+const CLEANED_AT = "2026-01-06T12:00:00Z";
+const BACKED_UP_AT = "2026-01-06T13:00:00Z";
+const RESTORED_AT = "2026-01-06T14:00:00Z";
+const NOW = new Date("2026-01-06T15:00:00Z");
+const FUTURE = "2026-01-06T16:00:00Z";
+
+const CLEARED_RUN = {
+  runId: "canary-run",
+  status: "cleared",
+  digest: SHA256,
+  correlationId: "00000000-0000-4000-8000-000000000001",
+  remaining: 0,
+};
+const CLEANUP = {
+  version: 1,
+  revision: REVISION,
+  target: TARGET,
+  verifiedAt: CLEANED_AT,
+  runs: [
+    CLEARED_RUN,
+    { ...CLEARED_RUN, runId: "canary-run-2", status: "already_clear" },
+  ],
+};
+const RESTORE_TEST = {
+  status: "verified",
+  restoredAt: RESTORED_AT,
+  destination: { projectRef: "canaryrestore", databaseName: "postgres" },
+};
+const BACKUP = {
+  version: 1,
+  backupId: "canary-backup",
+  provider: "canary-provider",
+  target: TARGET,
+  revision: REVISION,
+  createdAt: BACKED_UP_AT,
+  digest: SHA256,
+  restoreTest: RESTORE_TEST,
+};
+
+const BEFORE_DEPLOY = "2026-01-06T09:00:00Z";
+const DEPLOYED = "2026-01-06T10:00:00Z";
+const ACCEPTED = "2026-01-06T11:00:00Z";
+
+const recordEvidence = (kind: EvidenceKind, recordedAt: string): Evidence => ({
+  kind,
+  result: "PASS",
+  revision: REVISION,
+  recordedBy: kind === "grok" ? "canary-grok" : "canary-qa",
+  recordedAt,
+  reference: "canary-reference",
+});
+
+const acceptOutcome = (id: OutcomeId, index: number): Outcome => ({
+  id,
+  disposition: "active",
+  tickets: [
+    {
+      id: index + 1,
+      kind: "issue",
+      parent: null,
+      superseded: false,
+      attempts: [
+        {
+          number: 1,
+          head: REVISION,
+          base: OTHER_REVISION,
+          builder: "canary-builder",
+          reviewer: "canary-reviewer",
+          verdict: "APPROVE",
+          queuedAt: "2026-01-05T09:00:00Z",
+          startedAt: "2026-01-05T09:10:00Z",
+          finishedAt: "2026-01-05T09:40:00Z",
+          spendUsd: null,
+        },
+      ],
+    },
+  ],
+  evidence: [
+    recordEvidence("qa", BEFORE_DEPLOY),
+    recordEvidence("negative-control", BEFORE_DEPLOY),
+    recordEvidence("readback", ACCEPTED),
+    recordEvidence("grok", ACCEPTED),
+    ...(id === "P2"
+      ? [
+          recordEvidence("reconciliation", BEFORE_DEPLOY),
+          recordEvidence("cleanup", BEFORE_DEPLOY),
+        ]
+      : []),
+  ],
+  interventions: [],
+  outsideWork: [],
+});
+
+const COMPLETE: Ledger = {
+  name: "canary-ledger",
+  release: {
+    revision: REVISION,
+    deployment: { revision: REVISION, deployedAt: DEPLOYED },
+  },
+  setupWork: [],
+  outcomes: RELEASE_IDS.map(acceptOutcome),
+};
+
+const changeOutcome = (
+  id: OutcomeId,
+  change: (outcome: Outcome) => Partial<Outcome>,
+): Ledger => ({
+  ...COMPLETE,
+  outcomes: COMPLETE.outcomes.map((outcome) =>
+    outcome.id === id ? { ...outcome, ...change(outcome) } : outcome,
+  ),
+});
+
+const changeEvidence = (kind: EvidenceKind, changes: Partial<Evidence>) =>
+  changeOutcome("P3", ({ evidence }) => ({
+    evidence: evidence.map((entry) =>
+      entry.kind === kind ? { ...entry, ...changes } : entry,
+    ),
+  }));
+
+const ACCEPTANCE = path.join(import.meta.dirname, "../acceptance");
+const INCOMPLETE_LEDGERS: [string, Ledger][] = [
+  [
+    "has no deployment",
+    { ...COMPLETE, release: { revision: REVISION, deployment: null } },
+  ],
+  [
+    "was deployed at another revision",
+    {
+      ...COMPLETE,
+      release: {
+        revision: REVISION,
+        deployment: { revision: OTHER_REVISION, deployedAt: DEPLOYED },
+      },
+    },
+  ],
+  ["lacks P7", { ...COMPLETE, outcomes: COMPLETE.outcomes.slice(0, -1) }],
+  [
+    "has a builder who reviewed their own work",
+    changeOutcome("P1", ({ tickets: [ticket] }) => ({
+      tickets: [
+        {
+          ...ticket,
+          attempts: [{ ...ticket.attempts[0], reviewer: "canary-builder" }],
+        },
+      ],
+    })),
+  ],
+  [
+    "has QA recorded by the builder",
+    changeEvidence("qa", { recordedBy: "canary-builder" }),
+  ],
+  [
+    "has Grok evidence recorded by the reviewer",
+    changeEvidence("grok", { recordedBy: "canary-reviewer" }),
+  ],
+  [
+    "has Grok evidence from before the deployment",
+    changeEvidence("grok", { recordedAt: BEFORE_DEPLOY }),
+  ],
+  ["has a failed check", changeEvidence("readback", { result: "FAIL" })],
+  [
+    "lacks the P2 cleanup evidence",
+    changeOutcome("P2", ({ evidence }) => ({
+      evidence: evidence.filter(({ kind }) => kind !== "cleanup"),
+    })),
+  ],
+  [
+    "is the committed pilot ledger",
+    JSON.parse(readFileSync(path.join(ACCEPTANCE, "pilotLedger.json"), "utf8")),
+  ],
+];
+const INVALID_LEDGER: Ledger = {
+  ...COMPLETE,
+  outcomes: [...COMPLETE.outcomes, COMPLETE.outcomes[0]],
+};
+
+const checkEntry = (
+  changes: Record<string, unknown>,
+  env: Record<string, string> = OPERATOR_ENV,
+) => assertOperatorEntry({ ...ENTRY, ...changes }, env);
+
+const checkTarget = (
+  changes: Partial<Parameters<typeof assertUnambiguousTarget>[0]> = {},
+) =>
+  assertUnambiguousTarget({
+    declared: TARGET,
+    expected: TARGET,
+    connection: database,
+    env: OPERATOR_ENV,
+    ...changes,
+  });
+
+const checkEnv = (env: Record<string, string>) =>
+  checkTarget({ env: { ...OPERATOR_ENV, ...env } });
+
+const checkRelease = (ledger: unknown, revision = REVISION) =>
+  assertReleaseEvidence({ ledger, revision });
+
+const checkCleanup = (evidence: unknown, maxAgeMs?: number) =>
+  assertCleanupEvidence({
+    evidence,
+    revision: REVISION,
+    target: TARGET,
+    now: NOW,
+    maxAgeMs,
+  });
+
+const checkBackup = (
+  backup: unknown,
+  changes: Partial<Parameters<typeof assertRestorableBackup>[0]> = {},
+) =>
+  assertRestorableBackup({
+    backup,
+    target: TARGET,
+    revision: REVISION,
+    cleanupVerifiedAt: CLEANED_AT,
+    now: NOW,
+    ...changes,
+  });
+
+const checkRestore = (changes: Record<string, unknown>) =>
+  checkBackup({ ...BACKUP, restoreTest: { ...RESTORE_TEST, ...changes } });
+
+const passEveryGate = async () => {
+  checkEntry({});
+  await checkTarget();
+  checkRelease(COMPLETE);
+  const { verifiedAt } = checkCleanup(CLEANUP);
+  return checkBackup(BACKUP, { cleanupVerifiedAt: verifiedAt });
+};
+
+type Case = [title: string, run: () => unknown, ...names: string[]];
+
+const listRefusals = (code: string, cases: Case[]) =>
+  cases.map(([title, run, ...names]) => ({ title, run, code, names }));
+
+const changeBackup = (changes: Record<string, unknown>) =>
+  checkBackup({ ...BACKUP, ...changes });
+const changeCleanup = (changes: Record<string, unknown>) =>
+  checkCleanup({ ...CLEANUP, ...changes });
+const expectTarget = (
+  changes: Partial<typeof TARGET>,
+  env: Record<string, string> = {},
+) => {
+  const target = { ...TARGET, ...changes };
+  return checkTarget({ declared: target, expected: target, env });
+};
+const withOpenTransaction = async () => {
+  await database.query("begin");
+  try {
+    return await checkTarget();
+  } finally {
+    await database.query("rollback");
+  }
+};
+
+const { restoreTest: _, ...UNTESTED_BACKUP } = BACKUP;
+const listMissing = (...given: string[]) =>
+  Object.keys(UNTESTED_BACKUP)
+    .filter((field) => !given.includes(field))
+    .map((field) => `backup.${field}`);
+
+const MARKERS = [
+  ["CI", "true"],
+  ["CI", "false"],
+  ["GITHUB_ACTIONS", "true"],
+  ["CLAUDECODE", "1"],
+  ["ORCH_JOB_ID", "canary-job"],
+  ["CODEX_SANDBOX", "canary-sandbox"],
+];
+
+const GATE_REFUSALS = [
+  ...listRefusals("non_operator_entry", [
+    ["an agent", () => checkEntry({ actorType: "agent" }), "entry.actorType"],
+    [
+      "a service account",
+      () => checkEntry({ actorType: "service_account" }),
+      "entry.actorType",
+    ],
+    [
+      "a bad actor ID",
+      () => checkEntry({ actorId: "a canary" }),
+      "entry.actorId",
+    ],
+    [
+      "another channel",
+      () => checkEntry({ channel: "canary" }),
+      "entry.channel",
+    ],
+    [
+      "an unconfirmed entry",
+      () => checkEntry({ interactiveConfirmation: undefined }),
+      "entry.interactiveConfirmation",
+    ],
+    [
+      "an entry with an unknown key",
+      () => checkEntry({ extra: "canary" }),
+      "entry",
+    ],
+    ...MARKERS.map(([name, value]): Case => [
+      `an entry with ${name}=${value}`,
+      () => checkEntry({}, { [name]: value }),
+      name,
+    ]),
+  ]),
+  ...listRefusals("target_missing", [
+    ["no target", () => checkTarget({ declared: undefined }), "declared"],
+    [
+      "a target with an unknown key",
+      () => checkTarget({ declared: { ...TARGET, extra: "canary" } }),
+      "declared",
+    ],
+    ["no expected target", () => checkTarget({ expected: null }), "expected"],
+  ]),
+  ...listRefusals("target_mismatch", [
+    [
+      "a target in another project and environment",
+      () =>
+        checkTarget({
+          expected: { ...OTHER_TARGET, environment: "production" },
+        }),
+      "environment",
+      "projectRef",
+    ],
+    [
+      "a connection to another database",
+      () => expectTarget({ databaseName: "template1-canary" }),
+      "databaseName",
+    ],
+    [
+      "a database URL of another host",
+      () => expectTarget({}, { DATABASE_URL: OTHER_URL }),
+      "DATABASE_URL",
+    ],
+    [
+      "a Postgres URL of another host in any variable",
+      () => expectTarget({}, { LEGACY: OTHER_URL }),
+      "LEGACY",
+    ],
+    [
+      "another project",
+      () => expectTarget({}, { SUPABASE_PROJECT_REF: "canaryother" }),
+      "SUPABASE_PROJECT_REF",
+    ],
+    [
+      "the API of another project",
+      () =>
+        expectTarget({}, { SUPABASE_URL: "https://canaryother.supabase.co" }),
+      "SUPABASE_URL",
+    ],
+    [
+      "a pooler URL of another project",
+      () =>
+        expectTarget(
+          { databaseHost: POOLER },
+          { DATABASE_URL: `postgres://postgres.canaryother:pw@${POOLER}/db` },
+        ),
+      "DATABASE_URL",
+    ],
+    [
+      "a pooler user of another project",
+      () =>
+        expectTarget(
+          { databaseHost: POOLER },
+          { PGUSER: "postgres.canaryother" },
+        ),
+      "PGUSER",
+    ],
+    [
+      "a direct URL whose user names another project",
+      () =>
+        expectTarget(
+          {},
+          { DATABASE_URL: `postgres://u.canaryother@${HOST}/template1` },
+        ),
+      "DATABASE_URL",
+    ],
+    [
+      "a project under another variable prefix",
+      () => expectTarget({}, { VITE_SUPABASE_PROJECT_ID: "canaryother" }),
+      "VITE_SUPABASE_PROJECT_ID",
+    ],
+    [
+      "a URL of another database",
+      () =>
+        expectTarget({}, { DATABASE_URL: `postgres://u@${HOST}/canary-other` }),
+      "DATABASE_URL",
+    ],
+    ...["PGDATABASE", "POSTGRES_DB", "DB_NAME"].map((name): Case => [
+      `another database in ${name}`,
+      () => expectTarget({}, { [name]: "canary-other" }),
+      name,
+    ]),
+    ...[
+      "db.canaryother.supabase.co",
+      "DB.CANARYOTHER.SUPABASE.CO.",
+      "canaryother.supabase.co",
+      "db.canaryother-rr-us-east-1-abcde.supabase.co",
+    ].map((databaseHost): Case => [
+      `the declared host ${databaseHost} of another project`,
+      () => expectTarget({ databaseHost }),
+      "databaseHost",
+      "projectRef",
+    ]),
+  ]),
+  ...listRefusals("target_ambiguous", [
+    [
+      "URLs of two hosts",
+      () => checkEnv({ SUPABASE_DB_URL: OTHER_URL }),
+      "DATABASE_URL",
+      "PGHOST",
+      "SUPABASE_DB_URL",
+    ],
+    ["a host list", () => checkEnv({ PGHOST: `${HOST},canary` }), "PGHOST"],
+    [
+      "a connection string",
+      () => checkEnv({ DATABASE_URL: "host=canary dbname=db" }),
+      "DATABASE_URL",
+    ],
+    ["a service", () => checkEnv({ PGSERVICE: "canary" }), "PGSERVICE"],
+    [
+      "a service file",
+      () => checkEnv({ PGSERVICEFILE: "/canary" }),
+      "PGSERVICEFILE",
+    ],
+    [
+      "a URL that parsers read differently",
+      () => checkEnv({ DATABASE_URL: `postgres://u@canary@${HOST}/db` }),
+      "DATABASE_URL",
+    ],
+    [
+      "a URL that redirects its host",
+      () => checkEnv({ DATABASE_URL: `${DATABASE_URL}?hostaddr=192.0.2.1` }),
+      "DATABASE_URL",
+    ],
+    [
+      "a server address next to a host name",
+      () => checkEnv({ PGHOSTADDR: "192.0.2.1" }),
+      "DATABASE_URL",
+      "PGHOST",
+      "PGHOSTADDR",
+    ],
+    [
+      "two projects",
+      () => checkEnv({ SUPABASE_PROJECT_ID: "canaryother" }),
+      "SUPABASE_URL",
+      "SUPABASE_PROJECT_REF",
+      "SUPABASE_PROJECT_ID",
+    ],
+    [
+      "two databases",
+      () =>
+        checkEnv({
+          PGDATABASE: "canary-other",
+          SUPABASE_DB_URL: `postgres://${HOST}/canary-other`,
+        }),
+      "DATABASE_URL",
+      "PGDATABASE",
+      "SUPABASE_DB_URL",
+    ],
+    [
+      "a pooler URL and a user of two projects",
+      () =>
+        expectTarget(
+          { databaseHost: POOLER },
+          {
+            PGUSER: "postgres.canaryother",
+            DATABASE_URL: `postgresql://postgres.canaryref@${POOLER}/template1`,
+          },
+        ),
+      "PGUSER",
+      "DATABASE_URL",
+    ],
+    [
+      "connection options that name a pooler project",
+      () => checkEnv({ PGOPTIONS: "reference=canaryother" }),
+      "PGOPTIONS",
+    ],
+    [
+      "a connection string that only names a database",
+      () => checkEnv({ LEGACY: "dbname=canary-other" }),
+      "LEGACY",
+    ],
+    ...[
+      `${HOST},canary-other`,
+      "db.canaryother.supabase.co:5432",
+      OTHER_URL,
+    ].map((databaseHost): Case => [
+      `the declared host ${databaseHost}`,
+      () => expectTarget({ databaseHost }),
+      "databaseHost",
+    ]),
+    [
+      "a pooler without its project",
+      () =>
+        checkEnv({ PGHOST: POOLER, DATABASE_URL: `postgres://u@${POOLER}/db` }),
+      "DATABASE_URL",
+      "PGHOST",
+    ],
+  ]),
+  ...listRefusals("open_transaction", [
+    ["a connection with an open transaction", withOpenTransaction],
+  ]),
+  ...listRefusals("release_evidence_invalid", [
+    ["no ledger", () => checkRelease(undefined), "ledger"],
+    [
+      "a ledger that lists an outcome twice",
+      () => checkRelease(INVALID_LEDGER),
+      "ledger.outcomes",
+    ],
+  ]),
+  ...listRefusals("release_revision_mismatch", [
+    [
+      "a complete ledger of another revision",
+      () => checkRelease(COMPLETE, OTHER_REVISION),
+      "ledger.release.revision",
+    ],
+  ]),
+  ...listRefusals(
+    "release_evidence_incomplete",
+    INCOMPLETE_LEDGERS.map(([title, ledger]): Case => [
+      `a ledger that ${title}`,
+      () => checkRelease(ledger, ledger.release.revision),
+    ]),
+  ),
+  ...listRefusals("cleanup_evidence_missing", [
+    ["no cleanup evidence", () => checkCleanup(undefined)],
+  ]),
+  ...listRefusals("cleanup_evidence_invalid", [
+    ["a bare string as cleanup", () => checkCleanup("canary"), "evidence"],
+    [
+      "a cleanup without runs",
+      () => changeCleanup({ runs: [] }),
+      "evidence.runs",
+    ],
+    [
+      "a partial cleanup",
+      () => changeCleanup({ runs: [{ ...CLEARED_RUN, status: "partial" }] }),
+      "evidence.runs.0.status",
+    ],
+    [
+      "a cleanup that lists a run twice",
+      () => changeCleanup({ runs: [CLEARED_RUN, CLEARED_RUN] }),
+      "evidence.runs",
+    ],
+    ...[
+      "*",
+      "ab",
+      "Canary-run",
+      "canary_run",
+      "canary--run",
+      "canary-run-",
+      `canary-${"r".repeat(34)}`,
+    ].map((runId): Case => [
+      `a cleanup of the impossible run ${runId}`,
+      () => changeCleanup({ runs: [{ ...CLEARED_RUN, runId }] }),
+      "evidence.runs.0.runId",
+    ]),
+    [
+      "a cleanup time in microseconds",
+      () => changeCleanup({ verifiedAt: "2026-01-06T12:00:00.000999Z" }),
+      "evidence.verifiedAt",
+    ],
+    [
+      "a backup compared with a cleanup time in microseconds",
+      () =>
+        checkBackup(
+          { ...BACKUP, createdAt: "2026-01-06T12:00:00.000Z" },
+          { cleanupVerifiedAt: "2026-01-06T12:00:00.000999Z" },
+        ),
+      "cleanupVerifiedAt",
+    ],
+    [
+      "a cleanup of another revision",
+      () => changeCleanup({ revision: OTHER_REVISION }),
+      "evidence.revision",
+    ],
+    [
+      "a cleanup of another target",
+      () => changeCleanup({ target: OTHER_TARGET }),
+      "evidence.target.projectRef",
+    ],
+    [
+      "a cleanup from the future",
+      () => changeCleanup({ verifiedAt: FUTURE }),
+      "evidence.verifiedAt",
+    ],
+  ]),
+  ...listRefusals("cleanup_incomplete", [
+    [
+      "a cleanup that left a record",
+      () => changeCleanup({ runs: [{ ...CLEARED_RUN, remaining: 1 }] }),
+      "evidence.runs.0.remaining",
+    ],
+  ]),
+  ...listRefusals("cleanup_evidence_stale", [
+    [
+      "a cleanup older than the limit",
+      () => checkCleanup(CLEANUP, 2 * HOUR_MS),
+      "evidence.verifiedAt",
+    ],
+    [
+      "a cleanup older than a day under a looser limit",
+      () =>
+        checkCleanup(
+          { ...CLEANUP, verifiedAt: "2026-01-05T14:00:00Z" },
+          48 * HOUR_MS,
+        ),
+      "evidence.verifiedAt",
+    ],
+    [
+      "a cleanup under a limit that is not a number",
+      () => checkCleanup(CLEANUP, NaN),
+      "evidence.verifiedAt",
+    ],
+  ]),
+  ...listRefusals("backup_missing", [
+    ["no backup", () => checkBackup(undefined)],
+  ]),
+  ...listRefusals("backup_invalid", [
+    ["a bare backup digest", () => checkBackup(SHA256), "backup"],
+    [
+      "a backup with only a digest",
+      () => checkBackup({ digest: SHA256 }),
+      ...listMissing("digest"),
+    ],
+    [
+      "a backup with only an ID and a digest",
+      () => checkBackup({ backupId: "canary-backup", digest: SHA256 }),
+      ...listMissing("backupId", "digest"),
+    ],
+    [
+      "a backup with an unknown key",
+      () => changeBackup({ extra: "canary" }),
+      "backup",
+    ],
+    [
+      "a restore that precedes its backup by microseconds",
+      () =>
+        changeBackup({
+          createdAt: "2026-01-06T13:00:00.000999Z",
+          restoreTest: {
+            ...RESTORE_TEST,
+            restoredAt: "2026-01-06T13:00:00.000001Z",
+          },
+        }),
+      "backup.createdAt",
+    ],
+  ]),
+  ...listRefusals("backup_target_mismatch", [
+    [
+      "a backup of another target",
+      () => changeBackup({ target: OTHER_TARGET }),
+      "backup.target.projectRef",
+    ],
+    [
+      "a backup of another revision",
+      () => changeBackup({ revision: OTHER_REVISION }),
+      "backup.revision",
+    ],
+  ]),
+  ...listRefusals("backup_unverified_restore", [
+    [
+      "a backup that was never restored",
+      () => checkBackup(UNTESTED_BACKUP),
+      "backup.restoreTest",
+    ],
+    [
+      "a failed restore test",
+      () => checkRestore({ status: "failed" }),
+      "backup.restoreTest.status",
+    ],
+    [
+      "a restore time in microseconds",
+      () => checkRestore({ restoredAt: "2026-01-06T14:00:00.000001Z" }),
+      "backup.restoreTest.restoredAt",
+    ],
+    [
+      "a restore test one millisecond before the backup",
+      () =>
+        changeBackup({
+          createdAt: "2026-01-06T13:00:00.002Z",
+          restoreTest: {
+            ...RESTORE_TEST,
+            restoredAt: "2026-01-06T13:00:00.001Z",
+          },
+        }),
+      "backup.restoreTest.restoredAt",
+    ],
+    [
+      "a restore test from before the backup",
+      () => checkRestore({ restoredAt: CLEANED_AT }),
+      "backup.restoreTest.restoredAt",
+    ],
+    [
+      "a restore test from the future",
+      () => checkRestore({ restoredAt: FUTURE }),
+      "backup.restoreTest.restoredAt",
+    ],
+    [
+      "a restore into the target itself",
+      () =>
+        checkRestore({
+          destination: { projectRef: "canaryref", databaseName: "copy" },
+        }),
+      "backup.restoreTest.destination.projectRef",
+    ],
+  ]),
+  ...listRefusals("backup_before_cleanup", [
+    [
+      "a backup from before the cleanup",
+      () => changeBackup({ createdAt: "2026-01-06T11:59:59Z" }),
+      "backup.createdAt",
+    ],
+  ]),
+  ...listRefusals("backup_stale", [
+    [
+      "a backup older than the limit",
+      () => checkBackup(BACKUP, { maxAgeMs: HOUR_MS }),
+      "backup.createdAt",
+    ],
+    [
+      "a backup from the future",
+      () => changeBackup({ createdAt: FUTURE }),
+      "backup.createdAt",
+    ],
+  ]),
+];
+
+describe("operator gates", () => {
+  it("accept complete evidence and return the backup that the owner approves", async () => {
+    const accepted = await passEveryGate();
+
+    expect(accepted).toEqual({
+      backupId: "canary-backup",
+      backupDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+  });
+
+  it.each(GATE_REFUSALS)("refuse $title", async ({ run, code, names }) => {
+    const error: unknown = await Promise.resolve()
+      .then(run)
+      .catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(OperatorGateError);
+    const { message, stack, ...fields } = error as OperatorGateError;
+    expect(fields).toEqual({ name: "OperatorGateError", code, names });
+    expect(`${message} ${stack}`).not.toMatch(/canary/i);
+  });
+
+  it("read the process environment by default", async () => {
+    vi.stubEnv("CI", "true");
+    vi.stubEnv("PGSERVICE", "canary-service");
+
+    const entry = await catchRefusal(() => assertOperatorEntry(ENTRY));
+    const target = await catchRefusal(() => checkTarget({ env: undefined }));
+
+    expect(entry).toEqual({
+      code: "non_operator_entry",
+      names: expect.arrayContaining(["CI"]),
+    });
+    expect(target).toEqual({
+      code: "target_ambiguous",
+      names: expect.arrayContaining(["PGSERVICE"]),
+    });
+  });
+
+  it.each([
+    ["no database variable", TARGET, {}],
+    [
+      "a pooler URL that names the project",
+      { ...TARGET, databaseHost: POOLER },
+      {
+        DATABASE_URL: `postgres://postgres.canaryref:pw@${POOLER}:6543/template1`,
+        PGUSER: "postgres.canaryref",
+        PGDATABASE: "template1",
+      },
+    ],
+    [
+      "a pooler user without a project next to a URL with one",
+      { ...TARGET, databaseHost: POOLER },
+      {
+        DATABASE_URL: `postgres://postgres.canaryref@${POOLER}/template1`,
+        PGUSER: "postgres",
+      },
+    ],
+    [
+      "a local API and database",
+      { ...TARGET, databaseHost: "127.0.0.1" },
+      { SUPABASE_URL: "http://127.0.0.1:54321/rest/v1", PGHOST: "127.0.0.1" },
+    ],
+    [
+      "a dotted role on a host outside Supabase",
+      { ...TARGET, databaseHost: "127.0.0.1" },
+      {
+        PGUSER: "canary.role",
+        DATABASE_URL: "postgres://canary.role@127.0.0.1/template1",
+      },
+    ],
+  ])("accept an environment with %s", async (_, target, env) => {
+    const accepted = await checkTarget({
+      declared: target,
+      expected: target,
+      env,
+    });
+
+    expect(accepted).toEqual(target);
+  });
+
+  it.each([
+    ["backupId", { backupId: "canary-backup-2" }],
+    ["provider", { provider: "canary-provider-2" }],
+    ["createdAt", { createdAt: "2026-01-06T13:00:01Z" }],
+    ["digest", { digest: "d".repeat(64) }],
+    [
+      "restoreTest",
+      { restoreTest: { ...RESTORE_TEST, restoredAt: "2026-01-06T14:00:01Z" } },
+    ],
+  ])("give another backup digest after a change of %s", (_, changes) => {
+    const { backupDigest } = checkBackup({ ...BACKUP, ...changes });
+
+    expect(backupDigest).not.toBe(checkBackup(BACKUP).backupDigest);
+  });
+
+  it.each(["abc", "0-run", `canary-${"r".repeat(33)}`])(
+    "accept a cleanup of the run %s",
+    (runId) => {
+      const runs = [{ ...CLEARED_RUN, runId }];
+
+      expect(changeCleanup({ runs })).toEqual({ verifiedAt: CLEANED_AT });
+    },
+  );
+
+  it("accept a backup and its restore one millisecond apart", () => {
+    const accepted = changeBackup({
+      createdAt: "2026-01-06T13:00:00.001Z",
+      restoreTest: { ...RESTORE_TEST, restoredAt: "2026-01-06T13:00:00.002Z" },
+    });
+
+    expect(accepted.backupId).toBe("canary-backup");
+  });
+
+  it("keep only the SQLSTATE of a driver error", async () => {
+    const connection = {
+      query: async () => {
+        throw Object.assign(new Error("canary"), {
+          code: "28P01",
+          detail: "canary",
+        });
+      },
+    };
+
+    const error: unknown = await checkTarget({ connection }).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect(error).toEqual(new OperatorGateError("28P01"));
+    expect(inspect(error)).not.toMatch(/canary/);
+  });
+});
+
+describe("assertReleaseEvidence", () => {
+  const SCORECARD = path.join(ACCEPTANCE, "scorecard.ts");
+
+  it.each<[string, Ledger, number, string | undefined]>([
+    ["is complete", COMPLETE, 0, undefined],
+    ["lists an outcome twice", INVALID_LEDGER, 2, "release_evidence_invalid"],
+    ...INCOMPLETE_LEDGERS.map(
+      ([title, ledger]): [string, Ledger, number, string] => [
+        title,
+        ledger,
+        3,
+        "release_evidence_incomplete",
+      ],
+    ),
+  ])(
+    "decides as the scorecard CLI for a ledger that %s",
+    async (_, ledger, status, code) => {
+      const file = path.join(root, "ledger.json");
+      writeFileSync(file, JSON.stringify(ledger));
+      const cli = spawnSync(process.execPath, [SCORECARD, "release", file]);
+
+      const check = () => checkRelease(ledger, ledger.release.revision);
+
+      expect(cli.status).toBe(status);
+      if (code === undefined) expect(check).not.toThrow();
+      else expect(check).toThrow(expect.objectContaining({ code }));
+      expect(readdirSync(scratchDir)).toEqual([]);
+    },
+  );
+
+  it.each(["/bin/true", "/bin/false", "/absent"])(
+    "refuses when %s runs instead of the scorecard",
+    async (command) => {
+      const node = process.execPath;
+      onTestFinished(() => {
+        process.execPath = node;
+      });
+      process.execPath = command;
+
+      const refusal = await catchRefusal(() => checkRelease(COMPLETE));
+
+      expect(refusal).toEqual({ code: "release_check_failed", names: [] });
+      expect(readdirSync(scratchDir)).toEqual([]);
+    },
+  );
+
+  const findScratchLedger = () => {
+    const [directory] = readdirSync(scratchDir);
+    return path.join(scratchDir, directory, "ledger.json");
+  };
+
+  it.each<[string, () => void]>([
+    [
+      "create its scratch directory",
+      () => vi.stubEnv("TMPDIR", path.join(scratchDir, "missing-canary")),
+    ],
+    [
+      "write the ledger",
+      () =>
+        vi.mocked(writeFileSync).mockImplementationOnce(() => {
+          throw new Error("ENOSPC: canary");
+        }),
+    ],
+    [
+      "remove its scratch directory",
+      () =>
+        vi.mocked(rmSync).mockImplementationOnce(() => {
+          throw new Error(`EACCES: ${findScratchLedger()} canary`);
+        }),
+    ],
+  ])("refuses without a path when it cannot %s", (_, breakScratch) => {
+    breakScratch();
+
+    let error: unknown;
+    try {
+      checkRelease(COMPLETE);
+    } catch (thrown) {
+      error = thrown;
+    }
+
+    expect(error).toEqual(new OperatorGateError("release_check_failed"));
+    expect(inspect(error)).not.toMatch(/canary/);
+  });
+
+  it("keeps the operator's environment out of the scorecard", () => {
+    vi.stubEnv("NODE_OPTIONS", "--require=/absent.cjs");
+
+    expect(() => checkRelease(COMPLETE)).not.toThrow();
+  });
+});
+
 describe("database writes", () => {
+  it("leaves every table and sequence as it was after every gate", async () => {
+    const before = await readDatabase();
+
+    await passEveryGate();
+    for (const { run } of GATE_REFUSALS) await catchRefusal(run);
+
+    expect(before.contents).toMatchObject({ "public.contacts": { count: 1 } });
+    expect(await readDatabase()).toEqual(before);
+  });
+
+  it("reads only the database name for the target gate", async () => {
+    const statements: string[] = [];
+    await checkTarget({
+      connection: {
+        query: async (sql, params) => {
+          statements.push(sql);
+          return database.query<Record<string, unknown>>(sql, params);
+        },
+      },
+    });
+
+    expect(statements).toEqual([
+      "savepoint preview_import",
+      "begin transaction read only",
+      "set local row_security = off",
+      "select current_database() as name",
+      "rollback",
+    ]);
+  });
+
   it("leaves every table and sequence as it was, ready or refused", async () => {
     const before = await readDatabase();
 
