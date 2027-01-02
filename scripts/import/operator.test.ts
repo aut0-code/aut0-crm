@@ -73,6 +73,17 @@ const INSERT_BIRCH = `
   insert into public.contact_sources (source, source_id, contact_id)
   select 'workbook', 'SYN-P02', id from birch`;
 
+const insertNpiHolder = (npi: string) => `
+  with holder as (
+    insert into public.contacts (first_name, last_name)
+    values ('Synthetic', 'Holder') returning id
+  ), identifier as (
+    insert into public.contact_identifiers (contact_id, type, value)
+    select id, 'npi', '${npi}' from holder
+  )
+  insert into public.contact_sources (source, source_id, contact_id)
+  select 'workbook', 'SYN-OTHER', id from holder`;
+
 vi.setConfig({ testTimeout: 30_000 });
 
 let template: PGliteInterface;
@@ -120,6 +131,30 @@ const useClone = async () => {
   onTestFinished(() => clone.close());
   database = clone;
 };
+
+type Row = Record<string, string>;
+
+const editExport = (filename: string, edit: (rows: Row[]) => Row[]) => {
+  const file = path.join(inputDir, filename);
+  const { data } = Papa.parse<Row>(readFileSync(file, "utf8").trim(), {
+    header: true,
+  });
+  writeFileSync(file, Papa.unparse(edit(data)));
+};
+
+const changeRows = (filename: string, changes: Record<string, Row>) =>
+  editExport(filename, (rows) =>
+    rows.map((row) => ({ ...row, ...changes[row.prospect_id] })),
+  );
+
+const REACHED = { "Did we reach out to them?": "Yes" };
+
+/** SYN-P04 is then written only for its Do Not Contact, without its unreviewed city. */
+const makeSuppressionOnly = () =>
+  changeRows("prospects.csv", {
+    "SYN-P04": { phone: "", email: "", group_name: "", city: "Testville 2" },
+    "SYN-P05": { do_not_contact: "Yes" },
+  });
 
 const preview = (changes: Partial<Input> = {}) =>
   previewOperatorImport({
@@ -323,6 +358,75 @@ describe("previewOperatorImport", () => {
     expect(refusal).toEqual({ code: "invalid_revision", names: [] });
   });
 
+  it.each([
+    ["not a number", Number("1,021")],
+    ["infinite", Infinity],
+    ["negative", -1],
+    ["a fraction", 1.5],
+    ["missing", undefined],
+  ])("refuses an expected count that is %s", async (_, count) => {
+    const refusal = await catchRefusal(() =>
+      preview({
+        expected: { ...BASELINE, prospects: count as number },
+        inputDir: path.join(root, "absent"),
+      }),
+    );
+
+    expect(refusal).toEqual({
+      code: "invalid_expected_count",
+      names: ["prospects"],
+    });
+  });
+
+  it("accepts an expected count of zero", async () => {
+    const report = await preview({ expected: { ...BASELINE, suppressed: 0 } });
+
+    expect(report.baselineDeltas.suppressed).toBe(1);
+    expect(report.cohorts.suppressed.reasons).toEqual(["count_above_expected"]);
+  });
+
+  it("refuses a role that row-level security would show fewer records", async () => {
+    await useClone();
+    await database.exec(insertNpiHolder("0000000203"));
+    const { quarantines } = await preview();
+    await database.exec("set role authenticated");
+
+    const refused = preview();
+
+    await expect(refused).rejects.toMatchObject({ code: "42501" });
+    expect(quarantines.crm).toContainEqual({
+      sheet: "master",
+      row: expect.any(Number),
+      sourceId: "SYN-P03",
+      reasons: ["source_npi_conflict"],
+    });
+  });
+
+  it("gives the same preview to a role that bypasses row-level security", async () => {
+    await useClone();
+    const before = await preview();
+    await database.exec("set role service_role");
+
+    const after = await preview();
+
+    expect(after).toEqual(before);
+  });
+
+  it("refuses when an export changes after its conversion", async () => {
+    const refusal = await catchRefusal(() =>
+      preview({
+        connection: {
+          query: async (sql, params) => {
+            changeRows("working_list.csv", { "SYN-P05": REACHED });
+            return database.query<Record<string, unknown>>(sql, params);
+          },
+        },
+      }),
+    );
+
+    expect(refusal).toEqual({ code: "preview_drift", names: [] });
+  });
+
   it("refuses when the CRM changes between its two reads", async () => {
     await useClone();
     const refusal = await catchRefusal(() =>
@@ -477,21 +581,7 @@ describe("assertPreviewReadyForApply", () => {
   });
 
   it("expects a held row that still brings in its Do Not Contact to be accepted", async () => {
-    const file = path.join(inputDir, "prospects.csv");
-    const { data } = Papa.parse<Record<string, string>>(
-      readFileSync(file, "utf8").trim(),
-      { header: true },
-    );
-    const changes: Record<string, Record<string, string>> = {
-      "SYN-P04": { phone: "", email: "", group_name: "", city: "Testville 2" },
-      "SYN-P05": { do_not_contact: "Yes" },
-    };
-    writeFileSync(
-      file,
-      Papa.unparse(
-        data.map((row) => ({ ...row, ...changes[row.prospect_id] })),
-      ),
-    );
+    makeSuppressionOnly();
 
     const report = await preview();
 
@@ -499,6 +589,91 @@ describe("assertPreviewReadyForApply", () => {
     expect(report.decisions).toContainEqual({
       key: "held:prospects:5:unreviewed_text",
       outcome: "accept_as_mapped",
+    });
+  });
+
+  it("expects every flagged row to be left out when the CRM stops the import", async () => {
+    await useClone();
+    await database.exec(insertNpiHolder("0000000204"));
+    makeSuppressionOnly();
+    changeRows("working_list.csv", { "SYN-P06": REACHED, "SYN-P99": REACHED });
+
+    const report = await preview();
+
+    expect(report.proposed.contacts).toEqual({ create: 0, match: 0 });
+    expect(report.decisions.map(({ key }) => key)).toEqual(
+      expect.arrayContaining([
+        "held:prospects:5:unreviewed_text",
+        "review:working:2:undated_outreach",
+        "review:working:5:undated_outreach",
+        "review:working:6:undated_outreach",
+        "review:profiles:2:unlinked_source",
+        "pending:profile_summary:SYN-P01",
+        "rejected:master:5:source_npi_conflict",
+      ]),
+    );
+    expect(
+      report.decisions.filter(({ outcome }) => outcome !== "leave_out"),
+    ).toEqual([]);
+  });
+
+  it("expects a flagged row to be accepted only if the import takes that row", async () => {
+    await useClone();
+    await database.exec(insertNpiHolder("0000000203"));
+    changeRows("working_list.csv", {
+      "SYN-P05": REACHED,
+      "SYN-P06": REACHED,
+      "SYN-P99": REACHED,
+    });
+    editExport("working_list.csv", (rows) => [...rows, rows[1]]);
+
+    const outcomes = resolveAll(await preview());
+
+    expect(outcomes).toMatchObject({
+      "review:working:2:undated_outreach": "leave_out",
+      "review:working:3:undated_outreach": "accept_as_mapped",
+      "review:working:4:undated_outreach": "accept_as_mapped",
+      "review:working:5:undated_outreach": "leave_out",
+      "review:working:6:undated_outreach": "leave_out",
+      "review:working:7:undated_outreach": "leave_out",
+      "review:profiles:2:unlinked_source": "accept_as_mapped",
+      "review:profiles:3:unlinked_source": "accept_as_mapped",
+      "pending:profile_summary:SYN-P01": "accept_as_mapped",
+    });
+  });
+
+  it("expects a flagged row to be accepted if only the CRM can place its prospect", async () => {
+    await useClone();
+    await database.exec(`
+      insert into public.companies (name, city, state_abbr)
+      values ('Fixture RCM Partners', 'Mocksbury', 'CT')`);
+    editExport("prospects.csv", (rows) => [
+      ...rows,
+      {
+        ...rows[0],
+        prospect_id: "SYN-P09",
+        npi: "0000000209",
+        provider_name: "Synthetic Juniper",
+        facility_name: "Fixture RCM Partners",
+        city: "Mocksbury",
+        state: "CT",
+        lead_score: "NOT_A_NUMBER",
+        phone: "555-0109",
+        email: "juniper@example.com",
+      },
+    ]);
+    changeRows("working_list.csv", { "SYN-P05": REACHED });
+    editExport("working_list.csv", (rows) => [...rows, rows[2]]);
+
+    const report = await preview();
+
+    expect(report.quarantines.exports).toContainEqual(
+      expect.objectContaining({ file: "working", row: 4, outcome: "rejected" }),
+    );
+    expect(report.cohorts.working.acceptedIds).toContain("SYN-P05");
+    expect(resolveAll(report)).toMatchObject({
+      "review:working:4:undated_outreach": "accept_as_mapped",
+      "review:working:7:undated_outreach": "leave_out",
     });
   });
 
@@ -520,6 +695,27 @@ describe("assertPreviewReadyForApply", () => {
     expect(refusal).toEqual({
       code: "unresolved_decisions",
       names: [held, reviewed],
+    });
+  });
+
+  it.each([
+    ["NaN", NaN],
+    ["the null that JSON makes of it", null],
+  ])("refuses a preview with an expected count of %s", async (_, count) => {
+    const { cohorts, baselineDeltas, ...report } = await previewReady();
+    const expected = count as number;
+
+    const refusal = await catchRefusal(() =>
+      assertPreviewReadyForApply({
+        ...report,
+        cohorts: { ...cohorts, prospects: { ...cohorts.prospects, expected } },
+        baselineDeltas: { ...baselineDeltas, working: expected },
+      }),
+    );
+
+    expect(refusal).toEqual({
+      code: "invalid_expected_count",
+      names: ["prospects", "working"],
     });
   });
 
@@ -592,6 +788,12 @@ describe("database writes", () => {
       expect.stringMatching(/^select/),
       "rollback",
     ];
-    expect(statements).toEqual(["savepoint preview_import", ...read, ...read]);
+    expect(statements).toEqual([
+      "savepoint preview_import",
+      ...read,
+      read[0],
+      "set local row_security =",
+      ...read.slice(1),
+    ]);
   });
 });
