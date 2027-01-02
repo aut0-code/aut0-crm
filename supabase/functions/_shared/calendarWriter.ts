@@ -27,6 +27,7 @@ import type {
 import { GOOGLE_CAPABILITIES } from "./googleCapabilities.ts";
 import { parseAccountEmail } from "./googleConsent.ts";
 import { sha256Hex, type GoogleSyncSink } from "./googleSync.ts";
+import { eventTimeSchema } from "./meetingStore.ts";
 import type { HumanPrincipal } from "./principal.ts";
 
 export * from "./calendarTime.ts";
@@ -412,8 +413,8 @@ const eventDetailsSchema = z.object({
   attendeesOmitted: z.literal(false).optional(),
 });
 const eventWindowSchema = z.object({
-  start: z.object({ dateTime: z.string(), timeZone: z.string() }),
-  end: z.object({ dateTime: z.string(), timeZone: z.string() }),
+  start: eventTimeSchema,
+  end: eventTimeSchema,
 });
 
 const hasOnlyAllowedGuests = (
@@ -450,11 +451,15 @@ const hasWindow = (
   window: MeetingWindow,
 ): boolean => {
   const { data } = eventWindowSchema.safeParse(event);
-  return (["start", "end"] as const).every(
-    (edge) =>
-      data?.[edge].timeZone === window[edge].timeZone &&
-      Date.parse(data[edge].dateTime) === window[edge].utcMs,
-  );
+  return (["start", "end"] as const).every((edge) => {
+    const time = data?.[edge];
+    return (
+      time !== undefined &&
+      "dateTime" in time &&
+      time.timeZone === window[edge].timeZone &&
+      Date.parse(time.dateTime) === window[edge].utcMs
+    );
+  });
 };
 
 const isAlreadyDone = (
@@ -528,9 +533,10 @@ const attemptChange = async (
   mode: CalendarWriteMode,
   calendar: GoogleCalendarClient,
 ): Promise<ChangeAttempt> => {
+  const hasLanded = (event: GoogleCalendarEvent | null): boolean =>
+    mayHaveLanded && isAlreadyDone(event, request);
   const settleChanged = (event: GoogleCalendarEvent | null): ChangeAttempt => ({
-    outcome:
-      mayHaveLanded && isAlreadyDone(event, request) ? "succeeded" : "conflict",
+    outcome: hasLanded(event) ? "succeeded" : "conflict",
     event,
   });
 
@@ -541,7 +547,9 @@ const attemptChange = async (
   );
   if ("state" in before) return before;
   const { event } = before;
-  if (event === null || hasDrifted(event, request)) return settleChanged(event);
+  if (event === null || hasLanded(event) || hasDrifted(event, request)) {
+    return settleChanged(event);
+  }
   if (!hasOnlyAllowedGuests(event, target.account, mode)) {
     return {
       state: "failed",

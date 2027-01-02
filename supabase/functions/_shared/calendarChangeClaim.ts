@@ -83,6 +83,8 @@ type StoredRequest = {
   id: number;
   accountId: string;
   requestHash: string;
+  /** Null once the record was deleted. Not the requested ID when the change stored it again. */
+  meetingId: number | null;
   state: "pending" | "succeeded" | "failed" | "unknown";
   createdAtMs: number;
 };
@@ -95,6 +97,7 @@ const lockStoredRequest = async (
 ): Promise<StoredRequest | undefined> => {
   const { rows } = await query(
     `select id::float8 as id, account_id as "accountId", request_hash as "requestHash", state,
+       meeting_id::float8 as "meetingId",
        (extract(epoch from created_at) * 1000)::float8 as "createdAtMs"
      from crm_private.calendar_write_requests
      where fixture_run_id is not distinct from $1::text and owner_sales_id = $2::bigint
@@ -168,6 +171,13 @@ export const claimChange = async (
     if (stored && stored.requestHash !== requestHash) {
       throw new CalendarWriteError("request_id_conflict");
     }
+    if (stored?.state === "succeeded") {
+      const { meetingId } = stored;
+      const linked =
+        meetingId !== null &&
+        (await loadLinkedMeeting(meetingId, actor, fixtureRunId, query));
+      return { outcome: "succeeded", meeting: linked ? linked.meeting : null };
+    }
     const target = await loadLinkedMeeting(
       request.meetingId,
       actor,
@@ -176,9 +186,6 @@ export const claimChange = async (
     );
     if (stored && stored.accountId !== target.account.accountId) {
       throw new CalendarWriteError("request_id_conflict");
-    }
-    if (stored?.state === "succeeded") {
-      return { outcome: "succeeded", meeting: target.meeting };
     }
     if (
       stored?.state === "pending" &&

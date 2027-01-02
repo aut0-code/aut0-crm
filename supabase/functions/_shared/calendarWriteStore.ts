@@ -135,6 +135,19 @@ export const settleFailureOfLatestClaim = (
     [id, claimedAtMs, state, failureCode, now().getTime()],
   );
 
+const organizerSchema = z.object({
+  organizer: z.object({ self: z.boolean().optional() }).optional(),
+});
+
+// Google can leave the organizer out of a cancelled event. The app stores only events that it
+// created on the account's own calendar, so the account organizes one that names nobody else.
+const isOrganizedByAccount = (event: unknown): boolean => {
+  const { data } = organizerSchema.safeParse(event);
+  return (
+    data !== undefined && (!data.organizer || data.organizer.self === true)
+  );
+};
+
 type MissingEvent = { id: string; status: "cancelled"; etag?: undefined };
 
 /** Stores the event as the next sync would. Run it in a transaction. */
@@ -161,6 +174,7 @@ export const storeGoogleEvent = async (
         },
       ],
       designatedAccounts: [...new Set([...designatedAccounts, accountEmail])],
+      isOrganizer: isOrganizedByAccount(event),
     },
     query,
     holdMeetingForReview,

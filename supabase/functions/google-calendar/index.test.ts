@@ -982,6 +982,7 @@ describe("createMeeting", () => {
 
   describe("changing the created meeting", () => {
     type Fields = Partial<MoveMeetingInput>;
+    type FakeCalendar = Pick<ReturnType<typeof open>, "events" | "changeEvent">;
     type Change = {
       call: string;
       run: (
@@ -1066,6 +1067,33 @@ describe("createMeeting", () => {
       );
       return stored;
     };
+
+    /** The caller's calendar is write-only, so the teammate's copy is not deferred to it. */
+    const syncTeammate = async (
+      { query }: CalendarWriterDeps,
+      event: object | undefined,
+      changes: object = {},
+    ) =>
+      captureCalendarPage(
+        {
+          stream: {
+            accountEmail: TEAMMATE,
+            accountId: await toAccountId(TEAMMATE),
+            source: "calendar",
+          },
+          events: [
+            {
+              providerItemId: eventId,
+              eventKey: eventId,
+              payload: { ...event, organizer: { email: CALLER }, ...changes },
+            },
+          ],
+          designatedAccounts: [CALLER, TEAMMATE],
+          syncedCalendars: [TEAMMATE],
+        },
+        query,
+        holdMeetingForReview,
+      );
 
     it("moves the event once, tells the guests and stores the new time", async () => {
       const { deps, requests, events, shown } = await openWithMeeting();
@@ -1287,35 +1315,64 @@ describe("createMeeting", () => {
       it("accepts a version that came from a teammate's later copy", async () => {
         const { deps, requests, events, shown } = await openWithMeeting();
         const updated = "2026-12-01T10:00:30.000Z";
-        await captureCalendarPage(
-          {
-            stream: {
-              accountEmail: TEAMMATE,
-              accountId: await toAccountId(TEAMMATE),
-              source: "calendar",
-            },
-            events: [
-              {
-                providerItemId: eventId,
-                eventKey: eventId,
-                payload: {
-                  ...events.get(eventId),
-                  updated,
-                  organizer: { email: CALLER },
-                },
-              },
-            ],
-            designatedAccounts: [TEAMMATE],
-          },
-          deps.query,
-          holdMeetingForReview,
-        );
+        await syncTeammate(deps, events.get(eventId), { updated });
         const expectedVersion = Date.parse(updated);
 
         const result = await change.run(deps, { ...shown, expectedVersion });
 
         expect(result).toMatchObject({ outcome: "succeeded" });
         expect(writesOf(requests)).toHaveLength(1);
+      });
+
+      it.each<[string, (opened: FakeCalendar) => void]>([
+        [
+          "was cancelled",
+          ({ changeEvent }) => changeEvent(eventId, { status: "cancelled" }),
+        ],
+        [
+          "was cancelled and names no organizer",
+          ({ changeEvent }) =>
+            changeEvent(eventId, { status: "cancelled", organizer: undefined }),
+        ],
+        ["is gone", ({ events }) => events.delete(eventId)],
+      ])(
+        "returns and stores a cancelled meeting when the event %s and a teammate's copy is open",
+        async (_case, endEvent) => {
+          const opened = await openWithMeeting();
+          const { deps, events, requests, shown } = opened;
+          const seenByTeammate = events.get(eventId);
+          await syncTeammate(deps, seenByTeammate);
+          endEvent(opened);
+
+          const result = await change.run(deps, shown);
+          const stored = await loadStored();
+          await syncTeammate(deps, seenByTeammate);
+
+          expect(result).toMatchObject({
+            outcome: "conflict",
+            current: { meetingId: shown.meetingId, status: "cancelled" },
+          });
+          expect(writesOf(requests)).toEqual([]);
+          expect(stored).toMatchObject({ status: "cancelled" });
+          expect(await loadStored()).toMatchObject({ status: "cancelled" });
+        },
+      );
+
+      it("keeps a teammate's open meeting when only the caller's guest copy was cancelled", async () => {
+        const { deps, events, changeEvent, shown } = await openWithMeeting();
+        await syncTeammate(deps, events.get(eventId));
+        changeEvent(eventId, {
+          status: "cancelled",
+          organizer: { email: TEAMMATE },
+        });
+
+        const result = await change.run(deps, shown);
+
+        expect(result).toMatchObject({
+          outcome: "conflict",
+          current: { status: "confirmed" },
+        });
+        expect(await loadStored()).toMatchObject({ status: "confirmed" });
       });
 
       it("checks a change whose answer was lost before it reports success", async () => {
@@ -1562,6 +1619,149 @@ describe("createMeeting", () => {
         },
       );
     });
+
+    /** The record's only guest is unknown and older than the 30 days that it is kept. */
+    const expireGuest = async (
+      { events }: FakeCalendar,
+      meetingId: number,
+    ): Promise<void> => {
+      const event = events.get(eventId);
+      if (!event) throw new Error("The synthetic event is missing");
+      events.set(eventId, {
+        ...event,
+        attendees: [{ email: "stranger@example.invalid" }],
+      });
+      await database.query(
+        "update public.crm_meetings set kind = 'unknown_guest' where id = $1",
+        [meetingId],
+      );
+      await database.query(
+        "delete from public.crm_meeting_guests where meeting_id = $1",
+        [meetingId],
+      );
+      await database.query(
+        `insert into public.crm_meeting_guests
+           (meeting_id, email, response, fixture_run_id, created_at)
+         values ($1, 'stranger@example.invalid', 'needsAction', $2, now() - interval '31 days')`,
+        [meetingId, RUN],
+      );
+    };
+
+    it("repeats a cancellation without a meeting when it deleted the expired record", async () => {
+      const opened = await openWithMeeting();
+      const { deps, requests, shown } = opened;
+      await expireGuest(opened, shown.meetingId);
+
+      const cancelled = await CANCEL.run(deps, shown);
+      const calls = requests.length;
+      const repeated = await CANCEL.run(deps, shown);
+
+      expect(cancelled).toEqual({ outcome: "succeeded", meeting: null });
+      expect(repeated).toEqual(cancelled);
+      expect(requests).toHaveLength(calls);
+    });
+
+    it("repeats a move with the meeting that replaced the expired record", async () => {
+      const opened = await openWithMeeting();
+      const { deps, requests, shown } = opened;
+      await expireGuest(opened, shown.meetingId);
+
+      const moved = await MOVE.run(deps, shown);
+      const calls = requests.length;
+      const repeated = await MOVE.run(deps, shown);
+      await database.exec("delete from public.crm_meetings");
+      const afterDeletion = await MOVE.run(deps, shown);
+
+      expect(moved).toMatchObject({
+        outcome: "succeeded",
+        meeting: { startsAt: "2027-03-04T15:00:00.000Z" },
+      });
+      expect(repeated).toEqual(moved);
+      expect(afterDeletion).toEqual({ outcome: "succeeded", meeting: null });
+      expect(requests).toHaveLength(calls);
+    });
+
+    it("cancels the stored meeting while a teammate's copy is still open", async () => {
+      const { deps, events, shown } = await openWithMeeting();
+      const seenByTeammate = events.get(eventId);
+      await syncTeammate(deps, seenByTeammate);
+
+      const cancelled = await CANCEL.run(deps, shown);
+      const stored = await loadStored();
+      await syncTeammate(deps, seenByTeammate);
+      const repeated = await CANCEL.run(deps, shown);
+
+      expect(cancelled).toMatchObject({
+        outcome: "succeeded",
+        meeting: { meetingId: shown.meetingId, status: "cancelled" },
+      });
+      expect(stored).toMatchObject({ status: "cancelled" });
+      expect(repeated).toEqual(cancelled);
+    });
+
+    it("opens the cancelled meeting again when a teammate's copy is restored later", async () => {
+      const { deps, events, shown } = await openWithMeeting();
+      const seenByTeammate = events.get(eventId);
+      await syncTeammate(deps, seenByTeammate);
+      await CANCEL.run(deps, shown);
+
+      await syncTeammate(deps, seenByTeammate, {
+        updated: "2026-12-01T12:00:00.000Z",
+      });
+
+      expect(await loadStored()).toMatchObject({ status: "confirmed" });
+    });
+
+    it("sends no second move when the lost one landed without a later version", async () => {
+      const { deps, requests, events, shown } = await openWithMeeting({
+        intercept: interceptFirst(PATCH_EVENT, loseAnswer),
+      });
+      const before = events.get(eventId);
+      await MOVE.run(deps, shown);
+      const landed = events.get(eventId);
+      if (!before || !landed) throw new Error("The synthetic event is missing");
+      events.set(eventId, { ...landed, updated: before.updated });
+      requests.length = 0;
+
+      const retried = await MOVE.run(deps, shown);
+
+      expect(retried).toMatchObject({
+        outcome: "succeeded",
+        meeting: { startsAt: "2027-03-04T15:00:00.000Z" },
+      });
+      expect(callsOf(requests)).toEqual([readCall()]);
+      expect(await loadChanges()).toMatchObject([{ state: "succeeded" }]);
+    });
+
+    it.each([
+      ["leaves out the time zone", undefined, "succeeded"],
+      ["names another zone", "Europe/London", "conflict"],
+    ])(
+      "checks a lost move to a UTC time when Google %s",
+      async (_case, timeZone, outcome) => {
+        const { deps, requests, changeEvent, shown } = await openWithMeeting({
+          intercept: interceptFirst(PATCH_EVENT, loseAnswer),
+        });
+        const toUtc = { ...shown, timeZone: "UTC" };
+        await MOVE.run(deps, toUtc);
+        changeEvent(eventId, {
+          start: { dateTime: "2027-03-04T10:00:00Z", timeZone },
+          end: { dateTime: "2027-03-04T10:45:00Z", timeZone },
+        });
+        requests.length = 0;
+
+        const retried = await MOVE.run(deps, toUtc);
+
+        expect(retried).toMatchObject({ outcome });
+        expect(callsOf(requests)).toEqual([readCall()]);
+        expect(await loadMeetings()).toMatchObject([
+          {
+            starts_at: new Date("2027-03-04T10:00:00.000Z"),
+            time_zone: timeZone ?? "UTC",
+          },
+        ]);
+      },
+    );
 
     it("reads the cancelled copy on a retry when the read after the delete was lost", async () => {
       let reads = 0;
