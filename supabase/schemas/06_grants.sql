@@ -78,11 +78,16 @@ grant execute on function public.save_customer_setup(text, bigint, integer, json
 revoke all on function
   crm_private.is_aut0_app_timestamp(jsonb),
   crm_private.is_aut0_app_response(jsonb),
-  crm_private.call_aut0_app(text, uuid, text)
+  crm_private.call_aut0_app(text, uuid, text),
+  crm_private.apply_aut0_app_progress(jsonb, bigint),
+  crm_private.clear_customer_setup_milestones()
 from public, anon, authenticated, service_role;
 
 revoke all on function public.record_aut0_app_response(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.record_aut0_app_response(jsonb) to service_role;
+
+revoke all on function public.record_aut0_app_progress(jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.record_aut0_app_progress(jsonb) to service_role;
 
 revoke all on function public.execute_customer_setup(text, bigint, integer)
 from public, anon, authenticated, service_role;
