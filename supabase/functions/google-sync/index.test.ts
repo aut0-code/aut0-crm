@@ -1,9 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite";
+import { createFakeGmail, SYNTHETIC_MARKER } from "../_shared/fakeGmail.ts";
+import { createGmailReader } from "../_shared/gmailReader.ts";
 import { toAccountId } from "../_shared/googleConsent.ts";
-import type {
-  ReadPageRequest,
-  ReadPageResult,
-  SyncReport,
+import {
+  sha256Hex,
+  type ReadPageRequest,
+  type ReadPageResult,
+  type SyncReport,
 } from "../_shared/googleSync.ts";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleSync from "./index.ts";
@@ -580,6 +583,109 @@ describe("an approved replay", () => {
       ["gmail", "failed", "provider_unavailable"],
       ["calendar", "failed", "provider_unavailable"],
     ]);
+  });
+});
+
+describe("capture through the Gmail reader", () => {
+  const RECEIVED_AT = new Date("2026-12-27T10:00:00.000Z");
+  const completed = { source: "gmail", outcome: "completed", pages: 1 };
+  let gmail: ReturnType<typeof createFakeGmail>;
+
+  const runGmail = async () => {
+    const handler = google.createGoogleSyncHandler({
+      getEnv: (name) => env[name],
+      reader: google.readerBySource({
+        gmail: createGmailReader({
+          getAccess: async () => "token-1",
+          fetch: gmail.fetch,
+          now: () => NOW,
+        }),
+      }),
+      now: () => NOW,
+    });
+    const { body } = await call({ handler });
+    return body.data?.reports.find(({ source }) => source === "gmail");
+  };
+
+  const toEventId = (messageId: string) =>
+    sha256Hex(`<${messageId}@mail.example.test>`);
+
+  const readEvents = () =>
+    query<{ id: number; source_event_id: string; contact_id: number }>(
+      "select id, source_event_id, contact_id from public.crm_activity_events order by id",
+    );
+
+  const readCopies = () =>
+    query(
+      "select source_event_id, copy_key from crm_private.gmail_message_copies order by copy_key",
+    );
+
+  const endResyncDelay = () =>
+    query(
+      "update public.crm_google_sync_cursors set next_attempt_at = now() - interval '1 second'",
+    );
+
+  beforeEach(() => {
+    gmail = createFakeGmail();
+    env.GOOGLE_SYNC_GMAIL_LABEL_IDS = "INBOX";
+    env.GOOGLE_SYNC_GMAIL_QUERY = undefined;
+  });
+
+  afterEach(() => {
+    for (const text of exposed) expect(text).not.toContain(SYNTHETIC_MARKER);
+  });
+
+  it("a live Gmail read captures a message that arrived during the first run on the next run", async () => {
+    const early = gmail.deliver(["INBOX"], RECEIVED_AT, 2);
+    const late: string[] = [];
+    gmail.onRequest(({ path }) => {
+      if (late.length > 0 || !path.startsWith("messages/")) return;
+      late.push(...gmail.deliver(["INBOX"], NOW));
+    });
+
+    const first = await runGmail();
+    const afterFirst = await readEvents();
+    const second = await runGmail();
+    const afterSecond = await readEvents();
+
+    expect(first).toMatchObject({ ...completed, items: 2 });
+    expect(afterFirst.map((event) => event.source_event_id).sort()).toEqual(
+      (await Promise.all(early.map(toEventId))).sort(),
+    );
+    expect(second).toMatchObject({ ...completed, items: 1 });
+    expect(afterSecond.slice(0, 2)).toEqual(afterFirst);
+    expect(afterSecond.slice(2)).toMatchObject([
+      { source_event_id: await toEventId(late[0]), contact_id: JANE_ID },
+    ]);
+  });
+
+  it("an expired Gmail history restarts from the 30-day window and adds no second activity", async () => {
+    gmail.deliver(["INBOX"], RECEIVED_AT, 2);
+    const first = await runGmail();
+    const events = await readEvents();
+    const copies = await readCopies();
+    gmail.expireHistory();
+
+    const second = await runGmail();
+    await endResyncDelay();
+    const restartedAt = gmail.requests.length;
+    const third = await runGmail();
+
+    expect(first).toMatchObject({ ...completed, items: 2 });
+    expect(events).toHaveLength(2);
+    expect(copies).toHaveLength(2);
+    expect(second).toMatchObject({
+      outcome: "failed",
+      errorCode: "cursor_expired",
+    });
+    expect(third).toMatchObject({ ...completed, items: 2 });
+    expect(
+      gmail.requests
+        .slice(restartedAt, restartedAt + 2)
+        .map(({ path }) => path),
+    ).toEqual(["profile", "messages"]);
+    expect(await readEvents()).toEqual(events);
+    expect(await readCopies()).toEqual(copies);
   });
 });
 

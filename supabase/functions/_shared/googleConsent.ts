@@ -731,18 +731,23 @@ const openGrant = async (
 const isFresh = ({ expiresAt }: GoogleGrant, now: Date) =>
   Date.parse(expiresAt) - now.getTime() >= REFRESH_BUFFER_MS;
 
+type AccessOptions = { rejectedAccessToken?: string };
+
 const resolveGrant = async (
   accountId: string,
   capability: GoogleCapability,
   { config, provider, store, now }: GoogleConsentDeps,
   arrivedAt: Date,
+  { rejectedAccessToken }: AccessOptions = {},
 ): Promise<OpenedGrant> => {
+  const isUsable = (grant: GoogleGrant) =>
+    isFresh(grant, now()) && grant.accessToken !== rejectedAccessToken;
   const { opened, seenFailure } = await store.transact(async (tx) => ({
     opened: await openGrantInTx(tx, accountId, capability, config),
     seenFailure: await tx.get("refresh_failure", accountId),
   }));
   if (!opened) throw new GoogleConsentError("reconnect_required");
-  if (isFresh(opened.grant, now())) return opened;
+  if (isUsable(opened.grant)) return opened;
 
   // A throw rolls the transaction back, and with it a reconnect_needed mark.
   const outcome = await store.refreshUnderLock<
@@ -756,7 +761,7 @@ const resolveGrant = async (
       );
       return latest ?? "reconnect_required";
     }
-    if (isFresh(held.grant, now())) return held;
+    if (isUsable(held.grant)) return held;
 
     // A call can also wait for the database connection, and then sees the failure at once.
     const failure = await read.get("refresh_failure", accountId);
@@ -816,12 +821,14 @@ export const getGoogleAccess = async (
   accountId: string,
   capability: GoogleCapability,
   deps: GoogleConsentDeps,
+  options?: AccessOptions,
 ): Promise<{ connection: GoogleConnectionSummary; accessToken: string }> => {
   const { connection, grant } = await resolveGrant(
     accountId,
     capability,
     deps,
     deps.now(),
+    options,
   );
   return {
     connection: toClientConnection(connection),
