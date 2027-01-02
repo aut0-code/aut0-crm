@@ -9,20 +9,26 @@ import {
 } from "@/test/StoryWrapper";
 import type { CrmFile } from "../types";
 
-const { serveFiles } = vi.hoisted(() => {
+const { serveFiles, removeFile } = vi.hoisted(() => {
   window._atomicCrmConfig = {
     supabaseUrl: "http://crm.invalid",
     supabasePublishableKey: "test-key",
   };
-  return { serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>() };
+  return {
+    serveFiles: vi.fn<(url: URL) => Response | Promise<Response>>(),
+    removeFile: vi.fn<(body: unknown) => Response>(),
+  };
 });
 vi.mock("../providers/supabase/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
   const client = createClient("http://crm.invalid", "test-key", {
     auth: { persistSession: false },
     global: {
-      fetch: async (input) => {
+      fetch: async (input, init) => {
         const url = new URL(String(input));
+        if (url.pathname === "/rest/v1/rpc/remove_crm_file") {
+          return removeFile(JSON.parse(String(init?.body)));
+        }
         return url.pathname === "/rest/v1/crm_files"
           ? serveFiles(url)
           : Response.json([]);
@@ -51,6 +57,14 @@ const serveRows = (rows: CrmFile[]) =>
     ),
   );
 
+const refuseRemoval = (status: number, code: string, hint: string) =>
+  removeFile.mockImplementation(() =>
+    Response.json(
+      { code, hint, message: "raw error", details: null },
+      { status },
+    ),
+  );
+
 const renderFiles = async ({
   width,
   height,
@@ -71,6 +85,32 @@ type Screen = Awaited<ReturnType<typeof renderFiles>>;
 const fileRow = (screen: Screen, name: string) =>
   screen.getByRole("row").filter({ hasText: name });
 
+const removeButton = (screen: Screen, name: string) =>
+  screen.getByRole("button", { name: `Remove ${name} from the CRM` });
+
+const removeDialog = (screen: Screen) =>
+  screen.getByRole("dialog", {
+    name: "Remove from the CRM? The file stays in Google Drive.",
+  });
+
+const confirmRemoval = async (screen: Screen, name: string) => {
+  await removeButton(screen, name).click();
+  await removeDialog(screen)
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+};
+
+const expectFocusOnFiles = (screen: Screen, content: string) =>
+  expect
+    .poll(() => {
+      const focused = document.activeElement;
+      return (
+        focused !== document.body &&
+        focused?.contains(screen.getByText(content).element())
+      );
+    })
+    .toBe(true);
+
 const expectNoSidewaysScroll = (width: number) =>
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 
@@ -79,6 +119,7 @@ describe("CompanyFiles", () => {
     serveRows([]);
     return async () => {
       serveFiles.mockReset();
+      removeFile.mockReset();
       await page.viewport(DESKTOP.width, DESKTOP.height);
     };
   });
@@ -129,10 +170,10 @@ describe("CompanyFiles", () => {
     });
   });
 
-  it("lists each file's name, type, agreement state, deal and attached date, and opens Google links in a new tab", async () => {
+  it("lists name, state, deal and date, links to Google in a new tab, removes after confirming", async () => {
     const DRIVE_LINK = "https://drive.google.com/file/d/synthetic-file-2/view";
     const attached_at = new Date().toISOString();
-    serveRows([
+    let rows = [
       buildFile({
         id: 1,
         name: "Acme agreement",
@@ -156,7 +197,15 @@ describe("CompanyFiles", () => {
         attached_at,
       }),
       buildFile({ id: 4, name: "Photo", mime_type: "image/png", attached_at }),
-    ]);
+    ];
+    serveRows(rows);
+    removeFile.mockImplementation((body) => {
+      rows = rows.filter(
+        ({ id }) => id !== (body as { p_file_id: number }).p_file_id,
+      );
+      serveRows(rows);
+      return new Response(null, { status: 204 });
+    });
 
     const screen = await renderFiles();
 
@@ -171,21 +220,130 @@ describe("CompanyFiles", () => {
         innerText.replace(/\s+/g, " ").trim(),
       );
     expect(screen.getByRole("row").elements().map(cellsOf)).toEqual([
-      ["File", "Status", "Deal", "Attached"],
+      ["File", "Status", "Deal", "Attached", "Actions"],
       [
         "Acme agreement Google Docs",
         "Waiting for signature",
         "Acme pilot",
         "Today",
+        "",
       ],
-      ["Signed copy PDF", "Signed", "—", "Today"],
-      ["Fee summary Google Sheets", "Draft", "—", "Today"],
-      ["Photo File", "", "—", "Today"],
+      ["Signed copy PDF", "Signed", "—", "Today", ""],
+      ["Fee summary Google Sheets", "Draft", "—", "Today", ""],
+      ["Photo File", "", "—", "Today", ""],
     ]);
     const link = screen.getByRole("link", { name: "Signed copy" });
     await expect.element(link).toHaveAttribute("href", DRIVE_LINK);
     await expect.element(link).toHaveAttribute("target", "_blank");
     await expect.element(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    await removeButton(screen, "Fee summary").click();
+    await expect.element(removeDialog(screen)).toBeVisible();
+    await removeDialog(screen).getByRole("button", { name: "Cancel" }).click();
+    await expect.element(removeDialog(screen)).not.toBeInTheDocument();
+    await expect.element(removeButton(screen, "Fee summary")).toHaveFocus();
+    expect(removeFile).not.toHaveBeenCalled();
+
+    await confirmRemoval(screen, "Fee summary");
+    await expect
+      .element(
+        screen.getByText(
+          "Removed from the CRM. The file stays in Google Drive.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(fileRow(screen, "Fee summary"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Files 3" }))
+      .toBeVisible();
+    await expect.element(removeDialog(screen)).not.toBeInTheDocument();
+    await expectFocusOnFiles(screen, "Signed copy");
+    expect(removeFile.mock.calls).toEqual([[{ p_file_id: 3 }]]);
+
+    await screen.unmount();
+    const reloaded = await renderFiles();
+    await expect
+      .element(reloaded.getByRole("button", { name: "Files 3" }))
+      .toBeVisible();
+    await expect
+      .element(fileRow(reloaded, "Fee summary"))
+      .not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      refusal: "the person may not remove files",
+      status: 403,
+      code: "42501",
+      hint: "crm_file_actor_forbidden",
+      message: "You cannot remove files from the CRM.",
+    },
+    {
+      refusal: "the server fails",
+      status: 500,
+      code: "XX000",
+      hint: "",
+      message: "The file could not be removed. Try again.",
+    },
+  ])(
+    "keeps the file and explains it when $refusal",
+    async ({ status, code, hint, message }) => {
+      serveRows([buildFile()]);
+      refuseRemoval(status, code, hint);
+      const screen = await renderFiles();
+
+      await confirmRemoval(screen, "Acme agreement");
+
+      await expect.element(screen.getByText(message)).toBeVisible();
+      await expect.element(fileRow(screen, "Acme agreement")).toBeVisible();
+      await expect
+        .element(removeButton(screen, "Acme agreement"))
+        .toHaveFocus();
+    },
+  );
+
+  it("refreshes the list when a teammate already removed the file", async () => {
+    serveRows([buildFile()]);
+    refuseRemoval(404, "P0002", "crm_file_not_found");
+    const screen = await renderFiles();
+    await expect.element(removeButton(screen, "Acme agreement")).toBeVisible();
+    serveRows([]);
+
+    await confirmRemoval(screen, "Acme agreement");
+
+    await expect
+      .element(screen.getByText("This file was already removed from the CRM."))
+      .toBeVisible();
+    await expect.element(screen.getByText("No files yet")).toBeVisible();
+    await expectFocusOnFiles(screen, "No files yet");
+  });
+
+  it("removes a file with the keyboard on a phone", async () => {
+    serveRows([buildFile({ agreement_state: "waiting" })]);
+    removeFile.mockImplementation(() => {
+      serveRows([]);
+      return new Response(null, { status: 204 });
+    });
+    const screen = await renderFiles(PHONE);
+    const file = screen.getByRole("link", { name: "Acme agreement" });
+    await expect.element(file).toBeVisible();
+    (file.element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Tab}");
+    await expect.element(removeButton(screen, "Acme agreement")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const dialog = removeDialog(screen);
+    await expect.element(dialog).toBeVisible();
+    expectNoSidewaysScroll(PHONE.width);
+    await expect
+      .element(dialog.getByRole("button", { name: "Cancel" }))
+      .toHaveFocus();
+    await userEvent.keyboard("{Tab}{Enter}");
+
+    await expect.element(screen.getByText("No files yet")).toBeVisible();
+    await expectFocusOnFiles(screen, "No files yet");
   });
 
   it.each([
