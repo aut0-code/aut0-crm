@@ -206,14 +206,14 @@ Setup: a fresh isolated lane from the skill's Launch section. `factory-setup.sh`
    node test-results/whole-screens.mjs "http://127.0.0.1:<app_port>"
    ```
 
-   The second script puts each picture beside its reference, without labels and in a random order. It writes the answers to `test-results/pairs-key.json`: the side that shows the running app. Lena Ortiz (`contact`) is cut to rows 0 to 1200 in both images, because #373 added the Provider research card below them after the design was approved.
+   The second script puts each picture beside its reference, without labels and in a random order. It writes the answers to `test-results/pairs-key.json`: the side that shows the running app. Lena Ortiz (`contact`) is cut to rows 0 to 1200 in both images, because #373 added the Provider research card below them after the design was approved. The More page (`phone-more`) is cut to rows 0 to 469, because #968 added the Google connections card below them, where the drawing is empty.
 
    ```sh
    cat > test-results/pair.mjs <<'SCRIPT'
    import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
    import { PNG } from "pngjs";
-   // #373 added the Provider research card below row 1200, where the drawing is empty.
-   const ROWS = { contact: 1201 };
+   // #373 added the Provider research card below row 1200, and #968 the Google connections card below row 469. The drawing is empty there.
+   const ROWS = { contact: 1201, "phone-more": 470 };
    const GAP = 24;
    const key = {};
    mkdirSync("test-results/pairs", { recursive: true });
