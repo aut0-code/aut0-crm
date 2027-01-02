@@ -31,6 +31,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_files": 0,
   "public.crm_meeting_guests": 0,
   "public.crm_meetings": 0,
+  "crm_private.campaign_unsubscribe_tokens": 0,
   "public.crm_campaign_messages": 0,
   "public.crm_campaign_people": 0,
   "public.crm_campaign_steps": 0,
@@ -198,8 +199,10 @@ const ADD_CAMPAIGN = `
   values (${RUN_CAMPAIGN}, 1, '${"a".repeat(64)}', 'approved', now(), '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
   insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id, fixture_run_id)
   values (${RUN_CAMPAIGN}, 'human', '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
+  select crm_private.issue_campaign_unsubscribe_token(id) from public.crm_campaign_people;
 `;
 const CAMPAIGN_COUNTS = {
+  "crm_private.campaign_unsubscribe_tokens": 1,
   "public.crm_campaign_messages": 1,
   "public.crm_campaign_people": 1,
   "public.crm_campaign_steps": 1,

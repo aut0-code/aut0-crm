@@ -85,6 +85,7 @@ export const RUN_TABLES = [
   marked("public.crm_files"),
   marked("public.crm_meeting_guests"),
   marked("public.crm_meetings"),
+  marked("crm_private.campaign_unsubscribe_tokens", "token_hash"),
   marked("public.crm_campaign_messages"),
   marked("public.crm_campaign_people"),
   marked("public.crm_campaign_steps"),
