@@ -1,4 +1,4 @@
-import type { Identifier } from "ra-core";
+import { HttpError, type Identifier } from "ra-core";
 
 import type { CrmCompanyDriveFolder, CrmFile } from "../../types";
 import { readRows } from "./account-roster";
@@ -80,4 +80,22 @@ export const createCompanyFolder = async (
     account_email: accountEmail,
     company_id: Number(companyId),
   });
+};
+
+export const removeCrmFile = async (fileId: Identifier): Promise<void> => {
+  const { error, status } = await getSupabaseClient().rpc("remove_crm_file", {
+    p_file_id: fileId,
+  });
+  if (error) throw new HttpError(error.message, status, error);
+};
+
+const REMOVE_ERROR_KEYS = {
+  crm_file_actor_forbidden: "forbidden",
+  crm_file_not_found: "already_removed",
+} as const;
+
+export const getRemoveFileErrorKey = (error: unknown) => {
+  const hint: unknown =
+    error instanceof HttpError ? error.body?.hint : undefined;
+  return REMOVE_ERROR_KEYS[hint as keyof typeof REMOVE_ERROR_KEYS] ?? "failed";
 };
