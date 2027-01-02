@@ -129,6 +129,8 @@ export type SyncCursorStore = {
       shouldResetCursor: boolean;
     },
   ): Promise<LeaseResult>;
+  /** Ends the lease and keeps the position, so the next run can claim at once. */
+  release(stream: SyncStream, leaseId: string): Promise<LeaseResult>;
 };
 
 export type SyncReport = {
@@ -151,6 +153,8 @@ export type GoogleSyncOptions = {
   selection: SyncSelection;
   leaseSeconds: number;
   maxPagesPerRun: number;
+  /** No stream or page starts from this time on. */
+  deadline?: Date;
 };
 
 export type GoogleSyncDeps = {
@@ -159,6 +163,7 @@ export type GoogleSyncDeps = {
   access: GoogleSyncAccess;
   sink: GoogleSyncSink;
   cursors: SyncCursorStore;
+  now?: () => Date;
 };
 
 const isLeaseLost = (error: unknown): boolean => {
@@ -256,6 +261,12 @@ export const createSqlSyncCursorStore = (
           shouldResetCursor,
         ],
       ),
+    release: ({ accountId, source }, leaseId) =>
+      runFenced("select crm_private.release_google_sync_stream($1, $2, $3)", [
+        accountId,
+        source,
+        leaseId,
+      ]),
   };
 };
 
@@ -362,11 +373,17 @@ const processNextPage = async (
   return page;
 };
 
+const isPastDeadline = (
+  { deadline }: GoogleSyncOptions,
+  { now = () => new Date() }: GoogleSyncDeps,
+): boolean => deadline !== undefined && now() >= deadline;
+
 const syncStream = async (
   stream: SyncStream,
-  { selection, leaseSeconds, maxPagesPerRun }: GoogleSyncOptions,
+  options: GoogleSyncOptions,
   deps: GoogleSyncDeps,
 ): Promise<SyncReport> => {
+  const { selection, leaseSeconds, maxPagesPerRun } = options;
   const { cursors } = deps;
   let pages = 0;
   let items = 0;
@@ -390,7 +407,7 @@ const syncStream = async (
   let pageToken = unbindToken(selectionKey, claim.pageToken);
   let { failureCount } = claim;
 
-  while (pages < maxPagesPerRun) {
+  while (pages < maxPagesPerRun && !isPastDeadline(options, deps)) {
     const page = await processNextPage(
       { stream, selection, checkpoint, pageToken },
       leaseId,
@@ -421,7 +438,8 @@ const syncStream = async (
     pageToken = page.nextPageToken;
     failureCount = 0;
   }
-  return report("paused");
+  const released = await cursors.release(stream, leaseId);
+  return report(released === "ok" ? "paused" : released);
 };
 
 const assertBoundedSelection = ({ gmail, calendar }: SyncSelection) => {
@@ -435,6 +453,7 @@ const assertBoundedSelection = ({ gmail, calendar }: SyncSelection) => {
 /**
  * Syncs each account and source on its own cursor. A cursor store error does not
  * stop the other streams; it is rethrown in an AggregateError after they finish.
+ * A stream that the deadline keeps from starting has no report.
  */
 export const runGoogleSync = async (
   options: GoogleSyncOptions,
@@ -449,6 +468,7 @@ export const runGoogleSync = async (
     const isDesignated = deps.config.designatedAccounts.includes(accountEmail);
     const accountId = await toAccountId(accountEmail);
     for (const source of GOOGLE_SYNC_SOURCES) {
+      if (isPastDeadline(options, deps)) break;
       if (!isDesignated) {
         reports.push({
           accountId,

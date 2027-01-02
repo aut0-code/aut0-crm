@@ -1543,6 +1543,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/contacts/ContactActivityComposer.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/contacts/ContactAccountManager.tsx",
           "type": "registry:component"
         },
@@ -1715,6 +1719,10 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/atomic-crm/activity/logActivityModel.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/atomic-crm/activity/companyEntry.ts",
           "type": "registry:component"
         },
@@ -1728,6 +1736,10 @@
         },
         {
           "path": "src/components/atomic-crm/activity/RecordTimeline.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/atomic-crm/activity/LogActivityForm.tsx",
           "type": "registry:component"
         },
         {

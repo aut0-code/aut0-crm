@@ -7,10 +7,10 @@ import { TopbarBreadcrumb } from "../layout/Topbar";
 import { OutreachDraftProvider } from "./OutreachDraft";
 import { useOutreachDraftContext } from "./outreachDraftContext";
 import type { Contact } from "../types";
+import { ContactActivityComposer } from "./ContactActivityComposer";
 import { ContactAside } from "./ContactAside";
 import { ContactHeader } from "./ContactHeader";
 import { ContactListNavigator } from "./ContactListNavigator";
-import { ContactNoteComposer } from "./ContactNoteComposer";
 import { ContactRestrictionAlert } from "./ContactRestrictions";
 import { ContactShowMobile } from "./ContactShowMobile";
 import { ResearchPanel } from "./ResearchPanel";
@@ -79,7 +79,7 @@ const ContactRecord = ({ record }: { record: Contact }) => {
         <div className="flex min-w-0 flex-[3_1_520px] flex-col gap-6">
           <RecordTimeline
             subject={{ kind: "contact", record }}
-            composer={<ContactNoteComposer record={record} />}
+            composer={<ContactActivityComposer record={record} />}
           />
         </div>
         <div className="min-w-0 flex-[2_1_330px]">

@@ -75,14 +75,25 @@ const LOOKS: Record<
   company_added: { icon: Building2, tone: "grey", action: "added_company" },
 };
 
-const getLook = ({
-  entry_kind,
-  direction,
-  summary,
-}: TimelineEntryRecord): Look | undefined => {
+const isActorContact = (entry: TimelineEntryRecord): boolean =>
+  isCompanyEntry(entry)
+    ? isFromContact(entry)
+    : entry.direction === "inbound" &&
+      entry.actor_kind === null &&
+      entry.actor_sales_id === null;
+
+const getLook = (entry: TimelineEntryRecord): Look | undefined => {
+  const { entry_kind, direction, summary } = entry;
   if (entry_kind === "contact_added") return undefined;
   if (entry_kind === "deal_added" && !summary) {
     return { ...LOOKS.deal_added, action: "added_unnamed_deal" };
+  }
+  if (
+    entry_kind === "call" &&
+    direction === "inbound" &&
+    !isActorContact(entry)
+  ) {
+    return { ...LOOKS.call, action: "received_call" };
   }
   return (direction === "inbound" && RECEIVED[entry_kind]) || LOOKS[entry_kind];
 };
@@ -312,7 +323,7 @@ const Actor = ({
   entry,
   contact,
 }: Pick<TimelineEntryProps, "entry" | "contact">) => {
-  const { actor_kind, actor_sales_id, direction, event_id } = entry;
+  const { actor_kind, actor_sales_id, event_id } = entry;
   const translate = useTranslate();
   const { data: members, isLoading: isMemberLoading } =
     useGetManyAggregate<Sale>(
@@ -320,9 +331,7 @@ const Actor = ({
       { ids: [actor_sales_id!], meta: NAME_ONLY },
       { enabled: actor_sales_id !== null },
     );
-  const isContact = isCompanyEntry(entry)
-    ? isFromContact(entry)
-    : direction === "inbound" && actor_kind === null && actor_sales_id === null;
+  const isContact = isActorContact(entry);
   const sender = useSender(isContact ? event_id : null, contact);
   const memberName = [members?.[0]?.first_name, members?.[0]?.last_name]
     .filter(Boolean)

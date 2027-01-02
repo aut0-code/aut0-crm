@@ -23,7 +23,7 @@ export const UTC_OFFSET_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 // or unknown, so that no meeting within the limit is dropped.
 const EARLIEST_TIME_ZONE = "Etc/GMT-14";
 const EVENT_FIELDS =
-  "id,recurringEventId,status,visibility,updated,recurrence,htmlLink,start,end,organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted";
+  "id,recurringEventId,status,visibility,updated,recurrence,summary,htmlLink,hangoutLink,start,end,conferenceData(entryPoints(entryPointType,uri)),organizer(email,self),attendees(email,self,resource,responseStatus),attendeesOmitted";
 const LIST_PARAMS = {
   singleEvents: "true",
   showDeleted: "true",
@@ -57,6 +57,16 @@ const organizerSchema = z.object({
   email: z.string().optional(),
   self: z.boolean().optional(),
 });
+const conferenceDataSchema = z.object({
+  entryPoints: z
+    .array(
+      z.object({
+        entryPointType: z.string().optional(),
+        uri: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
 const eventSchema = z.object({
   id: z.string().min(1).max(1024),
   recurringEventId: z.string().optional(),
@@ -64,9 +74,12 @@ const eventSchema = z.object({
   visibility: z.string().optional(),
   updated: z.string().optional(),
   recurrence: z.array(z.string()).optional(),
+  summary: z.string().optional(),
   htmlLink: z.string().optional(),
+  hangoutLink: z.string().optional(),
   start: eventTimeSchema.optional(),
   end: eventTimeSchema.optional(),
+  conferenceData: conferenceDataSchema.optional(),
   organizer: organizerSchema.optional(),
   attendees: z
     .array(
