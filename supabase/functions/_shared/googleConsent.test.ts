@@ -91,6 +91,7 @@ const provider = {
   refreshGrant: vi.fn(),
   revokeGrant: vi.fn(),
   readWithGrant: vi.fn(),
+  mintScopedAccessToken: vi.fn(),
 };
 
 const ENV = {

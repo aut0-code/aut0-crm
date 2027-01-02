@@ -43,6 +43,7 @@ const REDIRECT = "https://crm.example.test/google/callback";
 const HINTED_EMAIL = "hinted@example.test";
 const SIGNED_IN_EMAIL = "signed-in@example.test";
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
+const DRIVE = "https://www.googleapis.com/auth/drive.file";
 const BODY_MARKER = "SYNTH-GOOGLE-BODY";
 const PROVIDER_ERROR = { ok: false, reason: "provider_error" };
 const REVOKED = { ok: false, reason: "revoked" };
@@ -115,6 +116,7 @@ const callEveryMethod = () =>
     provider.refreshGrant(GRANT),
     provider.revokeGrant(GRANT),
     provider.readWithGrant({ accountEmail: SIGNED_IN_EMAIL, grant: GRANT }),
+    provider.mintScopedAccessToken(GRANT, DRIVE),
   ]);
 
 beforeEach(() => {
@@ -252,6 +254,44 @@ describe("live Google provider", () => {
     expect(requests).toEqual([]);
   });
 
+  it("mints a drive.file-only token from the refresh token", async () => {
+    replies[TOKEN_URL] = json({ ...TOKENS, scope: DRIVE });
+
+    expect(await provider.mintScopedAccessToken(GRANT, DRIVE)).toEqual({
+      ok: true,
+      accessToken: "SYNTH-ACCESS-NEW",
+      expiresAt: "2026-12-28T11:00:00.000Z",
+      scopes: [DRIVE],
+    });
+    expect(await Promise.all(requests.map(sentForm))).toEqual([
+      {
+        method: "POST",
+        url: TOKEN_URL,
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: "SYNTH-REFRESH-OLD",
+          scope: DRIVE,
+          client_id: "synthetic-client",
+          client_secret: "SYNTH-CLIENT-SECRET",
+        },
+      },
+    ]);
+  });
+
+  it("mints nothing from a revoked grant or one without a refresh token", async () => {
+    replies[TOKEN_URL] = json({ error: "invalid_grant" }, 400);
+    expect(await provider.mintScopedAccessToken(GRANT, DRIVE)).toEqual(REVOKED);
+
+    requests = [];
+    expect(
+      await provider.mintScopedAccessToken(
+        { ...GRANT, refreshToken: null },
+        DRIVE,
+      ),
+    ).toEqual(REVOKED);
+    expect(requests).toEqual([]);
+  });
+
   it("reports the account Google signed in and revokes a grant", async () => {
     expect(await provider.exchangeCode(CONSENT)).toMatchObject({
       identity: { email: SIGNED_IN_EMAIL },
@@ -353,13 +393,14 @@ describe("live Google provider", () => {
       slow.refreshGrant(GRANT),
       slow.revokeGrant(GRANT),
       slow.readWithGrant({ accountEmail: SIGNED_IN_EMAIL, grant: GRANT }),
+      slow.mintScopedAccessToken(GRANT, DRIVE),
     ]);
     controllers.forEach((controller) => controller.abort());
 
-    expect(await pending).toEqual(Array(4).fill(PROVIDER_ERROR));
-    expect(timeout.mock.calls).toEqual(Array(4).fill([10_000]));
+    expect(await pending).toEqual(Array(5).fill(PROVIDER_ERROR));
+    expect(timeout.mock.calls).toEqual(Array(5).fill([10_000]));
     expect(requests.map(({ redirect }) => redirect)).toEqual(
-      Array(4).fill("error"),
+      Array(5).fill("error"),
     );
   });
 
@@ -392,7 +433,7 @@ describe("live Google provider", () => {
       replies[url] = text(BODY_MARKER, 500);
     }
 
-    expect(await callEveryMethod()).toEqual(Array(4).fill(PROVIDER_ERROR));
+    expect(await callEveryMethod()).toEqual(Array(5).fill(PROVIDER_ERROR));
   });
 });
 
