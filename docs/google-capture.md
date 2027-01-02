@@ -68,7 +68,7 @@ Each account has one report for Gmail and one for the calendar:
 | `outcome`    | Meaning                                                                                             |
 | ------------ | --------------------------------------------------------------------------------------------------- |
 | `completed`  | Everything up to the new checkpoint is captured                                                     |
-| `paused`     | The run reached its limit of 10 pages. A later run resumes there, once the 5-minute lease has ended |
+| `paused`     | The run reached its limit of 10 pages or 90 seconds. The next run continues from there              |
 | `skipped`    | Another run holds the lease, or the wait after a failure is not over                                |
 | `failed`     | `errorCode` says why. The next attempt waits between 1 second and 1 hour                            |
 | `lease_lost` | Another run took over. This one stopped writing                                                     |
@@ -295,23 +295,29 @@ Switching the schedule off stops the next call. A run that had already started c
 select
   account.account_email,
   account.status as connection,
-  sync.source,
+  source.name as source,
   sync.status,
+  sync.page_token is not null as has_pending_pages,
   sync.last_synced_at,
   sync.last_error_code,
   sync.failure_count,
   sync.next_attempt_at
 from public.crm_google_accounts as account
-left join public.crm_google_sync_cursors as sync on sync.account_id = account.account_id
+cross join (values ('gmail'), ('calendar')) as source (name)
+left join public.crm_google_sync_cursors as sync
+  on sync.account_id = account.account_id and sync.source = source.name
 where account.fixture_run_id is null
-order by account.account_email, sync.source;
+order by account.account_email, source.name;
 ```
 
-Each account has one row for Gmail and one for the calendar. An account without a `source` was never synced.
+Each account has one row for Gmail and one for the calendar, also before its first run.
+
+`has_pending_pages` is `true` when a run stored a page to continue from, so the capture is not complete yet. `last_synced_at` is when everything up to the checkpoint was last captured. A pause does not change it, and it is empty until the first complete capture.
 
 | `status` | Meaning |
 | --- | --- |
-| `idle` | The last run ended without an error. `last_synced_at` is when everything up to the checkpoint was last captured |
+| Empty | No run has reached this source yet |
+| `idle` | The last run ended without an error. If `has_pending_pages` is `true`, it paused at its limit of 10 pages or 90 seconds, and the next run continues from there |
 | `running` | A run is busy, or one stopped and its 5-minute lease has not been taken over yet |
 | `backoff` | The last run failed with `last_error_code`. The next attempt waits until `next_attempt_at` |
 | `resync_required` | Google no longer accepts the checkpoint. The next run starts again without it |

@@ -693,6 +693,95 @@ describe("the five-minute schedule", () => {
   });
 });
 
+describe("the operator guide", () => {
+  const readLastResults = async () => {
+    const guide = await readFile(
+      new URL("../../../docs/google-capture.md", import.meta.url),
+      "utf8",
+    );
+    const [, section] = guide.split("### Read the last result of each account");
+    const [, statement] = section.match(/```sql\n([\s\S]*?)```/)!;
+    return query<Record<string, unknown>>(statement);
+  };
+
+  it("shows both sources of an account before its first run", async () => {
+    await connect(NEVER, { owner: PEOPLE[0] });
+
+    const results = await readLastResults();
+
+    expect(results).toMatchObject(
+      ["calendar", "gmail"].map((source) => ({
+        account_email: NEVER,
+        connection: "connected",
+        source,
+        status: null,
+        has_pending_pages: false,
+        last_synced_at: null,
+      })),
+    );
+  });
+
+  it("tells a paused source from a completed one, without its page token", async () => {
+    const mailbox = await connect(NEVER, { owner: PEOPLE[0] });
+    const MORE_THAN_ONE_PAGE = 51;
+    const pauseAfterNextPage = () => {
+      for (let count = 0; count < MORE_THAN_ONE_PAGE; count += 1) {
+        mailbox.deliver(["INBOX"], RECEIVED_AT);
+      }
+      clock = NOW;
+      mailbox.onRequest(() => {
+        clock = new Date(NOW.getTime() + 90_000);
+      });
+    };
+    const finish = () => {
+      clock = NOW;
+      mailbox.onRequest(() => {});
+    };
+
+    pauseAfterNextPage();
+    await call(withSecret(SECRET));
+    const pausedFirst = await readLastResults();
+    finish();
+    await call(withSecret(SECRET));
+    const completed = await readLastResults();
+    pauseAfterNextPage();
+    await call(withSecret(SECRET));
+    const pausedLater = await readLastResults();
+    const tokens = await query<{ page_token: string }>(
+      "select page_token from public.crm_google_sync_cursors where page_token is not null",
+    );
+
+    expect(pausedFirst).toMatchObject([
+      { source: "calendar", status: null, has_pending_pages: false },
+      {
+        source: "gmail",
+        status: "idle",
+        has_pending_pages: true,
+        last_synced_at: null,
+      },
+    ]);
+    expect(completed).toMatchObject(
+      ["calendar", "gmail"].map((source) => ({
+        source,
+        status: "idle",
+        has_pending_pages: false,
+        last_synced_at: expect.any(Date),
+      })),
+    );
+    expect(pausedLater).toMatchObject([
+      { source: "calendar", status: "idle", has_pending_pages: false },
+      {
+        source: "gmail",
+        status: "idle",
+        has_pending_pages: true,
+        last_synced_at: completed[1].last_synced_at,
+      },
+    ]);
+    expect(tokens).toHaveLength(1);
+    expect(JSON.stringify(pausedLater)).not.toContain(tokens[0].page_token);
+  });
+});
+
 it.each(["config.toml", "config.e2e.toml"])(
   "%s lets a scheduled call without a JWT reach the function",
   async (name) => {
