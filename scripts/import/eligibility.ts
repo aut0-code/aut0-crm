@@ -22,6 +22,7 @@ type StoredChannel = {
 
 // `restricted` starts from the workbook's flags, not from the import's own restrictions, which are under test.
 // Restrictions from elsewhere in the CRM count too, because they may deny a channel the workbook allows.
+// So do the denials of a quarantined row that the workbook does not flag: a CRM restriction caused them.
 const STORED_CHANNELS = `
   with applied as (
     select trace.source_id, origin.contact_id, batch.applied_at
@@ -49,6 +50,13 @@ const STORED_CHANNELS = `
     union
     select kind, channel_key from entry
     where company_id in (select company_id from link join restricted using (contact_id))
+    union
+    select entry.kind, entry.channel_key
+    from public.crm_import_batch_rows denied
+    join entry on entry.company_id = denied.denied_company_id
+      or entry.kind || ':' || entry.channel_key = any(denied.denied_channels)
+    where denied.denied_channels is not null
+      and not (denied.batch_id = $1::bigint and denied.source_id = any($2::text[]))
   ),
   stored as (
     select applied.source_id, applied.contact_id, channel.scope, channel.kind,

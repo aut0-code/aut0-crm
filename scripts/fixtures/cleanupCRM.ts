@@ -162,6 +162,7 @@ export const RUN_TABLES = [
     {
       batch_id: "public.crm_import_batches",
       contact_source_id: "public.contact_sources",
+      denied_company_id: "public.companies",
     },
   ),
   marked("public.contact_sources"),
