@@ -1,12 +1,27 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { isSalesSummary } from "../../../src/components/atomic-crm/companies/vendorTextRule.ts";
-import { createTestDatabase } from "../mcp/testDatabase.ts";
+import { applyMigrations, createTestDatabase } from "../mcp/testDatabase.ts";
 import { findTextReasons } from "./salesPrivacy.ts";
+
+const MIGRATION = "20270102050000_crm_birth_date_text.sql";
+const SCHEDULING_NOTES_SAVED_EARLIER = [
+  "Demo at 2 PT Tue afternoon (01/12/2027)",
+  "Demo at 2 PT Tue, January 12, 2027",
+  "Patient collections demo (01/12/2027)",
+  "Patient collections\u00a0demo 01/12/2027",
+];
 
 let database: PGlite;
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ until: MIGRATION });
+  for (const note of SCHEDULING_NOTES_SAVED_EARLIER) {
+    await database.query(
+      "insert into public.companies (name, city, vendor_arrangement, vendor_known) values ($1, 'Old', 'in_house', $1)",
+      [note],
+    );
+  }
+  await applyMigrations(database, { from: MIGRATION });
 }, 60_000);
 
 afterAll(() => database.close());
@@ -95,6 +110,12 @@ describe("birth dates in a sales summary", () => {
     "01/02/2026,\u00a0patient Pat Weeks",
     "Pat Sample, date of\u00a0birth unknown",
     "Patient Pat Sample,\u00a0born 01/02/1990",
+    "Called at 2 PT Tue Sample (01/02/2026)",
+    "Called at 2 PT Tue afternoon Pat Weeks (01/02/2026)",
+    "Called patient Tue afternoon, Pat Sample (01/02/2026)",
+    "Patient Thu Knight (01/02/2026)",
+    "Patient Thu Nights (01/02/2026)",
+    "Patient Sun Morning (01/02/2026)",
   ])("refuses %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: false,
@@ -155,6 +176,19 @@ describe("birth dates in a sales summary", () => {
     "Patient sessions resume 01/12/2027",
     "01/12/2027: patient collections demo",
     "01/12/2027: patient kiosks demo",
+    "Demo at 2 PT Tue morning (01/12/2027)",
+    "Demo at 2 PT Tue afternoon (01/12/2027)",
+    "Demo at 2 PT Tue evening (01/12/2027)",
+    "Demo at 2 PT Tue night (01/12/2027)",
+    "Demo at 2 PT Tuesday afternoon (01/12/2027)",
+    "Demo at 2 PT Tue afternoon, January 12, 2027",
+    "Demo at 2 PT Sun evening (01/10/2027)",
+    "Demo at 2 PT Tue afternoon with Jane (01/12/2027)",
+    "Demo at 2 PT Tue the 12th of January 2027",
+    "First patient Thurs. early morning [01/14/2027]",
+    "First patient Thu in the morning, 01/14/2027",
+    "Demo with Summit PT Fri a.m. (01/15/2027)",
+    "Demo with Summit PT Wed at noon (01/13/2027)",
   ])("accepts %j everywhere", async (text) => {
     expect(await readVerdicts(text)).toEqual({
       form: true,
@@ -162,6 +196,22 @@ describe("birth dates in a sales summary", () => {
       capture: true,
     });
   });
+
+  it.each(SCHEDULING_NOTES_SAVED_EARLIER)(
+    "lets a company that already has the note %j change its city",
+    async (note) => {
+      await database.query(
+        "update public.companies set city = 'New' where name = $1",
+        [note],
+      );
+
+      const { rows } = await database.query(
+        "select city, vendor_known from public.companies where name = $1",
+        [note],
+      );
+      expect(rows).toEqual([{ city: "New", vendor_known: note }]);
+    },
+  );
 
   it.each(
     Array.from(
