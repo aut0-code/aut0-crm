@@ -34,15 +34,20 @@ export type RecordedCopies = {
   isNewVersion: boolean;
 };
 
+/** Leaves out the copies of accounts in another fixture run. */
 const loadCopies = async (
-  meetingKey: string,
+  { meeting, account }: CopyKeys,
   query: Query,
 ): Promise<MeetingCopy[]> => {
   const { rows } = await query(
     `select account_key, status, version, private_version, undated_closures, is_cancelled
-     from public.crm_calendar_copies where meeting_key = $1
+     from public.crm_calendar_copies as copy
+     where meeting_key = $1 and (account_key = $2 or (
+       select fixture_run_id from public.crm_google_accounts
+       where left(account_id, 32) = copy.account_key
+     ) is not distinct from crm_private.current_fixture_run_id())
      order by account_key`,
-    [meetingKey],
+    [meeting, account],
   );
   return (
     rows as {
@@ -115,11 +120,12 @@ const applyChange = (
  * an undated closure.
  */
 export const recordCopy = async (
-  { meeting, account }: CopyKeys,
+  keys: CopyKeys,
   change: CopyChange,
   query: Query,
 ): Promise<RecordedCopies | null> => {
-  const stored = await loadCopies(meeting, query);
+  const { meeting, account } = keys;
+  const stored = await loadCopies(keys, query);
   const known = stored.find((copy) => copy.account === account);
   if (known && isStale(known, change)) return null;
 
