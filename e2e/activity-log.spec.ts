@@ -6,6 +6,8 @@ const SUMMARY = "Confirmed the walkthrough for Wednesday";
 const PATIENT_TEXTS = [
   "Patient name Pat Sample, date of birth 01/02/1990",
   "Patient Pat Sample, born 01/02/1990",
+  "Patient Pat Sample (01/02/2001)",
+  "Patient Pat Sample D.O.B. 01/02/2001",
 ];
 
 const readEvents = async (contactId: number) => {

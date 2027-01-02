@@ -58,7 +58,7 @@ Run every step at 1280×800.
 3. The call is there once: `Confirmed the walkthrough (<marker>)` and `Spoke with them` each appear once on the page. The note has no outcome chip.
 4. Switch to the dark theme. Step 2 still holds, and the chip's text is readable on its background.
 5. The card above the timeline has the tabs **Note** and **Log a call**, with **Note** open. Type `Half a note` in **Add a note**, then choose **Log a call**. The form shows **Direction**, **Outcome**, **When** with the current date and time, **What happened** and **Save call**.
-6. Type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save call**. The form says `Not saved: leave out patient, claim and account details.` The text is still there, and the timeline has no new entry. The same happens with `Patient Pat Sample, born 01/02/1990`.
+6. Type `Patient name Pat Sample, date of birth 01/02/1990` in **What happened** and choose **Save call**. The form says `Not saved: leave out patient, claim and account details.` The text is still there, and the timeline has no new entry. The same happens with `Patient Pat Sample, born 01/02/1990`, `Patient Pat Sample (01/02/2001)` and `Patient Pat Sample D.O.B. 01/02/2001`.
 7. Set **Direction** to `I called` and **Outcome** to `Spoke with them`. Replace the text with `Agreed on the next step (<marker>)` and choose **Save call**. `Call saved` appears and **What happened** is empty. The top entry of **Timeline** reads `Olive Operator called`, then that text, then a `Spoke with them` chip. The text is there once.
 8. Choose **Note**. `Half a note` is still there. Clear it.
 9. Reload the page. The call of step 7 is still the top entry, once.

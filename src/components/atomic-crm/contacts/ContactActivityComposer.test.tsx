@@ -157,7 +157,12 @@ describe("contact activity composer", () => {
     expect((await readContact()).last_seen).toBe(last_seen);
   });
 
-  it.each([PATIENT_TEXT, "Patient Pat Sample, born 01/02/1990"])(
+  it.each([
+    PATIENT_TEXT,
+    "Patient Pat Sample, born 01/02/1990",
+    "Patient Pat Sample (01/02/2001)",
+    "Patient Pat Sample D.O.B. 01/02/2001",
+  ])(
     "refuses patient details, keeps the text and names what to leave out: %s",
     async (text) => {
       const { readCalls } = await renderContact();

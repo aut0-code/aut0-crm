@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(57);
+select plan(59);
 
 create function pg_temp.run_as(p_role text, p_uid uuid, p_sql text)
 returns jsonb
@@ -211,6 +211,8 @@ from (values
   ('a follow-up with patient details', '{}', pg_temp.follow_up('{"text": "Patient name Jane Roe, DOB 01/02/1980"}'), '22023', 'crm_activity_sensitive'),
   ('a summary with patient details', '{"summary": "Called about patient name Jane Roe, DOB 01/02/1980"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with an unlabeled patient name and birth date', '{"summary": "Patient Jane Roe, born 01/02/1980"}', null, '22023', 'crm_activity_sensitive'),
+  ('a summary with a patient name and a bare birth date', '{"summary": "Patient Jane Roe (01/02/2001)"}', null, '22023', 'crm_activity_sensitive'),
+  ('a summary with a punctuated birth date label', '{"summary": "Patient Jane Roe D.O.B. 01/02/2001"}', null, '22023', 'crm_activity_sensitive'),
   ('a summary with patient details and a follow-up', '{"summary": "Called about patient name Jane Roe, DOB 01/02/1980"}', pg_temp.follow_up(), '22023', 'crm_activity_sensitive'),
   ('a text with a call outcome', '{"channel": "text", "outcome": "spoke"}', null, '22023', 'crm_activity_outcome_invalid'),
   ('a call with a meeting outcome', '{"outcome": "went_well"}', null, '22023', 'crm_activity_outcome_invalid'),
