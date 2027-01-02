@@ -114,6 +114,35 @@ const applyChange = (
 };
 
 /**
+ * Marks every open copy as cancelled, because the organizer cancelled the meeting for
+ * everyone. Only a copy that is newer than the cancellation can open it again.
+ */
+export const cancelOpenCopies = async (
+  meeting: string,
+  copies: readonly MeetingCopy[],
+  version: number | null,
+  query: Query,
+): Promise<MeetingCopy[]> => {
+  const closed = copies.map((copy): MeetingCopy =>
+    copy.status === "open"
+      ? {
+          ...copy,
+          status: "cancelled",
+          version: Math.max(copy.version, version ?? 0),
+          isCancelled: true,
+        }
+      : copy,
+  );
+  await query(
+    `update public.crm_calendar_copies
+     set status = 'cancelled', version = greatest(version, $3::bigint), is_cancelled = true
+     where meeting_key = $1 and account_key = any($2::text[]) and status = 'open'`,
+    [meeting, copies.map(({ account }) => account), version ?? 0],
+  );
+  return closed;
+};
+
+/**
  * Remembers the newest version of an account's copy and returns every copy of the
  * meeting. Returns null and stores nothing when the change is older than the
  * account's known copy, would reopen a closed copy of the same version, or repeats

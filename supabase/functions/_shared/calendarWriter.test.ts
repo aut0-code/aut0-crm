@@ -247,6 +247,7 @@ describe("hashCalendarRequest", () => {
       { addMeet: false },
       { meetingId: 1 },
       { expectedVersion: 1 },
+      { expectedEtag: '"1"' },
     ];
     const hashes = await Promise.all(
       changes.map((change) => hashCalendarRequest({ ...request, ...change })),
