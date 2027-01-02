@@ -43,6 +43,8 @@ const buildConnection = (accountEmail: string, status = "not_connected") => ({
   disconnectedAt: status === "disconnected" ? "2026-12-02T09:00:00.000Z" : null,
   reconnectReason: status === "reconnect_needed" ? "provider_revoked" : null,
   isDesignated: true,
+  isOwn: false,
+  ownerName: null,
   credentialRef: CREDENTIAL,
 });
 

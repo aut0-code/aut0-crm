@@ -14,7 +14,55 @@ const OMAR_ID = 102;
 const SALE_ID = 201;
 const SALE_USER_ID = "00000000-0000-4000-8000-000000000201";
 const RECEIVED_AT = "2026-01-05T10:00:00.000Z";
+const SUBJECT = "Pricing call";
 const REASON = "Omar confirmed by phone that he wrote it";
+const LABELS_BEFORE_PT =
+  "in out new old our my your his her their the am pm".split(" ");
+const SENSITIVE_SUBJECTS = [
+  "Room 12 Pt Synthetic Person",
+  "01/02/2027 Pt Synthetic Person",
+  "Inpatient name: Synthetic Person",
+  "Outpatient name: Synthetic Person",
+  "3pm Pt on file, full name: Synthetic Person",
+  "3pm Pt on file: Synthetic Person",
+  "Inpatient services rendered to Synthetic Person",
+  "Outpatient billing for Synthetic Person",
+  "3pmPt on file: Synthetic Person",
+  "3pm P.T. on file: Synthetic Person",
+  "3pm NEWPT on file: Synthetic Person",
+  "3pm newpt on file: Synthetic Person",
+  "Synthetic Person is our 3pm Pt",
+  "Re: Synthetic Person's outpatient billing",
+  "eClaim number 998877",
+];
+const SALES_SUBJECTS = [
+  SUBJECT,
+  "Demo at 3pm PT",
+  "Demo Tuesday 3:30 p.m. (PT)",
+  "Demo 15:30 PT on Tuesday",
+  "3pm PT demo",
+  "Call 3pm PT / 6pm ET",
+  "Fwd: RE: Demo at 3pm P.T.",
+  "Outpatient billing in 2027",
+  "Re: Inpatient and outpatient billing",
+  "Outpatient billing call at 3:30pm",
+  "Outpatient billing demo on 01/12/2027 at 3 p.m. PT",
+  "Intro call with your outpatient billing team",
+  "Pricing for claim reviews",
+  "eClaim reviews",
+  "Attempt 2: receipt for the ChatGPT script",
+  "ATTEMPT 2: RECEIPT FOR THE CHATGPT SCRIPT",
+  "CPT codes and prompt payment",
+  "Concept deck for your billing dept",
+  "PTO policy and PTAN setup",
+  "Our PTO policy",
+  "Pricing review on 12 Sept",
+  "NeoBank pricing for 2027",
+  "Subscription options for Q1",
+  "Description of our options",
+  "Herpetology clinic intro",
+  "a".repeat(200),
+];
 
 type Fields = {
   id?: string;
@@ -186,6 +234,40 @@ describe("an email that names no single person", () => {
     },
   );
 
+  it.each([
+    ["a line break", "Pricing\ncall"],
+    ["201 characters", "a".repeat(201)],
+    ["a patient name", "Patient name: Synthetic Person"],
+    ["a patient name joined to its label", "3pm OURPTSYNTHETIC Person"],
+    ["an unlabelled claim number", "The claim number is 998877"],
+  ])("refuses a held subject with %s", async (_case, subject) => {
+    await capture();
+
+    await expect(
+      database.query("update public.crm_match_queue set subject = $1", [
+        subject,
+      ]),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_match_queue_subject_check",
+    });
+  });
+
+  it("refuses a subject on a held meeting", async () => {
+    await capture();
+
+    await expect(
+      database.query(
+        `update public.crm_match_queue
+         set source = 'google_calendar', channel = 'meeting', source_url = null, subject = $1`,
+        [SUBJECT],
+      ),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_match_queue_subject_check",
+    });
+  });
+
   it("logs a direct unique reply for one person", async () => {
     const report = await capture({ from: JANE });
 
@@ -226,6 +308,110 @@ describe("an email that names no single person", () => {
     expect(await events()).toMatchObject([{ contact_id: JANE_ID }]);
     expect(await queueItems()).toEqual([]);
   });
+});
+
+describe("email subject rule", () => {
+  const isEmailSubject = async (subject: string) => {
+    const { rows } = await database.query<{ accepted: boolean }>(
+      "select crm_private.is_email_subject($1) as accepted",
+      [subject],
+    );
+    return rows[0].accepted;
+  };
+
+  it.each(SALES_SUBJECTS)("accepts %j", async (subject) => {
+    expect(await isEmailSubject(subject)).toBe(true);
+  });
+
+  it.each([
+    "3pm OURPTSynthetic Person",
+    "3pm ourptSynthetic Person",
+    "3pm OurPtSynthetic Person",
+    "Synthetic Person OURPTSYNTHETIC",
+    "Outpatient billing for April",
+    ...LABELS_BEFORE_PT.flatMap((label) => [
+      `3pm ${label}ptsynthetic Person`,
+      `3pm ${label.toUpperCase()}PTSYNTHETIC Person`,
+    ]),
+    ...SENSITIVE_SUBJECTS,
+    "Patient name: Synthetic Person",
+    "The claim number is 998877",
+    "Claim #998877",
+    "Pricing\ncall",
+    "Pricing\r\ncall",
+    "Pricing\u2028call",
+    "Pricing\u0007call",
+    "a".repeat(201),
+    " ",
+  ])("refuses %j", async (subject) => {
+    expect(await isEmailSubject(subject)).toBe(false);
+  });
+});
+
+describe("a subject on a logged activity", () => {
+  const setSubject = (channel: string, subject: string) =>
+    database.query(
+      "update public.crm_activity_events set channel = $1, subject = $2",
+      [channel, subject],
+    );
+
+  it("is stored for an email", async () => {
+    await capture({ from: JANE });
+
+    await setSubject("email", SUBJECT);
+
+    expect(await events()).toMatchObject([{ subject: SUBJECT }]);
+  });
+
+  it.each([
+    ["a channel other than email", "note", SUBJECT],
+    ["201 characters", "email", "a".repeat(201)],
+    ["a line break", "email", "Pricing\ncall"],
+    ["a sensitive summary detail", "email", "MRN 12345"],
+    ["a patient name", "email", "3pm OURPTSYNTHETIC Person"],
+    ["a claim number", "email", "The claim number is 998877"],
+  ])("is refused with %s", async (_case, channel, subject) => {
+    await capture({ from: JANE });
+
+    await expect(setSubject(channel, subject)).rejects.toMatchObject({
+      code: "23514",
+      constraint: "crm_activity_events_email_subject_check",
+    });
+  });
+});
+
+describe("a subject from a CRM member", () => {
+  it("is refused when logging an activity", async () => {
+    const logActivity = (fields: Record<string, unknown>) =>
+      asMember("select * from public.log_crm_activity($1::text::jsonb)", [
+        JSON.stringify({
+          source: "gmail",
+          source_event_id: "a".repeat(64),
+          channel: "email",
+          direction: "inbound",
+          occurred_at: RECEIVED_AT,
+          summary: "Received a sales email",
+          contact_id: OMAR_ID,
+          ...fields,
+        }),
+      ]);
+
+    await expect(logActivity({ subject: SUBJECT })).rejects.toMatchObject({
+      code: "22023",
+      hint: "crm_activity_invalid",
+    });
+
+    expect(await logActivity({})).toMatchObject({ replayed: false });
+  });
+
+  it.each(["crm_activity_events", "crm_match_queue"])(
+    "is refused as a direct write to %s",
+    async (table) => {
+      await expect(
+        asMember(`update public.${table} set subject = $1`, [SUBJECT]),
+      ).rejects.toMatchObject({ code: "42501" });
+    },
+  );
 });
 
 describe("resolving a held email", () => {
@@ -269,6 +455,26 @@ describe("resolving a held email", () => {
       },
     ]);
     expect(await deals()).toEqual([]);
+  });
+
+  it("copies the held subject onto the resolved event", async () => {
+    await capture();
+    await database.query("update public.crm_match_queue set subject = $1", [
+      SUBJECT,
+    ]);
+
+    await resolve({ contactId: OMAR_ID });
+
+    expect(await events()).toMatchObject([{ subject: SUBJECT }]);
+    expect(await queueItems()).toMatchObject([{ subject: SUBJECT }]);
+  });
+
+  it("leaves the event without a subject when the held one is null", async () => {
+    await capture();
+
+    await resolve({ contactId: OMAR_ID });
+
+    expect(await events()).toMatchObject([{ subject: null }]);
   });
 
   it("keeps the first resolution on a repeat, a different target and a mailbox replay", async () => {

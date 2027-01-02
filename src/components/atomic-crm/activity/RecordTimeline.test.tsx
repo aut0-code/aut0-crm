@@ -100,6 +100,7 @@ const buildEntry = (
   direction: "inbound",
   summary: null,
   interest: null,
+  outcome: null,
   source_url: null,
   note_id: null,
   draft_id: null,

@@ -30,6 +30,7 @@ import { getIsInitialized } from "./authProvider";
 import { applyCompanyVendorFilter } from "./companyVendorFilter";
 import { rememberSender } from "./currentSession";
 import { applyDealSideFilter } from "./dealSideFilter";
+import { logContactActivity } from "./log-contact-activity";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
 import { searchDealCategories } from "./searchDealCategories";
@@ -346,6 +347,7 @@ const getDataProviderWithCustomMethods = () => {
 
       return data;
     },
+    logContactActivity,
     async getConfiguration(): Promise<ConfigurationContextValue> {
       const { data } = await baseDataProvider.getOne("configuration", {
         id: 1,

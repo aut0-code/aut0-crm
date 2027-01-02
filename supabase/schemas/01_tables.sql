@@ -292,6 +292,49 @@ as $$
     );
 $$;
 
+-- A pattern cannot tell a name from other words, so a subject that mentions a patient or "PT" may hold
+-- only the words below, on both sides of it. "Patient" must be part of an inpatient or outpatient business
+-- term, and "PT" must follow a time. April and May are also names, so a month needs a number.
+create or replace function crm_private.is_email_subject(p_subject text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select length(p_subject) <= 200
+    and p_subject !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
+    and crm_private.is_sales_summary(p_subject)
+    and (
+      -- "PT" is a mention on its own, at either end of a word that is not one of those listed, after a label
+      -- joined to it in any case, as in "ourptjane", and where a capital letter starts it, as in "OurPtJane".
+      not (
+        p_subject ~* 'patient|name\s*[:#=]|(?<![a-z])(in|out)?p[\s._/-]{0,2}t(s|s?names?)?(?![a-z])|\d\s?[ap]\.?m\.?p[\s._/-]{0,2}ts?(?![a-z])'
+        or p_subject ~* '(?<![a-z])(?!(accept|except|concept|intercept|receipt|rcpt|(java|type|tran|manu|post)?script|attempt|prompt|exempt|preempt|adopt|adapt|opt|apt|appt|dept|sept|cpt|ppt|(chat)?gpt|kept|excerpt|interrupt|disrupt|corrupt|bankrupt|abrupt|encrypt|decrypt|egypt)s?(?![a-z]))[a-z]+p([._/-]\s?)?t(s|s?names?)?(?![a-z])'
+        or p_subject ~* '(?<![a-z])(?!pt(o|a|an|p|sd|osis)(?![a-z]))(in|out|new|old|our|my|your|his|her|their|the|[ap]m)?pt[a-z]'
+        or p_subject ~ 'Pts?(?![a-z])|(?<![A-Z])PT[A-Z][a-z]'
+      )
+      or exists (
+        select 1
+        from (values (
+          '[\s().,;!?/|&+-]',
+          'billing|coding|services?|clinics?|facilit(y|ies)|practices?|centers?|departments?|programs?|rates?|pricing|revenue|reimbursements?',
+          'and|or|on|at|in|for|of|the|to|with|about|our|your|today|tomorrow|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day|(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,4}|\d{1,2}(:[0-5]\d)?\s?[ap]\.?m|\d{1,2}:[0-5]\d|\d{1,4}|q[1-4]|[ecmp][sd]t|[ecm]t|utc|gmt|intro|demo|call|meeting|webinar|invite|invitation|reminder|follow|up|review|update|sales|team'
+        )) as safe(separator, term, word)
+        cross join lateral (values (
+          '((in|out)patients?(\s+(and|or)\s+(in|out)patients?)?\s+(' || safe.term || ')|(\d{1,2}(:[0-5]\d)?\s?[ap]\.?m\.?|\d{1,2}:[0-5]\d)[\s(]{0,2}p\.?t|' || safe.term || '|' || safe.word || ')'
+        )) as allowed(phrase)
+        where p_subject ~* (
+          '^(\s*(re|fwd?)\s*:)*' || safe.separator || '*' || allowed.phrase
+          || '(' || safe.separator || '+' || allowed.phrase || ')*' || safe.separator || '*$'
+        )
+      )
+    )
+    and not (
+      p_subject ~* 'claim|clm|dispute|appeal|arbitration|denial|(?<![a-z])e?(i\.?d\.?r|e\.?o\.?b)|(i\.?d\.?r|e\.?o\.?b)s?(?![a-z])'
+      and p_subject ~ '\d'
+    );
+$$;
+
 create table public.crm_activity_events (
   id bigint generated always as identity primary key,
   source text not null
@@ -338,6 +381,9 @@ create table public.crm_activity_events (
       or (channel = 'call' and outcome in ('spoke', 'left_message', 'no_answer', 'wrong_number'))
       or (channel = 'meeting' and outcome in ('went_well', 'no_decision', 'did_not_show'))
     ),
+  subject text
+    constraint crm_activity_events_email_subject_check
+    check (subject is null or (channel = 'email' and crm_private.is_email_subject(subject))),
   constraint crm_activity_events_interest_source_check
     check (interest is null or direction = 'inbound' or channel in ('call', 'meeting')),
   constraint crm_activity_events_subject_check check (num_nonnulls(contact_id, company_id) > 0),
@@ -744,6 +790,9 @@ create table public.crm_match_queue (
   resolved_by_user_id uuid,
   resolved_by_sales_id bigint,
   resolved_at timestamptz,
+  subject text
+    constraint crm_match_queue_subject_check
+    check (subject is null or (channel = 'email' and crm_private.is_email_subject(subject))),
   constraint crm_match_queue_source_event_key
     unique nulls not distinct (fixture_run_id, source, source_event_id),
   constraint crm_match_queue_resolution_check check (

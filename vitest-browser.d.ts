@@ -12,5 +12,6 @@ declare module "vitest/internal/browser" {
     resetHeldReplies(
       replies: { sourceEventId: string; summary: string }[],
     ): Promise<void>;
+    holdMeeting(summary: string): Promise<void>;
   }
 }

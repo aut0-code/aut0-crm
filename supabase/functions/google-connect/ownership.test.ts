@@ -133,6 +133,7 @@ type Row = Record<string, unknown>;
 const simulated = createTestGoogleProvider(() => NOW);
 const provider = {
   exchangeCode: vi.fn(simulated.exchangeCode),
+  refreshGrant: vi.fn(simulated.refreshGrant),
   revokeGrant: vi.fn(simulated.revokeGrant),
   readWithGrant: vi.fn(simulated.readWithGrant),
 } satisfies GoogleOAuthProvider;
@@ -235,7 +236,7 @@ beforeAll(async () => {
   serve = google.createGoogleConnectHandler({
     getEnv: (name) => env[name],
     store: google.createVaultConsentStore(),
-    providers: { disabled: provider, test: provider },
+    providers: { disabled: provider, test: provider, live: provider },
     now: () => NOW,
   });
   for (const { id, email, metadata = {} } of MEMBERS) {
