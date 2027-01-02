@@ -1,15 +1,22 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Papa from "papaparse";
+import { z } from "zod";
+import { ledgerSchema } from "../acceptance/ledger.ts";
 import { digestExports } from "./apply.ts";
-import type { OwnerApprovalBinding } from "./operatorApproval.ts";
+import type {
+  OperatorTarget,
+  OwnerApprovalBinding,
+} from "./operatorApproval.ts";
 import { parseExports } from "./parse.ts";
 import {
   type Connection,
   digestDecisions,
   type ExpectedCounts,
+  hasOpenTransaction,
   KNOWN_RECORDS,
   previewImport,
   type RecordScope,
@@ -473,4 +480,380 @@ export const assertPreviewReadyForApply = (
     decisionDigest: digests.decisionDigest,
     previewDigest,
   };
+};
+
+/** `code` is a code of a gate or a SQLSTATE. `names` holds field or variable names, never values. */
+export class OperatorGateError extends Error {
+  readonly code: string;
+  readonly names: readonly string[];
+
+  constructor(code: string, names: readonly string[] = []) {
+    const list = names.length > 0 ? ` (${names.join(", ")})` : "";
+    super(`The operator gate was refused: ${code}${list}`);
+    this.name = "OperatorGateError";
+    this.code = code;
+    this.names = names;
+  }
+}
+
+type Env = Readonly<Record<string, string | undefined>>;
+type Release = { revision: string; target: OperatorTarget };
+type Freshness = { now: Date; maxAgeMs?: number };
+
+const DAY_MS = 86_400_000;
+const RELEASE_TIMEOUT_MS = 30_000;
+const SCORECARD = path.join(import.meta.dirname, "../acceptance/scorecard.ts");
+
+const NAME = z.string().regex(/^\S{1,255}$/);
+const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
+const COMMIT = z.string().regex(/^[0-9a-f]{40}$/);
+const TIME = z.iso.datetime();
+
+const TARGET = z.strictObject({
+  environment: z.enum(["local_synthetic", "staging", "production"]),
+  projectRef: NAME,
+  databaseHost: NAME,
+  databaseName: NAME,
+}) satisfies z.ZodType<OperatorTarget>;
+
+const OPERATOR_ENTRY = z.strictObject({
+  actorType: z.literal("human"),
+  actorId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$/),
+  channel: z.literal("operator_cli"),
+  interactiveConfirmation: z.literal(true),
+});
+
+const CLEARED_RUN = z.strictObject({
+  runId: NAME,
+  status: z.enum(["cleared", "already_clear"]),
+  digest: SHA256,
+  correlationId: z.uuid(),
+  remaining: z.int().nonnegative(),
+});
+
+const CLEANUP_EVIDENCE = z.strictObject({
+  version: z.literal(1),
+  revision: COMMIT,
+  target: TARGET,
+  verifiedAt: TIME,
+  runs: z
+    .array(CLEARED_RUN)
+    .nonempty()
+    .refine(
+      (runs) => new Set(runs.map((run) => run.runId)).size === runs.length,
+    ),
+});
+
+const RESTORE_TEST = z.strictObject({
+  status: z.literal("verified"),
+  restoredAt: TIME,
+  destination: z.strictObject({ projectRef: NAME, databaseName: NAME }),
+});
+
+const PLATFORM_BACKUP = z.strictObject({
+  version: z.literal(1),
+  backupId: NAME,
+  provider: NAME,
+  target: TARGET,
+  revision: COMMIT,
+  createdAt: TIME,
+  digest: SHA256,
+  restoreTest: z.unknown().optional(),
+});
+
+const refuseIf = (
+  isRefused: boolean,
+  code: string,
+  names: readonly string[] = [],
+) => {
+  if (isRefused) throw new OperatorGateError(code, names);
+};
+
+const refuseListed = (code: string, names: readonly string[]) =>
+  refuseIf(names.length > 0, code, names);
+
+/** Zod's messages can quote a rejected key, so a refusal keeps only the path of each issue. */
+const parseInput = <T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  code: string,
+  root: string,
+): T => {
+  const { success, data, error } = schema.safeParse(value);
+  if (success) return data;
+  const paths = error.issues.map((issue) => [root, ...issue.path].join("."));
+  throw new OperatorGateError(code, [...new Set(paths)]);
+};
+
+const listTargetDifferences = (a: OperatorTarget, b: OperatorTarget) =>
+  TARGET.keyof().options.filter((field) => a[field] !== b[field]);
+
+const assertSameRelease = (
+  evidence: Release,
+  { revision, target }: Release,
+  code: string,
+  root: string,
+) => {
+  const fields = listTargetDifferences(evidence.target, target);
+  refuseListed(code, [
+    ...(evidence.revision === revision ? [] : [`${root}.revision`]),
+    ...fields.map((field) => `${root}.target.${field}`),
+  ]);
+};
+
+/** False for an invalid time or limit too, because every comparison with NaN is false. */
+const isFresh = (time: string, { now, maxAgeMs = DAY_MS }: Freshness) => {
+  const age = now.getTime() - Date.parse(time);
+  return age >= 0 && age <= Math.min(maxAgeMs, DAY_MS);
+};
+
+const AUTOMATION_MARKER =
+  /^(CI|GITHUB_ACTIONS|GITLAB_CI|BUILDKITE|JENKINS_URL|VERCEL|NETLIFY|AWS_LAMBDA_FUNCTION_NAME|DENO_DEPLOYMENT_ID|CLAUDECODE|CURSOR_AGENT|ORCH_JOB_ID|CODEX_.*)$/;
+
+/**
+ * Throws unless a person confirmed this run at the operator CLI. Any value of an automation or agent
+ * variable refuses, `CI=false` too.
+ */
+export const assertOperatorEntry = (
+  entry: unknown,
+  env: Env = process.env,
+): void => {
+  const code = "non_operator_entry";
+  parseInput(OPERATOR_ENTRY, entry, code, "entry");
+  refuseListed(
+    code,
+    Object.keys(env).filter(
+      (name) => env[name] && AUTOMATION_MARKER.test(name),
+    ),
+  );
+};
+
+type Selection = { host?: string; project?: string; isAmbiguous?: boolean };
+
+const AMBIGUOUS: Selection = { isAmbiguous: true };
+
+// The narrow form of `PLAIN_URL` in reconcile.ts, because libpq and URL parsers disagree on where a host ends.
+const PLAIN_URL =
+  /^([a-z]+):\/\/(?:([^\s/?#@\\]*)@)?([\w.-]+|\[[\da-f:]+\])(?::\d+)?(?:\/[\w./~-]*)?(?:\?(?:(?:sslmode|connect_timeout|application_name)=[\w.-]*(?:&|$))*)?$/i;
+const CONNINFO_HOST = /\b(host(addr)?|service)\s*=/i;
+const DATABASE_VARIABLE = /SUPABASE|DATABASE|POSTGRES|^PG|^(DB|SB)_/;
+// Every project of a region shares this host. Only the user, `<role>.<project>`, tells them apart.
+const POOLER_HOST = /\.pooler\.supabase\.com$/;
+
+const readUrl = (url: string): Selection => {
+  const [, scheme, user = "", urlHost] = PLAIN_URL.exec(url) ?? [];
+  if (urlHost === undefined) return AMBIGUOUS;
+  const host = urlHost.toLowerCase().replace(/^\[|\]$/g, "");
+  const api = /^([a-z0-9]+)\.supabase\.co$/.exec(host);
+  if (/^https?$/i.test(scheme) && api) return { project: api[1] };
+  if (!POOLER_HOST.test(host)) return { host };
+  const project = /^[^:]*\.([a-z0-9]+)(?::|$)/.exec(user)?.[1];
+  return project === undefined ? AMBIGUOUS : { host, project };
+};
+
+const readHost = (value: string): Selection => {
+  const host = value.toLowerCase();
+  return /[\s,]/.test(host) || POOLER_HOST.test(host) ? AMBIGUOUS : { host };
+};
+
+const readSelection = (name: string, value: string): Selection => {
+  if (/^PGSERVICE(FILE)?$/.test(name)) return AMBIGUOUS;
+  if (CONNINFO_HOST.test(value)) return AMBIGUOUS;
+  if (/^\s*postgres[^:]*:\/\//i.test(value)) return readUrl(value);
+  if (!DATABASE_VARIABLE.test(name)) return {};
+  if (/^SUPABASE_PROJECT_(REF|ID)$/.test(name)) return { project: value };
+  if (/UR[LI]$/.test(name) || value.includes("://")) return readUrl(value);
+  return /HOST(ADDR|NAME)?$/.test(name) ? readHost(value) : {};
+};
+
+const assertEnvSelectsTarget = (env: Env, target: OperatorTarget) => {
+  const selections = Object.entries(env).flatMap(([name, value]) =>
+    value ? [{ name, ...readSelection(name, value) }] : [],
+  );
+  const listNames = (isListed: (selection: Selection) => boolean) =>
+    selections.filter(isListed).map(({ name }) => name);
+  const assertOnly = (key: "host" | "project", wanted: string) => {
+    const values = new Set(selections.flatMap((item) => item[key] ?? []));
+    const isSplit = values.size > 1;
+    refuseListed(
+      isSplit ? "target_ambiguous" : "target_mismatch",
+      listNames(
+        ({ [key]: value }) =>
+          value !== undefined && (isSplit || value !== wanted),
+      ),
+    );
+  };
+  refuseListed(
+    "target_ambiguous",
+    listNames(({ isAmbiguous }) => isAmbiguous === true),
+  );
+  assertOnly("host", target.databaseHost.toLowerCase());
+  assertOnly("project", target.projectRef);
+};
+
+/** A driver's error can hold the query, the row or the server address. Only its SQLSTATE is kept. */
+const withoutErrorDetails = (connection: Connection): Connection => ({
+  query: async (sql, params) => {
+    try {
+      return await connection.query(sql, params);
+    } catch (error) {
+      const code = String((error as { code?: unknown } | null)?.code);
+      const isSqlState = /^[0-9A-Z]{5}$/.test(code);
+      throw new OperatorGateError(isSqlState ? code : "query_failed");
+    }
+  },
+});
+
+const readOnly = async <T>(
+  connection: Connection,
+  run: (connection: Connection) => Promise<T>,
+): Promise<T> => {
+  const reader = withoutErrorDetails(connection);
+  refuseIf(await hasOpenTransaction(reader), "open_transaction");
+  await reader.query("begin transaction read only");
+  try {
+    await reader.query("set local row_security = off");
+    return await run(reader);
+  } finally {
+    await reader.query("rollback");
+  }
+};
+
+/**
+ * Returns the declared target. Throws unless it is the expected one, every database variable in `env`
+ * selects it and `connection` is open on a database of its name.
+ * The gate cannot see the server behind `connection`, and a target names no port. The caller must open
+ * the connection to the declared target.
+ */
+export const assertUnambiguousTarget = async ({
+  declared,
+  expected,
+  connection,
+  env = process.env,
+}: {
+  declared: unknown;
+  expected: unknown;
+  connection: Connection;
+  env?: Env;
+}): Promise<OperatorTarget> => {
+  const target = parseInput(TARGET, declared, "target_missing", "declared");
+  const approved = parseInput(TARGET, expected, "target_missing", "expected");
+  refuseListed("target_mismatch", listTargetDifferences(target, approved));
+  assertEnvSelectsTarget(env, target);
+  const { rows } = await readOnly(connection, (reader) =>
+    reader.query("select current_database() as name"),
+  );
+  const isConnected = rows[0]?.name === target.databaseName;
+  refuseIf(!isConnected, "target_mismatch", ["databaseName"]);
+  return target;
+};
+
+/**
+ * Throws unless the `release` gate of the acceptance scorecard accepts the ledger and the ledger is about
+ * `revision`. The scorecard itself decides, in a process that gets none of the operator's environment.
+ */
+export const assertReleaseEvidence = ({
+  ledger,
+  revision,
+}: {
+  ledger: unknown;
+  revision: string;
+}): void => {
+  const invalid = "release_evidence_invalid";
+  const parsed = parseInput(ledgerSchema, ledger, invalid, "ledger");
+  refuseIf(parsed.release.revision !== revision, "release_revision_mismatch", [
+    "ledger.release.revision",
+  ]);
+  const directory = mkdtempSync(path.join(tmpdir(), "operator-release-"));
+  try {
+    const file = path.join(directory, "ledger.json");
+    writeFileSync(file, JSON.stringify(parsed), { mode: 0o600 });
+    const { status, stdout } = spawnSync(
+      process.execPath,
+      [SCORECARD, "release", file],
+      {
+        env: {},
+        encoding: "utf8",
+        maxBuffer: Infinity,
+        timeout: RELEASE_TIMEOUT_MS,
+      },
+    );
+    refuseIf(status === 3, "release_evidence_incomplete");
+    // A Node without `import.meta.main` exits with 0 and never runs the scorecard.
+    const isAccepted = status === 0 && /^result=PASS$/m.test(stdout);
+    refuseIf(!isAccepted, "release_check_failed");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+};
+
+/**
+ * Throws unless recent evidence for this release and target shows that no fixture run left a record.
+ * `maxAgeMs` can only shorten the limit of a day.
+ */
+export const assertCleanupEvidence = ({
+  evidence,
+  ...expected
+}: { evidence: unknown } & Release & Freshness): { verifiedAt: string } => {
+  const isMissing = evidence === undefined || evidence === null;
+  refuseIf(isMissing, "cleanup_evidence_missing");
+  const invalid = "cleanup_evidence_invalid";
+  const cleanup = parseInput(CLEANUP_EVIDENCE, evidence, invalid, "evidence");
+  assertSameRelease(cleanup, expected, invalid, "evidence");
+  const { verifiedAt, runs } = cleanup;
+  const isFuture = Date.parse(verifiedAt) > expected.now.getTime();
+  refuseIf(isFuture, invalid, ["evidence.verifiedAt"]);
+  refuseListed(
+    "cleanup_incomplete",
+    runs.flatMap(({ remaining }, index) =>
+      remaining > 0 ? [`evidence.runs.${index}.remaining`] : [],
+    ),
+  );
+  refuseIf(!isFresh(verifiedAt, expected), "cleanup_evidence_stale", [
+    "evidence.verifiedAt",
+  ]);
+  return { verifiedAt };
+};
+
+/**
+ * Throws unless a recent platform backup of the cleaned target was restored into another project.
+ * Returns the backup part of the owner approval. Its digest covers the whole record, so the owner vouches
+ * for the restore test too. The gate itself cannot see whether the backup exists.
+ * `maxAgeMs` can only shorten the limit of a day.
+ */
+export const assertRestorableBackup = ({
+  backup,
+  cleanupVerifiedAt,
+  ...expected
+}: {
+  backup: unknown;
+  cleanupVerifiedAt: string;
+} & Release &
+  Freshness): Pick<OwnerApprovalBinding, "backupId" | "backupDigest"> => {
+  refuseIf(backup === undefined || backup === null, "backup_missing");
+  const parsed = parseInput(
+    PLATFORM_BACKUP,
+    backup,
+    "backup_invalid",
+    "backup",
+  );
+  assertSameRelease(parsed, expected, "backup_target_mismatch", "backup");
+  const { backupId, createdAt } = parsed;
+  refuseIf(!isFresh(createdAt, expected), "backup_stale", ["backup.createdAt"]);
+  const isCleaned = Date.parse(createdAt) >= Date.parse(cleanupVerifiedAt);
+  refuseIf(!isCleaned, "backup_before_cleanup", ["backup.createdAt"]);
+
+  const unverified = "backup_unverified_restore";
+  const root = "backup.restoreTest";
+  const test = parseInput(RESTORE_TEST, parsed.restoreTest, unverified, root);
+  const restoredAt = Date.parse(test.restoredAt);
+  const isAfterBackup =
+    restoredAt >= Date.parse(createdAt) && restoredAt <= expected.now.getTime();
+  refuseIf(!isAfterBackup, unverified, [`${root}.restoredAt`]);
+  const isOverTarget =
+    test.destination.projectRef === expected.target.projectRef;
+  refuseIf(isOverTarget, unverified, [`${root}.destination.projectRef`]);
+
+  const backupDigest = digestJson("aut0-platform-backup-v1", parsed);
+  return { backupId, backupDigest };
 };
