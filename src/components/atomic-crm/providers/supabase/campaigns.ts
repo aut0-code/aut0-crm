@@ -321,3 +321,199 @@ export const fetchCampaign = async (
     messages,
   };
 };
+
+export const CAMPAIGN_MAX_PEOPLE = 1000;
+
+export const CAMPAIGN_EXCLUSION_REASONS = [
+  "do_not_contact",
+  "no_direct_address",
+  "shared_address",
+  "contacted_recently",
+  "in_running_campaign",
+  "closed_deal",
+  "duplicate_address",
+] as const;
+
+export type CampaignExclusionReason =
+  (typeof CAMPAIGN_EXCLUSION_REASONS)[number];
+
+export type CampaignExcludedCounts = Record<CampaignExclusionReason, number>;
+
+export type CampaignAudiencePreview = {
+  included: { contactId: Identifier; chosenAddress: string }[];
+  excluded: { contactId: Identifier; reason: CampaignExclusionReason }[];
+  excludedCounts: CampaignExcludedCounts;
+};
+
+export type BuiltCampaignPeople = {
+  included: {
+    personId: Identifier;
+    contactId: Identifier;
+    chosenAddress: string;
+    assignedAccountId: string | null;
+  }[];
+  excludedCounts: CampaignExcludedCounts;
+};
+
+type CampaignChanges = {
+  name?: string;
+  audienceFilter?: Record<string, unknown>;
+  /** Replaces the campaign's people, which also deletes the messages written for them. */
+  contactIds?: Identifier[];
+};
+
+export type SaveCampaignInput = CampaignChanges &
+  (
+    | { id: Identifier; version: string; requestKey?: undefined }
+    | { id?: undefined; version?: undefined; requestKey: string }
+  );
+
+export type SavedCampaignResult = {
+  campaignId: Identifier;
+  /** An earlier try with this request key already saved other content, which is kept. */
+  isConflict: boolean;
+};
+
+export type CampaignAudienceState = {
+  contacts: Record<string, unknown>;
+  selectedContactIds: number[] | null;
+  /** Envelope keys that this version of the app does not know. */
+  extra: Record<string, unknown>;
+};
+
+const AUDIENCE_FILTER_VERSION = 1;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const readContactIds = (values: unknown[]): number[] => [
+  ...new Set(
+    values.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0),
+  ),
+];
+
+/** Agents and seeds save a bare contact filter, without the envelope. */
+export const readAudienceFilter = (raw: unknown): CampaignAudienceState => {
+  const filter = isRecord(raw) ? raw : {};
+  if (filter.v !== AUDIENCE_FILTER_VERSION) {
+    return { contacts: filter, selectedContactIds: null, extra: {} };
+  }
+  const { v: _version, contacts, selectedContactIds, ...extra } = filter;
+  return {
+    contacts: isRecord(contacts) ? contacts : {},
+    selectedContactIds: Array.isArray(selectedContactIds)
+      ? readContactIds(selectedContactIds)
+      : null,
+    extra,
+  };
+};
+
+export const writeAudienceFilter = ({
+  contacts,
+  selectedContactIds,
+  extra,
+}: CampaignAudienceState): Record<string, unknown> => ({
+  ...extra,
+  v: AUDIENCE_FILTER_VERSION,
+  contacts,
+  ...(selectedContactIds && { selectedContactIds }),
+});
+
+const callCampaignFunction = async <Result>(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Result> => {
+  const { data, error, status } = await getSupabaseClient().rpc(name, args);
+  if (error) throw new HttpError(error.message, status, error);
+  return data as Result;
+};
+
+export const previewCampaignPeople = async (
+  contactIds: Identifier[],
+  campaignId?: Identifier,
+): Promise<CampaignAudiencePreview> => {
+  const preview = await callCampaignFunction<{
+    included: { contact_id: Identifier; chosen_address: string }[];
+    excluded: { contact_id: Identifier; reason: CampaignExclusionReason }[];
+    excluded_counts: CampaignExcludedCounts;
+  }>("preview_campaign_people", {
+    p_contact_ids: contactIds,
+    p_campaign_id: campaignId,
+  });
+  return {
+    included: preview.included.map(({ contact_id, chosen_address }) => ({
+      contactId: contact_id,
+      chosenAddress: chosen_address,
+    })),
+    excluded: preview.excluded.map(({ contact_id, reason }) => ({
+      contactId: contact_id,
+      reason,
+    })),
+    excludedCounts: preview.excluded_counts,
+  };
+};
+
+/** Saves everything or nothing. A change needs the version it is based on. */
+export const saveCampaign = async ({
+  id,
+  name,
+  audienceFilter,
+  contactIds,
+  version,
+  requestKey,
+}: SaveCampaignInput): Promise<SavedCampaignResult> => {
+  const saved = await callCampaignFunction<{
+    campaign_id: Identifier;
+    is_conflict: boolean;
+  }>("save_campaign_draft", {
+    p_campaign: { id, name, audience_filter: audienceFilter },
+    p_contact_ids: contactIds,
+    p_expected_version: version,
+    p_request_key: requestKey,
+  });
+  return { campaignId: saved.campaign_id, isConflict: saved.is_conflict };
+};
+
+/** Replaces the campaign's people, which also deletes the messages written for them. */
+export const buildCampaignPeople = async (
+  campaignId: Identifier,
+  contactIds: Identifier[],
+): Promise<BuiltCampaignPeople> => {
+  const built = await callCampaignFunction<{
+    included: {
+      person_id: Identifier;
+      contact_id: Identifier;
+      chosen_address: string;
+      assigned_account_id: string | null;
+    }[];
+    excluded: CampaignExcludedCounts;
+  }>("build_campaign_people", {
+    p_campaign_id: campaignId,
+    p_contact_ids: contactIds,
+  });
+  return {
+    included: built.included.map((person) => ({
+      personId: person.person_id,
+      contactId: person.contact_id,
+      chosenAddress: person.chosen_address,
+      assignedAccountId: person.assigned_account_id,
+    })),
+    excludedCounts: built.excluded,
+  };
+};
+
+const CAMPAIGN_ERROR_KEYS: Record<string, string> = {
+  crm_campaign_not_found: "not_found",
+  crm_campaign_version_stale: "stale",
+  crm_campaign_limit_exceeded: "limit",
+  crm_campaign_status_invalid: "status",
+  crm_campaign_account_invalid: "account",
+  crm_campaign_agent_forbidden: "agent",
+  crm_campaign_owner_required: "owner",
+  crm_campaign_invalid: "invalid",
+};
+
+export const getCampaignErrorKey = (error: unknown): string => {
+  const hint = error instanceof HttpError ? error.body?.hint : undefined;
+  return `crm.campaigns.errors.${CAMPAIGN_ERROR_KEYS[hint] ?? "save"}`;
+};

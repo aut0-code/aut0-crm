@@ -3,6 +3,7 @@ import { parse } from "papaparse";
 import { render } from "vitest-browser-react";
 import { page } from "vitest/browser";
 
+import { config } from "../root/config";
 import type { Contact } from "../types";
 import {
   AdminAccountManagerFilter,
@@ -608,6 +609,32 @@ describe("ContactList", () => {
 
     await expect.element(screen.getByRole("toolbar")).not.toBeInTheDocument();
     expect(readSelection(screen)).toEqual([]);
+  });
+
+  it("starts a campaign with the selected contacts, where campaigns exist", async () => {
+    const startLink = page.getByRole("link", { name: "Start a campaign" });
+    const withoutCampaigns = await render(<SelectableContacts />);
+    await selectContact(withoutCampaigns, "Contact 2");
+    await expect.element(page.getByRole("toolbar")).toBeVisible();
+    await expect.element(startLink).not.toBeInTheDocument();
+    await withoutCampaigns.unmount();
+    config.supabaseUrl = "http://crm.invalid";
+    onTestFinished(() => {
+      config.supabaseUrl = undefined;
+    });
+    const screen = await render(<SelectableContacts />);
+    await selectContact(screen, "Contact 2");
+    await selectContact(screen, "Contact 4");
+
+    await startLink.click();
+
+    await expect
+      .element(screen.getByLabelText("Address path"))
+      .toHaveTextContent("/campaigns/create");
+    await expect
+      .element(screen.getByLabelText("Address search"))
+      .toHaveTextContent("?contacts=2,4");
+    await expect.element(screen.getByText("2 selected contacts")).toBeVisible();
   });
 
   it("keeps the selection bar inside a screen shorter than the list", async () => {

@@ -33,6 +33,7 @@ const en = {
       "Actions for %{smart_count} selected contact |||| Actions for %{smart_count} selected contacts",
     count: "%{smart_count} selected",
     clear: "Clear selection",
+    start_campaign: "Start a campaign",
   },
   no_match_description: "Remove a filter to see more people.",
   totals: {
@@ -224,6 +225,7 @@ const fr = {
       "Actions pour %{smart_count} contact sélectionné |||| Actions pour %{smart_count} contacts sélectionnés",
     count: "%{smart_count} sélectionné |||| %{smart_count} sélectionnés",
     clear: "Effacer la sélection",
+    start_campaign: "Lancer une campagne",
   },
   no_match_description: "Retirez un filtre pour voir plus de personnes.",
   totals: {

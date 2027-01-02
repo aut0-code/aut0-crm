@@ -1,12 +1,14 @@
-import { Trash2, X } from "lucide-react";
+import { Send, Trash2, X } from "lucide-react";
 import { useGetList, useListContext, useTranslate } from "ra-core";
+import { Link } from "react-router";
 
 import { BulkDeleteButton } from "@/components/admin/bulk-delete-button";
 import { BulkExportButton } from "@/components/admin/bulk-export-button";
 import { SelectAllButton } from "@/components/admin/select-all-button";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { isSupabaseBackend } from "../companies/useAccountLinks";
 import type { Contact } from "../types";
 import { BulkAssignButton, BulkAssignFailure } from "./BulkAssignButton";
 import { BulkTagButton } from "./BulkTagButton";
@@ -14,6 +16,9 @@ import { type BulkAssign, useBulkAssign } from "./useBulkAssign";
 
 const SELECTION_BUTTON =
   "h-9 gap-[7px] border-white/35 bg-transparent px-3.5 text-white hover:bg-white/10 focus-visible:outline-white aria-expanded:bg-white/10";
+
+// A longer address can exceed what browsers and servers accept.
+const MAX_IDS_IN_ADDRESS = 200;
 
 const useCanSelectMore = () => {
   const {
@@ -74,6 +79,7 @@ const SelectedContactsBar = ({ bulkAssign }: { bulkAssign: BulkAssign }) => {
         assignSelection={bulkAssign.assignSelection}
         isAssigning={bulkAssign.isAssigning}
       />
+      {isSupabaseBackend() && <StartCampaignLink />}
       <BulkExportButton className={SELECTION_BUTTON} />
       <BulkDeleteButton className={SELECTION_BUTTON} icon={<Trash2 />} />
       <Button
@@ -92,5 +98,24 @@ const SelectedContactsBar = ({ bulkAssign }: { bulkAssign: BulkAssign }) => {
         isAssigning={bulkAssign.isAssigning}
       />
     </div>
+  );
+};
+
+const StartCampaignLink = () => {
+  const translate = useTranslate();
+  const { selectedIds } = useListContext<Contact>();
+  const isShort = selectedIds.length <= MAX_IDS_IN_ADDRESS;
+  return (
+    <Link
+      to={{
+        pathname: "/campaigns/create",
+        search: isShort ? `?contacts=${selectedIds.join(",")}` : "",
+      }}
+      state={isShort ? undefined : { selectedContactIds: selectedIds }}
+      className={cn(buttonVariants({ variant: "outline" }), SELECTION_BUTTON)}
+    >
+      <Send />
+      {translate("crm.contacts.selection.start_campaign")}
+    </Link>
   );
 };
