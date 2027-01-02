@@ -161,6 +161,8 @@ describe("contact activity composer", () => {
     PATIENT_TEXT,
     "Patient Pat Sample, born 01/02/1990",
     "Patient Pat Sample (01/02/2001)",
+    "Patient Pat Sample (01/02/2025)",
+    "Patient Pat Sample (01/02/2026)",
     "Patient Pat Sample D.O.B. 01/02/2001",
   ])(
     "refuses patient details, keeps the text and names what to leave out: %s",
