@@ -8,6 +8,7 @@ import {
   buildContact,
   buildDeal,
   buildDealWithRequiredFieldsOnly,
+  buildFile,
   createCrmDb,
   StoryWrapper,
 } from "@/test/StoryWrapper";
@@ -630,7 +631,9 @@ describe("CompanyShow right column", () => {
     await expect
       .element(screen.getByRole("button", { name: "Affaires 1" }))
       .toBeVisible();
-    await expectText("tabs").toBe("Vue d'ensembleContacts 0Affaires 1Activité");
+    await expectText("tabs").toBe(
+      "Vue d'ensembleContacts 0Affaires 1ActivitéFichiers 0",
+    );
   });
 
   it.each([768, 1024, 1440, 1920])(
@@ -1077,6 +1080,7 @@ describe("CompanyShow account roster and billing links", () => {
         { contact_id: manager.id, company_id: GROUP, role: "rcm_manager" },
       ],
       rcm_practice_links: [],
+      crm_files: [],
     };
     writes = [];
     failingTable = null;
@@ -1456,7 +1460,13 @@ describe("CompanyShow account roster and billing links", () => {
       },
     );
 
-    it("labels the four tabs with counts and opens each", async () => {
+    it("labels the five tabs with counts and opens each", async () => {
+      tables.crm_files = [
+        {
+          ...buildFile({ id: 1, company_id: SUMMIT, name: "Pilot agreement" }),
+        },
+        { ...buildFile({ id: 2, company_id: GROUP }) },
+      ];
       const Location = () => <output>{useLocation().pathname}</output>;
       const screen = await renderPage(showPath, {
         data: { companies: [summit], contacts: people, deals },
@@ -1482,7 +1492,7 @@ describe("CompanyShow account roster and billing links", () => {
 
       await expect
         .poll(() => region("tabs") && tabs().map(({ innerText }) => innerText))
-        .toEqual(["Overview", "Contacts 4", "Deals 2", "Activity"]);
+        .toEqual(["Overview", "Contacts 4", "Deals 2", "Activity", "Files 1"]);
       expect(currentTab()).toEqual(["Overview"]);
       expect(region("header").nextElementSibling).toBe(region("tabs"));
       expect(region("details")).not.toBeNull();
@@ -1504,6 +1514,15 @@ describe("CompanyShow account roster and billing links", () => {
         .element(screen.getByText(/added the deal Hand surgery add-on$/))
         .toBeVisible();
       expect(region("details")).toBeNull();
+
+      await openTab("Files 1", `${showPath}/files`);
+      const files = screen.getByRole("table", {
+        name: "Files for Summit Ortho",
+      });
+      await expect
+        .element(files.getByRole("link", { name: "Pilot agreement" }))
+        .toBeVisible();
+      expect(boxOf(files.element()).width).toBe(boxOf(region("tabs")).width);
 
       await openTab("Overview", showPath);
       await expect.poll(() => region("details")).not.toBeNull();
