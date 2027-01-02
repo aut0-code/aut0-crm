@@ -34,6 +34,8 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.crm_campaign_decisions": 0,
   "public.crm_campaign_preparers": 0,
   "public.crm_campaigns": 0,
+  "public.crm_campaign_sending_settings": 0,
+  "public.crm_campaign_inbox_limits": 0,
   "public.crm_delivery_attempts": 0,
   "public.crm_outreach_approval_decisions": 0,
   "public.crm_outreach_draft_recipients": 1,
@@ -195,6 +197,9 @@ const ADD_CAMPAIGN = `
   values (${RUN_CAMPAIGN}, 1, '${"a".repeat(64)}', 'approved', now(), '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
   insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id, fixture_run_id)
   values (${RUN_CAMPAIGN}, 'human', '${accountOf(RUN)}', ${memberOf(RUN)}, '${RUN}');
+  insert into public.crm_campaign_sending_settings (postal_address, fixture_run_id) values ('1 Synthetic Way', '${RUN}');
+  insert into public.crm_campaign_inbox_limits (account_id, fixture_run_id)
+  select account_id, fixture_run_id from public.crm_google_accounts where fixture_run_id = '${RUN}';
 `;
 const CAMPAIGN_COUNTS = {
   "public.crm_campaign_messages": 1,
@@ -203,6 +208,8 @@ const CAMPAIGN_COUNTS = {
   "public.crm_campaign_decisions": 1,
   "public.crm_campaign_preparers": 1,
   "public.crm_campaigns": 1,
+  "public.crm_campaign_sending_settings": 1,
+  "public.crm_campaign_inbox_limits": 1,
 };
 
 const ADD_MEETING = `

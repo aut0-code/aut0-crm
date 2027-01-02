@@ -1007,6 +1007,70 @@ describe("campaign lifecycle", () => {
     expect((await campaignState()).status).toBe("draft");
   });
 
+  const WITHOUT_ADDRESS = `
+    ${READY} update public.crm_campaigns set postal_address = null where id = ${CAMPAIGN};`;
+  const savedAddress = async () => {
+    await database.exec("reset role");
+    return (
+      await rowsOf(
+        `select postal_address from public.crm_campaigns where id = ${CAMPAIGN}`,
+      )
+    )[0].postal_address;
+  };
+
+  it("refuses to submit a campaign when neither it nor the sending settings have a postal address", async () => {
+    await database.exec(`
+      ${WITHOUT_ADDRESS}
+      insert into public.crm_campaign_sending_settings (postal_address, fixture_run_id)
+      values (null, null), ('9 Other Run Road', '${RUN}');`);
+    await become("authenticated", MEMBER);
+
+    expect(await failureOf(submit)).toEqual({
+      code: "22023",
+      hint: "crm_campaign_incomplete",
+      detail: "postal_address",
+    });
+    expect((await campaignState()).status).toBe("draft");
+    expect(await savedAddress()).toBeNull();
+  });
+
+  it("submits a campaign with the sending settings' postal address when it has none", async () => {
+    await database.exec(`
+      ${WITHOUT_ADDRESS}
+      insert into public.crm_campaign_sending_settings (postal_address)
+      values ('5 Workspace Street');`);
+    await become("authenticated", MEMBER);
+
+    await database.exec(submit);
+
+    expect(await savedAddress()).toBe("5 Workspace Street");
+    const submitted = {
+      status: "needs_approval",
+      approval_round: 2,
+      is_hash_current: true,
+      is_approved_content: null,
+    };
+    expect(await campaignState()).toEqual(submitted);
+
+    await database.exec(
+      "update public.crm_campaign_sending_settings set postal_address = '6 Later Street'",
+    );
+    expect(await savedAddress()).toBe("5 Workspace Street");
+    expect(await campaignState()).toEqual(submitted);
+  });
+
+  it("submits a campaign with its own postal address when the sending settings have another", async () => {
+    await database.exec(`
+      ${READY}
+      insert into public.crm_campaign_sending_settings (postal_address)
+      values ('5 Workspace Street');`);
+    await become("authenticated", MEMBER);
+
+    await database.exec(submit);
+
+    expect(await savedAddress()).toBe("1 Synthetic Way");
+  });
+
   it("submits a complete campaign once, for a new approval round, and records who submitted it", async () => {
     await database.exec(READY);
     await become("authenticated", MEMBER, AGENT);
@@ -2107,5 +2171,345 @@ describe("campaign lifecycle", () => {
       ...NEEDS_APPROVAL,
       status: "rejected",
     });
+  });
+});
+
+describe("campaign sending settings", () => {
+  const INBOX = "sales@example.test";
+  const RUN_INBOX = "run@example.test";
+  const DEFAULTS = {
+    postal_address: null,
+    sending_start_hour: 8,
+    sending_end_hour: 17,
+    weekdays_only: true,
+  };
+  const SAVED = {
+    postal_address: "1 Synthetic Way\nSpringfield",
+    sending_start_hour: 9,
+    sending_end_hour: 16,
+    weekdays_only: false,
+  };
+  const FORBIDDEN = { code: "42501", hint: "crm_campaign_sending_forbidden" };
+  const SETTINGS_TABLES = [
+    "crm_campaign_sending_settings",
+    "crm_campaign_inbox_limits",
+  ];
+  const SETUP = `
+    update public.sales set administrator = user_id in ('${MEMBER}', '${RUN_MEMBER}');
+    insert into auth.users (id, email, is_sso_user) values ('${APPROVER}', 'teammate@example.test', true);
+    ${addInbox(INBOX)}
+    ${addInbox(RUN_INBOX)}
+    update public.crm_google_accounts set owner_sales_id = ${memberId(RUN_MEMBER)}, fixture_run_id = '${RUN}'
+    where account_id = '${inboxId(RUN_INBOX)}';`;
+
+  const save = (settings: unknown) =>
+    `select public.save_campaign_sending('${JSON.stringify(settings)}');`;
+  const read = async (dayStart = "null") =>
+    (
+      await rowsOf(`select public.get_campaign_sending(${dayStart}) as sending`)
+    )[0].sending;
+  const inbox = (email: string, daily_limit = 40, sent_today = 0) => ({
+    account_id: inboxId(email),
+    account_email: email,
+    daily_limit,
+    sent_today,
+  });
+  const savedRows = async () => {
+    await database.exec("reset role");
+    return Promise.all(
+      SETTINGS_TABLES.map((table) =>
+        rowsOf(`select * from public.${table} order by fixture_run_id`),
+      ),
+    );
+  };
+
+  beforeEach(() => database.exec(SETUP));
+
+  it.each([
+    ["the workspace", MEMBER, INBOX, RUN_MEMBER, RUN_INBOX],
+    ["a fixture run", RUN_MEMBER, RUN_INBOX, MEMBER, INBOX],
+  ])(
+    "an administrator of %s saves settings that stay in that scope",
+    async (_name, admin, adminInbox, outsider, outsiderInbox) => {
+      await become("authenticated", admin);
+      expect(await read()).toEqual({
+        ...DEFAULTS,
+        can_edit: true,
+        default_inbox: inbox(adminInbox),
+      });
+
+      await database.exec(
+        save({ ...SAVED, account_id: inboxId(adminInbox), daily_limit: 200 }),
+      );
+
+      expect(await read()).toEqual({
+        ...SAVED,
+        can_edit: true,
+        default_inbox: inbox(adminInbox, 200),
+      });
+      await become("authenticated", outsider);
+      expect(await read()).toEqual({
+        ...DEFAULTS,
+        can_edit: true,
+        default_inbox: inbox(outsiderInbox),
+      });
+    },
+  );
+
+  it("saves only the settings it is given", async () => {
+    const limit = { account_id: inboxId(INBOX), daily_limit: 1 };
+    await become("authenticated", MEMBER);
+    await database.exec(save(SAVED));
+
+    await database.exec(save({ sending_end_hour: 24 }));
+    await database.exec(save(limit));
+    await database.exec(save({ postal_address: null }));
+    await database.exec(save({}));
+
+    expect(await read()).toEqual({
+      ...SAVED,
+      sending_end_hour: 24,
+      postal_address: null,
+      can_edit: true,
+      default_inbox: inbox(INBOX, 1),
+    });
+  });
+
+  it("refuses invalid settings without echoing them or changing what is saved", async () => {
+    const account_id = inboxId(INBOX);
+    await become("authenticated", MEMBER);
+    await database.exec(save({ ...SAVED, account_id, daily_limit: 50 }));
+    const before = await savedRows();
+
+    await become("authenticated", MEMBER);
+    for (const settings of [
+      null,
+      [],
+      "postal_address",
+      { fixture_run_id: RUN },
+      { postal_address: 5 },
+      { postal_address: " " },
+      { postal_address: "x".repeat(301) },
+      { sending_start_hour: -1 },
+      { sending_start_hour: 8.5 },
+      { sending_start_hour: "8" },
+      { sending_start_hour: null },
+      { sending_start_hour: 16 },
+      { sending_end_hour: 25 },
+      { sending_end_hour: 100_000 },
+      { weekdays_only: "true" },
+      { weekdays_only: null },
+      { account_id },
+      { daily_limit: 40 },
+      { account_id: "abc", daily_limit: 40 },
+      { account_id: null, daily_limit: null },
+      { account_id, daily_limit: 0 },
+      { account_id, daily_limit: 201 },
+      { account_id, daily_limit: "40" },
+      { postal_address: "2 Changed Way", account_id, daily_limit: 201 },
+    ])
+      expect({ settings, failure: await failureOf(save(settings)) }).toEqual({
+        settings,
+        failure: { code: "22023", hint: "crm_campaign_invalid" },
+      });
+    expect(
+      await errorOf(save({ postal_address: "Patient name: Jane Roe" })),
+    ).toEqual({ code: "22023", message: "invalid campaign sending settings" });
+    for (const unknown of [HASH, inboxId(RUN_INBOX)])
+      expect(
+        await failureOf(
+          save({
+            postal_address: "2 Changed Way",
+            account_id: unknown,
+            daily_limit: 40,
+          }),
+        ),
+      ).toEqual({ code: "22023", hint: "crm_campaign_account_invalid" });
+
+    expect(await savedRows()).toEqual(before);
+  });
+
+  it("a teammate reads the same settings and cannot save them", async () => {
+    await become("authenticated", MEMBER);
+    await database.exec(
+      save({ ...SAVED, account_id: inboxId(INBOX), daily_limit: 50 }),
+    );
+    const before = await savedRows();
+
+    await become("authenticated", APPROVER);
+    expect(await read()).toEqual({
+      ...SAVED,
+      can_edit: false,
+      default_inbox: null,
+    });
+    for (const settings of [
+      { ...DEFAULTS, postal_address: "2 Changed Way" },
+      { account_id: inboxId(INBOX), daily_limit: 60 },
+      { unknown: true },
+    ])
+      expect(await failureOf(save(settings))).toEqual(FORBIDDEN);
+
+    expect(await savedRows()).toEqual(before);
+  });
+
+  const changeUser = (change: string) =>
+    `update auth.users set ${change} where id = '${MEMBER}'`;
+
+  it.each<[string, string, Record<string, string>?]>([
+    ["banned", changeUser("banned_until = now() + interval '1 day'")],
+    ["deleted", changeUser("deleted_at = now()")],
+    [
+      "marked as an agent by its account role",
+      changeUser(`raw_app_meta_data = '{"crm_role": "agent"}'`),
+    ],
+    [
+      "marked as an agent by its account type",
+      changeUser(`raw_app_meta_data = '{"actor_type": "agent"}'`),
+    ],
+    ["marked as an agent by its token role", "select 1", { crm_role: "agent" }],
+    [
+      "marked as an agent by its token type",
+      "select 1",
+      { actor_type: "agent" },
+    ],
+  ])(
+    "an administrator who is %s cannot save",
+    async (_name, change, appMetadata) => {
+      await database.exec(change);
+      await become("authenticated", MEMBER, appMetadata);
+
+      expect(await read()).toMatchObject({ can_edit: false });
+      expect(await failureOf(save(SAVED))).toEqual(FORBIDDEN);
+      expect(await savedRows()).toEqual([[], []]);
+    },
+  );
+
+  it("refuses to read or save for anyone who is not an active member", async () => {
+    await database.exec(`
+      delete from public.crm_google_accounts;
+      update public.sales set disabled = true where user_id = '${MEMBER}';`);
+
+    for (const [role, userId] of [
+      ["authenticated", MEMBER],
+      ["authenticated", NON_MEMBER],
+      ["service_role"],
+      ["anon"],
+    ]) {
+      await become(role, userId);
+      for (const call of [save(SAVED), "select public.get_campaign_sending()"])
+        expect({ role, call, code: await codeOf(call) }).toEqual({
+          role,
+          call,
+          code: "42501",
+        });
+    }
+    expect(await savedRows()).toEqual([[], []]);
+  });
+
+  it("members read the rows of their own scope, and nobody writes them directly", async () => {
+    for (const [admin, account] of [
+      [MEMBER, INBOX],
+      [RUN_MEMBER, RUN_INBOX],
+    ]) {
+      await become("authenticated", admin);
+      await database.exec(
+        save({ ...SAVED, account_id: inboxId(account), daily_limit: 50 }),
+      );
+    }
+
+    for (const table of SETTINGS_TABLES) {
+      const runs = `select fixture_run_id from public.${table}`;
+      for (const [userId, seen] of [
+        [MEMBER, [{ fixture_run_id: null }]],
+        [RUN_MEMBER, [{ fixture_run_id: RUN }]],
+        [NON_MEMBER, []],
+      ] as const) {
+        await become("authenticated", userId);
+        expect(await rowsOf(runs)).toEqual(seen);
+      }
+      for (const [role, userId] of [
+        ["authenticated", MEMBER],
+        ["service_role"],
+        ["anon"],
+      ]) {
+        await become(role, userId);
+        for (const write of [
+          `insert into public.${table} default values`,
+          `update public.${table} set updated_at = now()`,
+          `delete from public.${table}`,
+        ])
+          expect({ role, write, code: await codeOf(write) }).toEqual({
+            role,
+            write,
+            code: "42501",
+          });
+      }
+      await become("service_role");
+      expect(await codeOf(runs)).toBe("no error");
+      expect(await codeOf(`select updated_at from public.${table}`)).toBe(
+        "42501",
+      );
+      await become("anon");
+      expect(await codeOf(runs)).toBe("42501");
+    }
+  });
+
+  it("counts what the inbox sent since the start of the day", async () => {
+    const addAttempt = (
+      id: number,
+      state: string,
+      settledAt: string,
+      email = INBOX,
+      run = "null",
+    ) => `
+      insert into public.crm_outreach_draft_revisions
+        (id, draft_id, revision_number, content_hash, recipient_count, actor_type, actor_id, sender_account_id, fixture_run_id)
+      overriding system value
+      values (${id}, ${id}, 1, '${HASH}', 1, 'human', 'synthetic', '${inboxId(email)}', ${run});
+      insert into public.crm_delivery_attempts
+        (draft_id, revision_id, contact_id, content_hash, state, failure_code, settled_at, fixture_run_id)
+      values (${id}, ${id}, ${CAMPAIGN}, '${HASH}', '${state}',
+        ${state === "failed" ? "'refused'" : "null"}, ${settledAt}, ${run});`;
+    await database.exec(`
+      set local session_replication_role = replica;
+      ${addAttempt(901, "sent", "now()")}
+      ${addAttempt(902, "sent", "now() - interval '2 hours'")}
+      ${addAttempt(903, "sent", "now() - interval '5 hours'")}
+      ${addAttempt(904, "failed", "now()")}
+      ${addAttempt(905, "claimed", "null")}
+      ${addAttempt(906, "sent", "now()", RUN_INBOX)}
+      ${addAttempt(907, "sent", "now()", INBOX, `'${RUN}'`)}
+      set local session_replication_role = origin;`);
+    await become("authenticated", MEMBER);
+
+    expect(await read("now() - interval '2 hours'")).toMatchObject({
+      default_inbox: inbox(INBOX, 40, 2),
+    });
+    for (const dayStart of [
+      "now() - interval '49 hours'",
+      "now() + interval '16 minutes'",
+      "'infinity'",
+    ])
+      expect(
+        await failureOf(`select public.get_campaign_sending(${dayStart})`),
+      ).toEqual({ code: "22023", hint: "crm_campaign_invalid" });
+  });
+
+  it.each([
+    [
+      "disconnected",
+      "status = 'disconnected', capabilities = '{}', disconnected_at = now()",
+    ],
+    [
+      "connected without permission to send",
+      "capabilities = '{https://www.googleapis.com/auth/gmail.readonly}'",
+    ],
+  ])("shows no default inbox when it is %s", async (_name, change) => {
+    await database.exec(
+      `update public.crm_google_accounts set ${change} where account_id = '${inboxId(INBOX)}'`,
+    );
+    await become("authenticated", MEMBER);
+
+    expect(await read()).toMatchObject({ default_inbox: null });
   });
 });

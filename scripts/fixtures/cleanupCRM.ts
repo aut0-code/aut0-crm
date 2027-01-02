@@ -80,6 +80,8 @@ export const RUN_TABLES = [
   marked("public.crm_campaign_decisions"),
   marked("public.crm_campaign_preparers"),
   marked("public.crm_campaigns"),
+  marked("public.crm_campaign_sending_settings"),
+  marked("public.crm_campaign_inbox_limits", "account_id"),
   marked("public.crm_delivery_attempts"),
   marked("public.crm_outreach_approval_decisions"),
   marked("public.crm_outreach_draft_recipients"),
