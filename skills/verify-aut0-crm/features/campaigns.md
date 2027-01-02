@@ -5,6 +5,7 @@ A teammate opens the campaign list, sees the state of each campaign and who prep
 ## Source paths
 
 - `src/components/atomic-crm/campaigns/CampaignList.tsx`, `CampaignRows.tsx`
+- `src/components/atomic-crm/layout/Sidebar.tsx`, `MorePage.tsx`
 - `src/components/atomic-crm/providers/supabase/campaigns.ts`
 - `src/components/atomic-crm/providers/commons/messages/campaigns.ts`
 - `#/campaigns` in `src/components/atomic-crm/root/CRM.tsx`
@@ -96,14 +97,15 @@ This is the independent read. It shows two rows, `draft` for Sam and `needs_appr
 docker exec supabase_db_<project_id> psql -U postgres -v ON_ERROR_STOP=1 -c "select name, status, first_name, (select count(*) from public.crm_campaign_people where campaign_id = campaign.id) as people, (select count(*) from public.crm_campaign_messages where campaign_id = campaign.id) as messages from public.crm_campaigns as campaign join public.sales as owner on owner.id = owner_sales_id where name like '%<marker>' order by campaign.id"
 ```
 
-Run the steps at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. `<page>` is `http://127.0.0.1:<app_port>/#/campaigns`. The sidebar has no Campaigns link yet, so open the address.
+Run the steps at 1280×800, then seed again and repeat them at 390×844, each time in a new browser context. `<page>` is `http://127.0.0.1:<app_port>/#/campaigns`.
 
 1. Before the inbox and the campaigns are seeded, sign in as Riley and open `<page>`. The list says `No campaigns yet`. At 1280 px, the empty state offers **New campaign**, which links to `#/campaigns/create`. On mobile, **New campaign** is above the tabs.
 2. Add the inbox, seed the campaigns and reload. Compare the rows with the independent read. At 1280 px, the table has the columns Campaign, Status, Sent, Replies, Meetings and Prepared by. `Anesthesia groups <marker>` shows `Needs approval`, `Not started` and `Riley Chen`. `RCM companies <marker>` shows `Draft`, `Not started` and `Sam Patel`. Replies and Meetings are blank. On mobile, each campaign is a card with the same facts.
 3. Using only the keyboard, press **Drafts**: only Sam's campaign is listed. Press **Needs approval**: only Riley's is listed. Press **Finished**: the list says `No campaigns here`. Press **Show all campaigns**: both are back and focus is on the page title.
 4. Block requests to `/rest/v1/crm_campaigns` in the browser and reload. The page says `Campaigns could not be loaded.` with **Retry**, and shows no campaign. Unblock them and press **Retry**: both rows come back.
 5. On mobile, press **New campaign**. The page says `Use a wider screen to build a campaign.` and stays on the list.
-6. Switch between the light and the dark theme. All text stays readable, and nothing scrolls sideways. The page has no What is working or Sending health card and does not mention AI.
+6. At 1280 px, open `#/`, press Tab until **Campaigns**, after **Deals** in the sidebar, shows its focus ring, and press Enter. The list opens, and the link is marked current and keeps its focus ring. The sidebar of Contacts, Companies, Deals and Approvals has the same link. On mobile, open **More** and press **Campaigns**, after **Deals**: the list opens.
+7. Switch between the light and the dark theme. All text stays readable, and nothing scrolls sideways. The page has no What is working or Sending health card and does not mention AI.
 
 The builder and the page of one campaign are not part of this journey yet. Until they exist, **New campaign** at 1280 px and a campaign's name open `Not Found`.
 

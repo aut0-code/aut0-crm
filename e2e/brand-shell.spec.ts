@@ -21,12 +21,14 @@ const SECTIONS = [
   ["Contacts", "/contacts"],
   ["Companies", "/companies"],
   ["Deals", "/deals"],
+  ["Campaigns", "/campaigns"],
   ["Today", "/"],
 ];
 const MORE_PAGES = [
   ["Follow-ups", "/tasks"],
   ["Companies", "/companies"],
   ["Deals", "/deals"],
+  ["Campaigns", "/campaigns"],
   ["Profile", "/profile"],
   ["Settings", "/settings"],
   ["Google connections", "/settings/google"],
@@ -434,9 +436,14 @@ test("reaches the shell by keyboard in reading order on a record page", async ({
   const links = page.getByRole("navigation", { name: "Main" });
   const controls = [
     page.getByRole("link", { name: BRAND, exact: true }),
-    ...["Today", "Approvals", "Contacts", "Companies", "Deals"].map((name) =>
-      links.getByRole("link", { name, exact: true }),
-    ),
+    ...[
+      "Today",
+      "Approvals",
+      "Contacts",
+      "Companies",
+      "Deals",
+      "Campaigns",
+    ].map((name) => links.getByRole("link", { name, exact: true })),
     personCard(page, "Riley Operator"),
     breadcrumb.getByRole("link", { name: "Companies" }),
     ...["Search", "Change theme", "Refresh"].map((name) =>

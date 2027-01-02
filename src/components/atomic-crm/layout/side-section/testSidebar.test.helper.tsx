@@ -13,7 +13,14 @@ import type { Tag } from "@/components/atomic-crm/types";
 import { buildContact, createCrmDb } from "@/test/StoryWrapper";
 import { SideSectionSlot } from "./SideSectionSlot";
 
-const MAIN_LINKS = ["Today", "Approvals", "Contacts", "Companies", "Deals"];
+export const MAIN_LINKS = [
+  "Today",
+  "Approvals",
+  "Contacts",
+  "Companies",
+  "Deals",
+  "Campaigns",
+];
 
 export const contactsUrl = (filter: Record<string, unknown> = {}) =>
   `/contacts?${new URLSearchParams({ filter: JSON.stringify(filter) })}`;
