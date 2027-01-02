@@ -917,12 +917,6 @@ describe("a captured replay", () => {
   const readQueue = () =>
     query<{ id: number }>("select * from public.crm_match_queue");
 
-  const expireLeases = () =>
-    query(
-      `update public.crm_google_sync_cursors
-       set lease_expires_at = now() - interval '1 second' where lease_id is not null`,
-    );
-
   const resolveAsApprover = (itemId: number, contactId: number) =>
     database.transaction(async (transaction) => {
       await transaction.query(
@@ -970,7 +964,7 @@ describe("a captured replay", () => {
       },
       {
         source: "gmail",
-        status: "running",
+        status: "idle",
         failure_count: 0,
         checkpoint: null,
         page_token: "gmail-p11",
@@ -981,7 +975,6 @@ describe("a captured replay", () => {
       acceptedActivity,
     ]);
 
-    await expireLeases();
     const firstRunReads = requests.length;
     const second = await call();
 
@@ -2428,7 +2421,10 @@ describe("a live run", () => {
       : mailbox.calendar.fetch(url);
   };
 
-  const runLive = (options: { user?: string | null; body?: string } = {}) =>
+  const runLive = ({
+    now = () => NOW,
+    ...options
+  }: { user?: string | null; body?: string; now?: () => Date } = {}) =>
     call({
       user: TEAMMATE,
       ...options,
@@ -2440,7 +2436,7 @@ describe("a live run", () => {
           },
         },
         fetch: googleFetch,
-        now: () => NOW,
+        now,
       }),
     });
 
@@ -2587,6 +2583,72 @@ describe("a live run", () => {
       );
     },
   );
+
+  it("a run that reaches 90 seconds pauses, and the next run continues from the stored page without loss or duplicates", async () => {
+    const PAGE_SIZE = 50;
+    const { gmail, calendar, messageId } = await connect(SECOND);
+    const messageIds = [
+      messageId,
+      ...gmail.deliver(["INBOX"], RECEIVED_AT, 2 * PAGE_SIZE),
+    ];
+    const accountId = await toAccountId(SECOND);
+    let elapsedMs = 0;
+    gmail.onRequest(({ path, url }) => {
+      const isSecondPage = url.searchParams.has("pageToken");
+      if (path === "messages" && isSecondPage) elapsedMs = 90_000;
+    });
+    const now = () => new Date(NOW.getTime() + elapsedMs);
+    const readMessages = () =>
+      gmail.requests
+        .filter(({ url }) => url.searchParams.get("format") === "metadata")
+        .map(({ path }) => path);
+
+    const first = await runLive({ now });
+    const [paused, ...others] = await query(
+      `select source, status, lease_id, last_synced_at, page_token is not null as has_page
+       from public.crm_google_sync_cursors`,
+    );
+    const firstMessages = readMessages();
+    const firstCalendarReads = calendar.requests.length;
+    const second = await runLive({ now });
+
+    expect(first.body.data?.reports).toEqual([
+      {
+        accountId,
+        source: "gmail",
+        outcome: "paused",
+        pages: 2,
+        items: 2 * PAGE_SIZE,
+      },
+    ]);
+    expect(paused).toEqual({
+      source: "gmail",
+      status: "idle",
+      lease_id: null,
+      last_synced_at: null,
+      has_page: true,
+    });
+    expect(others).toEqual([]);
+    expect(firstMessages).toHaveLength(2 * PAGE_SIZE);
+    expect(firstCalendarReads).toBe(0);
+    expect(second.body.data?.reports).toMatchObject([
+      { source: "gmail", outcome: "completed", pages: 1, items: 1 },
+      { source: "calendar", outcome: "completed", pages: 1, items: 1 },
+    ]);
+    expect(readMessages().sort()).toEqual(
+      messageIds.map((id) => `messages/${id}`).sort(),
+    );
+    const emails = (await readTimeline()).filter(
+      ({ source }) => source === "gmail",
+    );
+    expect(emails.map((row) => row.source_event_id).sort()).toEqual(
+      (
+        await Promise.all(
+          messageIds.map((id) => sha256Hex(`<${id}@mail.example.test>`)),
+        )
+      ).sort(),
+    );
+  });
 
   it("renews an expired access token with Google before it reads", async () => {
     await connect(SECOND, { expiresAt: "2026-12-29T09:00:00.000Z" });

@@ -107,6 +107,7 @@ function createWorld() {
         ) => void | Promise<void>)
       | undefined,
     cursors: createStore(),
+    now: new Date("2026-12-29T10:00:00.000Z"),
     run: (options = OPTIONS) =>
       runGoogleSync(options, {
         config: CONFIG,
@@ -129,6 +130,7 @@ function createWorld() {
           },
         },
         cursors: world.cursors,
+        now: () => world.now,
       }),
   };
   return world;
@@ -530,23 +532,118 @@ describe("runGoogleSync recovery", () => {
     },
   );
 
-  it("pauses at maxPagesPerRun and resumes from the durable page token after the lease expires", async () => {
+  it("pauses at maxPagesPerRun and the next run resumes from the durable page token at once", async () => {
     const world = createWorld();
     const options = { ...SALES_ONLY, maxPagesPerRun: 2 };
 
     const paused = await world.run(options);
-    const early = await world.run(options);
-    await expireLeases();
     world.requests.length = 0;
     const resumed = await world.run(options);
 
     expect(outcomesOf(paused)).toEqual(["paused", "paused"]);
-    expect(outcomesOf(early)).toEqual(["skipped", "skipped"]);
     expect(outcomesOf(resumed)).toEqual(["completed", "completed"]);
     expect(pagesRead(world.requests, SALES, "gmail")).toEqual([
       { checkpoint: null, pageToken: "p3" },
     ]);
     expect(world.stored.size).toBe(12);
+  });
+});
+
+describe("runGoogleSync deadline", () => {
+  const passDeadlineOn = (
+    world: ReturnType<typeof createWorld>,
+    isLastRead: (request: ReadPageRequest) => boolean,
+  ): Date => {
+    const deadline = new Date(world.now.getTime() + 90_000);
+    world.onRead = (request) => {
+      if (isLastRead(request)) world.now = deadline;
+    };
+    return deadline;
+  };
+
+  it("starts no new stream after the deadline", async () => {
+    const world = createWorld();
+    const deadline = passDeadlineOn(world, isStream(SALES, "gmail", "p3"));
+
+    const reports = await world.run({ ...OPTIONS, deadline });
+
+    expect(reports).toMatchObject([{ source: "gmail", outcome: "completed" }]);
+    expect(world.requests).toHaveLength(LAST_PAGE);
+    expect(await cursorOf(SALES, "calendar")).toBeUndefined();
+    expect(await cursorOf(FOUNDER, "gmail")).toBeUndefined();
+  });
+
+  it("releases the lease of a paused stream", async () => {
+    const world = createWorld();
+    const deadline = passDeadlineOn(world, isStream(SALES, "gmail", null));
+
+    const paused = await world.run({ ...SALES_ONLY, deadline });
+    const cursor = await cursorOf(SALES, "gmail");
+    world.onRead = undefined;
+    world.requests.length = 0;
+    const resumed = await world.run(SALES_ONLY);
+
+    expect(paused).toMatchObject([{ outcome: "paused", pages: 1, items: 2 }]);
+    expect(cursor).toMatchObject({
+      status: "idle",
+      lease_id: null,
+      page_token: "p2",
+    });
+    expect(outcomesOf(resumed)).toEqual(["completed", "completed"]);
+    expect(pagesRead(world.requests, SALES, "gmail")).toEqual([
+      { checkpoint: null, pageToken: "p2" },
+      { checkpoint: null, pageToken: "p3" },
+    ]);
+    expect(world.deliveries).toHaveLength(12);
+    expect(world.stored.size).toBe(12);
+  });
+
+  it("does not release a lease that another worker took over", async () => {
+    const world = createWorld();
+    const { cursors } = world;
+    let newOwner: Awaited<ReturnType<SyncCursorStore["claim"]>> = null;
+    world.cursors = {
+      ...cursors,
+      release: async (stream, leaseId) => {
+        await expireLeases();
+        newOwner = await createStore().claim(stream, 300);
+        return cursors.release(stream, leaseId);
+      },
+    };
+    const deadline = passDeadlineOn(world, isStream(SALES, "gmail", null));
+
+    const [report] = await world.run({ ...SALES_ONLY, deadline });
+
+    expect(report).toMatchObject({ outcome: "lease_lost", pages: 1 });
+    expect(await cursorOf(SALES, "gmail")).toMatchObject({
+      status: "running",
+      lease_id: newOwner!.leaseId,
+    });
+  });
+
+  it.each([
+    ["anon", "42501"],
+    ["authenticated", "42501"],
+    ["service_role", "released"],
+  ])("answers a release by %s with %s", async (role, expected) => {
+    const accountId = await toAccountId(SALES);
+    const claim = await createStore().claim(
+      { accountEmail: SALES, accountId, source: "gmail" },
+      300,
+    );
+
+    const outcome = await database
+      .transaction(async (transaction) => {
+        await transaction.exec(`set local role ${role}`);
+        await transaction.query(
+          "select crm_private.release_google_sync_stream($1, $2, $3)",
+          [accountId, "gmail", claim!.leaseId],
+        );
+        return "released";
+      })
+      .catch(({ code }) => code);
+
+    expect(outcome).toBe(expected);
   });
 });
 
@@ -626,9 +723,7 @@ describe("runGoogleSync selection changes", () => {
     world.requests.length = 0;
 
     await world.run({ ...withLabels("B"), ...onePage });
-    await expireLeases();
     await world.run({ ...withLabels("B"), ...onePage });
-    await expireLeases();
     await world.run({ ...withLabels("A"), ...onePage });
 
     expect(pagesRead(world.requests, SALES, "gmail")).toEqual([
@@ -667,7 +762,6 @@ describe("runGoogleSync selection changes", () => {
     world.onRead = () => ({ ok: true, items: [], ...position });
 
     await world.run(onePage);
-    await expireLeases();
     await world.run(onePage);
 
     for (const source of GOOGLE_SYNC_SOURCES) {
@@ -681,7 +775,6 @@ describe("runGoogleSync selection changes", () => {
   it("keeps the cursor when the same labels are listed in another order", async () => {
     const world = createWorld();
     await world.run({ ...withLabels("A", "B"), maxPagesPerRun: 1 });
-    await expireLeases();
     world.requests.length = 0;
 
     await world.run(withLabels("B", "A"));
