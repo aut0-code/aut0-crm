@@ -135,26 +135,36 @@ type CreateRequest = {
   account: WriteAccount;
   requestId: string;
   requestHash: string;
+  guestEmailsHash: string;
   event: NewCalendarEvent;
 };
 
 type Claim = { id: number; claimedAtMs: number };
 
 type ClaimResult =
-  | { step: "insert" | "reconcile"; claim: Claim }
+  | { step: "insert"; claim: Claim }
+  | { step: "reconcile"; claim: Claim; hasOriginalGuests: boolean }
   | { step: "replay"; meeting: StoredMeetingView | null };
 
 type StoredRequest = {
   id: number;
   accountId: string;
   requestHash: string;
+  guestEmailsHash: string | null;
   state: "pending" | "succeeded" | "failed" | "unknown";
   meetingId: number | null;
   createdAtMs: number;
 };
 
 const claimCreate = (
-  { actor, account, requestId, requestHash, event }: CreateRequest,
+  {
+    actor,
+    account,
+    requestId,
+    requestHash,
+    guestEmailsHash,
+    event,
+  }: CreateRequest,
   { transaction, now }: CalendarWriterDeps,
 ): Promise<ClaimResult> =>
   transaction(async (query) => {
@@ -163,11 +173,18 @@ const claimCreate = (
     const inserted = await query(
       `insert into crm_private.calendar_write_requests
          (fixture_run_id, owner_sales_id, action, request_id, account_id, request_hash,
-          google_event_id, state, created_at)
-       values ($1, $2::bigint, 'create', $3, $4, $5, $6, 'pending', to_timestamp($7::float8 / 1000))
+          guest_emails_hash, google_event_id, state, created_at)
+       values ($1, $2::bigint, 'create', $3, $4, $5, $6, $7, 'pending', to_timestamp($8::float8 / 1000))
        on conflict on constraint calendar_write_requests_request_key do nothing
        returning id::float8 as id`,
-      [...key, account.accountId, requestHash, event.eventId, claimedAtMs],
+      [
+        ...key,
+        account.accountId,
+        requestHash,
+        guestEmailsHash,
+        event.eventId,
+        claimedAtMs,
+      ],
     );
     const [created] = inserted.rows as { id: number }[];
     if (created) {
@@ -175,8 +192,8 @@ const claimCreate = (
     }
 
     const { rows } = await query(
-      `select id::float8 as id, account_id as "accountId", request_hash as "requestHash", state,
-         meeting_id::float8 as "meetingId",
+      `select id::float8 as id, account_id as "accountId", request_hash as "requestHash",
+         guest_emails_hash as "guestEmailsHash", state, meeting_id::float8 as "meetingId",
          (extract(epoch from created_at) * 1000)::float8 as "createdAtMs"
        from crm_private.calendar_write_requests
        where fixture_run_id is not distinct from $1::text and owner_sales_id = $2::bigint
@@ -206,6 +223,10 @@ const claimCreate = (
     ) {
       throw new CalendarWriteError("calendar_write_in_progress");
     }
+    const hasOriginalGuests = stored.guestEmailsHash === guestEmailsHash;
+    if (stored.state === "failed" && !hasOriginalGuests) {
+      throw new CalendarWriteError("guest_address_changed");
+    }
     await query(
       `update crm_private.calendar_write_requests
        set state = 'pending', failure_code = null, settled_at = null,
@@ -213,10 +234,10 @@ const claimCreate = (
        where id = $1::bigint`,
       [stored.id, claimedAtMs],
     );
-    return {
-      step: stored.state === "failed" ? "insert" : "reconcile",
-      claim: { id: stored.id, claimedAtMs },
-    };
+    const claim = { id: stored.id, claimedAtMs };
+    return stored.state === "failed"
+      ? { step: "insert", claim }
+      : { step: "reconcile", claim, hasOriginalGuests };
   });
 
 type Failure = {
@@ -314,6 +335,26 @@ const insertEventOnce = async (
   }
 };
 
+// Nobody confirmed an invitation to the new address, so the event is not sent again.
+const refuseChangedGuests = (): Failure => ({
+  state: "unknown",
+  failureCode: "guest_address_changed",
+  error: new CalendarWriteError("guest_address_changed"),
+});
+
+const attemptCreate = async (
+  claimed: Exclude<ClaimResult, { step: "replay" }>,
+  { account: { accountId }, event }: CreateRequest,
+  calendar: GoogleCalendarClient,
+): Promise<Attempt> => {
+  if (claimed.step === "reconcile") {
+    const existing = await readCreatedEvent(calendar, accountId, event.eventId);
+    if (existing) return existing;
+    if (!claimed.hasOriginalGuests) return refuseChangedGuests();
+  }
+  return insertEventOnce(calendar, accountId, event);
+};
+
 const settleFailureOfLatestClaim = (
   { id, claimedAtMs }: Claim,
   { state, failureCode }: Failure,
@@ -404,6 +445,7 @@ export const createMeeting = async (
     deps.query,
     fixtureRunId,
   );
+  const guestEmails = guests.map(({ email }) => email);
   const request: CreateRequest = {
     actor: caller,
     account,
@@ -415,11 +457,12 @@ export const createMeeting = async (
       guestContactIds,
       addMeet,
     }),
+    guestEmailsHash: await sha256Hex(JSON.stringify([...guestEmails].sort())),
     event: {
       ...window,
       eventId: await deriveGoogleEventId(accountId, requestId),
       title,
-      guestEmails: guests.map(({ email }) => email),
+      guestEmails,
       addMeet,
     },
   };
@@ -428,14 +471,12 @@ export const createMeeting = async (
   if (claimed.step === "replay") {
     return { outcome: "succeeded", meeting: claimed.meeting };
   }
-  const { step, claim } = claimed;
-  const calendar = deps.calendarFor("write_calendar");
-  const existing =
-    step === "reconcile"
-      ? await readCreatedEvent(calendar, accountId, request.event.eventId)
-      : null;
-  const attempt =
-    existing ?? (await insertEventOnce(calendar, accountId, request.event));
+  const { claim } = claimed;
+  const attempt = await attemptCreate(
+    claimed,
+    request,
+    deps.calendarFor("write_calendar"),
+  );
   if ("event" in attempt) {
     return {
       outcome: "succeeded",

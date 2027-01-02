@@ -24,6 +24,10 @@ const CALENDAR_WRITE_ERRORS = {
   ],
   guest_no_direct_email: [403, "A guest has no email address of their own"],
   guest_not_allowlisted: [403, "A guest is not on the test list"],
+  guest_address_changed: [
+    409,
+    "A guest's email address changed. Check the guests and confirm the meeting again",
+  ],
   request_id_conflict: [409, "This request ID was used for another meeting"],
   calendar_write_in_progress: [
     409,

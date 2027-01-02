@@ -2,6 +2,7 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { captureCalendarPage } from "../_shared/calendarCapture.ts";
 import { toKey } from "../_shared/calendarGuestList.ts";
+import { createCalendarReader } from "../_shared/calendarReader.ts";
 import {
   checkAvailability,
   createGoogleCalendarClient,
@@ -357,6 +358,11 @@ describe("createMeeting", () => {
     addMeet: true,
   };
 
+  const INVITED = [
+    { email: "ann@example.invalid" },
+    { email: "bob@example.invalid" },
+  ];
+
   let accountId: string;
   let eventId: string;
 
@@ -394,11 +400,63 @@ describe("createMeeting", () => {
 
   const loadMeetings = () =>
     loadRows(
-      `select meeting_key, title, time_zone, starts_at, source_version::float8 as version,
+      `select meeting_key, title, meet_url, time_zone, starts_at, source_version::float8 as version,
          (select array_agg(contact_id::int order by contact_id) from public.crm_meeting_guests
           where meeting_id = meeting.id and contact_id is not null) as guests
        from public.crm_meetings as meeting where fixture_run_id = $1`,
     );
+
+  /** Google's list endpoint sends only the event fields that the reader asks for. */
+  const syncCalendar = async (
+    { query, now }: CalendarWriterDeps,
+    events: readonly Record<string, unknown>[],
+  ) => {
+    const stream = {
+      accountEmail: CALLER,
+      accountId,
+      source: "calendar",
+    } as const;
+    const page = await createCalendarReader({
+      getAccess: async () => "synthetic-access",
+      fetch: async (input) => {
+        const { searchParams } = new URL(String(input));
+        const requested = /items\((.*)\)$/.exec(
+          searchParams.get("fields") ?? "",
+        )?.[1];
+        const names = requested?.replace(/\(.*?\)+/g, "").split(",") ?? [];
+        return Response.json({
+          items: events.map((event) =>
+            Object.fromEntries(
+              Object.entries(event).filter(([name]) => names.includes(name)),
+            ),
+          ),
+          nextSyncToken: "sync-1",
+        });
+      },
+      now,
+    }).readPage({
+      stream,
+      selection: {
+        gmail: { labelIds: [] },
+        calendar: { calendarId: "primary" },
+      },
+      checkpoint: null,
+      pageToken: null,
+    });
+    if (!page.ok) throw new Error(page.reason);
+    return captureCalendarPage(
+      {
+        stream,
+        events: page.items.map((item) => ({
+          ...item,
+          eventKey: item.providerItemId,
+        })),
+        designatedAccounts: [CALLER],
+      },
+      query,
+      holdMeetingForReview,
+    );
+  };
 
   const loadRequests = () =>
     loadRows(
@@ -663,28 +721,141 @@ describe("createMeeting", () => {
     expect(await loadMeetings()).toHaveLength(1);
   });
 
-  it("leaves the next capture run finding nothing new", async () => {
+  it.each<[string, Intercept | undefined]>([
+    ["a direct answer", undefined],
+    ["a lost answer", interceptFirstInsert(loseAnswer)],
+  ])(
+    "leaves the next sync finding nothing new after %s",
+    async (_case, intercept) => {
+      const { deps, events } = open({ env: LIVE, intercept });
+      await create(deps);
+      const created = await create(deps);
+      const stored = await loadMeetings();
+
+      const report = await syncCalendar(deps, [...events.values()]);
+
+      expect(report).toMatchObject({ unchanged: 1, logged: 0, held: 0 });
+      expect(stored).toMatchObject([
+        {
+          title: INPUT.title,
+          meet_url: "https://meet.google.com/abc-defg-hij",
+        },
+      ]);
+      expect(await loadMeetings()).toEqual(stored);
+      expect(await create(deps)).toEqual(created);
+    },
+  );
+
+  it("keeps the title and Meet link when a later sync brings a guest's answer", async () => {
     const { deps, events } = open({ env: LIVE });
     await create(deps);
-    const stored = await loadMeetings();
+    const [stored] = await loadMeetings();
 
-    const report = await captureCalendarPage(
-      {
-        stream: { accountEmail: CALLER, accountId, source: "calendar" },
-        events: [...events.values()].map((payload) => ({
-          providerItemId: payload.id,
-          eventKey: payload.id,
-          payload,
-        })),
-        designatedAccounts: [CALLER],
-      },
-      deps.query,
-      holdMeetingForReview,
+    await syncCalendar(
+      deps,
+      [...events.values()].map((event) => ({
+        ...event,
+        updated: "2026-12-02T10:00:00.000Z",
+        attendees: [
+          { email: "ann@example.invalid", responseStatus: "accepted" },
+          { email: "bob@example.invalid", responseStatus: "needsAction" },
+        ],
+      })),
     );
 
-    expect(report).toMatchObject({ unchanged: 1, logged: 0, held: 0 });
-    expect(stored).toHaveLength(1);
-    expect(await loadMeetings()).toEqual(stored);
+    expect(await loadMeetings()).toEqual([
+      { ...stored, version: Date.parse("2026-12-02T10:00:00.000Z") },
+    ]);
+  });
+
+  describe("when a guest's address changes between two calls", () => {
+    const moveAnnTo = (email: string) =>
+      database.query(
+        "update public.contacts set email_jsonb = $2::jsonb where id = $1",
+        [ANN, JSON.stringify([{ email }])],
+      );
+
+    it.each([
+      ["the first create never reached Google", loseRequest, [GET_EVENT]],
+      ["Google refused the first create", refuse, []],
+    ])(
+      "invites nobody new after %s",
+      async (_case, failInsert, readsBeforeRefusal) => {
+        const { deps, requests } = open({
+          env: LIVE,
+          intercept: interceptFirstInsert(failInsert),
+        });
+        await create(deps).catch(() => undefined);
+        await moveAnnTo("new@example.invalid");
+
+        await expect(create(deps)).rejects.toMatchObject({
+          code: "guest_address_changed",
+          status: 409,
+        });
+        const callsAfterChange = callsOf(requests);
+        const meetingsAfterChange = await loadMeetings();
+        await moveAnnTo("ann@example.invalid");
+        const confirmed = await create(deps);
+
+        expect(callsAfterChange).toEqual([
+          INSERT_EVENT,
+          ...readsBeforeRefusal.map((call) => call + eventId),
+        ]);
+        expect(meetingsAfterChange).toEqual([]);
+        expect(confirmed).toMatchObject({ outcome: "succeeded" });
+        expect(
+          requests
+            .filter(({ call }) => call === INSERT_EVENT)
+            .map(({ body }) => (body as NewEvent).attendees),
+        ).toEqual([INVITED, INVITED]);
+      },
+    );
+
+    it("invites the new address under a new request ID", async () => {
+      const { deps, requests } = open({
+        env: LIVE,
+        intercept: interceptFirstInsert(refuse),
+      });
+      await create(deps).catch(() => undefined);
+      await moveAnnTo("new@example.invalid");
+
+      const result = await create(deps, { requestId: "request-2" });
+
+      expect(result).toMatchObject({ outcome: "succeeded" });
+      expect(requests.at(-1)?.body).toMatchObject({
+        attendees: [
+          { email: "new@example.invalid" },
+          { email: "bob@example.invalid" },
+        ],
+      });
+    });
+
+    it.each<[string, Intercept | undefined, string[]]>([
+      ["the meeting was stored", undefined, []],
+      [
+        "only the answer was lost",
+        interceptFirstInsert(loseAnswer),
+        [GET_EVENT],
+      ],
+    ])(
+      "still returns the created meeting when %s",
+      async (_case, intercept, reads) => {
+        const { deps, requests } = open({ env: LIVE, intercept });
+        await create(deps);
+        await moveAnnTo("new@example.invalid");
+
+        const result = await create(deps);
+
+        expect(result).toMatchObject({
+          outcome: "succeeded",
+          meeting: { title: INPUT.title },
+        });
+        expect(callsOf(requests)).toEqual([
+          INSERT_EVENT,
+          ...reads.map((call) => call + eventId),
+        ]);
+      },
+    );
   });
 
   it.each([
@@ -721,10 +892,7 @@ describe("createMeeting", () => {
       expect(query.sendUpdates).toBe("all");
       expect(query.conferenceDataVersion).toBe(addMeet ? "1" : undefined);
       expect(Boolean(conferenceData?.createRequest.requestId)).toBe(addMeet);
-      expect(attendees).toEqual([
-        { email: "ann@example.invalid" },
-        { email: "bob@example.invalid" },
-      ]);
+      expect(attendees).toEqual(INVITED);
     },
   );
 
