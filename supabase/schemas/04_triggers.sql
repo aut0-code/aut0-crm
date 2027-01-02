@@ -176,6 +176,10 @@ create or replace trigger reconcile_customer_setups
     after insert or update or delete on public.rcm_practice_links
     for each row execute function crm_private.reconcile_changed_account();
 
+create or replace trigger protect_researched_source
+    before delete on public.contact_sources
+    for each row execute function crm_private.protect_researched_source();
+
 create or replace trigger set_contact_source_scope
     before insert or update on public.contact_sources
     for each row execute function crm_private.set_contact_source_scope();
@@ -204,6 +208,10 @@ create or replace trigger retire_removed_channels
 -- (RI_ConstraintTrigger_*), so a missing parent still reports 23503.
 create or replace trigger zz_enforce_account_link_scope
     after insert or update on public.contact_company_memberships
+    for each row execute function crm_private.enforce_account_link_scope();
+
+create or replace trigger zz_enforce_account_link_scope
+    after insert or update on public.rcm_practice_links
     for each row execute function crm_private.enforce_account_link_scope();
 
 create or replace trigger zz_enforce_activity_participant_scope

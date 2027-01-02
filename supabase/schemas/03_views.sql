@@ -306,8 +306,14 @@ select
   ], null) as edited_fields,
   (
     select coalesce(jsonb_agg(jsonb_build_object('company_id', link.company_id, 'role', link.role) order by link.company_id), '[]')
-    from public.contact_company_memberships link
-    where link.contact_id = co.id
+    from (
+      select company_id, role from public.contact_company_memberships where contact_id = co.id
+      union all
+      select co.company_id, null
+      where co.company_id is not null and not exists (
+        select 1 from public.contact_company_memberships where contact_id = co.id and company_id = co.company_id
+      )
+    ) as link
   ) as firm_links
 from public.contacts co
 left join (
@@ -779,3 +785,66 @@ from (
 ) as entry
 join public.companies as company on company.id = entry.company_id
 where entry.occurred_at is not null;
+
+create or replace view public.sales_report with (security_invoker = on) as
+select totals.*
+from crm_private.report_totals(null) totals
+where current_user = 'service_role' or (select public.is_active_sale());
+
+create or replace function crm_private.sales_report_for_run(p_run_id text)
+returns setof public.sales_report
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if p_run_id is null or btrim(p_run_id) = '' then
+    raise exception 'A fixture run id is required' using errcode = '22023';
+  end if;
+
+  if crm_private.current_fixture_run_id() is distinct from p_run_id and not public.is_admin() then
+    raise exception 'Not allowed to read this fixture run' using errcode = '42501';
+  end if;
+
+  if not exists (select 1 from public.fixture_runs where run_id = p_run_id) then
+    raise exception 'Unknown fixture run' using errcode = '22023';
+  end if;
+
+  return query select * from crm_private.report_totals(p_run_id);
+end;
+$$;
+
+create or replace function public.get_sales_report(p_test_mode boolean default false, p_fixture_run_id text default null)
+returns setof public.sales_report
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  if p_test_mode is null then
+    raise exception 'Report mode is required' using errcode = '22023';
+  end if;
+
+  if not p_test_mode then
+    if p_fixture_run_id is not null then
+      raise exception 'A fixture run id requires test mode' using errcode = '22023';
+    end if;
+    if current_user <> 'service_role' and not public.is_active_sale() then
+      raise exception 'Not allowed to read the sales report' using errcode = '42501';
+    end if;
+    return query select * from public.sales_report;
+    return;
+  end if;
+
+  if current_user <> 'service_role' then
+    return query select * from crm_private.sales_report_for_run(p_fixture_run_id);
+    return;
+  end if;
+
+  if not exists (select 1 from public.fixture_runs where run_id = p_fixture_run_id) then
+    raise exception 'Unknown fixture run' using errcode = '22023';
+  end if;
+  return query select * from crm_private.report_totals(p_fixture_run_id);
+end;
+$$;
