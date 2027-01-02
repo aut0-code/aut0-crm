@@ -3,6 +3,8 @@
 ## Source paths
 
 - `src/components/atomic-crm/contacts/ContactShow.tsx`, `ContactShowMobile.tsx`, `ResearchPanel.tsx`, `useContactOutreach.ts`
+- `src/components/atomic-crm/contacts/ContactTasksList.tsx`
+- `src/components/atomic-crm/tasks/Task.tsx`, `TasksListByDueDate.tsx`, `useFollowUps.ts`
 - `src/components/atomic-crm/providers/supabase/provider-profile.ts`
 
 ## How to get to it
@@ -51,11 +53,15 @@ await research(avery, {
 await research(blake, { relationship_flags: { known: null } });
 await insert("rcm_practice_links", { rcm_company_id: firm, practice_company_id: northside });
 await insert("contact_restrictions", { contact_id: casey, source: "manual", reason_code: "requested" });
-console.log({ marker, npi, avery, blake, casey });
+const DAY_MS = 24 * 60 * 60 * 1000;
+const overdue = `Overdue ${marker}`;
+await insert("tasks", { contact_id: avery, sales_id, type: "call", text: overdue, due_date: new Date(Date.now() - 3 * DAY_MS).toISOString() });
+await insert("contact_notes", { contact_id: avery, sales_id, text: "Synthetic note", date: now });
+console.log({ marker, npi, avery, blake, casey, overdue });
 SEED
 ```
 
-Avery is a priority contact with research. Blake is a priority lead whose snapshot has no scores. Casey is restricted, has no research, and works in a separate practice that Ledger RCM bills for. A restriction also blocks the channels of the contact's practice, so Casey does not share one with the others.
+Avery is a priority contact with research, a note and a follow-up that was due three days ago. Without the note, Today shows the setup steps instead of its cards. Blake is a priority lead whose snapshot has no scores. Casey is restricted, has no research, and works in a separate practice that Ledger RCM bills for. A restriction also blocks the channels of the contact's practice, so Casey does not share one with the others.
 
 Run every step at 1280×800 and 390×844. At 1280×800, open `http://127.0.0.1:<app_port>/#/contacts/<id>/show`. The **Provider research** card is the last card of the right column. At 390×844, open the same address with `?tab=details` at the end, or press the **Details** tab. The card comes after Personal info.
 
@@ -68,6 +74,18 @@ Run every step at 1280×800 and 390×844. At 1280×800, open `http://127.0.0.1:<
 7. Block the requests again, open Casey and reload. The card still says `Suppressed` above the alert. Unblock the requests.
 8. Block requests to `/rest/v1/contact_restrictions`, open Avery and reload. **Suppression** is `Checking`, then `Could not be checked`, and never `Not suppressed`. Unblock the requests.
 
+### Follow-ups
+
+Steps 9 to 14 complete the seeded follow-up. Run the seed again before you repeat them at the other viewport. On desktop, use the **Follow-ups** card of the contact page. On mobile, open `http://127.0.0.1:<app_port>/#/contacts/<id>/show?tab=tasks`, or press the tasks tab.
+
+9. Open Avery. The seeded follow-up shows its due date, in orange on desktop and under **Overdue** on mobile. Read who it is assigned to: on desktop, select its description, and the first line of the menu is `Assigned to` and the operator's name. On mobile, the line is on the row. There is one such line for the follow-up.
+10. Schedule a second follow-up due tomorrow: **Add follow-up** on desktop, **Create** then **Task** on mobile. It appears once, with the operator's name and its due date.
+11. Reschedule the second follow-up: open its actions, choose **Edit**, set a later **Due date** and save. On desktop, wait for the toast to close, because the change is saved then. In the network log, the change is a `POST` to `/rest/v1/rpc/execute_crm_command` with `reschedule_task`, and no `PATCH` to `/rest/v1/tasks` has a `due_date`. Reload: the later date is still there. Then edit the **Description** and the **Due date** together and save. This time there is no command: one `PATCH` to `/rest/v1/tasks` has both, so they are saved or refused together.
+12. Open Today. The seeded follow-up is under **Overdue**. Go back to Avery.
+13. Select the checkbox of each follow-up and close each toast. The change is saved when the toast closes, as `complete_task`. Both are struck through, and their checkboxes are checked and cannot be changed. On mobile, they are under **Completed** and there is no **Overdue** group. On desktop, their due dates are not orange. Their actions menus offer only **Delete**.
+14. Reload. For five minutes after completion, both stay in the list as in step 13, with the same due dates and operator. After that they are gone. Open Today: neither is listed.
+15. Seed again and open the new Avery in two tabs. Complete the follow-up in the first tab and close the toast. In the second tab, without a reload, choose **Postpone to tomorrow**. The app says `This follow-up is already completed, so nothing was saved.` and the list then shows it completed, with its earlier due date.
+
 ## Teardown and evidence
 
-Keep sanitized desktop and mobile screenshots of the card after steps 1, 3, 4, 5, 6 and 7, the marker and the tested commit. Discard the lane.
+Keep sanitized desktop and mobile screenshots of the card after steps 1, 3, 4, 5, 6 and 7, and of the follow-ups after steps 9, 11, 13, 14 and 15, the marker and the tested commit. Discard the lane.

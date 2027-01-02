@@ -1,5 +1,11 @@
-import type { Identifier } from "ra-core";
+import {
+  HttpError,
+  type DataProvider,
+  type Identifier,
+  type UpdateParams,
+} from "ra-core";
 
+import type { Task } from "../../types";
 import { readRows, type LinkedCompany } from "./account-roster";
 import { getSupabaseClient } from "./supabase";
 
@@ -161,4 +167,88 @@ export const fetchProviderProfile = async (
     accounts,
     research: research.length ? research.map(toResearchSource) : [NO_RESEARCH],
   };
+};
+
+const CLOSED_TASK_MESSAGE_KEY = "crm.today.follow_ups.closed_error";
+
+type TaskCommand =
+  | { operation: "reschedule_task"; payload: { due_date: string | null } }
+  | { operation: "complete_task"; payload?: undefined };
+
+const runTaskCommand = async (
+  taskId: Identifier,
+  { operation, payload }: TaskCommand,
+) => {
+  const { error, status } = await getSupabaseClient().rpc(
+    "execute_crm_command",
+    {
+      p_request_key: crypto.randomUUID(),
+      p_operation: operation,
+      p_payload: { task_id: Number(taskId), ...payload },
+    },
+  );
+  if (!error) return;
+  throw new HttpError(
+    error.hint === "crm_followup_not_open"
+      ? CLOSED_TASK_MESSAGE_KEY
+      : error.message,
+    status,
+    error,
+  );
+};
+
+export const isClosedTaskError = (error: unknown) =>
+  error instanceof Error && error.message === CLOSED_TASK_MESSAGE_KEY;
+
+const saveOpenTask = async (
+  taskId: Identifier,
+  changes: Partial<Task>,
+): Promise<Task> => {
+  const [saved] = await readRows<Task>(
+    getSupabaseClient()
+      .from("tasks")
+      .update(changes)
+      .eq("id", taskId)
+      .is("done_date", null)
+      .select("*"),
+  );
+  if (!saved) throw new HttpError(CLOSED_TASK_MESSAGE_KEY, 400);
+  return saved;
+};
+
+export const updateTask = async (
+  { data, previousData, ...params }: UpdateParams,
+  updateRow: DataProvider["update"],
+): Promise<any> => {
+  const { due_date, done_date, ...fields } = data;
+  const isRescheduled =
+    due_date !== undefined && due_date !== previousData.due_date;
+  const isCompleted = done_date != null && previousData.done_date == null;
+  if (done_date === null && previousData.done_date != null) {
+    throw new HttpError(CLOSED_TASK_MESSAGE_KEY, 400);
+  }
+  if (!isRescheduled && !isCompleted) {
+    return updateRow("tasks", { ...params, data: fields, previousData });
+  }
+
+  const changes: Partial<Task> = {
+    ...Object.fromEntries(
+      Object.entries(fields).filter(
+        ([field, value]) => value !== previousData[field],
+      ),
+    ),
+    ...(isRescheduled && { due_date }),
+    ...(isCompleted && { done_date }),
+  };
+  // Each command commits on its own, so a later failure would leave half the edit saved.
+  if (Object.keys(changes).length > 1) {
+    return { data: await saveOpenTask(params.id, changes) };
+  }
+  await runTaskCommand(
+    params.id,
+    isRescheduled
+      ? { operation: "reschedule_task", payload: { due_date } }
+      : { operation: "complete_task" },
+  );
+  return { data: { ...previousData, ...changes } };
 };

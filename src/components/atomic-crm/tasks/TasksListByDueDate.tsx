@@ -13,7 +13,7 @@ import {
   isOverdue,
   isRecentlyDone,
 } from "./tasksPredicate";
-import { useTasksByDueDate } from "./useFollowUps";
+import { usePendingDoneIds, useTasksByDueDate } from "./useFollowUps";
 
 export const TasksListByDueDate = ({
   filterByContact,
@@ -31,9 +31,21 @@ export const TasksListByDueDate = ({
 
   const showContact = filterByContact == null;
 
+  const pendingDoneIds = usePendingDoneIds();
   const ongoingTasks = useMemo(
-    () => tasks?.filter((task) => !isDone(task) || isRecentlyDone(task)) || [],
-    [tasks],
+    () =>
+      tasks?.filter(
+        (task) => !isDone(task) && !pendingDoneIds.includes(task.id),
+      ) || [],
+    [tasks, pendingDoneIds],
+  );
+
+  const completedTasks = useMemo(
+    () =>
+      tasks?.filter(
+        (task) => isRecentlyDone(task) || pendingDoneIds.includes(task.id),
+      ) || [],
+    [tasks, pendingDoneIds],
   );
 
   const overdueTasks = useMemo(
@@ -77,7 +89,7 @@ export const TasksListByDueDate = ({
     return null;
   }
 
-  if (!ongoingTasks.length) {
+  if (!ongoingTasks.length && !completedTasks.length) {
     return emptyPlaceholder ?? null;
   }
 
@@ -112,6 +124,12 @@ export const TasksListByDueDate = ({
       <TaskListFilter
         tasks={dueLaterTasks}
         title={translate("resources.tasks.filters.later")}
+        showContact={showContact}
+        isMobile={isMobile}
+      />
+      <TaskListFilter
+        tasks={completedTasks}
+        title={translate("resources.tasks.filters.completed")}
         showContact={showContact}
         isMobile={isMobile}
       />
