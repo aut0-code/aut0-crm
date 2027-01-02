@@ -103,6 +103,23 @@ export const createLiveGoogleProvider = (options: {
     return { grant, scopes: tokens.scope.split(" ").filter(Boolean) };
   };
 
+  const requestRefresh = async (
+    refreshToken: string,
+    form: Record<string, string> = {},
+  ) => {
+    const response = await requestTokens({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      ...form,
+    });
+    if (response.status === 400) {
+      invalidGrantSchema.parse(await response.json());
+      return REVOKED;
+    }
+    if (!response.ok) return PROVIDER_ERROR;
+    return { ok: true as const, ...(await readTokens(response)) };
+  };
+
   return {
     exchangeCode: redacted(async ({ code, redirectUri, codeVerifier }) => {
       const tokenResponse = await requestTokens({
@@ -132,16 +149,9 @@ export const createLiveGoogleProvider = (options: {
 
     refreshGrant: redacted(async ({ refreshToken }) => {
       if (!refreshToken) return REVOKED;
-      const response = await requestTokens({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-      });
-      if (response.status === 400) {
-        invalidGrantSchema.parse(await response.json());
-        return REVOKED;
-      }
-      if (!response.ok) return PROVIDER_ERROR;
-      const { grant } = await readTokens(response);
+      const refreshed = await requestRefresh(refreshToken);
+      if (!refreshed.ok) return refreshed;
+      const { grant } = refreshed;
       return {
         ok: true,
         grant: { ...grant, refreshToken: grant.refreshToken ?? refreshToken },
@@ -162,6 +172,14 @@ export const createLiveGoogleProvider = (options: {
       if (!response.ok) return PROVIDER_ERROR;
       profileSchema.parse(await response.json());
       return { ok: true, data: {} };
+    }),
+
+    mintScopedAccessToken: redacted(async ({ refreshToken }, scope) => {
+      if (!refreshToken) return REVOKED;
+      const minted = await requestRefresh(refreshToken, { scope });
+      if (!minted.ok) return minted;
+      const { accessToken, expiresAt } = minted.grant;
+      return { ok: true, accessToken, expiresAt, scopes: minted.scopes };
     }),
   };
 };

@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
@@ -6,9 +6,11 @@ import { describe, expect, it } from "vitest";
 const FUNCTIONS_DIR = path.resolve(import.meta.dirname, "..");
 const FUNCTIONS_WITH_NPM_IMPORTS = ["google-delivery", "mcp", "postmark"];
 
+// The Supabase CLI skips a folder without an index.ts, such as one that holds only tests.
 const functionNames = readdirSync(FUNCTIONS_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_"))
-  .map((entry) => entry.name);
+  .map((entry) => entry.name)
+  .filter((name) => existsSync(path.join(FUNCTIONS_DIR, name, "index.ts")));
 
 const findNonLocalImports = async (functionName: string) => {
   const { metafile } = await build({

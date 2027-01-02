@@ -67,6 +67,7 @@ const EXPECTED_PREVIEW: Record<RunTable, number> = {
   "public.tags": 0,
   "public.crm_import_batches": 0,
   "public.crm_google_accounts": 0,
+  "crm_private.assistant_requests": 0,
   "public.sales": 3,
   "public.user_invitations": 0,
   "auth.identities": 3,
@@ -371,6 +372,7 @@ describe("previewCleanup", () => {
       insert into crm_private.calendar_held_meetings (item_id, fixture_run_id, meeting_key, account_key, guest_responses, participant_ids)
       select id, '${RUN}', 'meeting', 'account', '[]', '[]' from public.crm_match_queue where fixture_run_id = '${RUN}';
       insert into crm_private.calendar_guest_lists values ('${RUN}', 'meeting', '{}', '[]');
+      select crm_private.claim_assistant_request(${memberOf(RUN)}, 'email_draft', 1);
       `,
       () => previewUnchanged(RUN),
     );
@@ -392,6 +394,7 @@ describe("previewCleanup", () => {
       "crm_private.calendar_guest_lists": 1,
       "public.crm_match_queue": 1,
       "public.crm_google_accounts": 1,
+      "crm_private.assistant_requests": 1,
       "public.tags": 1,
       "public.deal_notes": 1,
       "public.crm_customers": 1,
@@ -783,7 +786,7 @@ describe("clearRun", () => {
     });
   });
 
-  it("clears a run after a decision, a delivery attempt, a second revision, a campaign and a meeting", async () => {
+  it("clears a run after a decision, a delivery attempt, a second revision, a campaign, a meeting and an assistant request", async () => {
     const triggers = () =>
       rowsOf(
         "select tgrelid::regclass::text as name, tgname, tgenabled from pg_trigger where not tgisinternal order by 1, 2",
@@ -796,6 +799,7 @@ describe("clearRun", () => {
       ${addInbox(memberOf(RUN), RUN)}
       ${ADD_CAMPAIGN}
       ${ADD_MEETING}
+      select crm_private.claim_assistant_request(${memberOf(RUN)}, 'email_draft', 1);
       insert into public.crm_outreach_draft_revisions (
         draft_id, revision_number, parent_revision_id, content_hash, recipient_count, actor_type, actor_id, fixture_run_id
       )
@@ -813,6 +817,7 @@ describe("clearRun", () => {
         expect(deleted).toMatchObject({
           ...CAMPAIGN_COUNTS,
           ...MEETING_COUNTS,
+          "crm_private.assistant_requests": 1,
           "public.crm_delivery_attempts": 1,
           "public.crm_outreach_approval_decisions": 1,
           "public.crm_outreach_draft_revisions": 2,

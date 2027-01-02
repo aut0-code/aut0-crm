@@ -239,4 +239,9 @@ export const createTestGoogleProvider = (
       ? { ok: true, data: [] }
       : PROVIDER_ERROR;
   },
+  async mintScopedAccessToken(grant, scope) {
+    if (!isSimulatedGrant(grant) || !grant.refreshToken) return PROVIDER_ERROR;
+    const { accessToken, expiresAt } = issueGrant(grant.refreshToken, now());
+    return { ok: true, accessToken, expiresAt, scopes: [scope] };
+  },
 });
