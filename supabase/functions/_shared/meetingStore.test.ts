@@ -123,6 +123,7 @@ beforeAll(async () => {
     ${addMeeting(UNKNOWN_GUEST, "unknown_guest", { guest: ["email", "visitor@example.test"] })}
     ${addMeeting(BUSY, "busy")}
     ${addMeeting(RUN_PROSPECT, "prospect", { owner: RUN_MEMBER, run: RUN, guest: ["contact_id", RUN_CONTACT] })}
+    alter table public.crm_meetings alter column id restart with 1001;
   `);
 }, 60_000);
 
@@ -1004,5 +1005,447 @@ describe("capture", () => {
     expect(
       await rowsOf("select interest from crm_private.calendar_held_meetings"),
     ).toEqual([{ interest: "meeting_accepted" }]);
+  });
+
+  const addAddress = (contactId: number, email: string) =>
+    database.exec(
+      `insert into public.contact_channels (contact_id, kind, value) values (${contactId}, 'email', '${email}')`,
+    );
+
+  const forgetRecords = () =>
+    database.exec(`
+      delete from public.crm_meetings where id not in (${[PROSPECT, UNKNOWN_GUEST, BUSY, RUN_PROSPECT]});
+      delete from crm_private.calendar_guest_lists;`);
+
+  const readAs = async (userId: string) => {
+    await become("authenticated", userId);
+    const emails = await rowsOf(
+      `select guest.email from public.crm_meeting_guests as guest
+       where guest.meeting_id not in (${[PROSPECT, UNKNOWN_GUEST, BUSY, RUN_PROSPECT]}) and guest.email is not null`,
+    );
+    const meetings = await readMeetings();
+    await database.exec("reset role");
+    return {
+      meetings: meetings.length,
+      emails: emails.map((row) => row.email),
+    };
+  };
+
+  const SALES_USER = "00000000-0000-4000-8000-000000000011";
+  const FOUNDER_USER = "00000000-0000-4000-8000-000000000012";
+
+  describe("owner-only meetings", () => {
+    it("stays owner-only when a complete list of the same version names an unknown guest", async () => {
+      await capture([event({ attendeesOmitted: true })]);
+
+      await capture([
+        event({ guests: { [JANE]: "needsAction", [STRANGER]: "accepted" } }),
+      ]);
+
+      expect(await readMeetings()).toMatchObject([{ kind: "unknown_guest" }]);
+      expect(await readAs(SALES_USER)).toEqual({
+        meetings: 1,
+        emails: [STRANGER],
+      });
+      expect(await readAs(TEAMMATE)).toEqual({ meetings: 0, emails: [] });
+    });
+
+    it("stores the unknown guests of meetings that were captured before records existed", async () => {
+      const page = [
+        event({ guests: { [JANE]: "accepted", [STRANGER]: "accepted" } }),
+        event({ id: "stranger", guests: { [STRANGER]: "accepted" } }),
+      ];
+      await capture(page);
+      await forgetRecords();
+
+      await capture(page);
+
+      expect(await readMeetings()).toMatchObject([
+        { kind: "unknown_guest" },
+        { kind: "unknown_guest" },
+      ]);
+      expect(await readAs(TEAMMATE)).toEqual({ meetings: 0, emails: [] });
+    });
+
+    it.each(["2026-01-05T10:00:00Z", "2026-01-06T10:00:00Z"])(
+      "keeps an unknown guest whom another account's %s list leaves out until their own account drops them",
+      async (updated) => {
+        const guests = { [JANE]: "needsAction" };
+        await capture([
+          event({
+            organizer: COLLEAGUE,
+            guests: { ...guests, [STRANGER]: "accepted" },
+          }),
+        ]);
+
+        await capture(
+          [event({ organizer: COLLEAGUE, guests, updated })],
+          FOUNDER,
+        );
+        const whileHeld = await readMeetings();
+        await capture([
+          event({
+            organizer: COLLEAGUE,
+            guests,
+            updated: "2026-01-07T10:00:00Z",
+          }),
+        ]);
+
+        expect(whileHeld).toMatchObject([{ kind: "unknown_guest" }]);
+        expect(await readMeetings()).toMatchObject([{ kind: "prospect" }]);
+      },
+    );
+
+    it("hides a meeting with an unknown guest whose address the record cannot hold", async () => {
+      await capture([
+        event({
+          guests: { [JANE]: "accepted", "visitor@localhost": "accepted" },
+        }),
+      ]);
+
+      expect(await readMeetings()).toMatchObject([
+        { kind: "busy", title: null, owner_sales_id: salesId },
+      ]);
+    });
+  });
+
+  describe("ownership", () => {
+    it("gives a private meeting to its organizer when a guest's copy came first", async () => {
+      const hidden = event({
+        visibility: "private",
+        guests: { [FOUNDER]: "accepted" },
+      });
+      await capture([hidden], FOUNDER);
+      await capture([hidden]);
+
+      await capture([
+        event({
+          guests: { [STRANGER]: "accepted" },
+          updated: "2026-01-06T10:00:00Z",
+        }),
+      ]);
+
+      expect(await readAs(SALES_USER)).toEqual({
+        meetings: 1,
+        emails: [STRANGER],
+      });
+      expect(await readAs(FOUNDER_USER)).toEqual({ meetings: 0, emails: [] });
+    });
+
+    it.each([{}, { visibility: "private" }])(
+      "takes an outside organizer's meeting from a member whom a newer list leaves out: %j",
+      async (fields) => {
+        const organizer = JANE;
+        await capture(
+          [
+            event({
+              organizer,
+              guests: { [SALES]: "accepted", [FOUNDER]: "accepted" },
+            }),
+          ],
+          FOUNDER,
+        );
+
+        await capture([
+          event({
+            organizer,
+            guests: { [SALES]: "accepted", [STRANGER]: "accepted" },
+            updated: "2026-01-06T10:00:00Z",
+            ...fields,
+          }),
+        ]);
+
+        expect(await readMeetings()).toMatchObject([
+          { owner_sales_id: salesId },
+        ]);
+        expect(await readAs(FOUNDER_USER)).toEqual({ meetings: 0, emails: [] });
+      },
+    );
+
+    it("takes a meeting from a member whose copy was cancelled when the newer list is incomplete", async () => {
+      const shared = { organizer: JANE, guests: { [STRANGER]: "accepted" } };
+      await capture([event(shared)], FOUNDER);
+      await capture([event(shared)]);
+      await capture([cancelled("2026-01-06T10:00:00Z")], FOUNDER);
+
+      await capture([
+        event({
+          ...shared,
+          attendeesOmitted: true,
+          updated: "2026-01-07T10:00:00Z",
+        }),
+      ]);
+
+      expect(await readMeetings()).toMatchObject([{ owner_sales_id: salesId }]);
+    });
+
+    it.each<[string, Fields]>([
+      ["still names them", { guests: { [FOUNDER]: "declined" } }],
+      ["is incomplete", { guests: {}, attendeesOmitted: true }],
+    ])("keeps the first owner when a newer list %s", async (_label, fields) => {
+      const organizer = STRANGER;
+      await capture(
+        [event({ organizer, guests: { [FOUNDER]: "accepted" } })],
+        FOUNDER,
+      );
+
+      await capture([
+        event({ organizer, updated: "2026-01-06T10:00:00Z", ...fields }),
+      ]);
+
+      expect(await readMeetings()).toMatchObject([
+        { kind: "unknown_guest", owner_sales_id: founderId },
+      ]);
+    });
+  });
+
+  describe("moves and cancellations", () => {
+    const shared = {
+      organizer: JANE,
+      guests: { [SALES]: "accepted", [FOUNDER]: "accepted" },
+    };
+    const MOVED_TO = new Date("2027-03-10T14:00:00Z");
+    const moved = (fields: Fields = {}) =>
+      event({
+        ...shared,
+        day: "2027-03-10",
+        updated: "2026-01-06T10:00:00Z",
+        ...fields,
+      });
+
+    it("keeps the newest move when an account's unchanged copy is replayed", async () => {
+      await capture([event(shared)]);
+      await capture([event(shared)], FOUNDER);
+      await capture(
+        [moved({ guests: { ...shared.guests, [STRANGER]: "accepted" } })],
+        FOUNDER,
+      );
+      await capture([cancelled("2026-01-07T10:00:00Z")], FOUNDER);
+      const before = [await readRecord(), await readGuests()];
+
+      await capture([event(shared)]);
+      const afterReplay = [await readRecord(), await readGuests()];
+      await capture([
+        event({
+          ...shared,
+          day: "2027-03-12",
+          updated: "2026-01-08T10:00:00Z",
+        }),
+      ]);
+
+      expect(before[0]).toMatchObject({
+        kind: "unknown_guest",
+        status: "confirmed",
+        starts_at: MOVED_TO,
+      });
+      expect(afterReplay).toEqual(before);
+      expect(await readRecord()).toMatchObject({
+        kind: "prospect",
+        starts_at: new Date("2027-03-12T14:00:00Z"),
+      });
+    });
+
+    it("keeps the newest move when an older open copy opens a cancelled record again", async () => {
+      await capture([event(shared), moved()]);
+      await capture([cancelled("2026-01-07T10:00:00Z")]);
+
+      await capture([event(shared)], FOUNDER);
+
+      expect(await readRecord()).toMatchObject({
+        status: "confirmed",
+        starts_at: MOVED_TO,
+      });
+    });
+
+    it.each<[string, object]>([
+      ["a dated", cancelled("2026-01-07T10:00:00Z")],
+      ["an undated", { status: "cancelled" }],
+      [
+        "a still private",
+        cancelled("2026-01-07T10:00:00Z", { visibility: "private" }),
+      ],
+    ])(
+      "cancels a private meeting whose owner has no connected account once every copy has %s cancellation",
+      async (_label, cancellation) => {
+        const guests = { ...shared.guests, [JANE]: "accepted" };
+        const colleagues = { organizer: COLLEAGUE, guests };
+        for (const order of [
+          [SALES, FOUNDER],
+          [FOUNDER, SALES],
+        ]) {
+          const id = order.join();
+          const withId = (fields: Fields) =>
+            event({ ...colleagues, id, ...fields });
+          await capture([withId({})]);
+          await capture([withId({})], FOUNDER);
+          await capture([
+            withId({
+              visibility: "private",
+              updated: "2026-01-06T10:00:00Z",
+            }),
+          ]);
+          const readStatus = async () =>
+            (
+              await rowsOf(
+                "select kind, status from public.crm_meetings order by id desc limit 1",
+              )
+            )[0];
+
+          await capture([{ ...cancellation, id }], order[0]);
+          const afterOne = await readStatus();
+          await capture([{ ...cancellation, id }], order[1]);
+
+          expect(afterOne).toEqual({ kind: "busy", status: "confirmed" });
+          expect(await readStatus()).toEqual({
+            kind: "busy",
+            status: "cancelled",
+          });
+        }
+      },
+    );
+  });
+
+  it("keeps a private meeting cancelled when a guest's unchanged copy is replayed after its owner cancels", async () => {
+    const hidden = event({
+      organizer: JANE,
+      visibility: "private",
+      guests: { [SALES]: "accepted", [FOUNDER]: "accepted" },
+    });
+    await capture([hidden]);
+    await capture([hidden], FOUNDER);
+    await capture([cancelled("2026-01-06T10:00:00Z")]);
+
+    await capture([hidden], FOUNDER);
+
+    expect(await readRecord()).toMatchObject({
+      kind: "busy",
+      status: "cancelled",
+      owner_sales_id: salesId,
+    });
+  });
+
+  describe("expired addresses", () => {
+    const shared = {
+      organizer: STRANGER,
+      guests: {
+        [SALES]: "accepted",
+        [FOUNDER]: "accepted",
+        [JANE]: "accepted",
+      },
+    };
+
+    it("does not bring back an expired address when another account first shows the unchanged event", async () => {
+      await capture([event(shared)]);
+      await expireAddresses();
+      await capture([]);
+
+      await capture([event(shared)], FOUNDER);
+      await capture([event(shared)]);
+
+      expect(await readMeetings()).toMatchObject([{ kind: "prospect" }]);
+      expect((await readGuests()).filter(({ email }) => email)).toEqual([]);
+    });
+
+    it("does not bring back an expired meeting when another account first shows the unchanged event", async () => {
+      const alone = { ...shared, guests: { [SALES]: "accepted" } };
+      await capture([event(alone)]);
+      await expireAddresses();
+
+      await capture([event(alone)], FOUNDER);
+
+      expect(await readMeetings()).toEqual([]);
+    });
+
+    it("stores an expired address again once the event changes", async () => {
+      await capture([event(shared)]);
+      await expireAddresses();
+      await capture([]);
+
+      await capture(
+        [event({ ...shared, updated: "2026-01-06T10:00:00Z" })],
+        FOUNDER,
+      );
+
+      expect(await readMeetings()).toMatchObject([{ kind: "unknown_guest" }]);
+      expect(await readAs(SALES_USER)).toEqual({
+        meetings: 1,
+        emails: [STRANGER],
+      });
+    });
+  });
+
+  describe("accepted responses", () => {
+    const readContacts = async () =>
+      (await readGuests())
+        .filter(({ contact_id }) => contact_id)
+        .map(({ contact_id, response }) => [contact_id, response]);
+
+    it("keeps the accepted response that a still-open account holds after a reviewer's choice", async () => {
+      const organizer = COLLEAGUE;
+      const guests = { [SECOND_DESK]: "needsAction" };
+      await capture([
+        event({ organizer, guests: { [FRONT_DESK]: "accepted", ...guests } }),
+      ]);
+      await capture(
+        [event({ organizer, guests, updated: "2026-01-06T10:00:00Z" })],
+        FOUNDER,
+      );
+      const [{ id }] = await rowsOf("select id from public.crm_match_queue");
+      await become("authenticated", OWNER);
+      await database.query(
+        "select public.resolve_crm_match($1, $2, null, 'Synthetic choice')",
+        [id, JANE_ID],
+      );
+      await database.exec("reset role");
+
+      await capture([]);
+      const afterChoice = await readContacts();
+      await capture(
+        [event({ organizer, guests, updated: "2026-01-07T10:00:00Z" })],
+        FOUNDER,
+      );
+      const whileHeld = await readContacts();
+      await capture([
+        event({ organizer, guests, updated: "2026-01-08T10:00:00Z" }),
+      ]);
+
+      expect(afterChoice).toEqual([[JANE_ID, "accepted"]]);
+      expect(whileHeld).toEqual([[JANE_ID, "accepted"]]);
+      expect(await readContacts()).toEqual([[JANE_ID, "needsAction"]]);
+    });
+
+    it("keeps a contact's acceptance at an address that only another account's list shows", async () => {
+      const organizer = COLLEAGUE;
+      await addAddress(JANE_ID, STRANGER);
+      await capture([event({ organizer, guests: { [STRANGER]: "accepted" } })]);
+
+      await capture(
+        [event({ organizer, updated: "2026-01-06T10:00:00Z" })],
+        FOUNDER,
+      );
+
+      expect(await readContacts()).toEqual([[JANE_ID, "accepted"]]);
+    });
+
+    it.each([
+      ["needsAction", "accepted", "accepted"],
+      ["accepted", "declined", "accepted"],
+      ["tentative", "declined", "tentative"],
+    ])(
+      "keeps the right response when a %s contact gains a %s guest's address",
+      async (own, other, expected) => {
+        const page = [event({ guests: { [JANE]: own, [STRANGER]: other } })];
+        await capture(page);
+        await addAddress(JANE_ID, STRANGER);
+
+        await capture([]);
+        const afterSweep = await readContacts();
+        await capture(page);
+
+        expect(afterSweep).toEqual([[JANE_ID, expected]]);
+        expect(await readContacts()).toEqual(afterSweep);
+        expect(await readMeetings()).toMatchObject([{ kind: "prospect" }]);
+      },
+    );
   });
 });

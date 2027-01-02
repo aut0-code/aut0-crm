@@ -1,5 +1,10 @@
 import { z } from "../_vendor/esm/zod.js";
-import { recordCopy, type CopyStatus } from "./calendarCopies.ts";
+import {
+  recordCopy,
+  type CopyStatus,
+  type MeetingCopy,
+  type RecordedCopies,
+} from "./calendarCopies.ts";
 import { toGuestKey, toKey, updateGuestList } from "./calendarGuestList.ts";
 import {
   followDecision,
@@ -35,6 +40,7 @@ import {
   sweepUnknownGuests,
   type EventTime,
 } from "./meetingStore.ts";
+import type { Teammate } from "./meetingGuests.ts";
 import { MAX_FUTURE_SKEW_MS, type SalesSummaryRecord } from "./salesPrivacy.ts";
 
 export type { HeldMeeting, UpdateReview };
@@ -159,6 +165,7 @@ type MeetingChange = {
   meeting: Meeting;
   guests: readonly Guest[];
   view: MeetingView;
+  copies: readonly MeetingCopy[];
   closableAccounts: readonly string[];
   isNewVersion: boolean;
 };
@@ -213,14 +220,12 @@ const formatTimes = ({ start, end }: Meeting): string => {
 };
 
 const listAddresses = (events: readonly SyncEvent[]): string[] =>
-  events.flatMap(({ payload }) => {
-    const parsed = meetingSchema.safeParse(payload);
-    return parsed.success
-      ? [parsed.data.organizer, ...parsed.data.attendees].map(
-          ({ email }) => email,
-        )
-      : [];
-  });
+  events.flatMap(({ payload }) =>
+    [
+      eventSchema.safeParse(payload).data?.organizer,
+      ...(meetingSchema.safeParse(payload).data?.attendees ?? []),
+    ].flatMap((person) => person?.email ?? []),
+  );
 
 const lockCaptureAcrossAccounts = (query: Query) =>
   query("select pg_advisory_xact_lock(hashtext('crm_calendar_capture'))", []);
@@ -512,6 +517,13 @@ const isDecided = (current: StoredMeeting | null, { key }: Guest): boolean =>
   Boolean(current?.decision) &&
   (current?.guest_responses.some((guest) => guest.key === key) ?? false);
 
+const toHasLeft =
+  ({ meeting, view, closableAccounts }: MeetingChange): HasLeft =>
+  ({ accounts }) =>
+    !meeting.attendeesOmitted &&
+    (accounts.includes(view.keys.account) ||
+      accounts.every((account) => closableAccounts.includes(account)));
+
 const captureGuests = async (
   change: MeetingChange,
   current: StoredMeeting | null,
@@ -520,10 +532,7 @@ const captureGuests = async (
   const { meeting, guests, view, closableAccounts, isNewVersion } = change;
   const { keys } = view;
   const isPartialList = meeting.attendeesOmitted;
-  const hasLeft: HasLeft = ({ accounts }) =>
-    !isPartialList &&
-    (accounts.includes(keys.account) ||
-      accounts.every((account) => closableAccounts.includes(account)));
+  const hasLeft = toHasLeft(change);
   const decidedId = current?.decision?.contact_id ?? null;
   const undecided = guests.filter((guest) => !isDecided(current, guest));
   const own = undecided.filter(
@@ -638,47 +647,58 @@ const captureGuests = async (
   return { item, result: { outcome: isHeld ? "held" : outcome, interest } };
 };
 
+const listTeammateResponses = (
+  meeting: Meeting,
+  { saleIds }: Directory,
+): Teammate[] =>
+  listPeople(meeting).flatMap(({ email, responseStatus }) => {
+    const salesId = saleIds.get(email);
+    return salesId === undefined ? [] : [{ salesId, response: responseStatus }];
+  });
+
 const storeRecord = (
-  { meeting, guests, view, isNewVersion }: MeetingChange,
+  change: MeetingChange,
   current: StoredMeeting | null,
   payload: unknown,
-  { page, directory, query }: Capture,
-): Promise<void> =>
-  storeMeeting(
+  { directory, query }: Capture,
+): Promise<void> => {
+  const { meeting, guests, view, copies } = change;
+  return storeMeeting(
     {
       meetingKey: view.keys.meeting,
-      accountId: page.stream.accountId,
+      accountKey: view.keys.account,
+      copies,
       version: meeting.updated,
-      isNewVersion,
       isPartialList: meeting.attendeesOmitted,
+      hasLeft: toHasLeft(change),
       isOurs: view.isOurs,
       organizerSalesId: directory.saleIds.get(meeting.organizer.email) ?? null,
       calendarUrl: meeting.htmlLink,
       guests: guests.map((guest) => ({
-        email: guest.email,
+        ...guest,
         contactId:
           (isDecided(current, guest)
             ? current?.decision?.contact_id
             : directory.contactIds.get(guest.email)) ?? null,
-        response: guest.response,
       })),
-      teammates: listPeople(meeting).flatMap(({ email, responseStatus }) => {
-        const salesId = directory.saleIds.get(email);
-        return salesId === undefined
-          ? []
-          : [{ salesId, response: responseStatus }];
-      }),
+      decision: current?.decision
+        ? {
+            contactId: current.decision.contact_id,
+            keys: current.guest_responses.map(({ key }) => key),
+          }
+        : null,
+      teammates: listTeammateResponses(meeting, directory),
       payload,
     },
     query,
   );
+};
 
 const captureMeeting = async (
   meeting: Meeting,
   payload: unknown,
   keys: MeetingKeys,
-  closableAccounts: readonly string[],
-  isNewVersion: boolean,
+  { copies, isNewVersion }: RecordedCopies,
   capture: Capture,
 ): Promise<EventResult> => {
   const { directory, query, updateReview } = capture;
@@ -697,7 +717,10 @@ const captureMeeting = async (
         summary: `${STATUS_LABELS[response]}: ${formatTimes(meeting)}${formatTeammates(teammates)}`,
       }),
     },
-    closableAccounts,
+    copies,
+    closableAccounts: copies
+      .filter((copy) => copy.account === keys.account || copy.status !== "open")
+      .map(({ account }) => account),
     isNewVersion,
   };
 
@@ -731,26 +754,38 @@ const toCopyStatus = (
 
 const closeMeeting = async (
   keys: MeetingKeys,
-  accounts: readonly string[],
+  copies: readonly MeetingCopy[],
   isPrivate: boolean,
-  { status, updated: version }: z.infer<typeof eventSchema>,
+  { status, updated: version, organizer }: z.infer<typeof eventSchema>,
   payload: unknown,
   capture: Capture,
 ): Promise<Outcome> => {
-  const { page, query } = capture;
+  const { directory, query } = capture;
   const stored = await loadStates(keys.meeting, query);
   const toSummary = (details: string) =>
     isPrivate ? WITHDRAWN_SUMMARY : `${CANCELLED_LABEL}: ${details}`;
   const closed = await closeStates(keys, stored, { version, toSummary }, query);
-  await releaseReviewHeldBy(keys.meeting, accounts, capture);
+  await releaseReviewHeldBy(
+    keys.meeting,
+    copies.map(({ account }) => account),
+    capture,
+  );
+  const meeting = meetingSchema.safeParse(payload).data;
   await closeStoredMeeting(
     {
       meetingKey: keys.meeting,
-      accountId: page.stream.accountId,
+      accountKey: keys.account,
+      copies,
       version,
       isPrivate,
       isCancelled: status === "cancelled",
-      isOnlyCopy: accounts.length === 1,
+      organizerSalesId: directory.saleIds.get(organizer?.email ?? "") ?? null,
+      teammateIds: meeting
+        ? listTeammateResponses(meeting, directory).map(
+            ({ salesId }) => salesId,
+          )
+        : [],
+      isPartialList: meeting?.attendeesOmitted ?? true,
       payload,
     },
     query,
@@ -782,9 +817,13 @@ const captureEvent = async (
   const meeting =
     status === "open" ? meetingSchema.safeParse(payload).data : undefined;
   if (status === "open" && !meeting) return { outcome: "invalid", interest: 0 };
-  const recorded = await recordCopy(keys, { status, version }, query);
+  const recorded = await recordCopy(
+    keys,
+    { status, version, isCancelled: event.data.status === "cancelled" },
+    query,
+  );
   if (!recorded) return { outcome: "unchanged", interest: 0 };
-  const { copies, isNewVersion } = recorded;
+  const { copies } = recorded;
   const openCopies = copies.filter((copy) => copy.status === "open");
   const newestOpenVersion = Math.max(
     0,
@@ -801,11 +840,10 @@ const captureEvent = async (
     return { outcome: "other_copy", interest: 0 };
   }
   if (isPrivate || openCopies.length === 0) {
-    const accounts = copies.map(({ account }) => account);
     return {
       outcome: await closeMeeting(
         keys,
-        accounts,
+        copies,
         isPrivate,
         event.data,
         payload,
@@ -819,17 +857,7 @@ const captureEvent = async (
   if (isSupersededByOpenCopy) {
     return { outcome: "unchanged", interest: 0 };
   }
-  const closableAccounts = copies
-    .filter((copy) => copy.account === keys.account || copy.status !== "open")
-    .map(({ account }) => account);
-  return captureMeeting(
-    meeting,
-    payload,
-    keys,
-    closableAccounts,
-    isNewVersion,
-    capture,
-  );
+  return captureMeeting(meeting, payload, keys, recorded, capture);
 };
 
 const capturePage = async (

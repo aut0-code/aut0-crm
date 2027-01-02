@@ -1,21 +1,24 @@
 import { z } from "../_vendor/esm/zod.js";
-import { pickResponse, type ResponseStatus } from "./calendarReview.ts";
+import type { MeetingCopy } from "./calendarCopies.ts";
 import type { GoogleSyncSink } from "./googleSync.ts";
+import {
+  saveGuestRows,
+  updateMeetingGuests,
+  type GuestChange,
+  type GuestRow,
+} from "./meetingGuests.ts";
 import { findTextReasons, hasVisibleText } from "./salesPrivacy.ts";
 
 type Query = Parameters<GoogleSyncSink["processPage"]>[2];
 
 const UNTITLED = "Meeting";
 const MAX_TITLE_LENGTH = 200;
-const MAX_EMAIL_LENGTH = 254;
 const MAX_MEET_URL_LENGTH = 256;
 const MAX_TIME_ZONE_LENGTH = 64;
 const UNKNOWN_GUEST_DAYS = 30;
 const MEET_URL =
   /^(https:\/\/meet\.google\.com(?:\/[A-Za-z0-9_-]+)+)\/?(?:[?#]|$)/;
 const STORED_TIME_ZONE = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
-const STORED_EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
-const CALENDAR_ADDRESS = /@(?:[a-z]+\.)?calendar\.google\.com$/;
 
 const isTimeZone = (value: string): boolean => {
   try {
@@ -81,48 +84,32 @@ type MeetingRecord = {
 };
 
 type StoredRecord = Omit<MeetingRecord, "content"> & {
-  hasContact: boolean;
-  emails: readonly string[];
+  guests: readonly GuestRow[];
 };
 
-type GuestRow = {
-  contact_id: number | null;
-  sales_id: number | null;
-  email: string | null;
-  response: ResponseStatus;
-};
-
-export type OutsideGuest = {
-  email: string;
-  /** Null when the address does not identify one contact. */
-  contactId: number | null;
-  response: ResponseStatus;
-};
-
-export type Teammate = { salesId: number; response: ResponseStatus };
-
-export type CapturedMeeting = {
-  meetingKey: string;
-  accountId: string;
-  version: number;
-  isNewVersion: boolean;
+type GuestTeam = {
+  /** Null when the organizer is not a member. */
+  organizerSalesId: number | null;
+  teammateIds: readonly number[];
   isPartialList: boolean;
+};
+
+export type CapturedMeeting = GuestChange & {
+  copies: readonly MeetingCopy[];
   isOurs: boolean;
   organizerSalesId: number | null;
   calendarUrl: string;
-  guests: readonly OutsideGuest[];
-  teammates: readonly Teammate[];
   payload: unknown;
 };
 
-export type ClosedMeeting = {
+export type ClosedMeeting = GuestTeam & {
   meetingKey: string;
-  accountId: string;
+  accountKey: string;
+  copies: readonly MeetingCopy[];
   /** Null when the change has no date. */
   version: number | null;
   isPrivate: boolean;
   isCancelled: boolean;
-  isOnlyCopy: boolean;
   payload: unknown;
 };
 
@@ -170,11 +157,6 @@ const readContent = (payload: unknown) => {
   return { title: toTitle(summary), meetUrl: meetUrl ?? null };
 };
 
-const isStorableGuest = ({ email }: OutsideGuest): boolean =>
-  email.length <= MAX_EMAIL_LENGTH &&
-  STORED_EMAIL.test(email) &&
-  !CALENDAR_ADDRESS.test(email);
-
 const loadRecord = async (
   meetingKey: string,
   query: Query,
@@ -184,38 +166,72 @@ const loadRecord = async (
        time_zone as "timeZone",
        (extract(epoch from starts_at) * 1000)::float8 as "startsAt",
        (extract(epoch from ends_at) * 1000)::float8 as "endsAt",
-       exists (
-         select 1 from public.crm_meeting_guests where meeting_id = meeting.id and contact_id is not null
-       ) as "hasContact",
-       array(
-         select email from public.crm_meeting_guests where meeting_id = meeting.id and email is not null
-       ) as emails
+       (
+         select coalesce(jsonb_agg(jsonb_build_object(
+           'contact_id', contact_id, 'sales_id', sales_id, 'email', email, 'response', response
+         ) order by id), '[]')
+         from public.crm_meeting_guests where meeting_id = meeting.id
+       ) as guests
      from public.crm_meetings as meeting
      where meeting_key = $1
        and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
     [meetingKey],
   );
   const [row] = rows as (Schedule &
-    Pick<StoredRecord, "ownerId" | "version" | "hasContact" | "emails">)[];
+    Pick<StoredRecord, "ownerId" | "version" | "guests">)[];
   if (!row) return null;
-  const { ownerId, version, hasContact, emails, ...schedule } = row;
-  return { meetingKey, ownerId, version, hasContact, emails, schedule };
+  const { ownerId, version, guests, ...schedule } = row;
+  return { meetingKey, ownerId, version, guests, schedule };
 };
 
-const loadAccountOwner = async (
-  accountId: string,
+/** The owner of each connected account, by the key that its copies have. */
+const loadAccountOwners = async (
+  copies: readonly MeetingCopy[],
   query: Query,
-): Promise<number | null> => {
+): Promise<ReadonlyMap<string, number>> => {
   const { rows } = await query(
-    `select owner_sales_id::float8 as id from public.crm_google_accounts
-     where account_id = $1
+    `select left(account_id, 32) as key, owner_sales_id::float8 as id from public.crm_google_accounts
+     where left(account_id, 32) = any($1::text[])
        and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
-    [accountId],
+    [copies.map(({ account }) => account)],
   );
-  return (rows as { id: number }[])[0]?.id ?? null;
+  return new Map(
+    (rows as { key: string; id: number }[]).map(({ key, id }) => [key, id]),
+  );
 };
 
-/** Keeps the first owner. A busy block loses the outcome, because it can have none. */
+const hasCancelledCopies = (
+  ownerId: number,
+  copies: readonly MeetingCopy[],
+  accountOwners: ReadonlyMap<string, number>,
+): boolean => {
+  const own = copies.filter(
+    ({ account }) => accountOwners.get(account) === ownerId,
+  );
+  return own.length > 0 && own.every(({ isCancelled }) => isCancelled);
+};
+
+/**
+ * A member who organizes the meeting owns it. Another meeting keeps its first owner until a newer
+ * version comes without them, so that they cannot read what the meeting becomes.
+ */
+const pickOwner = (
+  stored: StoredRecord | null,
+  version: number | null,
+  { organizerSalesId, teammateIds, isPartialList }: GuestTeam,
+  accountOwnerId: number | null,
+  hasCancelled: (ownerId: number) => boolean,
+): number | null => {
+  if (organizerSalesId !== null) return organizerSalesId;
+  if (!stored) return accountOwnerId;
+  const isNewer = version !== null && version > stored.version;
+  const isLeftOut = !isPartialList && !teammateIds.includes(stored.ownerId);
+  return isNewer && (isLeftOut || hasCancelled(stored.ownerId))
+    ? accountOwnerId
+    : stored.ownerId;
+};
+
+/** A busy block loses the outcome, because it can have none. */
 const saveRecord = async (
   { meetingKey, ownerId, version, schedule, content }: MeetingRecord,
   query: Query,
@@ -231,8 +247,9 @@ const saveRecord = async (
        $11, $12, $13
      )
      on conflict on constraint crm_meetings_meeting_key_key do update
-     set source_version = excluded.source_version, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
-       time_zone = excluded.time_zone, is_all_day = excluded.is_all_day, status = excluded.status,
+     set owner_sales_id = excluded.owner_sales_id, source_version = excluded.source_version,
+       starts_at = excluded.starts_at, ends_at = excluded.ends_at, time_zone = excluded.time_zone,
+       is_all_day = excluded.is_all_day, status = excluded.status,
        kind = excluded.kind, title = excluded.title, meet_url = excluded.meet_url,
        calendar_url = excluded.calendar_url, organizer_side = excluded.organizer_side,
        outcome = case when excluded.kind <> 'busy' then stored.outcome end,
@@ -260,181 +277,150 @@ const saveRecord = async (
   return (rows as { id: number }[])[0].id;
 };
 
-/** Keeps the rows of guests who stay, because the age of an address row decides when it is deleted. */
-const saveGuests = async (
-  meetingId: number,
-  guests: readonly GuestRow[],
-  isPartialList: boolean,
+/** Another account's older copy can show that a cancelled meeting still takes place. */
+const reopenRecord = (
+  meetingKey: string,
+  status: Schedule["status"],
   query: Query,
-): Promise<void> => {
-  const listed = `jsonb_to_recordset($2::text::jsonb)
-    as listed(contact_id bigint, sales_id bigint, email text, response text)`;
-  const isSameGuest = `(listed.contact_id, listed.sales_id, listed.email)
-    is not distinct from (guest.contact_id, guest.sales_id, guest.email)`;
-  const params = [meetingId, JSON.stringify(guests)];
-  if (!isPartialList) {
-    await query(
-      `delete from public.crm_meeting_guests as guest
-       where meeting_id = $1::bigint and not exists (select 1 from ${listed} where ${isSameGuest})`,
-      params,
-    );
-  }
-  await query(
-    `update public.crm_meeting_guests as guest set response = listed.response
-     from ${listed} where guest.meeting_id = $1::bigint and ${isSameGuest}`,
-    params,
+) =>
+  query(
+    `update public.crm_meetings set status = $2, updated_at = now()
+     where meeting_key = $1 and status = 'cancelled'
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
+    [meetingKey, status],
   );
-  await query(
-    `insert into public.crm_meeting_guests (meeting_id, contact_id, sales_id, email, response, fixture_run_id)
-     select $1::bigint, contact_id, sales_id, email, response, crm_private.current_fixture_run_id()
-     from ${listed}
-     on conflict do nothing`,
-    params,
-  );
-};
-
-const toPersonRows = (
-  kind: "contact_id" | "sales_id",
-  people: readonly { id: number; response: ResponseStatus }[],
-): GuestRow[] =>
-  [...new Set(people.map(({ id }) => id))].map((id) => ({
-    contact_id: null,
-    sales_id: null,
-    email: null,
-    response:
-      pickResponse(
-        people
-          .filter((person) => person.id === id)
-          .map(({ response }) => response),
-      ) ?? "needsAction",
-    [kind]: id,
-  }));
 
 /** Stores the copy that capture chose as the meeting's current one. */
 export const storeMeeting = async (
-  {
-    meetingKey,
-    accountId,
-    version,
-    isNewVersion,
-    isPartialList,
-    isOurs,
-    organizerSalesId,
-    calendarUrl,
-    guests,
-    teammates,
-    payload,
-  }: CapturedMeeting,
+  meeting: CapturedMeeting,
   query: Query,
 ): Promise<void> => {
+  const { meetingKey, accountKey, version, copies, payload } = meeting;
   const schedule = readSchedule(payload);
+  if (!schedule) return;
   const stored = await loadRecord(meetingKey, query);
-  const ownerId =
-    stored?.ownerId ??
-    organizerSalesId ??
-    (await loadAccountOwner(accountId, query));
-  if (!schedule || ownerId === null) return;
-
-  const outside = guests.filter(isStorableGuest);
-  const contacts = outside.flatMap(({ contactId, response }) =>
-    contactId === null ? [] : [{ id: contactId, response }],
+  if (stored && version < stored.version) {
+    await reopenRecord(meetingKey, schedule.status, query);
+    return;
+  }
+  const accountOwners = await loadAccountOwners(copies, query);
+  const ownerId = pickOwner(
+    stored,
+    version,
+    {
+      organizerSalesId: meeting.organizerSalesId,
+      teammateIds: meeting.teammates.map(({ salesId }) => salesId),
+      isPartialList: meeting.isPartialList,
+    },
+    accountOwners.get(accountKey) ?? null,
+    (id) => hasCancelledCopies(id, copies, accountOwners),
   );
-  // A replay must not bring back an address that was deleted after its 30 days.
-  const unknown = outside.filter(
-    ({ email, contactId }) =>
-      contactId === null && (isNewVersion || stored?.emails.includes(email)),
-  );
-  const hasContact =
-    contacts.length > 0 || (isPartialList && Boolean(stored?.hasContact));
-  const hasUnknown =
-    unknown.length > 0 || (isPartialList && Boolean(stored?.emails.length));
-  const isBusy = !hasContact && !hasUnknown;
-  if (isBusy && outside.length > 0) return;
+  if (ownerId === null) return;
 
-  const content: Content | null = isBusy
-    ? null
-    : {
-        ...readContent(payload),
-        kind: hasUnknown ? "unknown_guest" : "prospect",
-        calendarUrl,
-        organizerSide: isOurs ? "ours" : "theirs",
-      };
+  const { kind, rows } = await updateMeetingGuests(
+    meeting,
+    stored?.guests ?? [],
+    query,
+  );
+  if (kind === "expired") return;
+  const content: Content | null =
+    kind === "busy"
+      ? null
+      : {
+          ...readContent(payload),
+          kind,
+          calendarUrl: meeting.calendarUrl,
+          organizerSide: meeting.isOurs ? "ours" : "theirs",
+        };
   const meetingId = await saveRecord(
     { meetingKey, ownerId, version, schedule, content },
     query,
   );
-  const rows: GuestRow[] = [
-    ...toPersonRows("contact_id", contacts),
-    ...toPersonRows(
-      "sales_id",
-      teammates.map(({ salesId, response }) => ({ id: salesId, response })),
-    ),
-    ...unknown.map(({ email, response }) => ({
-      contact_id: null,
-      sales_id: null,
-      email,
-      response,
-    })),
-  ];
-  await saveGuests(
-    meetingId,
-    isBusy ? [] : rows,
-    isPartialList && !isBusy,
-    query,
-  );
+  await saveGuestRows(meetingId, rows, query);
 };
 
+const hasEnded = (
+  ownerId: number,
+  copies: readonly MeetingCopy[],
+  accountOwners: ReadonlyMap<string, number>,
+): boolean =>
+  hasCancelledCopies(ownerId, copies, accountOwners) ||
+  (copies.some(({ isCancelled }) => isCancelled) &&
+    copies.every(
+      ({ isCancelled, status }) => isCancelled || status === "deferred",
+    ));
+
 const closePrivateMeeting = async (
-  { meetingKey, accountId, isCancelled, isOnlyCopy, ...closed }: ClosedMeeting,
+  closed: ClosedMeeting,
   query: Query,
 ): Promise<void> => {
+  const { meetingKey, accountKey, copies, version } = closed;
   const stored = await loadRecord(meetingKey, query);
-  const accountOwnerId = await loadAccountOwner(accountId, query);
-  const ownerId = stored?.ownerId ?? accountOwnerId;
+  const accountOwners = await loadAccountOwners(copies, query);
   // Any account's change can report a private meeting, so here an older copy may not move it.
   const isCurrent =
-    !stored || closed.version === null || closed.version >= stored.version;
+    !closed.isCancelled &&
+    (!stored || version === null || version >= stored.version);
   const schedule =
-    (isCurrent && !isCancelled ? readSchedule(closed.payload) : null) ??
-    stored?.schedule;
+    (isCurrent ? readSchedule(closed.payload) : null) ?? stored?.schedule;
+  const ownerId = isCurrent
+    ? pickOwner(
+        stored,
+        version,
+        closed,
+        accountOwners.get(accountKey) ?? null,
+        (id) => hasCancelledCopies(id, copies, accountOwners),
+      )
+    : (stored?.ownerId ?? null);
   if (!schedule || ownerId === null) return;
 
-  const endsForOwner =
-    isCancelled && (isOnlyCopy || ownerId === accountOwnerId);
+  const openStatus =
+    schedule.status === "cancelled" ? "confirmed" : schedule.status;
   const meetingId = await saveRecord(
     {
       meetingKey,
       ownerId,
-      version: Math.max(closed.version ?? 0, stored?.version ?? 0),
-      schedule: endsForOwner ? { ...schedule, status: "cancelled" } : schedule,
+      version: Math.max(isCurrent ? (version ?? 0) : 0, stored?.version ?? 0),
+      schedule: {
+        ...schedule,
+        status: hasEnded(ownerId, copies, accountOwners)
+          ? "cancelled"
+          : openStatus,
+      },
       content: null,
     },
     query,
   );
-  await saveGuests(meetingId, [], false, query);
+  await saveGuestRows(meetingId, [], query);
 };
 
-/** Cancels the record, or leaves only a busy block when the meeting is private. */
+/**
+ * Cancels the record, or leaves only a busy block when the meeting is private. The record keeps
+ * the version of its content, which a cancellation does not change.
+ */
 export const closeStoredMeeting = async (
   closed: ClosedMeeting,
   query: Query,
 ): Promise<void> => {
   if (closed.isPrivate) return closePrivateMeeting(closed, query);
   await query(
-    `update public.crm_meetings
-     set status = 'cancelled', source_version = greatest(source_version, $2::bigint), updated_at = now()
+    `update public.crm_meetings set status = 'cancelled', updated_at = now()
      where meeting_key = $1 and status <> 'cancelled'
        and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
-    [closed.meetingKey, closed.version],
+    [closed.meetingKey],
   );
 };
+
+// The key must stay the one that toGuestKey makes.
+const GUEST_KEY = `left(encode(sha256(
+  convert_to(format('["%s",%s]', meeting.meeting_key, to_json(guest.email)), 'UTF8')
+), 'hex'), 32)`;
 
 /**
  * Turns an address into a guest contact once it belongs to one, or once a reviewer chose
  * their contact. Deletes the other addresses, and the meetings with no one else, after 30 days.
  */
 export const sweepUnknownGuests = async (query: Query): Promise<void> => {
-  // The guest key must stay the one that toGuestKey makes.
   await query(
     `with linked as materialized (
        select guest.id, guest.meeting_id, guest.response, guest.fixture_run_id, coalesce(
@@ -445,9 +431,7 @@ export const sweepUnknownGuests = async (query: Query): Promise<void> => {
            join public.crm_activity_events as resolving on resolving.id = item.event_id
            where held.meeting_key = meeting.meeting_key
              and held.fixture_run_id is not distinct from guest.fixture_run_id
-             and held.guest_responses @> jsonb_build_array(jsonb_build_object('key', left(encode(sha256(
-               convert_to(format('["%s",%s]', meeting.meeting_key, to_json(guest.email)), 'UTF8')
-             ), 'hex'), 32)))
+             and held.guest_responses @> jsonb_build_array(jsonb_build_object('key', ${GUEST_KEY}))
          ),
          (
            select contact_id from public.email_reply_matches
@@ -463,16 +447,29 @@ export const sweepUnknownGuests = async (query: Query): Promise<void> => {
        select distinct on (meeting_id, contact_id) meeting_id, contact_id, response, fixture_run_id
        from linked where contact_id is not null
        order by meeting_id, contact_id, response = 'accepted' desc, id
-       on conflict do nothing
+       on conflict (meeting_id, contact_id) do update
+       set response = excluded.response where excluded.response = 'accepted'
      )
      delete from public.crm_meeting_guests as guest using linked
      where guest.id = linked.id and linked.contact_id is not null`,
     [],
   );
   await query(
-    `delete from public.crm_meeting_guests
-     where email is not null and created_at < now() - make_interval(days => $1::int)
-       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
+    `with expired as (
+       delete from public.crm_meeting_guests as guest using public.crm_meetings as meeting
+       where meeting.id = guest.meeting_id and guest.email is not null
+         and guest.created_at < now() - make_interval(days => $1::int)
+         and guest.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+       returning meeting.meeting_key, meeting.source_version, ${GUEST_KEY} as guest_key
+     ), grouped as (
+       select meeting_key, jsonb_agg(jsonb_build_object('key', guest_key, 'version', source_version)) as guests
+       from expired group by meeting_key
+     )
+     update crm_private.calendar_guest_lists as list
+     set expired_guests = list.expired_guests || grouped.guests
+     from grouped
+     where list.meeting_key = grouped.meeting_key
+       and list.fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
     [UNKNOWN_GUEST_DAYS],
   );
   const hasNoAddress = `meeting.kind = 'unknown_guest'
