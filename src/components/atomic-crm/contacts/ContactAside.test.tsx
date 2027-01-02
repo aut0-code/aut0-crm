@@ -181,7 +181,7 @@ describe("ContactAside", () => {
       ]);
     });
 
-    it("saves a follow-up once its toast closes, and reopens it from its row", async () => {
+    it("saves a follow-up once its toast closes", async () => {
       const { screen, dataProvider } = await renderRecord({
         tasks: [buildTask(1, 0)],
       });
@@ -195,19 +195,9 @@ describe("ContactAside", () => {
         .poll(async () => (await readTask(dataProvider)).done_date)
         .toBeTruthy();
       await expect.poll(readDoneFollowUps).toEqual(["Mark done: Follow-up 1"]);
-
-      await screen
-        .getByRole("checkbox", { name: "Mark done: Follow-up 1" })
-        .click();
-
-      await expect
-        .poll(async () => (await readTask(dataProvider)).done_date)
-        .toBeNull();
-      await expect.poll(readDoneFollowUps).toEqual([]);
-      expect(readFollowUps()).toEqual(["Follow-up 1 | 2:00 PM"]);
     });
 
-    it("keeps a follow-up done in the last five minutes, with its actions", async () => {
+    it("keeps a follow-up done in the last five minutes, locked and with Delete as its only action", async () => {
       const { screen, region } = await renderRecord({
         tasks: [
           buildTask(1, 0, { done_date: minutesAgo(1) }),
@@ -217,32 +207,16 @@ describe("ContactAside", () => {
 
       await expect.poll(readDoneFollowUps).toEqual(["Mark done: Follow-up 1"]);
       expect(readFollowUps()).toEqual(["Follow-up 1 | 2:00 PM"]);
+      await expect
+        .element(region("follow-ups").getByRole("checkbox"))
+        .toBeDisabled();
       await region("follow-ups")
         .getByRole("button", { name: "Follow-up 1" })
         .click();
-      await screen.getByRole("menuitem", { name: "Delete" }).click();
+      const actions = screen.getByRole("menuitem");
+      await expect.element(actions).toHaveTextContent("Delete");
+      await actions.click();
       await expect.poll(readFollowUps).toEqual([]);
-    });
-
-    it("says when a done follow-up could not be reopened", async () => {
-      const { screen } = await renderRecord({
-        tasks: [buildTask(1, 0, { done_date: minutesAgo(1) })],
-        overrideProvider: ({ update }) => ({
-          update: (resource, params) =>
-            resource === "tasks"
-              ? Promise.reject(new Error("Synthetic failure"))
-              : update(resource, params),
-        }),
-      });
-
-      await screen
-        .getByRole("checkbox", { name: "Mark done: Follow-up 1" })
-        .click();
-
-      await expect
-        .element(screen.getByText("Could not reopen the follow-up."))
-        .toBeVisible();
-      expect(readDoneFollowUps()).toEqual(["Mark done: Follow-up 1"]);
     });
 
     it.each([null, undefined])(

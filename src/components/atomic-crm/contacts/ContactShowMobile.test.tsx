@@ -304,7 +304,7 @@ describe("ContactShow on a phone", () => {
     expect(warning.query()).toBeVisible();
   });
 
-  it("keeps the Follow-ups count current as follow-ups are added, done, reopened and deleted", async () => {
+  it("keeps the Follow-ups count current as follow-ups are added, done and deleted", async () => {
     const base = createDataProvider({ db: createCrmDb(data), silent: true });
     const screen = await renderPhone({
       search: "?tab=tasks",
@@ -339,12 +339,12 @@ describe("ContactShow on a phone", () => {
     await screen.getByRole("button", { name: "Close toast" }).first().click();
     await expect.element(tab(screen, "Follow-ups 1")).toBeVisible();
 
-    await checkbox.click();
-    await expect.element(tab(screen, "Follow-ups 2")).toBeVisible();
+    await expect.element(checkbox).toBeChecked();
+    await expect.element(checkbox).toBeDisabled();
 
-    await screen.getByRole("button", { name: ADDED_FOLLOW_UP }).click();
+    await screen.getByRole("button", { name: FOLLOW_UP }).click();
     await screen.getByRole("menuitem", { name: "Delete" }).click();
-    await expect.element(tab(screen, "Follow-ups 1")).toBeVisible();
+    await expect.element(tab(screen, "Follow-ups 0")).toBeVisible();
   });
 
   it.each([

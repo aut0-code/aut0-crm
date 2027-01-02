@@ -33,6 +33,7 @@ import { applyDealSideFilter } from "./dealSideFilter";
 import { logContactActivity } from "./log-contact-activity";
 import { getProspectList, getProspectOne } from "./prospect-list";
 import { createProvider, getProvider, updateProvider } from "./provider-edit";
+import { updateTask } from "./provider-profile";
 import { searchDealCategories } from "./searchDealCategories";
 import { getSupabaseClient } from "./supabase";
 
@@ -165,6 +166,9 @@ const getDataProviderWithCustomMethods = () => {
         : baseDataProvider.create(resource, params);
     },
     async update(resource: string, params: UpdateParams): Promise<any> {
+      if (resource === "tasks") {
+        return updateTask(params, baseDataProvider.update);
+      }
       return resource === "contacts" && params.meta?.providerEdit
         ? updateProvider(params)
         : baseDataProvider.update(resource, params);

@@ -3097,6 +3097,55 @@ describe("i1-free-text", () => {
       expect(readAccepted()).toEqual([]);
     });
 
+    it("without its unreviewed city when it names no practice", () => {
+      const withOtherYes = withCells(prospects, 5, { do_not_contact: "Yes" });
+
+      const result = convertSheets({
+        prospects: withCells(withOtherYes, 4, {
+          group_name: "",
+          city: NARRATIVE,
+          phone: "",
+          email: "",
+        }),
+        working: [...working, ["SYN-P04", "1", "", ""]],
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 5,
+        codes: ["unreviewed_text"],
+      });
+      expect(result.held).toContainEqual({
+        file: "working",
+        row: working.length + 1,
+        codes: ["held_prospect"],
+      });
+      expect(readAccepted()).toContain("SYN-P04");
+      expect(hasSecret(readOutputs() + JSON.stringify(result))).toBe(false);
+    });
+
+    it("out of the output when a sensitive cell holds it too", () => {
+      const withOtherYes = withCells(prospects, 5, { do_not_contact: "Yes" });
+
+      const result = convertSheets({
+        prospects: withCells(withOtherYes, 4, {
+          group_name: "",
+          state: "Massachusetts",
+          specialty: SCREENED_SPECIALTY,
+          phone: "",
+          email: "",
+        }),
+      });
+
+      expect(result.held).toContainEqual({
+        file: "prospects",
+        row: 5,
+        codes: ["sensitive_text"],
+      });
+      expect(readOutput("master")).not.toContain("SYN-P04");
+      expect(readAccepted()).toContain("SYN-P05");
+    });
+
     it("by stopping the import when it waits for a namesake with an unreviewed city", () => {
       const withSuppressedClient = withCells(prospects, 5, {
         do_not_contact: "Yes",

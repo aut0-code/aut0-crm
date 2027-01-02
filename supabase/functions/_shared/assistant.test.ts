@@ -10,6 +10,8 @@ import { findUnverified, removeContactDetails } from "./assistantText.ts";
 const readConfig = (env: Record<string, string | undefined>) =>
   readAssistantConfig((name) => env[name]);
 
+const INDENT = " ".repeat(60);
+
 const MODEL = { model: "claude-sonnet-5-6" };
 
 const FACTS: AssistantFacts = {
@@ -272,37 +274,41 @@ describe("assistant", () => {
     ).toHaveLength(3);
   });
 
-  it.each(["555-0100", "555. 0100", "555\n0100", "512. 555. 0100"])(
-    "core: sends no phone number in the request written as %j",
-    (phone) => {
-      const text = `Call ${phone} after lunch.`;
-      const [activity] = FACTS.activity_summaries;
-      const facts: AssistantFacts = {
-        role: text,
-        practice: text,
-        state: text,
-        size: text,
-        current_vendor: text,
-        deal_stage: text,
-        research_summary: text,
-        activity_summaries: [{ ...activity, summary: text }],
-      };
-      const inputs: AssistantInput[] = [
-        { ...FIRST_EMAIL, facts },
-        { ...MEETING_BRIEF, facts, meeting: { summary: text, at: MEETING_AT } },
-        { ...REPLY, facts, reply_summary: text },
-      ];
+  it.each([
+    "555-0100",
+    "555. 0100",
+    "555\n0100",
+    "555\n        0100",
+    `555\n${INDENT}0100`,
+    "512. 555. 0100",
+  ])("core: sends no phone number in the request written as %j", (phone) => {
+    const text = `Call ${phone} after lunch.`;
+    const [activity] = FACTS.activity_summaries;
+    const facts: AssistantFacts = {
+      role: text,
+      practice: text,
+      state: text,
+      size: text,
+      current_vendor: text,
+      deal_stage: text,
+      research_summary: text,
+      activity_summaries: [{ ...activity, summary: text }],
+    };
+    const inputs: AssistantInput[] = [
+      { ...FIRST_EMAIL, facts },
+      { ...MEETING_BRIEF, facts, meeting: { summary: text, at: MEETING_AT } },
+      { ...REPLY, facts, reply_summary: text },
+    ];
 
-      for (const input of inputs) {
-        const [{ content }] = buildRequest(input, MODEL).messages;
+    for (const input of inputs) {
+      const [{ content }] = buildRequest(input, MODEL).messages;
 
-        expect(content).not.toMatch(/555|0100/);
-        expect(content.split('"Call [removed] after lunch."')).toHaveLength(
-          input.task === "email_draft" ? 9 : 10,
-        );
-      }
-    },
-  );
+      expect(content).not.toMatch(/555|0100/);
+      expect(content.split('"Call [removed] after lunch."')).toHaveLength(
+        input.task === "email_draft" ? 9 : 10,
+      );
+    }
+  });
 
   it("core: keeps dates, amounts and short numbers in the request", () => {
     const numbers =
@@ -311,6 +317,7 @@ describe("assistant", () => {
     const facts = {
       ...FACTS,
       research_summary: "Call 555-0100. 2026-12-01 is open.",
+      current_vendor: "Call 555-0100. 12 providers are interested.",
     };
 
     const [reply] = buildRequest(
@@ -324,17 +331,43 @@ describe("assistant", () => {
 
     expect(reply.content).toContain(`"reply_summary":"${numbers}"`);
     expect(reply.content).toContain('"Call [removed]. 2026-12-01 is open."');
+    expect(reply.content).toContain(
+      '"Call [removed]. 12 providers are interested."',
+    );
     expect(brief.content).toContain(`"at":"${at}"`);
   });
 
   it.each([
+    ["512. 555. 0100", "[removed]"],
+    ["Call 555. 0100 after lunch.", "Call [removed] after lunch."],
     ["Call +49 1512 3456 - 789 next week.", "Call [removed] next week."],
+    [
+      "Call +49 1512 3456 - 789 excluding holidays.",
+      "Call [removed] excluding holidays.",
+    ],
+    [
+      `Call +49 1512 3456 -\n${" ".repeat(8)}789 excluding holidays.`,
+      "Call [removed] excluding holidays.",
+    ],
     [
       "Call +49 – 1512 – 3456 — 789 outside working hours.",
       "Call [removed] outside working hours.",
     ],
+    [
+      "Call 512 345 678,501\n555 019 after lunch.",
+      "Call [removed],[removed] after lunch.",
+    ],
+    [
+      "Call 512 345 678,501\n  555 019 after lunch.",
+      "Call [removed],[removed] after lunch.",
+    ],
+    ["Call 03 - 2024-2025 after lunch.", "Call [removed] after lunch."],
+    [
+      "Meeting at 12:30. 123@example.test handles intake.",
+      "Meeting at 12:30. [removed] handles intake.",
+    ],
   ])(
-    "core: removes only the phone number from every request in %j",
+    "core: removes only the contact details from every request in %j",
     (text, sent) => {
       const [activity] = FACTS.activity_summaries;
       const facts = {
@@ -351,6 +384,30 @@ describe("assistant", () => {
       }
     },
   );
+
+  it.each([
+    "2026-12-01 is open.",
+    "2024-2025 is open.",
+    "(2026-12-01) is open.",
+  ])("core: keeps %j after any time in every request", (fact) => {
+    const times = Array.from({ length: 24 }, (_, hour) => [
+      `${hour}:00`,
+      `${hour}:30`,
+      `${String(hour).padStart(2, "0")}:05`,
+    ]).flat();
+    const research_summary = times
+      .map((time) => `Free at ${time}. ${fact}`)
+      .join(" ");
+    const facts = { ...FACTS, research_summary };
+
+    for (const [name, input] of REVIEWED_REQUESTS) {
+      const [{ content }] = buildRequest({ ...input, facts }, MODEL).messages;
+
+      expect(content, name).toContain(
+        `"research_summary":"${research_summary}"`,
+      );
+    }
+  });
 
   it("core: removes email addresses and phone numbers from CRM text", () => {
     const text =
@@ -398,6 +455,38 @@ describe("assistant", () => {
     "555\n01\n23",
     "555-01. 23",
     "+49 1512 3456. 2024",
+    `555\n${INDENT}0100`,
+    `555\r\n\t${INDENT}0100`,
+    `555.${INDENT}0100`,
+    `512\n${INDENT}555\n${INDENT}0100`,
+    `+49 1512 3456 -\n${INDENT}789`,
+    "+49 1512 3456 – 789",
+    "+49 1512 3456 / 789",
+    "+49 1512 3456 • 789",
+    "+49 – 1512 – 3456 — 789",
+    "01512 3456 - 789",
+    "852 9123 - 4567",
+    "+852 9123. 456",
+    "020 7946. 123",
+    "234. 5678. 901",
+    "555-2024-2025",
+    "+49 2024-2025",
+    "020 2024-2025",
+    "(512) 2024-2025",
+    "03 2024-2025",
+    "03 – 2024-2025",
+    "03\n2024-2025",
+    "0 2024-2025",
+    "138 2024-2025",
+    "138 - 2024-2025",
+    "12. 03 - 2024-2025",
+    "12. +49 2024-2025",
+    "12. (512) 2024-2025",
+    "03 / 2024-2025",
+    "03 20 2024-2025",
+    "020. 2026-12-01",
+    "+49. 2026-12-01",
+    "(512) 555. 2024-2025",
   ])("core: sends no part of a phone number split as %j", (phone) => {
     for (const rest of [
       " after lunch.",
@@ -412,6 +501,10 @@ describe("assistant", () => {
       " works best.",
       " is best.",
       " Amy Jones.",
+      " excluding holidays.",
+      " outside working hours.",
+      " providers asked.",
+      " details are on file.",
       ".",
       "",
     ]) {
@@ -444,12 +537,16 @@ describe("assistant", () => {
     "Call 555\n01\n23 details are on file.",
     "Call +49 1512 3456. 789 days.",
     "Call 01 23 45 67. 89 speaks Spanish.",
-  ])(
-    "core: sends no split phone number that reads as a count in %j",
-    (text) => {
-      expect(removeContactDetails(text)).not.toMatch(/\d/);
-    },
-  );
+    "Call 555-0100. 555-0199",
+    "Call 555-0100. (512) 555-0199",
+    "Call 555-0100. +49 1512 3456. 789 days.",
+    "Call 555-0100.\n212-555-0199. (512) 555-0198.",
+    "Call 01 23 45 67 89,212-5550.",
+    "Call 01 23 45 67 89,020 2024-2025.",
+    "Call 555-0100 (1,200,501\n555 019).",
+  ])("core: sends no part of a split or second phone number in %j", (text) => {
+    expect(removeContactDetails(text)).not.toMatch(/\d/);
+  });
 
   it.each([
     "123456",
@@ -458,78 +555,127 @@ describe("assistant", () => {
     "$1,200,000",
     "Moved 123456 rows in 2024-2025 and paid $1,200,000. 2026 is open. Free on 2026-12-01 15:00 or 12/02/2026.",
     "2026-12-02T16:00:00.123456+00:00",
-    "Moved 123456. 120 providers left.",
-    "Moved 123456\n1,200 new and busy providers joined.",
-    "Moved 123456. 2026 was better.",
-    "Moved 12000. 15000 claims are open.",
-    "Reached 1500. 120 providers joined.",
-    "Reached 1500. 1200 providers joined.",
-    "Reached 1500. 120-150 providers joined.",
-    "Reached 1500. 120 on staff.",
-    "Reached 1500. 100 at the main site and 20 at the branch.",
-    "Reached 1500. 120.",
-    "From 2024. 120 providers left.",
     "From 2024. 12-month plans start.",
+    "Reached 1,200. 120 providers joined.",
+    "Due (2026-12-01), (12/02/2026) or ((2024-2025)).",
+    "Grew to 12. 2026-12-01 is open.",
+    "Grew to 12 — 2024-2025 was flat.",
+    "Free at 15:00 2026-12-01.",
+    "Free at 15:05 - 2024-2025 plans.",
+    "Down to 0. 2026-12-01 is open.",
+    "Grew to 120. 2024-2025 was flat.",
+    "Grew to 120 (2024-2025).",
+    "Grew to 120 2026-12-01.",
+    "Grew to 1,500 — 2024-2025 was flat.",
+    "Reached 1,000. 2026-12-01 is open.",
+    "Fell to 0.5 2026-12-01.",
+    "Rose to 12.05 2026-12-01.",
+    "Free at 10:30 (2026-12-01).",
+    "Free at 09:00:30. 2026-12-01 is open.",
+    "Free at 09.30. 2024-2025 was flat.",
+    "Free at 10h00 2026-12-01.",
+    "Reached 10,500. 2026-12-01 is open.",
+    "Reached 10,500 — 2024-2025 was flat.",
+    "Paid $100 12 2026-12-01.",
+    "Opened 03/2024. 2026-12-01 is open.",
+    "Opened 03/2024. 2024-2025 was flat.",
+    "Room 05 2026-12-01.",
+    "Added providers (12). 2026-12-01 is open.",
+    "Added providers (12). 2024-2025 was flat.",
   ])("core: keeps dates, amounts and short numbers in CRM text %j", (text) => {
     expect(removeContactDetails(text)).toBe(text);
   });
 
   it.each([
-    ["Call 555-0100. 2026-12-01 is open.", "2026-12-01 is open."],
-    ["Call 555-0100. 12 providers are interested.", "12 providers are"],
-    ["Call +1 (512) 555-0100.\u00a012 providers asked.", "12 providers asked."],
-    ["(Call 555-0100.) 12 providers asked.", "12 providers asked."],
-    ["Call 555-0100\n12 providers asked.", "12 providers asked."],
-    ["Call 555-0100 2026-12-01 at noon.", "2026-12-01 at noon."],
-    ["Call 555-0100 (12 providers).", "(12 providers)."],
-    ["Grew to 12. 2026-12-01 is open.", "Grew to 12. 2026-12-01 is open."],
-    ["Flat in 2024. 2025 was better.", "Flat in 2024. 2025 was better."],
-    ["Up in 2024. 120 providers left.", "Up in 2024. 120 providers left."],
-    ["Flat in 2023\n2024\n2025", "Flat in 2023\n2024\n2025"],
-    ["Grew to 12. 2024-2025 was flat.", "Grew to 12. 2024-2025 was flat."],
-    ["Moved 123456. 12 providers left.", "Moved 123456. 12 providers left."],
-    ["Call 0800 1111. 12 providers asked.", "12 providers asked."],
-    ["Call +44 20 7946 0958. 2026 is open.", "2026 is open."],
-    ["Call 555. 0100. 2026-12-01 is open.", "2026-12-01 is open."],
-    ["Call 555\n0100\n12 providers asked.", "12 providers asked."],
-    ["Call 555-0100. 120 providers asked.", "120 providers asked."],
-    ["Call 555-0100. 15:00 is free.", "15:00 is free."],
-    ["Call 555-0100. 120 on staff.", "120 on staff."],
     [
-      "Call 555-0100. 100 at the main site and 20 at the branch.",
-      "100 at the main site and 20 at the branch.",
+      "Call 555-0100. 2026-12-01 is open.",
+      "Call [removed]. 2026-12-01 is open.",
     ],
-    ["Call (512) 555-0100. 120 on staff.", "120 on staff."],
-    ["Call +1 512 555 0100. 120 on staff.", "120 on staff."],
-    ["Call 1-512-555-0100. 120 on staff.", "120 on staff."],
-    ["Call +44 20 7946 0100. 120 on staff.", "120 on staff."],
-    ["Call 020 7946 0100. 120 on staff.", "120 on staff."],
-    ["Call 0800 0100. 120 on staff.", "120 on staff."],
-    ["Call 555-0100\n120 on staff.", "120 on staff."],
-    ["Call 555-0100. 1200 on staff.", "1200 on staff."],
-    ["Call 612 345 100. 120 on staff.", "120 on staff."],
-    ["Call 98765 40100. 120 on staff.", "120 on staff."],
-    ["Call +33 1 23 45 01 00. 120 on staff.", "120 on staff."],
-    ["Call 555. 0100. 120 on staff.", "120 on staff."],
-    ["Call 555-0100. 120.", "120."],
-    ["Call 555-0100 (12-provider group).", "(12-provider group)."],
-    ["Call 555-0100 (12+ providers).", "(12+ providers)."],
-    ["Call 555-0100 (120 on staff).", "(120 on staff)."],
-    ["Call 555-0100 (40% growth).", "(40% growth)."],
-    ["Call 555-0100 (1,200 claims).", "(1,200 claims)."],
-    ["Call 555-0100 (10-20 providers).", "(10-20 providers)."],
-    ["Call 138 0100. 120 providers asked.", "120 providers asked."],
-    ["Call +65 6123 0100. 120 providers asked.", "120 providers asked."],
-    ["Call +65 6123 0100. 1 provider asked.", "1 provider asked."],
-    ["Call 555-0100. 30 days are left.", "30 days are left."],
-  ])("core: keeps the facts beside a phone number in %j", (text, kept) => {
-    const sent = removeContactDetails(text);
-
-    expect(sent).toContain(kept);
-    expect(sent).not.toContain("0100");
+    [
+      "Call 555-0100. (2024-2025) is open.",
+      "Call [removed]. (2024-2025) is open.",
+    ],
+    [
+      "Call 555-0100. 12 providers are interested.",
+      "Call [removed]. 12 providers are interested.",
+    ],
+    [
+      "Call 5550100. 12 providers asked.",
+      "Call [removed]. 12 providers asked.",
+    ],
+    [
+      "Call 512.555.0100. 12 providers asked.",
+      "Call [removed]. 12 providers asked.",
+    ],
+    [
+      "Call +1 (512) 555-0100.\u00a012 providers asked.",
+      "Call [removed].\u00a012 providers asked.",
+    ],
+    ["Call 1-512-555-0100. 120 on staff.", "Call [removed]. 120 on staff."],
+    ["Call +15125550100. 120 on staff.", "Call [removed]. 120 on staff."],
+    [
+      "(Call 555-0100.) 12 providers asked.",
+      "(Call [removed].) 12 providers asked.",
+    ],
+    ["(555-0100). 12 providers asked.", "([removed]). 12 providers asked."],
+    ["Call 555-0100. 15:00 is free.", "Call [removed]. 15:00 is free."],
+    [
+      "Call 555-0100. 1,200 claims are open.",
+      "Call [removed]. 1,200 claims are open.",
+    ],
+    ["Call 555-0100. 120.", "Call [removed]. 120."],
+    ["(2026-12-01) 555-0100", "(2026-12-01) [removed]"],
+    ["Call 555-0100 (1,200 2026-12-01).", "Call [removed] 2026-12-01)."],
+  ])("core: keeps the facts after a whole phone number in %j", (text, sent) => {
+    expect(removeContactDetails(text)).toBe(sent);
   });
 
-  it("core: holds a count that follows an unrelated number", () => {
+  it.each([
+    "Call 555-0100\n12 providers asked.",
+    "Call 555-0100 2026-12-01 at noon.",
+    "Call 555-0100 (12 providers).",
+    "Call 555-0100 (1,200 claims).",
+    "Call 555-0100 — 123456 records pending.",
+    "Call 555-0100. 1200 on staff.",
+    "Call 555. 0100. 120 on staff.",
+    "Call 0800 1111. 12 providers asked.",
+    "Call +44 20 7946 0958. 2026 is open.",
+    "Call +65 6123 0100. 1 provider asked.",
+    "Reached 1500. 120 providers joined.",
+    "Moved 123456\n1,200 new providers joined.",
+    "Flat in 2024. 2025 was better.",
+  ])("core: removes a count joined to a phone-length number in %j", (text) => {
+    expect(removeContactDetails(text)).not.toMatch(/\d/);
+  });
+
+  it.each([
+    ["Reached 30 123@example.test.", "Reached 30 [removed]."],
+    ["Reached 12. 30. 5-6@example.test.", "Reached 12. 30. [removed]."],
+    ["Reached 30. 12.a@example.test.", "Reached 30. [removed]."],
+    ["Ask Amy (123@example.test).", "Ask Amy ([removed])."],
+    ["Ask Amy (+123@example.test).", "Ask Amy ([removed])."],
+    ["Call 555-0100 123@example.test.", "Call [removed]."],
+    ["Call 512 555 0100@example.test.", "Call [removed]."],
+    ["Call 555-0100. 123@example.test.", "Call [removed]. [removed]."],
+    ["Call 555-0100 (1,200@example.test).", "Call [removed],[removed])."],
+    ["Paid $500,123@example.test.", "Paid $500,[removed]."],
+    ["Paid 1,200,300@example.test.", "Paid 1,200,[removed]."],
+  ])(
+    "core: removes an email address that starts with digits in %j",
+    (text, sent) => {
+      expect(removeContactDetails(text)).toBe(sent);
+    },
+  );
+
+  it("core: asks for a check of an email address after a short number", () => {
+    const text = "Meeting at 12:30. 123@example.test handles intake.";
+
+    expect(findUnverified({ body: text }, { research_summary: text })).toEqual([
+      "123@example.test",
+    ]);
+  });
+
+  it("core: asks for a check of a count that was not sent", () => {
     const research_summary = "Reached 1500. 120 providers joined.";
 
     expect(
@@ -537,7 +683,7 @@ describe("assistant", () => {
         { body: "Your 120 providers can start." },
         { research_summary },
       ),
-    ).toEqual([]);
+    ).toEqual(["120"]);
   });
 
   it("core: marks unverified facts for a check", () => {

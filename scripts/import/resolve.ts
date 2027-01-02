@@ -284,6 +284,12 @@ const createProspectDecider = (
   };
 };
 
+const sortRejections = (rejected: readonly Rejection[]) =>
+  sortByText(
+    rejected.toSorted((a, b) => a.row - b.row),
+    ({ sourceId, reasons }) => JSON.stringify([sourceId ?? "", reasons]),
+  );
+
 const decideBySourceId = <V extends { sourceId: string | null }>(
   sheet: SheetName,
   rows: readonly { row: number; values: V }[],
@@ -331,13 +337,34 @@ const decideBySourceId = <V extends { sourceId: string | null }>(
       decided.flatMap(({ accepted }) => accepted),
       ({ sourceId }) => sourceId,
     ),
-    rejected: sortByText(
-      decided
-        .flatMap(({ rejected }) => rejected)
-        .toSorted((a, b) => a.row - b.row),
-      ({ sourceId, reasons }) => JSON.stringify([sourceId ?? "", reasons]),
-    ),
+    rejected: sortRejections(decided.flatMap(({ rejected }) => rejected)),
   };
+};
+
+/**
+ * A Do Not Contact without its unreviewed text may be written only if the CRM accepts
+ * it and another one that has all its text. Otherwise the import accepts nobody.
+ */
+const isMissingSuppression = (
+  { master, issues }: StagedImport,
+  accepted: readonly { row: number; sourceId: string; values: Prospect }[],
+) => {
+  const partialRows = new Set(
+    issues.flatMap((issue) =>
+      issue.code === "unreviewed_text_removed" ? [issue.row] : [],
+    ),
+  );
+  if (partialRows.size === 0) return false;
+  const acceptedIds = new Set<string | null>(
+    accepted.map(({ sourceId }) => sourceId),
+  );
+  const areAccepted = master
+    .filter(({ row }) => partialRows.has(row))
+    .every(({ values }) => acceptedIds.has(values.sourceId));
+  const hasOtherYes = accepted.some(
+    ({ row, values }) => values.doNotContact === true && !partialRows.has(row),
+  );
+  return !areAccepted || !hasOtherYes;
 };
 
 /**
@@ -347,12 +374,26 @@ const decideBySourceId = <V extends { sourceId: string | null }>(
 export const resolveImport = (staged: StagedImport, known: KnownRecords) => {
   assertComplete(staged.issues);
   const decide = createProspectDecider(staged.master, known);
-  const master = decideBySourceId(
+  const decided = decideBySourceId(
     "master",
     staged.master,
     staged.issues,
     (values) => decide(values).reasons,
   );
+  const master = isMissingSuppression(staged, decided.accepted)
+    ? {
+        accepted: [],
+        rejected: sortRejections([
+          ...decided.rejected,
+          ...decided.accepted.map(({ row, sourceId }): Rejection => ({
+            sheet: "master",
+            row,
+            sourceId,
+            reasons: ["quarantined_prospect"],
+          })),
+        ]),
+      }
+    : decided;
   const prospects = master.accepted.map(({ row, sourceId, values }) => ({
     row,
     sourceId,
