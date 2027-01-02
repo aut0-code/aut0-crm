@@ -13,10 +13,13 @@ import { corsHeaders, OptionsMiddleware } from "../_shared/cors.ts";
 import { CompiledQuery, db } from "../_shared/db.ts";
 import { captureGmailPage } from "../_shared/gmailCapture.ts";
 import { createGmailReader, gmailAccess } from "../_shared/gmailReader.ts";
+import { GOOGLE_CAPABILITIES } from "../_shared/googleCapabilities.ts";
 import {
+  isReadableAccount,
   parseAccountEmail,
   toAccountId,
   type GoogleConnectConfig,
+  type GoogleConsentStore,
 } from "../_shared/googleConsent.ts";
 import { createVaultConsentStore } from "../_shared/googleConsentStore.ts";
 import {
@@ -109,6 +112,16 @@ const loadSelection = (getEnv: GetEnv): SyncSelection => {
   return { gmail: { labelIds, query }, calendar: { calendarId } };
 };
 
+// The live readers refuse a Gmail query and every calendar but the primary one.
+const loadLiveSelection = (getEnv: GetEnv): SyncSelection => {
+  const selection = loadSelection(getEnv);
+  const { gmail, calendar } = selection;
+  if (gmail.query || calendar.calendarId !== "primary") {
+    throw new GoogleSyncError("config_invalid");
+  }
+  return selection;
+};
+
 const loadConsentConfig = (getEnv: GetEnv): GoogleConnectConfig => {
   const readOptionalList = (name: string) =>
     readList(getEnv, name).filter(Boolean);
@@ -149,6 +162,23 @@ const cursors = createSqlSyncCursorStore(query, (run) =>
   db.transaction().execute((transaction) => run(queryOn(transaction))),
 );
 
+/** Gives the transaction the caller's fixture scope. */
+const setCaller = (transactionQuery: SqlQuery, userId: string) =>
+  transactionQuery("select set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify({ sub: userId }),
+  ]);
+
+const queryAsCaller = (
+  userId: string,
+  text: string,
+  params: unknown[],
+): ReturnType<SqlQuery> =>
+  db.transaction().execute(async (transaction) => {
+    const transactionQuery = queryOn(transaction);
+    await setCaller(transactionQuery, userId);
+    return transactionQuery(text, params);
+  });
+
 const connectionSchema = z.object({
   status: z.enum(["connected", "reconnect_needed", "disconnected"]),
 });
@@ -169,11 +199,19 @@ const access: GoogleSyncAccess = {
   },
 };
 
-const createCaptureSink = (
-  designatedAccounts: readonly string[],
-): GoogleSyncSink => ({
+type CaptureScope = {
+  designatedAccounts: readonly string[];
+  syncedCalendars?: readonly string[];
+  callerUserId?: string;
+};
+
+const createCaptureSink = ({
+  callerUserId,
+  ...accounts
+}: CaptureScope): GoogleSyncSink => ({
   async processPage(stream, events, transactionQuery) {
-    const page = { stream, events, designatedAccounts };
+    if (callerUserId) await setCaller(transactionQuery, callerUserId);
+    const page = { stream, events, ...accounts };
     if (stream.source === "gmail") {
       await captureGmailPage(page, transactionQuery, holdForReview);
     } else {
@@ -201,7 +239,7 @@ const syncAccounts = (
   accounts: string[],
   selection: SyncSelection,
   reader: GoogleSyncReader,
-  internalAccounts = accounts,
+  scope: CaptureScope = { designatedAccounts: accounts },
 ): Promise<SyncReport[]> =>
   runGoogleSync(
     {
@@ -219,7 +257,7 @@ const syncAccounts = (
       },
       reader,
       access,
-      sink: createCaptureSink(internalAccounts),
+      sink: createCaptureSink(scope),
       cursors,
     },
   );
@@ -234,22 +272,52 @@ const runReplay = async ({
   return syncAccounts(accounts, loadSelection(getEnv), reader);
 };
 
-const listConnectedAccounts = async (ownerSaleId: number) => {
-  const { rows } = await query(
+const listConnectedAccounts = async ({ userId, saleId }: HumanPrincipal) => {
+  const { rows } = await queryAsCaller(
+    userId,
     "select account_email from crm_private.list_google_sync_accounts($1)",
-    [ownerSaleId],
+    [saleId],
   );
   return (rows as { account_email: string }[]).map(
     ({ account_email }) => account_email,
   );
 };
 
+/** Every calendar that some teammate's live run can read, not only the caller's. */
+const listSyncedCalendars = async (
+  { userId }: HumanPrincipal,
+  config: GoogleConnectConfig,
+  store: GoogleConsentStore,
+): Promise<string[]> => {
+  const { rows } = await queryAsCaller(
+    userId,
+    `select account_email, owner_sales_id from public.crm_google_accounts
+     where status = 'connected' and $1 = any(capabilities)
+       and fixture_run_id is not distinct from crm_private.current_fixture_run_id()`,
+    [GOOGLE_CAPABILITIES.read_calendar],
+  );
+  const accounts = rows as {
+    account_email: string;
+    owner_sales_id: number | bigint;
+  }[];
+  return store.transact(async (tx) => {
+    const calendars: string[] = [];
+    for (const { account_email, owner_sales_id } of accounts) {
+      const ownerSaleId = Number(owner_sales_id);
+      if (await isReadableAccount(tx, account_email, ownerSaleId, config)) {
+        calendars.push(account_email);
+      }
+    }
+    return calendars;
+  });
+};
+
 const runLive = async (
   { getEnv, now, fetch = globalThis.fetch }: GoogleSyncHandlerDeps,
-  { saleId }: HumanPrincipal,
+  principal: HumanPrincipal,
 ): Promise<SyncReport[]> => {
   const config = loadConsentConfig(getEnv);
-  const selection = loadSelection(getEnv);
+  const selection = loadLiveSelection(getEnv);
   const consentDeps = {
     config,
     store: createVaultConsentStore(),
@@ -268,10 +336,18 @@ const runLive = async (
       now,
     }),
   });
-  const accounts = await listConnectedAccounts(saleId);
-  return syncAccounts(accounts, selection, reader, [
-    ...new Set([...accounts, ...config.designatedAccounts]),
-  ]);
+  const accounts = await listConnectedAccounts(principal);
+  return syncAccounts(accounts, selection, reader, {
+    designatedAccounts: [
+      ...new Set([...accounts, ...config.designatedAccounts]),
+    ],
+    syncedCalendars: await listSyncedCalendars(
+      principal,
+      config,
+      consentDeps.store,
+    ),
+    callerUserId: principal.userId,
+  });
 };
 
 type SyncMode = {
