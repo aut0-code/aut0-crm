@@ -108,7 +108,7 @@ describe("MorePage", () => {
     await page.viewport(1280, 800);
   });
 
-  it("shows the follow-up, company, deal and account rows with their counts", async () => {
+  it("shows the follow-up, company, deal, campaign and account rows with their counts", async () => {
     const screen = await renderMorePage();
 
     await expect.element(screen.getByText("2 overdue, 2 today")).toBeVisible();
@@ -123,6 +123,7 @@ describe("MorePage", () => {
         ...["Follow-ups", "2 overdue, 2 today"],
         ...["Companies", "54 providers, 7 RCM companies"],
         ...["Deals", "6 open"],
+        "Campaigns",
       ],
       [
         ...["Profile", "Riley Chen"],
@@ -133,7 +134,7 @@ describe("MorePage", () => {
     ]);
     const rows = screen.getByRole("listitem").elements();
     expect(rows.map((row) => row.getBoundingClientRect().height)).toEqual(
-      Array(7).fill(ROW_HEIGHT),
+      Array(8).fill(ROW_HEIGHT),
     );
   });
 
@@ -214,6 +215,7 @@ describe("MorePage", () => {
     { name: /^Follow-ups/, path: "/tasks" },
     { name: /^Companies/, path: "/companies" },
     { name: /^Deals/, path: "/deals" },
+    { name: /^Campaigns/, path: "/campaigns" },
     { name: /^Profile/, path: "/profile" },
     { name: /^Settings/, path: "/settings" },
     { name: /^Google connections/, path: "/settings/google" },

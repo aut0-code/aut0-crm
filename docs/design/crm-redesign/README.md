@@ -77,6 +77,7 @@ Approved by the product owner on December 30, 2026. The space between the main l
 
 - Contacts, Companies, Deals and Approvals show their filters there. Each filter appears in one place: the page keeps only its switch, search and sort.
 - An applied option has the highlighted row and an X, and `Clear` with the number of applied filters appears beside the heading (`contacts-filtered`).
+- The main links are Today, Approvals, Contacts, Companies, Deals and Campaigns. On phones, Campaigns is a row in More.
 - The main links and the person card never move. The section scrolls on its own when the window is too short for it.
 - `Me` comes first in lists of people, then the other people, then agents.
 - A page without a section, such as a company record, leaves the space empty.

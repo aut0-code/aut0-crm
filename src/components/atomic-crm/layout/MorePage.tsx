@@ -6,6 +6,7 @@ import {
   ListTodo,
   LogOut,
   type LucideIcon,
+  Send,
   Settings,
   User,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { useGetIdentity, useGetList, useLogout, useTranslate } from "ra-core";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
+import { CampaignListMobile } from "../campaigns/CampaignList";
 import { CLOSED_STAGES } from "../deals/stages";
 import { useConfigurationContext } from "../root/ConfigurationContext";
 import { GoogleConnectionsPageMobile } from "../settings/GoogleConnectionsPage";
@@ -140,6 +142,12 @@ export const MorePage = () => {
             Icon={Handshake}
             label={translate("resources.deals.name", { smart_count: 2 })}
             subtitle={openDealCount}
+          />
+          <LinkRow
+            to={CampaignListMobile.path}
+            Icon={Send}
+            label={translate("crm.campaigns.title")}
+            subtitle={NO_LINE}
           />
         </Card>
         <Card>

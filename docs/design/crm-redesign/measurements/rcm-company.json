@@ -14,6 +14,8 @@
 {"region":null,"tag":"span","box":[56,228.13,150.64,21.75],"text":"Companies","font":"600 15px/21.75px","color":"#ffffff"},
 {"region":null,"tag":"svg","box":[26,276.5,19,19],"icon":"Handshake","color":"#c9d4e2"},
 {"region":null,"tag":"span","box":[56,275.13,150.64,21.75],"text":"Deals","font":"400 15px/21.75px","color":"#c9d4e2"},
+{"region":null,"tag":"svg","box":[26,323.5,19,19],"icon":"Send","color":"#c9d4e2"},
+{"region":null,"tag":"span","box":[56,322.13,150.64,21.75],"text":"Campaigns","font":"400 15px/21.75px","color":"#c9d4e2"},
 {"region":null,"tag":"button","box":[14,1054,204.64,52],"background":"#ffffff@0.05","border":"1px #ffffff@0.14","radius":"10px","padding":"6px 10px","gap":"10px"},
 {"region":null,"tag":"span","box":[25,1064,32,32],"text":"RC","font":"600 12px/normal","color":"#046c4e","background":"#d3f1e7","radius":"50%"},
 {"region":null,"tag":"span","box":[67,1062.5,115.64,18],"text":"Riley Chen","font":"500 14px/normal","color":"#ffffff"},
