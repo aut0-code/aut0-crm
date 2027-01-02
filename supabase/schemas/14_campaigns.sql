@@ -537,6 +537,36 @@ begin
 end;
 $$;
 
+-- Holds the contact and address the email went to, not the campaign person, because rebuilding a
+-- campaign's list deletes its people and a link in a sent email must keep working.
+create table crm_private.campaign_unsubscribe_tokens (
+  token_hash text primary key
+    constraint campaign_unsubscribe_tokens_token_hash_check check (token_hash ~ '^[0-9a-f]{64}$'),
+  contact_id bigint not null references public.contacts(id) on delete cascade,
+  chosen_address text not null,
+  created_at timestamptz not null default now(),
+  used_at timestamptz,
+  fixture_run_id text references public.fixture_runs(run_id)
+);
+
+create table crm_private.unsubscribe_request_counts (
+  token_hash text not null
+    constraint unsubscribe_request_counts_token_hash_check check (token_hash ~ '^[0-9a-f]{64}$'),
+  window_start timestamptz not null,
+  request_count integer not null default 1,
+  primary key (token_hash, window_start)
+);
+
+create index campaign_unsubscribe_tokens_contact_idx on crm_private.campaign_unsubscribe_tokens (contact_id);
+create index campaign_unsubscribe_tokens_fixture_run_idx
+  on crm_private.campaign_unsubscribe_tokens (fixture_run_id) where fixture_run_id is not null;
+create index unsubscribe_request_counts_window_idx on crm_private.unsubscribe_request_counts (window_start);
+
+alter table crm_private.campaign_unsubscribe_tokens enable row level security;
+alter table crm_private.unsubscribe_request_counts enable row level security;
+revoke all on table crm_private.campaign_unsubscribe_tokens, crm_private.unsubscribe_request_counts
+from public, anon, authenticated, service_role;
+
 -- SECURITY DEFINER: members cannot write campaign people. They reach it through a merge, so it repeats the member's scope.
 create or replace function crm_private.move_campaign_people(p_loser_id bigint, p_winner_id bigint)
 returns void
@@ -566,6 +596,8 @@ begin
   )
   order by campaign.id
   for update;
+
+  update crm_private.campaign_unsubscribe_tokens set contact_id = p_winner_id where contact_id = p_loser_id;
 
   v_changed_campaign_ids := array(
     select person.campaign_id from public.crm_campaign_people as person where person.contact_id = p_loser_id
@@ -839,11 +871,18 @@ set search_path = ''
 as $$
 declare
   v_campaign constant public.crm_campaigns := crm_private.lock_campaign(p_campaign_id);
+  v_postal_address text := v_campaign.postal_address;
   v_missing text;
 begin
   if v_campaign.status <> 'draft' then
     raise exception using
       errcode = '22023', message = 'only a draft campaign can be submitted', hint = 'crm_campaign_status_invalid';
+  end if;
+
+  if v_postal_address is null then
+    select settings.postal_address into v_postal_address
+    from public.crm_campaign_sending_settings as settings
+    where settings.fixture_run_id is not distinct from v_campaign.fixture_run_id;
   end if;
 
   select concat_ws(
@@ -865,7 +904,7 @@ begin
     case when v_campaign.sending_start_hour is null then 'sending_start_hour' end,
     case when v_campaign.sending_end_hour is null then 'sending_end_hour' end,
     case when v_campaign.time_zone is null then 'time_zone' end,
-    case when v_campaign.postal_address is null then 'postal_address' end,
+    case when v_postal_address is null then 'postal_address' end,
     case when v_campaign.unsubscribe_line is null then 'unsubscribe_line' end,
     case when not exists (
       select 1 from public.crm_campaign_steps as step where step.campaign_id = p_campaign_id
@@ -893,6 +932,9 @@ begin
       errcode = '22023', message = 'campaign is incomplete', detail = v_missing, hint = 'crm_campaign_incomplete';
   end if;
 
+  update public.crm_campaigns
+  set postal_address = v_postal_address
+  where id = p_campaign_id and postal_address is null;
   perform crm_private.note_campaign_change(p_campaign_id);
   update public.crm_campaigns
   set status = 'needs_approval', approval_round = approval_round + 1
@@ -1520,3 +1562,356 @@ from public, anon, authenticated, service_role;
 revoke all on function public.decide_campaign(bigint, integer, text, text, text)
 from public, anon, authenticated, service_role;
 grant execute on function public.decide_campaign(bigint, integer, text, text, text) to authenticated;
+
+create or replace function crm_private.issue_campaign_unsubscribe_token(p_person_id bigint)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_token constant text := translate(
+    rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_'
+  );
+begin
+  insert into crm_private.campaign_unsubscribe_tokens (token_hash, contact_id, chosen_address, fixture_run_id)
+  select
+    encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), person.contact_id, person.chosen_address, person.fixture_run_id
+  from public.crm_campaign_people as person
+  where person.id = p_person_id;
+  if not found then
+    raise exception using
+      errcode = 'P0002', message = 'campaign person not found', hint = 'crm_campaign_person_not_found';
+  end if;
+  return v_token;
+end;
+$$;
+
+create or replace function crm_private.count_unsubscribe_request(p_token_hash text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c_hourly_limit constant integer := 10;
+  v_window_start constant timestamptz := date_trunc('hour', now());
+  v_count integer;
+begin
+  delete from crm_private.unsubscribe_request_counts where window_start < v_window_start;
+
+  insert into crm_private.unsubscribe_request_counts as counted (token_hash, window_start)
+  values (p_token_hash, v_window_start)
+  on conflict (token_hash, window_start) do update
+  set request_count = least(counted.request_count, c_hourly_limit) + 1
+  returning request_count into v_count;
+  return v_count <= c_hourly_limit;
+end;
+$$;
+
+create or replace function public.unsubscribe_campaign_person(p_token_hash text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_token crm_private.campaign_unsubscribe_tokens;
+  v_restriction_id bigint;
+begin
+  -- Campaigns before contacts, as in a merge, so the two cannot deadlock. The token is claimed after
+  -- the lock, because a merge that held it may have moved the token.
+  perform 1
+  from public.crm_campaigns as campaign
+  where campaign.id in (
+    select person.campaign_id
+    from crm_private.campaign_unsubscribe_tokens as token
+    join public.crm_campaign_people as person
+      on person.fixture_run_id is not distinct from token.fixture_run_id
+      and (person.contact_id = token.contact_id or person.chosen_address = token.chosen_address)
+    where token.token_hash = p_token_hash
+  )
+  order by campaign.id
+  for update;
+
+  update crm_private.campaign_unsubscribe_tokens as token
+  set used_at = now()
+  where token.token_hash = p_token_hash and token.used_at is null
+  returning * into v_token;
+  if not found then
+    return;
+  end if;
+
+  insert into public.contact_restrictions (contact_id, source, reason_code, restricted_by)
+  values (v_token.contact_id, 'unsubscribe_link', 'unsubscribe', null)
+  on conflict (contact_id, source, reason_code) do nothing
+  returning id into v_restriction_id;
+
+  -- Another link of this contact may have added the restriction, but this link's address still has to stop.
+  if v_restriction_id is not null then
+    insert into public.crm_activity_events (
+      source, source_event_id, channel, direction, occurred_at, summary,
+      contact_id, actor_type, actor_id, fixture_run_id
+    ) values (
+      'campaign_unsubscribe', 'restriction:' || v_restriction_id, 'email', 'inbound', now(),
+      'Opted out of campaign emails', v_token.contact_id, 'system', 'unsubscribe_link', v_token.fixture_run_id
+    );
+  end if;
+
+  update public.crm_campaign_people as person
+  set state = 'stopped', stop_reason = 'unsubscribe'
+  from public.crm_campaigns as campaign
+  where campaign.id = person.campaign_id
+    and campaign.status <> 'finished'
+    and person.state = 'included'
+    and person.fixture_run_id is not distinct from v_token.fixture_run_id
+    and (person.contact_id = v_token.contact_id or person.chosen_address = v_token.chosen_address);
+end;
+$$;
+
+revoke all on function
+  crm_private.issue_campaign_unsubscribe_token(bigint),
+  crm_private.count_unsubscribe_request(text),
+  public.unsubscribe_campaign_person(text)
+from public, anon, authenticated, service_role;
+grant execute on function
+  crm_private.issue_campaign_unsubscribe_token(bigint),
+  crm_private.count_unsubscribe_request(text),
+  public.unsubscribe_campaign_person(text)
+to service_role;
+
+grant execute on function public.decide_campaign(bigint, integer, text, text, text) to authenticated;
+
+create table public.crm_campaign_sending_settings (
+  id bigint generated always as identity primary key,
+  postal_address text
+    constraint crm_campaign_sending_settings_postal_address_check
+    check (postal_address is null or (length(postal_address) <= 300 and crm_private.is_safe_outreach_text(postal_address))),
+  sending_start_hour smallint not null default 8
+    constraint crm_campaign_sending_settings_start_hour_check check (sending_start_hour between 0 and 23),
+  sending_end_hour smallint not null default 17
+    constraint crm_campaign_sending_settings_end_hour_check check (sending_end_hour between 1 and 24),
+  weekdays_only boolean not null default true,
+  updated_at timestamptz not null default now(),
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_campaign_sending_settings_hours_check check (sending_start_hour < sending_end_hour),
+  constraint crm_campaign_sending_settings_fixture_run_key unique nulls not distinct (fixture_run_id)
+);
+
+-- No foreign key to the inbox: it can move to another scope, and the limit stays with the scope that saved it.
+create table public.crm_campaign_inbox_limits (
+  account_id text not null
+    constraint crm_campaign_inbox_limits_account_id_check check (account_id ~ '^[0-9a-f]{64}$'),
+  daily_limit smallint not null default 40
+    constraint crm_campaign_inbox_limits_daily_limit_check check (daily_limit between 1 and 200),
+  updated_at timestamptz not null default now(),
+  fixture_run_id text references public.fixture_runs(run_id),
+  constraint crm_campaign_inbox_limits_account_key unique nulls not distinct (account_id, fixture_run_id)
+);
+
+create index crm_campaign_inbox_limits_fixture_run_idx
+  on public.crm_campaign_inbox_limits (fixture_run_id) where fixture_run_id is not null;
+
+alter table public.crm_campaign_sending_settings enable row level security;
+alter table public.crm_campaign_inbox_limits enable row level security;
+
+create policy "CRM members read campaign sending settings" on public.crm_campaign_sending_settings
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+create policy "CRM members read campaign inbox limits" on public.crm_campaign_inbox_limits
+  for select to authenticated
+  using ((select crm_private.is_crm_member()) and fixture_run_id is not distinct from (select crm_private.current_fixture_run_id()));
+
+revoke all on table
+  public.crm_campaign_sending_settings,
+  public.crm_campaign_inbox_limits
+from public, anon, authenticated, service_role;
+revoke all on sequence public.crm_campaign_sending_settings_id_seq
+from public, anon, authenticated, service_role;
+grant select on table
+  public.crm_campaign_sending_settings,
+  public.crm_campaign_inbox_limits
+to authenticated;
+grant select (fixture_run_id) on table
+  public.crm_campaign_sending_settings,
+  public.crm_campaign_inbox_limits
+to service_role;
+
+create or replace function crm_private.is_campaign_settings_admin()
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.sales as member
+    join auth.users as account on account.id = member.user_id
+    where member.user_id = auth.uid()
+      and member.administrator
+      and not member.disabled
+      and account.deleted_at is null
+      and (account.banned_until is null or account.banned_until <= now())
+      and 'agent' is distinct from account.raw_app_meta_data ->> 'crm_role'
+      and 'agent' is distinct from account.raw_app_meta_data ->> 'actor_type'
+      and 'agent' is distinct from auth.jwt() -> 'app_metadata' ->> 'crm_role'
+      and 'agent' is distinct from auth.jwt() -> 'app_metadata' ->> 'actor_type'
+  );
+$$;
+
+create or replace function public.get_campaign_sending(p_day_start timestamptz default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_day_start constant timestamptz := coalesce(p_day_start, date_trunc('day', now(), 'UTC'));
+  v_fixture_run_id constant text := crm_private.current_fixture_run_id();
+begin
+  if not crm_private.is_crm_member() then
+    raise exception using
+      errcode = '42501', message = 'only a CRM member can read campaign sending', hint = 'crm_campaign_forbidden';
+  end if;
+  if v_day_start not between now() - interval '48 hours' and now() + interval '15 minutes' then
+    raise exception using errcode = '22023', message = 'invalid start of day', hint = 'crm_campaign_invalid';
+  end if;
+
+  return (
+    select jsonb_build_object(
+      'postal_address', settings.postal_address,
+      'sending_start_hour', coalesce(settings.sending_start_hour, 8),
+      'sending_end_hour', coalesce(settings.sending_end_hour, 17),
+      'weekdays_only', coalesce(settings.weekdays_only, true),
+      'can_edit', crm_private.is_campaign_settings_admin(),
+      'default_inbox', (
+        select jsonb_build_object(
+          'account_id', account.account_id,
+          'account_email', account.account_email,
+          'daily_limit', coalesce(inbox.daily_limit, 40),
+          'sent_today', (
+            select count(*)
+            from public.crm_delivery_attempts as attempt
+            join public.crm_outreach_draft_revisions as revision on revision.id = attempt.revision_id
+            where revision.sender_account_id = account.account_id
+              and attempt.state = 'sent'
+              and attempt.settled_at >= v_day_start
+              and attempt.fixture_run_id is not distinct from v_fixture_run_id
+          )
+        )
+        from public.crm_google_accounts as account
+        join public.sales as owner on owner.id = account.owner_sales_id
+        left join public.crm_campaign_inbox_limits as inbox
+          on inbox.account_id = account.account_id and inbox.fixture_run_id is not distinct from v_fixture_run_id
+        where owner.user_id = auth.uid()
+          and account.status = 'connected'
+          and 'https://www.googleapis.com/auth/gmail.send' = any(account.capabilities)
+          and account.fixture_run_id is not distinct from v_fixture_run_id
+        order by account.connected_at, account.account_id
+        limit 1
+      ),
+      'inbox_limits', (
+        select coalesce(jsonb_agg(
+          jsonb_build_object('account_id', inbox.account_id, 'daily_limit', inbox.daily_limit) order by inbox.account_id
+        ), '[]')
+        from public.crm_campaign_inbox_limits as inbox
+        join public.crm_google_accounts as account on account.account_id = inbox.account_id
+        where inbox.fixture_run_id is not distinct from v_fixture_run_id
+          and account.fixture_run_id is not distinct from v_fixture_run_id
+      )
+    )
+    from (values (v_fixture_run_id)) as caller(fixture_run_id)
+    left join public.crm_campaign_sending_settings as settings
+      on settings.fixture_run_id is not distinct from caller.fixture_run_id
+  );
+end;
+$$;
+
+create or replace function public.save_campaign_sending(p_settings jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c_settings_keys constant text[] := array['postal_address', 'sending_start_hour', 'sending_end_hour', 'weekdays_only'];
+  c_inbox_keys constant text[] := array['account_id', 'daily_limit'];
+  v_fixture_run_id constant text := crm_private.current_fixture_run_id();
+  v_is_valid boolean;
+begin
+  if not crm_private.is_campaign_settings_admin() then
+    raise exception using
+      errcode = '42501',
+      message = 'only an administrator can change campaign sending',
+      hint = 'crm_campaign_sending_forbidden';
+  end if;
+
+  v_is_valid := case when jsonb_typeof(p_settings) = 'object' then
+    p_settings - c_settings_keys - c_inbox_keys = '{}'
+    and coalesce(jsonb_typeof(p_settings -> 'postal_address') in ('string', 'null'), true)
+    and coalesce(jsonb_typeof(p_settings -> 'sending_start_hour') = 'number', true)
+    and coalesce(jsonb_typeof(p_settings -> 'sending_end_hour') = 'number', true)
+    and coalesce(jsonb_typeof(p_settings -> 'weekdays_only') = 'boolean', true)
+    and (p_settings ? 'account_id') = (p_settings ? 'daily_limit')
+    and coalesce(jsonb_typeof(p_settings -> 'account_id') = 'string', true)
+    and coalesce(p_settings ->> 'account_id' ~ '^[0-9a-f]{64}$', true)
+    and coalesce(jsonb_typeof(p_settings -> 'daily_limit') = 'number', true)
+  end;
+  if v_is_valid is not true then
+    raise exception using
+      errcode = '22023', message = 'invalid campaign sending settings', hint = 'crm_campaign_invalid';
+  end if;
+
+  if p_settings ? 'account_id' and not exists (
+    select 1
+    from public.crm_google_accounts as account
+    where account.account_id = p_settings ->> 'account_id'
+      and account.fixture_run_id is not distinct from v_fixture_run_id
+  ) then
+    raise exception using
+      errcode = '22023', message = 'unknown sending inbox', hint = 'crm_campaign_account_invalid';
+  end if;
+
+  -- Raised again with a fixed message, because PostgreSQL's own detail echoes the refused content.
+  begin
+    if p_settings ?| c_settings_keys then
+      insert into public.crm_campaign_sending_settings (fixture_run_id) values (v_fixture_run_id)
+      on conflict on constraint crm_campaign_sending_settings_fixture_run_key do nothing;
+
+      update public.crm_campaign_sending_settings
+      set
+        postal_address = case
+          when p_settings ? 'postal_address' then p_settings ->> 'postal_address' else postal_address
+        end,
+        sending_start_hour = coalesce((p_settings ->> 'sending_start_hour')::smallint, sending_start_hour),
+        sending_end_hour = coalesce((p_settings ->> 'sending_end_hour')::smallint, sending_end_hour),
+        weekdays_only = coalesce((p_settings ->> 'weekdays_only')::boolean, weekdays_only),
+        updated_at = now()
+      where fixture_run_id is not distinct from v_fixture_run_id;
+    end if;
+
+    if p_settings ? 'account_id' then
+      insert into public.crm_campaign_inbox_limits (account_id, daily_limit, fixture_run_id)
+      values (p_settings ->> 'account_id', (p_settings ->> 'daily_limit')::smallint, v_fixture_run_id)
+      on conflict on constraint crm_campaign_inbox_limits_account_key do update
+      set daily_limit = excluded.daily_limit, updated_at = now();
+    end if;
+  exception when check_violation or data_exception then
+    raise exception using
+      errcode = '22023', message = 'invalid campaign sending settings', hint = 'crm_campaign_invalid';
+  end;
+end;
+$$;
+
+revoke all on function crm_private.is_campaign_settings_admin()
+from public, anon, authenticated, service_role;
+revoke all on function
+  public.get_campaign_sending(timestamptz),
+  public.save_campaign_sending(jsonb)
+from public, anon, authenticated, service_role;
+grant execute on function
+  public.get_campaign_sending(timestamptz),
+  public.save_campaign_sending(jsonb)
+to authenticated;
