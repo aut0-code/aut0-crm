@@ -35,25 +35,20 @@ export const ContactNoteComposer = ({ record }: { record: Contact }) => {
   if (!identity) return null;
 
   return (
-    <div
-      data-region="note-composer"
-      className="rounded-xl border bg-card p-4 text-card-foreground"
-    >
-      <CreateBase resource="contact_notes" redirect={false}>
-        <Form className="flex items-start gap-3">
-          <PersonAvatar
-            name={identity.fullName ?? ""}
-            src={identity.avatar}
-            size={AVATAR_SIZE}
-            aria-hidden
-          />
-          <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-            <NoteText />
-            <NoteToolbar record={record} />
-          </div>
-        </Form>
-      </CreateBase>
-    </div>
+    <CreateBase resource="contact_notes" redirect={false}>
+      <Form className="flex items-start gap-3">
+        <PersonAvatar
+          name={identity.fullName ?? ""}
+          src={identity.avatar}
+          size={AVATAR_SIZE}
+          aria-hidden
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+          <NoteText />
+          <NoteToolbar record={record} />
+        </div>
+      </Form>
+    </CreateBase>
   );
 };
 

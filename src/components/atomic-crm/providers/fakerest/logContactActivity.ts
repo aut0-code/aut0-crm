@@ -14,10 +14,9 @@ import type {
 import {
   ContactActivityError,
   isValidActivityOutcome,
+  MAX_ACTIVITY_MS_AHEAD,
 } from "../commons/contactActivity";
 import { ALL_RECORDS } from "./contactTimeline";
-
-const MAX_MS_AHEAD = 5 * 60 * 1000;
 
 type SavedIds = Omit<LogContactActivityResult, "replayed">;
 
@@ -93,7 +92,7 @@ export const createContactActivityLogger = ({
     if (Number.isNaN(occurredAt) || !contact || isDealMissing) {
       throw new ContactActivityError("invalid", "invalid activity");
     }
-    if (occurredAt > Date.now() + MAX_MS_AHEAD) {
+    if (occurredAt > Date.now() + MAX_ACTIVITY_MS_AHEAD) {
       throw new ContactActivityError(
         "future",
         "activity time is in the future",
