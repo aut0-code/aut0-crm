@@ -119,12 +119,13 @@ export const useContactListNavigation = (place: ContactListPlace) => {
       ? insertUnmatchedContact(listed, record, place)
       : listed;
   const currentIndex = rows.findIndex(({ contact }) => isOpen(contact));
+  const hasPlace = currentIndex >= 0;
 
   return {
     rows: getWindow(rows, currentIndex),
     currentId: rows[currentIndex]?.contact.id,
-    previous: rows[currentIndex - 1],
-    next: rows[currentIndex + 1],
+    previous: hasPlace ? rows[currentIndex - 1] : undefined,
+    next: hasPlace ? rows[currentIndex + 1] : undefined,
     isPending,
   };
 };

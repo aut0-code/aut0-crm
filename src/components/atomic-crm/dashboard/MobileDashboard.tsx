@@ -73,7 +73,10 @@ export const MobileDashboard = () => {
   if (!isPending && totalContact === 0) {
     return (
       <Wrapper>
-        <DashboardStepper step={1} />
+        <div className="flex flex-col gap-4">
+          <ReplyReviewEntry />
+          <DashboardStepper step={1} />
+        </div>
       </Wrapper>
     );
   }
@@ -81,7 +84,10 @@ export const MobileDashboard = () => {
   if (!isPending && totalContact && totalContactNotes === 0) {
     return (
       <Wrapper>
-        <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
+        <div className="flex flex-col gap-4">
+          <ReplyReviewEntry />
+          <DashboardStepper step={2} contactId={dataContact?.[0]?.id} />
+        </div>
       </Wrapper>
     );
   }

@@ -19,11 +19,13 @@ export const getPostponedDueDate = (days: number) =>
 
 export const isDone = (task: Task) => task.done_date != null;
 
+export const getRecentlyDoneStart = () => new Date(Date.now() - 5 * 60 * 1000);
+
 // A task is recently done if it was marked as done less than 5 minutes ago
 // useful to keep recently done tasks in the list to avoid flickering when a task is marked as done while the user is consulting the list of tasks. It gives a chance to the user to see that the task was marked as done and then it will disappear after 5 minutes.
 export const isRecentlyDone = (task: Task) =>
   task.done_date != null &&
-  isAfter(new Date(task.done_date), new Date(Date.now() - 5 * 60 * 1000));
+  isAfter(new Date(task.done_date), getRecentlyDoneStart());
 
 export const isOverdue = (dateString: DueDate) => {
   return dateString != null && new Date(dateString) < startOfToday();

@@ -23,6 +23,7 @@ import {
   type EditableField,
   type ProviderRecord,
 } from "../providers/supabase/provider-edit";
+import { useGetSalesName } from "../sales/useGetSalesName";
 import { useTags } from "../tags/useTags";
 import { Avatar } from "./Avatar";
 import { contactGender, translateContactGenderLabel } from "./contactModel";
@@ -214,6 +215,9 @@ const ChangedTags = ({
   );
 };
 
+const TeammateName = ({ id }: { id?: Identifier | null }) =>
+  useGetSalesName(id);
+
 const SavedValue = ({ field }: { field: EditableField }) => {
   const translate = useTranslate();
   const record = useRecordContext<ProviderRecord>()!;
@@ -225,10 +229,10 @@ const SavedValue = ({ field }: { field: EditableField }) => {
   if (!value) return translate("resources.contacts.conflict.blank");
   if (field === "avatar") return <Avatar width={25} />;
   if (field === "company_id") {
-    return <ReferenceField source={field} reference="companies" />;
+    return <ReferenceField source={field} reference="companies" link={false} />;
   }
   if (field === "sales_id") {
-    return <ReferenceField source={field} reference="sales" />;
+    return <TeammateName id={record.sales_id} />;
   }
   if (field === "gender") {
     const gender = contactGender.find(

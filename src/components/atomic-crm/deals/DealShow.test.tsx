@@ -1,8 +1,17 @@
 import { format } from "date-fns";
+import type { Identifier } from "ra-core";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
+import {
+  buildCompany,
+  buildDeal,
+  createCrmDb,
+  StoryWrapper,
+} from "@/test/StoryWrapper";
+
 import designRegions from "../../../../docs/design/crm-redesign/regions.json";
+import { createDataProvider } from "../providers/fakerest";
 import {
   BoardDeal,
   ClosingDate,
@@ -55,6 +64,9 @@ const readRegionOffset = (region: string) =>
     document.querySelector(`[data-region="${region}"]`)!.getBoundingClientRect()
       .top,
   );
+
+// React Query retries a failed request three times before it reports the error.
+const RETRIES_TIMEOUT_MS = 12_000;
 
 const EARLIER_NOTE = "Jane Doe added a noteJan 10, 2025Earlier note";
 
@@ -122,6 +134,24 @@ describe("DealShow", () => {
     await expect
       .element(screen.getByText(/A closed deal cannot be reopened/))
       .not.toBeInTheDocument();
+  });
+
+  it("marks no step of a lost deal as current", async () => {
+    const screen = await render(<Lost />);
+    const progress = screen.getByRole("group", { name: "Agreement progress" });
+
+    await expect
+      .poll(() =>
+        progress
+          .getByRole("listitem")
+          .elements()
+          .map(({ textContent }) => textContent),
+      )
+      .toEqual([
+        expect.stringMatching(/^InitialJan 1/),
+        ...["In discussion", "Won", "Onboarded", "First use"],
+      ]);
+    expect(progress.element().querySelector("[aria-current]")).toBeNull();
   });
 
   it("lists only the participants that still exist", async () => {
@@ -269,6 +299,68 @@ describe("DealShow", () => {
       .toBe("Example RCM, NSA disputes");
     expect([...shown].filter(Boolean)).toEqual(["Example RCM, NSA disputes"]);
   });
+
+  it.each([
+    { failing: "company", failingId: 1, text: "Example RCM, NSA disputes" },
+    {
+      failing: "linked vendor",
+      failingId: LINKED_VENDOR_ID,
+      text: "Example RCM, NSA disputes",
+    },
+  ])(
+    "shows an error with Retry when the $failing cannot be loaded",
+    async ({ failingId, text }) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isOffline = true;
+      const base = createDataProvider({
+        db: createCrmDb({
+          companies: [
+            buildCompany({
+              vendor_arrangement: "outside_vendor",
+              vendor_company_id: LINKED_VENDOR_ID,
+              vendor_handles: "NSA disputes",
+            }),
+            buildCompany({ id: LINKED_VENDOR_ID, name: "Example RCM" }),
+          ],
+          deals: [buildDeal()],
+        }),
+        latency: 0,
+        silent: true,
+      });
+      const assertOnline = (resource: string, ids: Identifier[]) => {
+        if (isOffline && resource === "companies" && ids.includes(failingId)) {
+          throw new Error("Failed to fetch");
+        }
+      };
+      const getOne: typeof base.getOne = async (resource, params) => {
+        assertOnline(resource, [params.id]);
+        return base.getOne(resource, params);
+      };
+      const getMany: typeof base.getMany = async (resource, params) => {
+        assertOnline(resource, params.ids);
+        return base.getMany(resource, params);
+      };
+      const screen = await render(
+        <StoryWrapper
+          dataProvider={{ ...base, getOne, getMany }}
+          initialEntries={["/deals/1/show"]}
+        >
+          {null}
+        </StoryWrapper>,
+      );
+      const alert = screen.getByRole("alert");
+      await expect
+        .element(alert, { timeout: RETRIES_TIMEOUT_MS })
+        .toMatchTextContent("The current vendor could not be loaded.");
+
+      isOffline = false;
+      await alert.getByRole("button", { name: "Retry" }).click();
+
+      await expect.poll(() => valueOf("Up against")).toBe(text);
+      await expect.element(alert).not.toBeInTheDocument();
+    },
+    20_000,
+  );
 
   it("leaves Up against out for an RCM company", async () => {
     const screen = await render(<RcmCompany />);

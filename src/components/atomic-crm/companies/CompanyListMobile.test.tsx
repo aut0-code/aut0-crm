@@ -1,9 +1,11 @@
+import { focusManager } from "@tanstack/react-query";
 import { memoryStore } from "ra-core";
 import { ScrollRestoration, useLocation } from "react-router";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { buildCompany, StoryWrapper } from "@/test/StoryWrapper";
+import { buildCompany, createCrmDb, StoryWrapper } from "@/test/StoryWrapper";
 import { i18nProvider } from "../providers/commons/i18nProvider";
+import { createDataProvider } from "../providers/fakerest";
 import type { Company } from "../types";
 
 const PAGE_SIZE = 25;
@@ -377,5 +379,71 @@ describe("CompanyListMobile", () => {
     await alert.getByRole("button", { name: "Retry" }).click();
 
     await expect.poll(() => rowTexts().length).toBe(COMPANIES.length);
+  });
+
+  describe("when a later read fails", () => {
+    const renderNumberedList = async () => {
+      const base = createDataProvider({
+        db: createCrmDb({ companies: NUMBERED_COMPANIES }),
+        latency: 0,
+        silent: true,
+      });
+      const server = { failingPage: 0, pagesRead: [] as number[] };
+      const getList: typeof base.getList = async (resource, params) => {
+        const isCompanyPage =
+          resource === "companies" && params.pagination?.perPage === PAGE_SIZE;
+        if (isCompanyPage) {
+          const { page: number } = params.pagination!;
+          server.pagesRead = [...server.pagesRead, number];
+          if (number === server.failingPage) throw new Error("Failed to fetch");
+        }
+        return base.getList(resource, params);
+      };
+      const screen = await renderList({ dataProvider: { ...base, getList } });
+      return { screen, server };
+    };
+    const expectLoadError = (screen: Screen) =>
+      expect
+        .element(screen.getByRole("alert"), { timeout: RETRIES_TIMEOUT_MS })
+        .toMatchTextContent("Companies could not be loaded.");
+
+    it("keeps the rows, and Retry loads the failed page", async () => {
+      const { screen, server } = await renderNumberedList();
+      server.failingPage = 2;
+      await expect.poll(() => rowTexts().length).toBe(PAGE_SIZE);
+      screen
+        .getByRole("link", { name: /Company 25/ })
+        .element()
+        .scrollIntoView();
+      await expectLoadError(screen);
+      expect(rowTexts()).toHaveLength(PAGE_SIZE);
+
+      server.failingPage = 0;
+      server.pagesRead = [];
+      await screen.getByRole("button", { name: "Retry" }).click();
+
+      await expect
+        .poll(() => rowTexts().length)
+        .toBe(NUMBERED_COMPANIES.length);
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      expect(server.pagesRead).toEqual([2]);
+    });
+
+    it("reads the shown rows again on Retry when refreshing them failed", async () => {
+      const { screen, server } = await renderNumberedList();
+      await expect.poll(() => rowTexts().length).toBe(PAGE_SIZE);
+      server.failingPage = 1;
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      onTestFinished(() => focusManager.setFocused(undefined));
+      await expectLoadError(screen);
+
+      server.failingPage = 0;
+      server.pagesRead = [];
+      await screen.getByRole("button", { name: "Retry" }).click();
+
+      await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+      expect(server.pagesRead[0]).toBe(1);
+    });
   });
 });

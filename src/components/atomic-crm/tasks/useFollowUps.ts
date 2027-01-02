@@ -1,35 +1,99 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  type DataProvider,
+  type GetListParams,
   type Identifier,
   useAddUndoableMutation,
+  useDataProvider,
   useGetIdentity,
   useGetList,
   useNotify,
   useUpdate,
 } from "ra-core";
-import { useSyncExternalStore } from "react";
+import { startOfMinute } from "date-fns";
+import sortBy from "lodash/sortBy";
+import uniqBy from "lodash/uniqBy";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { isClosedTaskError } from "../providers/supabase/provider-profile";
 import type { Task } from "../types";
-import { isDone } from "./tasksPredicate";
+import { getRecentlyDoneStart, isDone } from "./tasksPredicate";
 
-export const useTasksByDueDate = ({
-  filterByContact,
-}: { filterByContact?: Identifier } = {}) => {
+type FollowUpScope = { filterByContact?: Identifier };
+
+// The API returns at most this many rows per request (`max_rows` in Supabase).
+const PAGE_SIZE = 1000;
+
+/**
+ * Reads every page, each one from the last ID of the page before. Page numbers
+ * would skip a task when another one is completed between two requests.
+ */
+const getAllFollowUps = async (
+  dataProvider: DataProvider,
+  params: GetListParams,
+) => {
+  let tasks: Task[] = [];
+  let hasMore = true;
+  while (hasMore) {
+    const lastId = tasks.at(-1)?.id;
+    const { data, total = 0 } = await dataProvider.getList<Task>("tasks", {
+      ...params,
+      filter:
+        lastId === undefined
+          ? params.filter
+          : { ...params.filter, "id@gt": lastId },
+    });
+    tasks = [...tasks, ...data];
+    hasMore = data.length > 0 && total > data.length;
+  }
+  return { data: sortBy(tasks, "due_date"), total: tasks.length };
+};
+
+const useFollowUpList = (
+  { filterByContact }: FollowUpScope,
+  doneFilter: Record<string, unknown>,
+) => {
   const { identity } = useGetIdentity();
-  return useGetList<Task>(
-    "tasks",
-    {
-      pagination: { page: 1, perPage: 1000 },
-      sort: { field: "due_date", order: "ASC" },
-      filter: {
-        ...(filterByContact != null
-          ? { contact_id: filterByContact }
-          : { sales_id: identity?.id }),
-      },
+  const dataProvider = useDataProvider();
+  const params: GetListParams = {
+    pagination: { page: 1, perPage: PAGE_SIZE },
+    sort: { field: "id", order: "ASC" },
+    filter: {
+      ...(filterByContact != null
+        ? { contact_id: filterByContact }
+        : { sales_id: identity?.id }),
+      ...doneFilter,
     },
-    { enabled: filterByContact != null ? true : !!identity },
+  };
+  // `useGetList` passes `queryFn` on to React Query, though its type omits it.
+  const options = {
+    enabled: filterByContact != null ? true : !!identity,
+    queryFn: () => getAllFollowUps(dataProvider, params),
+  };
+  return useGetList<Task>("tasks", params, options);
+};
+
+export const useOpenTasks = (scope: FollowUpScope = {}) =>
+  useFollowUpList(scope, { "done_date@is": null });
+
+export const useTasksByDueDate = (scope: FollowUpScope = {}) => {
+  // Whole minutes, so that the lists opened together share one request.
+  const [doneSince] = useState(() =>
+    startOfMinute(getRecentlyDoneStart()).toISOString(),
   );
+  const open = useOpenTasks(scope);
+  const recentlyDone = useFollowUpList(scope, { "done_date@gte": doneSince });
+  const data = useMemo(
+    () =>
+      open.data && uniqBy([...(recentlyDone.data ?? []), ...open.data], "id"),
+    [open.data, recentlyDone.data],
+  );
+  return {
+    data,
+    isPending: open.isPending,
+    error: open.error ?? recentlyDone.error,
+    refetch: () => Promise.all([open.refetch(), recentlyDone.refetch()]),
+  };
 };
 
 // Outside React: the undo toast, and the save it holds back, outlive the page

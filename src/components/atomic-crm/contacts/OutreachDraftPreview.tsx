@@ -1,5 +1,7 @@
+import isEqual from "lodash/isEqual";
 import { Ban } from "lucide-react";
 import { useTranslate } from "ra-core";
+import { useState } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -48,15 +50,29 @@ const useRestrictionMessages = (
 export const DraftRestrictions = ({
   address,
   status,
+  className,
 }: {
   address: DraftAddress;
   status: OutreachStatus;
-}) => (
-  <BlockList
-    messages={useRestrictionMessages(status, address)}
-    className="text-destructive"
-  />
-);
+  className?: string;
+}) => {
+  const messages = useRestrictionMessages(status, address);
+  const [reservedMessages, setReservedMessages] = useState<string[]>([]);
+  if (!status.isTrusted && !isEqual(messages, reservedMessages)) {
+    setReservedMessages(messages);
+  }
+  if (messages.length === 0 && reservedMessages.length === 0) return null;
+  return (
+    <div className={cn("grid *:col-start-1 *:row-start-1", className)}>
+      <BlockList messages={messages} className="text-destructive" />
+      {status.isTrusted && (
+        <div aria-hidden className="invisible">
+          <BlockList messages={reservedMessages} />
+        </div>
+      )}
+    </div>
+  );
+};
 
 const BlockList = ({ messages, className }: BlockListProps) =>
   messages.length > 0 && (
@@ -74,10 +90,12 @@ export const OutreachDraftPreview = ({
   content,
   approval,
   status,
+  isInDialog = false,
 }: {
   content: DraftContent;
   approval: DraftApproval;
   status: OutreachStatus;
+  isInDialog?: boolean;
 }) => {
   const translate = useTranslate();
   const translateDraft = (key: string, options?: Record<string, unknown>) =>
@@ -110,10 +128,18 @@ export const OutreachDraftPreview = ({
       </dl>
       <div className="border-t pt-3">
         <h4 className="pb-1 font-medium">{translateDraft("blocked_title")}</h4>
-        <BlockList
-          messages={restrictionMessages}
-          className="pb-1 text-destructive"
-        />
+        {isInDialog ? (
+          <DraftRestrictions
+            address={content}
+            status={status}
+            className="pb-1"
+          />
+        ) : (
+          <BlockList
+            messages={restrictionMessages}
+            className="pb-1 text-destructive"
+          />
+        )}
         <BlockList
           messages={[
             ...(state === "approved"
