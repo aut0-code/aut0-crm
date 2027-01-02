@@ -1,6 +1,7 @@
 import { derivePrincipal, type Principal } from "../_shared/principal.ts";
 import {
   CATALOG_VERSION,
+  FORBIDDEN_CAMPAIGN_TOOL_NAMES,
   FORBIDDEN_OUTREACH_TOOL_NAMES,
   GENERIC_SQL_TOOL_NAMES,
   registerCrmTools,
@@ -189,6 +190,23 @@ describe("MCP tool registry", () => {
       expect(() =>
         register([...TOOLS, createTool(name, "edit")], APPROVER),
       ).toThrow(`Outreach authority tool "${name}" is not allowed`);
+    },
+  );
+
+  it.each(FORBIDDEN_CAMPAIGN_TOOL_NAMES)(
+    "refuses a campaign authority tool named %s",
+    (name) => {
+      const server = createServer();
+
+      expect(() =>
+        registerCrmTools(
+          server,
+          [...TOOLS, createTool(name, "edit")],
+          APPROVER,
+          { userId: APPROVER.userId },
+        ),
+      ).toThrow(`Campaign authority tool "${name}" is not allowed`);
+      expect(server.handlers.size).toBe(0);
     },
   );
 

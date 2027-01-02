@@ -1185,7 +1185,7 @@ create table public.crm_request_keys (
     check (result_entity_type in (
       'companies', 'contacts', 'contact_notes', 'deals', 'deal_notes',
       'tasks', 'tags', 'sales', 'configuration', 'crm_activity_events',
-      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers'
+      'crm_outreach_draft_revisions', 'crm_customer_setups', 'crm_customers', 'crm_campaigns'
     )),
   result_entity_id bigint not null,
   correlation_id uuid not null,

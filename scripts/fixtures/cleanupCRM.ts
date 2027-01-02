@@ -82,6 +82,7 @@ export const RUN_TABLES = [
     "crm_private.calendar_meeting_links",
     compositeKey("fixture_run_id", "meeting_key", "account_id"),
   ),
+  marked("public.crm_files"),
   marked("public.crm_meeting_guests"),
   marked("public.crm_meetings"),
   marked("crm_private.campaign_unsubscribe_tokens", "token_hash"),
