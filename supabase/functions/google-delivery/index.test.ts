@@ -1031,7 +1031,7 @@ describe("the delivery boundary", () => {
       async () => {
         env = { ...env, GOOGLE_DELIVERY_MODE: undefined };
       },
-      "502 transport_failed",
+      "403 test_mode_required",
       "test_mode_required",
     ],
     [

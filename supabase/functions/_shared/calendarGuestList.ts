@@ -78,7 +78,7 @@ const saveGuestList = (
     [meetingKey, teammates, JSON.stringify(guests)],
   );
 
-const loadOwnKeys = async (
+export const loadOwnKeys = async (
   meetingKey: string,
   contactIds: readonly number[],
   query: Query,
@@ -124,7 +124,7 @@ const recoverGuestList = (
 });
 
 /** Puts the listed guests first, because the first response counts when nobody accepted. */
-const updateOwnGuests = (
+export const updateListedGuests = (
   known: readonly GuestResponse[],
   listed: readonly ListedGuest[],
   own: readonly ListedGuest[],
@@ -173,7 +173,13 @@ export const updateGuestList = async (
   );
   const known = saved ?? recoverGuestList(tracked, ownContactIds, ownKeys);
   const teammates = toTeammates(known.teammates);
-  const guests = updateOwnGuests(known.guests, listed, own, account, hasLeft);
+  const guests = updateListedGuests(
+    known.guests,
+    listed,
+    own,
+    account,
+    hasLeft,
+  );
   if (saved || teammates.length + guests.length > 0) {
     await saveGuestList(meetingKey, { teammates, guests }, query);
   }

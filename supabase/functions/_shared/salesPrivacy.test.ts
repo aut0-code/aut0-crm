@@ -562,6 +562,35 @@ const forbidden: [
     "reply chain",
     { summary: `On Mon, 1 Jan 2026, ${MARKER} wrote:` },
   ],
+  ...[
+    ["a non-breaking space", "\u00a0"],
+    ["a narrow non-breaking space", "\u202f"],
+    ["an ideographic space", "\u3000"],
+    ["a next line character", "\u0085"],
+    ["a braille blank", "\u2800"],
+    ["a zero-width space", "\u200b"],
+  ].flatMap(([name, blank]): [string, string, Record<string, unknown>][] => [
+    [
+      "unrelated_content",
+      `reply chain with ${name}`,
+      { summary: `On${blank}Tue, ${MARKER}${blank}wrote:` },
+    ],
+    [
+      "unrelated_content",
+      `quoted line after ${name}`,
+      { summary: `Yes\n${blank}> ${MARKER}` },
+    ],
+  ]),
+  [
+    "unrelated_content",
+    "quote that starts with a non-breaking space",
+    { summary: `\u00a0> Synthetic quote ${MARKER}` },
+  ],
+  [
+    "unrelated_content",
+    "reply chain split by a zero-width space",
+    { summary: `On Tue, ${MARKER} wro\u200bte:` },
+  ],
   ["unrelated_content", "bulk mail", { summary: `${MARKER} Unsubscribe` }],
   ["unrelated_content", "auto-reply", { summary: `Out of office ${MARKER}` }],
 ];
@@ -933,6 +962,10 @@ describe("forbidden content", () => {
           ),
         })),
       },
+    ],
+    [
+      "a comparison and prose with non-breaking spaces",
+      { summary: "On\u00a0call, they wrote back: costs\u00a0> 5% of awards" },
     ],
   ])("accepts %s", (_description, overrides) => {
     expect(validate(buildInput(overrides)).status).toBe("accepted");

@@ -139,7 +139,21 @@ const DATE_HEADER_LINE = new RegExp(
   String.raw`^${LINE_PADDING}Date${HEADER_PADDING}:[ \t*]*(?:[a-z]{3},\s*)?\d{1,2}\s+[a-z]{3}\s+\d{4}`,
   "imu",
 );
-const HEADER_RULES = new Set([MAIL_HEADER_LINE, DATE_HEADER_LINE]);
+const QUOTED_LINE = new RegExp(
+  String.raw`^[${INVISIBLE_CLASSES}\p{Zs}\t\v\f\u0085]*>`,
+  "mu",
+);
+const REPLY_BLANK = String.raw`[${INVISIBLE_CLASSES}\s\u0085]`;
+const REPLY_ATTRIBUTION = new RegExp(
+  String.raw`(?<![a-z])On${REPLY_BLANK}[\s\S]{1,200}?${REPLY_BLANK}wrote:`,
+  "iu",
+);
+const INVISIBLE_TOLERANT_RULES = new Set([
+  MAIL_HEADER_LINE,
+  DATE_HEADER_LINE,
+  QUOTED_LINE,
+  REPLY_ATTRIBUTION,
+]);
 
 export const BULK_MAIL_WORDING =
   /unsubscribe|out of office|automatic reply|auto-?reply|mailer-daemon|delivery status notification/i;
@@ -189,8 +203,8 @@ const FORBIDDEN_RULES: readonly ForbiddenRule[] = [
     reason: "unrelated_content",
     key: /^(?:unrelated|quoted_(?:text|reply)|thread_history|newsletter|mailing_list|auto_reply|out_of_office|mailbox_dump)/,
     content: [
-      /^[ \t]*>/m,
-      /(?<![a-z])On [\s\S]{1,200}?\swrote:/i,
+      QUOTED_LINE,
+      REPLY_ATTRIBUTION,
       /--[ \t]*original message|forwarded message/i,
       BULK_MAIL_WORDING,
     ],
@@ -226,7 +240,7 @@ export const findTextReasons = (
   const matches = (pattern: RegExp) =>
     pattern.test(text) ||
     (visibleText !== text &&
-      HEADER_RULES.has(pattern) &&
+      INVISIBLE_TOLERANT_RULES.has(pattern) &&
       pattern.test(visibleText));
   return FORBIDDEN_RULES.filter(({ content }) =>
     content.some((pattern) => shouldTest(pattern) && matches(pattern)),
