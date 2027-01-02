@@ -12,8 +12,11 @@ import { MAX_FUTURE_SKEW_MS } from "../_shared/salesPrivacy.ts";
 const MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const MESSAGE_LINK_PREFIX = "https://mail.google.com/mail/u/0/#all/";
 const SENT_LABEL = "SENT";
+// Gmail replaces a Message-ID that a client sets, so the key has its own header.
+// The short name keeps the line within MAX_LINE_LENGTH.
+const DELIVERY_KEY_HEADER = "X-Aut0-Ref";
 const DEFAULT_TIMEOUT_MS = 10_000;
-export const DEFAULT_CLOCK_SKEW_MS = 5_000;
+const DEFAULT_CLOCK_SKEW_MS = 5_000;
 const DEFAULT_MAX_CANDIDATES = 100;
 
 const MAX_ADDRESS_LENGTH = 254;
@@ -73,6 +76,8 @@ export type RawPlainTextEmailInput = {
   toName?: string | null;
   subject: string;
   body: string;
+  /** Names the delivery attempt, so that `findSentMessage` can tell its message from a similar one. */
+  deliveryKey: string;
 };
 
 export type SendMessageInput = RawPlainTextEmailInput & { accountId: string };
@@ -81,6 +86,7 @@ export type FindSentMessageInput = {
   accountId: string;
   to: string;
   subject: string;
+  deliveryKey: string;
   claimedAt: Date;
   /** Defaults to now. */
   windowEnd?: Date;
@@ -241,6 +247,7 @@ export const buildRawPlainTextEmail = ({
   toName,
   subject,
   body,
+  deliveryKey,
 }: RawPlainTextEmailInput): string => {
   if (!isAddress(from) || !isAddress(to)) {
     throw new TransportRejectedError("invalid_message");
@@ -250,6 +257,7 @@ export const buildRawPlainTextEmail = ({
     toMailboxHeader("From", from, fromName),
     toMailboxHeader("To", to, toName),
     toSubjectHeader(subject),
+    `${DELIVERY_KEY_HEADER}: ${deliveryKey}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
     "Content-Transfer-Encoding: base64",
@@ -423,6 +431,11 @@ const hasRawOrDecodedSubject = (
   );
 };
 
+const hasDeliveryKey = (message: GmailMessage, deliveryKey: string): boolean =>
+  headerValues(message, DELIVERY_KEY_HEADER.toLowerCase()).includes(
+    deliveryKey,
+  );
+
 const isOnlyTo = (message: GmailMessage, address: string): boolean => {
   const [to, ...otherTo] = headerValues(message, "to");
   const copied = ["cc", "bcc"].flatMap((name) => headerValues(message, name));
@@ -473,7 +486,7 @@ const readCandidates = async (
     const response = await client(
       toMetadataUrl(
         id,
-        ["To", "Cc", "Bcc", "Subject", "Message-ID"],
+        ["To", "Cc", "Bcc", "Subject", "Message-ID", DELIVERY_KEY_HEADER],
         ["labelIds"],
       ),
     );
@@ -490,6 +503,7 @@ const findInSentMail = async (
   {
     to,
     subject,
+    deliveryKey,
     claimedAt,
     windowEnd,
     clockSkewMs = DEFAULT_CLOCK_SKEW_MS,
@@ -515,6 +529,7 @@ const findInSentMail = async (
     .filter(({ labelIds }) => labelIds?.includes(SENT_LABEL) ?? true)
     .filter((message) => sentAt(message) >= earliest)
     .filter((message) => sentAt(message) <= latest)
+    .filter((message) => hasDeliveryKey(message, deliveryKey))
     .filter((message) => isOnlyTo(message, address))
     .filter((message) => hasRawOrDecodedSubject(message, subject))
     .sort((a, b) => sentAt(a) - sentAt(b));

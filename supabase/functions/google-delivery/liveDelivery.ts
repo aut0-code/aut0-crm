@@ -14,6 +14,7 @@ import {
   toAccountId,
   type GoogleConsentDeps,
 } from "../_shared/googleConsent.ts";
+import { sha256Hex } from "../_shared/googleSync.ts";
 import {
   OutboxError,
   releaseRecipientThroughOutbox,
@@ -46,8 +47,7 @@ export type LiveRecipientResult = {
   timeline?: "deferred";
 };
 
-type ReconcileCode =
-  "sent_message_not_found" | "sent_message_ambiguous" | "search_failed";
+type ReconcileCode = "sent_message_not_found" | "search_failed";
 
 export type LiveSendState = {
   snapshot: DeliverySnapshot | null;
@@ -121,6 +121,12 @@ type LiveDraft = {
   sender: { accountId: string; accountEmail: string };
 };
 
+/** The hash keeps attempt numbers out of a header that the recipient can read. */
+const toDeliveryKey = (
+  attemptId: number,
+  contentHash: string,
+): Promise<string> => sha256Hex(`delivery:${attemptId}:${contentHash}`);
+
 const openAccess = (
   { consent, getEnv }: LiveDeliveryDeps,
   accountId: string,
@@ -156,6 +162,7 @@ const recheckRecipient = async (
 const sendRechecked = async (
   draft: LiveDraft,
   { contactId, contactName, ...email }: LiveDeliveryMessage,
+  attemptId: number,
   signal: AbortSignal,
   deps: LiveDeliveryDeps,
 ) => {
@@ -190,6 +197,7 @@ const sendRechecked = async (
     now: deps.consent.now,
   });
   const { from, to, subject, body } = email;
+  const { contentHash } = draft.request;
   try {
     return await gmail.sendMessage(
       {
@@ -200,6 +208,7 @@ const sendRechecked = async (
         toName: contactName,
         subject,
         body,
+        deliveryKey: await toDeliveryKey(attemptId, contentHash),
       },
       signal,
     );
@@ -255,7 +264,7 @@ const releaseRecipient = async (
         },
       },
       transport: async (message, signal) => {
-        sent = await sendRechecked(draft, message, signal, deps);
+        sent = await sendRechecked(draft, message, attemptId!, signal, deps);
       },
     });
   const outcome = await release().then(
@@ -305,11 +314,8 @@ const resolveAttempt = async (
   attempt: UnresolvedAttempt,
   deps: LiveDeliveryDeps,
 ): Promise<Pick<LiveRecipientResult, "state" | "code" | "messageId">> => {
-  const { attemptId, contactId, accountId, to, subject } = attempt;
+  const { attemptId, contactId, accountId, to, subject, contentHash } = attempt;
   if (attempt.state === "sent") return { state: "already_sent" };
-  if (attempt.isAmbiguous) {
-    return { state: "reconciling", code: "sent_message_ambiguous" };
-  }
   const gmail = createGmailSender({
     getAccess: (id, rejectedAccessToken) =>
       openAccess(deps, id, rejectedAccessToken),
@@ -323,6 +329,7 @@ const resolveAttempt = async (
         accountId,
         to,
         subject,
+        deliveryKey: await toDeliveryKey(attemptId, contentHash),
         claimedAt: attempt.claimedAt,
         windowEnd: attempt.settledAt,
       },

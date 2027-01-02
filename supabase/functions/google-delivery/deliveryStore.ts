@@ -7,11 +7,7 @@ import type {
   OutboxStore,
   SettleAttemptInput,
 } from "../_shared/outbox.ts";
-import { DEFAULT_CLOCK_SKEW_MS } from "./gmailSender.ts";
 import { logSentActivity, type SentRecord } from "./sentActivity.ts";
-
-// Each of the two searches allows the clock skew on its own side.
-const SEARCH_OVERLAP_MS = 2 * DEFAULT_CLOCK_SKEW_MS;
 
 type Executor = Parameters<ReturnType<typeof sql>["execute"]>[0];
 
@@ -64,7 +60,7 @@ export type UnresolvedAttempt = {
   subject: string;
   claimedAt: Date;
   settledAt: Date;
-  isAmbiguous: boolean;
+  contentHash: string;
 };
 
 type AttemptRow = Omit<UnresolvedAttempt, "attemptId" | "contactId"> & {
@@ -86,21 +82,7 @@ export const loadUnresolvedAttempts = async (
       recipient.subject,
       attempt.claimed_at as "claimedAt",
       attempt.settled_at as "settledAt",
-      exists (
-        select 1
-        from public.crm_delivery_attempts as other
-        join public.crm_outreach_draft_revisions as other_revision on other_revision.id = other.revision_id
-        join public.crm_outreach_draft_recipients as other_recipient
-          on other_recipient.revision_id = other.revision_id
-          and other_recipient.contact_id = other.contact_id
-        where other.id <> attempt.id
-          and other.state <> 'failed'
-          and other_revision.sender_account_id = revision.sender_account_id
-          and lower(other_recipient.recipient_address) = lower(recipient.recipient_address)
-          and other_recipient.subject = recipient.subject
-          and other.claimed_at <= attempt.settled_at + ${SEARCH_OVERLAP_MS}::integer * interval '1 millisecond'
-          and coalesce(other.settled_at, 'infinity') >= attempt.claimed_at - ${SEARCH_OVERLAP_MS}::integer * interval '1 millisecond'
-      ) as "isAmbiguous"
+      attempt.content_hash as "contentHash"
     from public.crm_outreach_drafts as draft
     join public.sales as actor
       on actor.user_id = ${actorUserId}

@@ -26,26 +26,36 @@ const findLiveContactId = async (
     `select contact.id
      from crm_private.contact_merge_chain($1) as chain(contact_id)
      join public.contacts as contact on contact.id = chain.contact_id
-     where not exists (
-       select 1 from crm_private.contact_merges as merge where merge.loser_id = contact.id
-     )`,
+     where contact.fixture_run_id is not distinct from crm_private.current_fixture_run_id()
+       and not exists (
+         select 1 from crm_private.contact_merges as merge where merge.loser_id = contact.id
+       )`,
     [contactId],
   );
   const [contact] = rows as { id: number | bigint }[];
   return contact ? Number(contact.id) : null;
 };
 
+/** The copy and its activity belong to the fixture run of the member that the claims name. */
+const actAsSale = (saleId: number, query: Query) =>
+  query(
+    `select set_config('request.jwt.claims', jsonb_build_object('sub', user_id)::text, true)
+     from public.sales where id = $1`,
+    [saleId],
+  );
+
 /**
  * Logs a sent message under the event ID, copy key and time that Gmail capture
  * computes for it, so that whichever runs second adds nothing. A message that
  * capture holds for review, or logged for another contact, is left to capture.
- * Run it in a transaction: the capture lock lasts until that ends.
+ * Run it in a transaction: the capture lock and the sender's claims last until that ends.
  */
 export const logSentActivity = async (
   { accountId, messageId, metadata, ...person }: SentRecord,
   query: Query,
 ): Promise<void> => {
   const { sourceEventId, occurredAt, sourceUrl } = metadata;
+  await actAsSale(person.saleId, query);
   await lockCapture(query);
   const states = await loadMessageStates([sourceEventId], query);
   const state = states.get(sourceEventId);
