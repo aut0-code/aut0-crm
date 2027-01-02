@@ -4,10 +4,14 @@ import { captureCalendarPage } from "../_shared/calendarCapture.ts";
 import { toKey } from "../_shared/calendarGuestList.ts";
 import { createCalendarReader } from "../_shared/calendarReader.ts";
 import {
+  cancelMeeting,
   checkAvailability,
   createGoogleCalendarClient,
   deriveGoogleEventId,
+  moveMeeting,
   type CalendarWriterDeps,
+  type ChangeMeetingResult,
+  type MoveMeetingInput,
 } from "../_shared/calendarWriter.ts";
 import {
   createMeeting,
@@ -24,14 +28,17 @@ import { createTestDatabase } from "../mcp/testDatabase.ts";
 import {
   CALLER_BUSY,
   createFakeGoogle,
+  DELETE_EVENT,
   FREE_BUSY,
   GET_EVENT,
   INSERT_EVENT,
+  interceptFirst,
   interceptFirstInsert,
   LIST_EVENTS,
   loseAnswer,
   loseRequest,
   MARKER,
+  PATCH_EVENT,
   RANGE,
   refuse,
   TEAMMATE_BUSY,
@@ -91,7 +98,10 @@ const open = ({
   intercept?: Intercept;
   env?: Record<string, string>;
 } = {}) => {
-  const { requests, events, fakeFetch } = createFakeGoogle(failing, intercept);
+  const { requests, events, changeEvent, fakeFetch } = createFakeGoogle(
+    failing,
+    intercept,
+  );
   const queries: string[] = [];
   const query: CalendarWriterDeps["query"] = (text, params) => {
     queries.push(text);
@@ -120,7 +130,7 @@ const open = ({
     designatedAccounts: [],
     now: () => new Date(RANGE.timeMin),
   };
-  return { deps, requests, events, queries };
+  return { deps, requests, events, changeEvent, queries };
 };
 
 const agent: AgentPrincipal = {
@@ -344,6 +354,10 @@ describe("checkAvailability", () => {
 
 describe("createMeeting", () => {
   const LIVE = { GOOGLE_CALENDAR_WRITE_MODE: "live" };
+  const TEST = {
+    GOOGLE_CALENDAR_WRITE_MODE: "test",
+    GOOGLE_CALENDAR_TEST_ALLOWLIST: "ann@example.invalid,bob@example.invalid",
+  };
   const ANN = 1;
   const BOB = 2;
   const DO_NOT_CONTACT = 3;
@@ -479,6 +493,7 @@ describe("createMeeting", () => {
         startsAt: "2027-03-02T20:00:00.000Z",
         endsAt: "2027-03-02T20:30:00.000Z",
         timeZone: "America/New_York",
+        status: "confirmed",
         title: INPUT.title,
         meetUrl: "https://meet.google.com/abc-defg-hij",
         calendarUrl:
@@ -964,4 +979,864 @@ describe("createMeeting", () => {
       expect(await loadRequests()).toEqual([]);
     },
   );
+
+  describe("changing the created meeting", () => {
+    type Fields = Partial<MoveMeetingInput>;
+    type FakeCalendar = Pick<ReturnType<typeof open>, "events" | "changeEvent">;
+    type Change = {
+      call: string;
+      run: (
+        deps: CalendarWriterDeps,
+        fields: Fields,
+        actor?: unknown,
+      ) => Promise<ChangeMeetingResult>;
+    };
+
+    const NEW_TIME = {
+      start: "2027-03-04T10:00",
+      end: "2027-03-04T10:45",
+      timeZone: "America/New_York",
+    };
+    const THIRD_PARTY_TIME = {
+      start: {
+        dateTime: "2027-03-09T11:00:00-05:00",
+        timeZone: "America/New_York",
+      },
+      end: {
+        dateTime: "2027-03-09T11:30:00-05:00",
+        timeZone: "America/New_York",
+      },
+    };
+    const MOVE: Change = {
+      call: PATCH_EVENT,
+      run: (deps, fields, actor = person(CALLER)) =>
+        moveMeeting(
+          actor,
+          { requestId: "change-1", ...NEW_TIME, ...fields },
+          deps,
+        ),
+    };
+    const CANCEL: Change = {
+      call: DELETE_EVENT,
+      run: (deps, fields, actor = person(CALLER)) =>
+        cancelMeeting(actor, { requestId: "change-1", ...fields }, deps),
+    };
+    const BOTH: [string, Change][] = [
+      ["moveMeeting", MOVE],
+      ["cancelMeeting", CANCEL],
+    ];
+
+    const openWithMeeting = async ({
+      intercept,
+      env = LIVE,
+      changes,
+    }: {
+      intercept?: Intercept;
+      env?: Record<string, string>;
+      changes?: object;
+    } = {}) => {
+      const opened = open({ env: LIVE, intercept });
+      const created = await create(opened.deps, changes);
+      if (created.outcome !== "succeeded" || !created.meeting) {
+        throw new Error("The synthetic meeting was not created");
+      }
+      opened.requests.length = 0;
+      const { meetingId, version } = created.meeting;
+      return {
+        ...opened,
+        deps: { ...opened.deps, getEnv: (name: string) => env[name] },
+        shown: { meetingId, expectedVersion: version },
+      };
+    };
+
+    const readCall = () => GET_EVENT + eventId;
+
+    const loadChanges = () =>
+      loadRows(
+        `select action, state, failure_code from crm_private.calendar_write_requests
+         where fixture_run_id = $1 and action <> 'create' order by id`,
+      );
+
+    const loadStored = async () => {
+      const [stored] = await loadRows(
+        `select meeting.status, meeting.starts_at, meeting.source_version::float8 as version,
+           link.google_etag as etag
+         from public.crm_meetings as meeting
+         join crm_private.calendar_meeting_links as link using (meeting_key)
+         where meeting.fixture_run_id = $1`,
+      );
+      return stored;
+    };
+
+    /** The caller's calendar is write-only, so the teammate's copy is not deferred to it. */
+    const syncTeammate = async (
+      { query }: CalendarWriterDeps,
+      event: object | undefined,
+      changes: object = {},
+    ) =>
+      captureCalendarPage(
+        {
+          stream: {
+            accountEmail: TEAMMATE,
+            accountId: await toAccountId(TEAMMATE),
+            source: "calendar",
+          },
+          events: [
+            {
+              providerItemId: eventId,
+              eventKey: eventId,
+              payload: { ...event, organizer: { email: CALLER }, ...changes },
+            },
+          ],
+          designatedAccounts: [CALLER, TEAMMATE],
+          syncedCalendars: [TEAMMATE],
+        },
+        query,
+        holdMeetingForReview,
+      );
+
+    it("moves the event once, tells the guests and stores the new time", async () => {
+      const { deps, requests, events, shown } = await openWithMeeting();
+
+      const moved = await MOVE.run(deps, shown);
+      const calls = [...requests];
+      const report = await syncCalendar(deps, [...events.values()]);
+      const repeated = await MOVE.run(deps, shown);
+
+      expect(moved).toMatchObject({
+        outcome: "succeeded",
+        meeting: {
+          meetingId: shown.meetingId,
+          startsAt: "2027-03-04T15:00:00.000Z",
+          endsAt: "2027-03-04T15:45:00.000Z",
+          status: "confirmed",
+          title: INPUT.title,
+        },
+      });
+      expect(callsOf(calls)).toEqual([readCall(), PATCH_EVENT + eventId]);
+      expect(calls[1]).toMatchObject({
+        ifMatch: '"1"',
+        query: { sendUpdates: "all" },
+      });
+      expect(await loadStored()).toEqual({
+        status: "confirmed",
+        starts_at: new Date("2027-03-04T15:00:00.000Z"),
+        version: Date.parse(String(events.get(eventId)?.updated)),
+        etag: '"2"',
+      });
+      expect(report).toMatchObject({ unchanged: 1, logged: 0, held: 0 });
+      expect(repeated).toEqual(moved);
+      expect(requests).toHaveLength(calls.length);
+    });
+
+    it("cancels the event once, tells the guests and stores the cancelled copy", async () => {
+      const { deps, requests, events, shown } = await openWithMeeting();
+
+      const cancelled = await CANCEL.run(deps, shown);
+      const calls = [...requests];
+      const report = await syncCalendar(deps, [...events.values()]);
+      const repeated = await CANCEL.run(deps, shown);
+
+      expect(cancelled).toMatchObject({
+        outcome: "succeeded",
+        meeting: { meetingId: shown.meetingId, status: "cancelled" },
+      });
+      expect(callsOf(calls)).toEqual([
+        readCall(),
+        DELETE_EVENT + eventId,
+        readCall(),
+      ]);
+      expect(calls[1]).toMatchObject({
+        ifMatch: '"1"',
+        query: { sendUpdates: "all" },
+      });
+      expect(await loadStored()).toMatchObject({
+        status: "cancelled",
+        etag: '"2"',
+      });
+      expect(report).toMatchObject({ unchanged: 1, logged: 0, held: 0 });
+      expect(repeated).toEqual(cancelled);
+      expect(requests).toHaveLength(calls.length);
+    });
+
+    describe.each(BOTH)("%s", (_name, change) => {
+      const writesOf = (requests: readonly RecordedRequest[]) =>
+        callsOf(requests).filter((call) => call.startsWith(change.call));
+
+      it.each([
+        [
+          "moved",
+          THIRD_PARTY_TIME,
+          { status: "confirmed", startsAt: "2027-03-09T16:00:00.000Z" },
+        ],
+        ["cancelled", { status: "cancelled" }, { status: "cancelled" }],
+      ])(
+        "writes nothing and returns the current meeting when someone else %s it before the read",
+        async (_case, thirdPartyChange, expected) => {
+          const { deps, requests, events, changeEvent, shown } =
+            await openWithMeeting();
+          changeEvent(eventId, thirdPartyChange);
+          const theirs = events.get(eventId);
+
+          const result = await change.run(deps, shown);
+
+          expect(result).toMatchObject({
+            outcome: "conflict",
+            current: expected,
+          });
+          expect(callsOf(requests)).toEqual([readCall()]);
+          expect(events.get(eventId)).toEqual(theirs);
+          expect(await loadStored()).toMatchObject({
+            status: expected.status,
+            etag: '"2"',
+          });
+          expect(await loadChanges()).toMatchObject([
+            { state: "failed", failure_code: "version_conflict" },
+          ]);
+        },
+      );
+
+      it.each([
+        [
+          "moved",
+          THIRD_PARTY_TIME,
+          { status: "confirmed", startsAt: "2027-03-09T16:00:00.000Z" },
+        ],
+        ["cancelled", { status: "cancelled" }, { status: "cancelled" }],
+      ])(
+        "overwrites nothing when someone else %s it between the read and the write",
+        async (_case, thirdPartyChange, expected) => {
+          const opened = await openWithMeeting({
+            intercept: interceptFirst(change.call, (_call, answer) => {
+              opened.changeEvent(eventId, thirdPartyChange);
+              return answer();
+            }),
+          });
+          const { deps, requests, events, shown } = opened;
+
+          const result = await change.run(deps, shown);
+
+          expect(result).toMatchObject({
+            outcome: "conflict",
+            current: expected,
+          });
+          expect(callsOf(requests)).toEqual([
+            readCall(),
+            change.call + eventId,
+            readCall(),
+          ]);
+          expect(events.get(eventId)).toMatchObject({
+            ...thirdPartyChange,
+            etag: '"2"',
+          });
+          expect(await loadStored()).toMatchObject({
+            status: expected.status,
+            etag: '"2"',
+          });
+          expect(await loadChanges()).toMatchObject([
+            { state: "failed", failure_code: "version_conflict" },
+          ]);
+        },
+      );
+
+      it("returns no old meeting as the current one when the read after a 412 fails", async () => {
+        let reads = 0;
+        const opened = await openWithMeeting({
+          intercept: (call, answer) => {
+            if (call.startsWith(GET_EVENT) && ++reads === 2) loseRequest();
+            if (call.startsWith(change.call)) {
+              opened.changeEvent(eventId, THIRD_PARTY_TIME);
+            }
+            return answer();
+          },
+        });
+        const { deps, requests, shown } = opened;
+
+        await expect(change.run(deps, shown)).rejects.toMatchObject({
+          code: "calendar_unavailable",
+        });
+        const retried = await change.run(deps, shown);
+
+        expect(retried).toMatchObject({
+          outcome: "conflict",
+          current: { startsAt: "2027-03-09T16:00:00.000Z" },
+        });
+        expect(writesOf(requests)).toHaveLength(1);
+      });
+
+      it.each<[string, Fields, string]>([
+        ["version", { expectedVersion: 1 }, "confirmed"],
+        ["etag", { expectedEtag: '"0"' }, "confirmed"],
+        ["view of a cancelled meeting", {}, "cancelled"],
+      ])(
+        "refuses a stale %s without calling Google",
+        async (_case, fields, status) => {
+          const { deps, requests, shown } = await openWithMeeting();
+          await database.query(
+            "update public.crm_meetings set status = $2 where id = $1",
+            [shown.meetingId, status],
+          );
+
+          const result = await change.run(deps, { ...shown, ...fields });
+
+          expect(result).toMatchObject({
+            outcome: "conflict",
+            current: {
+              meetingId: shown.meetingId,
+              version: shown.expectedVersion,
+              status,
+            },
+          });
+          expect(requests).toEqual([]);
+          expect(await loadChanges()).toEqual([]);
+        },
+      );
+
+      it("accepts the version that a sync stored after a guest answered", async () => {
+        const { deps, events, changeEvent, shown } = await openWithMeeting();
+        changeEvent(eventId, {
+          attendees: [
+            { email: "ann@example.invalid", responseStatus: "accepted" },
+            { email: "bob@example.invalid", responseStatus: "needsAction" },
+          ],
+        });
+        await syncCalendar(deps, [...events.values()]);
+        const stored = await loadStored();
+
+        const result = await change.run(deps, {
+          ...shown,
+          expectedVersion: Number(stored?.version),
+        });
+
+        expect(stored).toMatchObject({ etag: '"1"' });
+        expect(result).toMatchObject({ outcome: "succeeded" });
+      });
+
+      it("accepts a version that came from a teammate's later copy", async () => {
+        const { deps, requests, events, shown } = await openWithMeeting();
+        const updated = "2026-12-01T10:00:30.000Z";
+        await syncTeammate(deps, events.get(eventId), { updated });
+        const expectedVersion = Date.parse(updated);
+
+        const result = await change.run(deps, { ...shown, expectedVersion });
+
+        expect(result).toMatchObject({ outcome: "succeeded" });
+        expect(writesOf(requests)).toHaveLength(1);
+      });
+
+      it.each<[string, (opened: FakeCalendar) => void]>([
+        [
+          "was cancelled",
+          ({ changeEvent }) => changeEvent(eventId, { status: "cancelled" }),
+        ],
+        [
+          "was cancelled and names no organizer",
+          ({ changeEvent }) =>
+            changeEvent(eventId, { status: "cancelled", organizer: undefined }),
+        ],
+        ["is gone", ({ events }) => events.delete(eventId)],
+      ])(
+        "returns and stores a cancelled meeting when the event %s and a teammate's copy is open",
+        async (_case, endEvent) => {
+          const opened = await openWithMeeting();
+          const { deps, events, requests, shown } = opened;
+          const seenByTeammate = events.get(eventId);
+          await syncTeammate(deps, seenByTeammate);
+          endEvent(opened);
+
+          const result = await change.run(deps, shown);
+          const stored = await loadStored();
+          await syncTeammate(deps, seenByTeammate);
+
+          expect(result).toMatchObject({
+            outcome: "conflict",
+            current: { meetingId: shown.meetingId, status: "cancelled" },
+          });
+          expect(writesOf(requests)).toEqual([]);
+          expect(stored).toMatchObject({ status: "cancelled" });
+          expect(await loadStored()).toMatchObject({ status: "cancelled" });
+        },
+      );
+
+      it("keeps a teammate's open meeting when only the caller's guest copy was cancelled", async () => {
+        const { deps, events, changeEvent, shown } = await openWithMeeting();
+        await syncTeammate(deps, events.get(eventId));
+        changeEvent(eventId, {
+          status: "cancelled",
+          organizer: { email: TEAMMATE },
+        });
+
+        const result = await change.run(deps, shown);
+
+        expect(result).toMatchObject({
+          outcome: "conflict",
+          current: { status: "confirmed" },
+        });
+        expect(await loadStored()).toMatchObject({ status: "confirmed" });
+      });
+
+      it("checks a change whose answer was lost before it reports success", async () => {
+        const { deps, requests, shown } = await openWithMeeting({
+          intercept: interceptFirst(change.call, loseAnswer),
+        });
+
+        const lost = await change.run(deps, shown);
+        const stateAfterLoss = await loadChanges();
+        requests.length = 0;
+        const retried = await change.run(deps, shown);
+
+        expect(lost).toEqual({ outcome: "unknown" });
+        expect(stateAfterLoss).toMatchObject([
+          { state: "unknown", failure_code: "google_unknown" },
+        ]);
+        expect(retried).toMatchObject({ outcome: "succeeded" });
+        expect(callsOf(requests)).toEqual([readCall()]);
+        expect(await loadStored()).toMatchObject({ etag: '"2"' });
+        expect(await loadChanges()).toMatchObject([{ state: "succeeded" }]);
+      });
+
+      it("sends a lost request again only after it read the unchanged event", async () => {
+        const { deps, requests, shown } = await openWithMeeting({
+          intercept: interceptFirst(change.call, loseRequest),
+        });
+        await change.run(deps, shown);
+        requests.length = 0;
+
+        const retried = await change.run(deps, shown);
+
+        expect(retried).toMatchObject({ outcome: "succeeded" });
+        expect(callsOf(requests).slice(0, 2)).toEqual([
+          readCall(),
+          change.call + eventId,
+        ]);
+        expect(writesOf(requests)).toHaveLength(1);
+      });
+
+      it("keeps someone else's change that came after a lost request", async () => {
+        const { deps, requests, events, changeEvent, shown } =
+          await openWithMeeting({
+            intercept: interceptFirst(change.call, loseRequest),
+          });
+        await change.run(deps, shown);
+        changeEvent(eventId, THIRD_PARTY_TIME);
+        requests.length = 0;
+
+        const retried = await change.run(deps, shown);
+
+        expect(retried).toMatchObject({
+          outcome: "conflict",
+          current: { startsAt: "2027-03-09T16:00:00.000Z" },
+        });
+        expect(callsOf(requests)).toEqual([readCall()]);
+        expect(events.get(eventId)).toMatchObject(THIRD_PARTY_TIME);
+      });
+
+      it.each([
+        ["Google refuses it", refuse],
+        ["its answer is lost too", loseRequest],
+      ])(
+        "sends nothing again while the reconciling read fails because %s",
+        async (_case, failRead) => {
+          let isReadable = true;
+          const { deps, requests, shown } = await openWithMeeting({
+            intercept: (call, answer) => {
+              if (call.startsWith(change.call)) return loseAnswer(call, answer);
+              return isReadable ? answer() : failRead();
+            },
+          });
+          await change.run(deps, shown);
+          isReadable = false;
+
+          await change.run(deps, shown).catch(() => undefined);
+          const afterRead = await loadChanges();
+          isReadable = true;
+          const reconciled = await change.run(deps, shown);
+
+          expect(afterRead).toMatchObject([{ state: "unknown" }]);
+          expect(reconciled).toMatchObject({ outcome: "succeeded" });
+          expect(writesOf(requests)).toHaveLength(1);
+        },
+      );
+
+      it("sends nothing when the event cannot be read first, and lets the person try again", async () => {
+        const { deps, requests, shown } = await openWithMeeting({
+          intercept: interceptFirst(GET_EVENT, loseRequest),
+        });
+
+        await expect(change.run(deps, shown)).rejects.toMatchObject({
+          code: "calendar_unavailable",
+          status: 503,
+        });
+        const writesAfterFailure = writesOf(requests);
+        const retried = await change.run(deps, shown);
+
+        expect(writesAfterFailure).toEqual([]);
+        expect(retried).toMatchObject({ outcome: "succeeded" });
+      });
+
+      it("refuses a fresh pending request, and reads the event once it is stale", async () => {
+        const { deps, requests, shown } = await openWithMeeting();
+        const at = (ms: number) => ({
+          ...deps,
+          now: () => new Date(Date.parse(RANGE.timeMin) + ms),
+        });
+        await database.exec(
+          `alter table crm_private.calendar_meeting_links
+           add constraint synthetic_failure check (google_etag = '"1"')`,
+        );
+        await expect(change.run(at(0), shown)).rejects.toThrow(
+          "synthetic_failure",
+        );
+        await database.exec(
+          "alter table crm_private.calendar_meeting_links drop constraint synthetic_failure",
+        );
+
+        await expect(change.run(at(59_999), shown)).rejects.toMatchObject({
+          code: "calendar_write_in_progress",
+        });
+        const retried = await change.run(at(60_000), shown);
+
+        expect(retried).toMatchObject({ outcome: "succeeded" });
+        expect(writesOf(requests)).toHaveLength(1);
+      });
+
+      it("refuses a reused request ID with different fields", async () => {
+        const { deps, requests, shown } = await openWithMeeting();
+        await change.run(deps, shown);
+        requests.length = 0;
+
+        await expect(
+          change.run(deps, { ...shown, expectedEtag: '"1"' }),
+        ).rejects.toMatchObject({ code: "request_id_conflict", status: 409 });
+
+        expect(requests).toEqual([]);
+      });
+
+      it.each<[string, object]>([
+        [
+          "a guest who is not on the test list",
+          { attendees: [...INVITED, { email: "other@example.invalid" }] },
+        ],
+        [
+          "a room",
+          {
+            attendees: [{ email: "ann@example.invalid", resource: true }],
+          },
+        ],
+        ["guests that Google left out", { attendeesOmitted: true }],
+      ])(
+        "tells nobody in test mode about an event with %s",
+        async (_case, details) => {
+          const { deps, requests, events, shown } = await openWithMeeting({
+            env: TEST,
+          });
+          const event = events.get(eventId);
+          if (!event) throw new Error("The synthetic event is missing");
+          events.set(eventId, { ...event, ...details });
+
+          await expect(change.run(deps, shown)).rejects.toMatchObject({
+            code: "guest_not_allowlisted",
+            status: 403,
+          });
+
+          expect(callsOf(requests)).toEqual([readCall()]);
+          expect(await loadChanges()).toMatchObject([
+            { state: "failed", failure_code: "guest_not_allowlisted" },
+          ]);
+        },
+      );
+
+      it("works in test mode when every guest is on the test list", async () => {
+        const { deps, shown } = await openWithMeeting({ env: TEST });
+
+        expect(await change.run(deps, shown)).toMatchObject({
+          outcome: "succeeded",
+        });
+      });
+
+      it.each<
+        [
+          string,
+          string,
+          {
+            fields?: Fields;
+            env?: Record<string, string>;
+            actor?: () => unknown;
+          },
+        ]
+      >([
+        [
+          "when calendar changes are off",
+          "calendar_write_disabled",
+          { env: {} },
+        ],
+        ["an agent", "human_required", { actor: () => agent }],
+        [
+          "the scheduled caller",
+          "human_required",
+          { actor: () => ({ kind: "scheduled" }) },
+        ],
+        [
+          "a person without calendar write access",
+          "calendar_account_missing",
+          { actor: () => person(MAIL_ONLY) },
+        ],
+        [
+          "a colleague's meeting",
+          "meeting_not_found",
+          { actor: () => person(TEAMMATE) },
+        ],
+        [
+          "a meeting of another fixture run",
+          "meeting_not_found",
+          { actor: () => person(OUTSIDER) },
+        ],
+        [
+          "a missing meeting",
+          "meeting_not_found",
+          { fields: { meetingId: 999_999 } },
+        ],
+        [
+          "a request ID of two lines",
+          "invalid_request",
+          { fields: { requestId: "a\nb" } },
+        ],
+      ])(
+        "refuses %s before Google",
+        async (_case, code, { fields, env, actor }) => {
+          await database.query(
+            "update public.crm_google_accounts set capabilities = $2 where account_id = $1",
+            [await toAccountId(OUTSIDER), [GOOGLE_CAPABILITIES.write_calendar]],
+          );
+          const { deps, requests, shown } = await openWithMeeting({ env });
+
+          await expect(
+            change.run(deps, { ...shown, ...fields }, actor?.()),
+          ).rejects.toMatchObject({ code });
+
+          expect(requests).toEqual([]);
+          expect(await loadChanges()).toEqual([]);
+        },
+      );
+    });
+
+    /** The record's only guest is unknown and older than the 30 days that it is kept. */
+    const expireGuest = async (
+      { events }: FakeCalendar,
+      meetingId: number,
+    ): Promise<void> => {
+      const event = events.get(eventId);
+      if (!event) throw new Error("The synthetic event is missing");
+      events.set(eventId, {
+        ...event,
+        attendees: [{ email: "stranger@example.invalid" }],
+      });
+      await database.query(
+        "update public.crm_meetings set kind = 'unknown_guest' where id = $1",
+        [meetingId],
+      );
+      await database.query(
+        "delete from public.crm_meeting_guests where meeting_id = $1",
+        [meetingId],
+      );
+      await database.query(
+        `insert into public.crm_meeting_guests
+           (meeting_id, email, response, fixture_run_id, created_at)
+         values ($1, 'stranger@example.invalid', 'needsAction', $2, now() - interval '31 days')`,
+        [meetingId, RUN],
+      );
+    };
+
+    it("repeats a cancellation without a meeting when it deleted the expired record", async () => {
+      const opened = await openWithMeeting();
+      const { deps, requests, shown } = opened;
+      await expireGuest(opened, shown.meetingId);
+
+      const cancelled = await CANCEL.run(deps, shown);
+      const calls = requests.length;
+      const repeated = await CANCEL.run(deps, shown);
+
+      expect(cancelled).toEqual({ outcome: "succeeded", meeting: null });
+      expect(repeated).toEqual(cancelled);
+      expect(requests).toHaveLength(calls);
+    });
+
+    it("repeats a move with the meeting that replaced the expired record", async () => {
+      const opened = await openWithMeeting();
+      const { deps, requests, shown } = opened;
+      await expireGuest(opened, shown.meetingId);
+
+      const moved = await MOVE.run(deps, shown);
+      const calls = requests.length;
+      const repeated = await MOVE.run(deps, shown);
+      await database.exec("delete from public.crm_meetings");
+      const afterDeletion = await MOVE.run(deps, shown);
+
+      expect(moved).toMatchObject({
+        outcome: "succeeded",
+        meeting: { startsAt: "2027-03-04T15:00:00.000Z" },
+      });
+      expect(repeated).toEqual(moved);
+      expect(afterDeletion).toEqual({ outcome: "succeeded", meeting: null });
+      expect(requests).toHaveLength(calls);
+    });
+
+    it("cancels the stored meeting while a teammate's copy is still open", async () => {
+      const { deps, events, shown } = await openWithMeeting();
+      const seenByTeammate = events.get(eventId);
+      await syncTeammate(deps, seenByTeammate);
+
+      const cancelled = await CANCEL.run(deps, shown);
+      const stored = await loadStored();
+      await syncTeammate(deps, seenByTeammate);
+      const repeated = await CANCEL.run(deps, shown);
+
+      expect(cancelled).toMatchObject({
+        outcome: "succeeded",
+        meeting: { meetingId: shown.meetingId, status: "cancelled" },
+      });
+      expect(stored).toMatchObject({ status: "cancelled" });
+      expect(repeated).toEqual(cancelled);
+    });
+
+    it("opens the cancelled meeting again when a teammate's copy is restored later", async () => {
+      const { deps, events, shown } = await openWithMeeting();
+      const seenByTeammate = events.get(eventId);
+      await syncTeammate(deps, seenByTeammate);
+      await CANCEL.run(deps, shown);
+
+      await syncTeammate(deps, seenByTeammate, {
+        updated: "2026-12-01T12:00:00.000Z",
+      });
+
+      expect(await loadStored()).toMatchObject({ status: "confirmed" });
+    });
+
+    it("sends no second move when the lost one landed without a later version", async () => {
+      const { deps, requests, events, shown } = await openWithMeeting({
+        intercept: interceptFirst(PATCH_EVENT, loseAnswer),
+      });
+      const before = events.get(eventId);
+      await MOVE.run(deps, shown);
+      const landed = events.get(eventId);
+      if (!before || !landed) throw new Error("The synthetic event is missing");
+      events.set(eventId, { ...landed, updated: before.updated });
+      requests.length = 0;
+
+      const retried = await MOVE.run(deps, shown);
+
+      expect(retried).toMatchObject({
+        outcome: "succeeded",
+        meeting: { startsAt: "2027-03-04T15:00:00.000Z" },
+      });
+      expect(callsOf(requests)).toEqual([readCall()]);
+      expect(await loadChanges()).toMatchObject([{ state: "succeeded" }]);
+    });
+
+    it.each([
+      ["leaves out the time zone", undefined, "succeeded"],
+      ["names another zone", "Europe/London", "conflict"],
+    ])(
+      "checks a lost move to a UTC time when Google %s",
+      async (_case, timeZone, outcome) => {
+        const { deps, requests, changeEvent, shown } = await openWithMeeting({
+          intercept: interceptFirst(PATCH_EVENT, loseAnswer),
+        });
+        const toUtc = { ...shown, timeZone: "UTC" };
+        await MOVE.run(deps, toUtc);
+        changeEvent(eventId, {
+          start: { dateTime: "2027-03-04T10:00:00Z", timeZone },
+          end: { dateTime: "2027-03-04T10:45:00Z", timeZone },
+        });
+        requests.length = 0;
+
+        const retried = await MOVE.run(deps, toUtc);
+
+        expect(retried).toMatchObject({ outcome });
+        expect(callsOf(requests)).toEqual([readCall()]);
+        expect(await loadMeetings()).toMatchObject([
+          {
+            starts_at: new Date("2027-03-04T10:00:00.000Z"),
+            time_zone: timeZone ?? "UTC",
+          },
+        ]);
+      },
+    );
+
+    it("reads the cancelled copy on a retry when the read after the delete was lost", async () => {
+      let reads = 0;
+      const { deps, requests, shown } = await openWithMeeting({
+        intercept: (call, answer) =>
+          call.startsWith(GET_EVENT) && ++reads === 2
+            ? loseRequest()
+            : answer(),
+      });
+
+      const lost = await CANCEL.run(deps, shown);
+      requests.length = 0;
+      const retried = await CANCEL.run(deps, shown);
+
+      expect(lost).toEqual({ outcome: "unknown" });
+      expect(retried).toMatchObject({
+        outcome: "succeeded",
+        meeting: { status: "cancelled" },
+      });
+      expect(callsOf(requests)).toEqual([readCall()]);
+    });
+
+    it.each([
+      ["spring", "2027-03-12", "2027-03-15", "-04:00", "13:00"],
+      ["autumn", "2027-11-05", "2027-11-08", "-05:00", "14:00"],
+    ])(
+      "keeps the local time when moving across the %s DST change",
+      async (_case, from, to, offset, utcTime) => {
+        const { deps, requests, events, shown } = await openWithMeeting({
+          changes: { start: `${from}T09:00`, end: `${from}T09:30` },
+        });
+
+        const moved = await MOVE.run(deps, {
+          ...shown,
+          start: `${to}T09:00`,
+          end: `${to}T09:30`,
+        });
+
+        const startsAt = `${to}T${utcTime}:00.000Z`;
+        expect(requests.at(-1)?.body).toEqual({
+          start: {
+            dateTime: `${to}T09:00:00${offset}`,
+            timeZone: "America/New_York",
+          },
+          end: {
+            dateTime: `${to}T09:30:00${offset}`,
+            timeZone: "America/New_York",
+          },
+        });
+        expect(moved).toMatchObject({
+          outcome: "succeeded",
+          meeting: { startsAt, timeZone: "America/New_York" },
+        });
+        expect(await loadMeetings()).toMatchObject([
+          { starts_at: new Date(startsAt), time_zone: "America/New_York" },
+        ]);
+        await syncCalendar(deps, [...events.values()]);
+        expect(await loadMeetings()).toMatchObject([
+          { starts_at: new Date(startsAt), time_zone: "America/New_York" },
+        ]);
+      },
+    );
+
+    it("refuses to move to a local time that the clocks skip", async () => {
+      const { deps, requests, shown } = await openWithMeeting();
+
+      await expect(
+        MOVE.run(deps, {
+          ...shown,
+          start: "2027-03-14T02:30",
+          end: "2027-03-14T03:30",
+        }),
+      ).rejects.toMatchObject({ code: "invalid_local_time" });
+
+      expect(requests).toEqual([]);
+    });
+  });
 });
