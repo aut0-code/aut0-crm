@@ -1206,6 +1206,74 @@ describe("access for server-side Google calls", () => {
     });
   });
 
+  describe("through the Calendar reader", () => {
+    const readFirstPage = async () => {
+      const { calendarAccess, createCalendarReader } =
+        await import("./calendarReader.ts");
+      const fetchEvents = async (_url: unknown, init?: RequestInit) =>
+        new Headers(init?.headers).get("Authorization") ===
+        "Bearer SYNTH-ACCESS-REFRESHED"
+          ? Response.json({ items: [], nextSyncToken: "sync-1" })
+          : new Response("{}", { status: 401 });
+      const accountId = await consent.toAccountId(SALES);
+      return createCalendarReader({
+        getAccess: calendarAccess(buildConsentDeps()),
+        fetch: fetchEvents,
+        now: () => now,
+      }).readPage({
+        stream: { accountEmail: SALES, accountId, source: "calendar" },
+        selection: {
+          gmail: { labelIds: ["INBOX"] },
+          calendar: { calendarId: "primary" },
+        },
+        checkpoint: null,
+        pageToken: null,
+      });
+    };
+
+    it.each([
+      [
+        "reads on after one refresh of a rejected token",
+        { ok: true, grant: REFRESHED_GRANT },
+        { ok: true, items: [], nextPageToken: null, checkpoint: "sync-1" },
+        "connected",
+      ],
+      [
+        "reports access_revoked when the grant is revoked",
+        { ok: false, reason: "revoked" },
+        { ok: false, reason: "access_revoked" },
+        "reconnect_needed",
+      ],
+      [
+        "reports provider_unavailable when the refresh fails for now",
+        { ok: false, reason: "provider_error" },
+        { ok: false, reason: "provider_unavailable" },
+        "connected",
+      ],
+    ])("%s", async (_case, refreshed, expected, status) => {
+      await connect();
+      provider.refreshGrant.mockResolvedValue(refreshed);
+
+      const page = await readFirstPage();
+
+      expect(page).toEqual(expected);
+      expect(provider.refreshGrant).toHaveBeenCalledTimes(1);
+      expect(await readStatus()).toMatchObject({ status });
+    });
+
+    it("reports access_revoked without a refresh when the account never allowed Calendar", async () => {
+      provider.exchangeCode.mockResolvedValue(
+        buildExchange({ scopes: [GMAIL] }),
+      );
+      await connect();
+
+      const page = await readFirstPage();
+
+      expect(page).toEqual({ ok: false, reason: "access_revoked" });
+      expect(provider.refreshGrant).not.toHaveBeenCalled();
+    });
+  });
+
   const REFRESH_RESULTS = [
     ["ok", { ok: true, grant: REFRESHED_GRANT }],
     ["revoked", { ok: false, reason: "revoked" }],
