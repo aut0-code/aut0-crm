@@ -2,13 +2,14 @@ import type { PGlite } from "@electric-sql/pglite";
 import { createCalendarReader } from "../_shared/calendarReader.ts";
 import { createFakeGmail, SYNTHETIC_MARKER } from "../_shared/fakeGmail.ts";
 import { createGmailReader } from "../_shared/gmailReader.ts";
-import { toAccountId } from "../_shared/googleConsent.ts";
+import { GOOGLE_READ_SCOPES, toAccountId } from "../_shared/googleConsent.ts";
 import {
   sha256Hex,
   type ReadPageRequest,
   type ReadPageResult,
   type SyncReport,
 } from "../_shared/googleSync.ts";
+import { installTestVault } from "../google-connect/testVault.ts";
 import { createTestDatabase } from "../mcp/testDatabase.ts";
 import type * as GoogleSync from "./index.ts";
 import {
@@ -54,7 +55,7 @@ vi.mock("../_shared/db.ts", () => {
       executeQuery: (compiled: Compiled) =>
         connect(harness.database!).executeQuery(compiled),
       transaction: () => ({
-        execute: (run: (transaction: Connection) => Promise<void>) =>
+        execute: (run: (transaction: Connection) => Promise<unknown>) =>
           harness.database!.transaction((transaction) =>
             run(connect(transaction)),
           ),
@@ -62,6 +63,15 @@ vi.mock("../_shared/db.ts", () => {
     },
   };
 });
+vi.mock("../_vendor/esm/kysely.js", () => ({
+  sql: (strings: TemplateStringsArray, ...parameters: unknown[]) => ({
+    execute: (transaction: { executeQuery: (query: object) => unknown }) =>
+      transaction.executeQuery({
+        sql: strings.reduce((text, part, index) => `${text}$${index}${part}`),
+        parameters,
+      }),
+  }),
+}));
 vi.mock("../_shared/authentication.ts", async () => {
   const { createMembershipLookup, respondWithPrincipal } =
     await import("../_shared/principal.ts");
@@ -93,7 +103,7 @@ vi.mock("../_shared/authentication.ts", async () => {
       return next(req, id ? { id } : undefined);
     },
     PrincipalMiddleware:
-      (action: "approve") =>
+      (action: "approve" | "edit") =>
       (req: Request, user: { id: string } | undefined, next: Next) =>
         respondWithPrincipal(
           user ? { userId: user.id, client: "web" } : null,
@@ -166,9 +176,9 @@ const query = async <Row>(text: string, values: unknown[] = []) =>
   (await database.query<Row>(text, values)).rows;
 
 const putConnection = async (email: string, record: unknown) =>
-  query("insert into vault.secrets (name, decrypted_secret) values ($1, $2)", [
-    `crm_google_connection:${await toAccountId(email)}`,
+  query("select vault.create_secret($1, $2)", [
     typeof record === "string" ? record : JSON.stringify(record),
+    `crm_google_connection:${await toAccountId(email)}`,
   ]);
 
 const readCursors = () =>
@@ -228,10 +238,7 @@ const expectLabelledRefusal = async (answer: Answer, refusal: string) => {
 beforeAll(async () => {
   database = await createTestDatabase();
   harness.database = database;
-  await database.exec(`
-    alter table vault.secrets add column decrypted_secret text, add unique (name);
-    create view vault.decrypted_secrets as select name, decrypted_secret from vault.secrets;
-  `);
+  await installTestVault(database);
   for (const [userId, metadata] of PEOPLE) {
     await query(
       `insert into auth.users (id, email, is_sso_user, raw_app_meta_data)
@@ -275,6 +282,7 @@ beforeEach(async () => {
     delete from crm_private.gmail_message_copies;
     delete from crm_private.gmail_held_participants;
     delete from public.crm_google_sync_cursors;
+    delete from public.crm_google_accounts;
     delete from vault.secrets;
   `);
   await putConnection(SALES, { status: "connected" });
@@ -301,7 +309,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   expect(fetchSpy).not.toHaveBeenCalled();
   for (const text of exposed) {
-    expect(text).not.toMatch(/"isLive":true|"mode":"live"/);
+    if (env.GOOGLE_SYNC_MODE !== "live") {
+      expect(text).not.toMatch(/"isLive":true|"mode":"live"/);
+    }
     expect(text).not.toContain(MARKER);
     expect(text).not.toMatch(EMAIL_LEAK);
   }
@@ -326,7 +336,7 @@ describe("the sync mode", () => {
     await expectNoSyncActivity();
   });
 
-  it.each(["live", "test"])("refuses the unknown mode %s", async (mode) => {
+  it.each(["LIVE", "test"])("refuses the unknown mode %s", async (mode) => {
     env.GOOGLE_SYNC_MODE = mode;
 
     const answer = await call();
@@ -346,7 +356,8 @@ describe("a browser preflight", () => {
   it.each([
     ["disabled", undefined, () => deployed],
     ["blank", "  ", createHandler],
-    ["invalid", "live", createHandler],
+    ["invalid", "test", createHandler],
+    ["live", "live", createHandler],
     ["replay", "replay", createHandler],
   ])(
     "is answered without signing in or running a sync: %s mode",
@@ -2288,6 +2299,682 @@ describe("a captured replay", () => {
           "invitation pending 2026-03-10",
         ]);
       });
+    });
+  });
+});
+
+describe("a live run", () => {
+  const LIVE_LABEL = { mode: "live", isLive: true };
+  const SECOND = "second@example.test";
+  const THIRD = "third@example.test";
+  const COLLEAGUE = "colleague@example.test";
+  const RECEIVED_AT = new Date("2026-12-27T10:00:00.000Z");
+  const CLIENT_SECRET = "synthetic-client-secret";
+  const FIXTURE_RUN = "synthetic-run";
+  const TOKEN_LEAK = /synthetic-(?:access|refresh|client)/;
+
+  type Mailbox = {
+    gmail: ReturnType<typeof createFakeGmail>;
+    calendar: ReturnType<typeof createFakeCalendar>;
+    messageId: string;
+    isDown: boolean;
+  };
+  let mailboxes: Map<string, Mailbox>;
+  let tokenRequests: URLSearchParams[];
+
+  const accessToken = (email: string) => `synthetic-access-${email}`;
+
+  const saleIdOf = async (userId: string) => {
+    const [sale] = await query<{ id: number }>(
+      "select id from public.sales where user_id = $1",
+      [userId],
+    );
+    return sale.id;
+  };
+
+  const register = async (
+    email: string,
+    {
+      owner = TEAMMATE,
+      status = "connected",
+      connectedAt = "2026-12-01T10:00:00.000Z",
+      scopes = GOOGLE_READ_SCOPES as readonly string[],
+    } = {},
+  ) =>
+    query(
+      `insert into public.crm_google_accounts
+         (account_id, account_email, owner_sales_id, capabilities, status, connected_at, disconnected_at, fixture_run_id)
+       values ($1, $2, $3, $4, $5, $6, $7, (select fixture_run_id from public.sales where id = $3))`,
+      [
+        await toAccountId(email),
+        email,
+        await saleIdOf(owner),
+        status === "connected" ? scopes : [],
+        status,
+        connectedAt,
+        status === "disconnected" ? connectedAt : null,
+      ],
+    );
+
+  const connect = async (
+    email: string,
+    {
+      owner = TEAMMATE,
+      connectedAt = "2026-12-01T10:00:00.000Z",
+      expiresAt = "2026-12-29T11:00:00.000Z",
+      scopes = GOOGLE_READ_SCOPES as readonly string[],
+    } = {},
+  ) => {
+    await register(email, { owner, connectedAt, scopes });
+    const credentialRef = `credential-${email}`;
+    await putConnection(email, {
+      accountId: await toAccountId(email),
+      accountEmail: email,
+      connectedByUserId: owner,
+      connectedAt,
+      ownerSaleId: await saleIdOf(owner),
+      status: "connected",
+      providerSubject: `subject-${email}`,
+      credentialRef,
+      scopes,
+    });
+    await query("select vault.create_secret($1, $2)", [
+      JSON.stringify({
+        accessToken: accessToken(email),
+        refreshToken: `synthetic-refresh-${email}`,
+        expiresAt,
+      }),
+      `crm_google_credential:${credentialRef}`,
+    ]);
+
+    const gmail = createFakeGmail();
+    gmail.acceptOnly(accessToken(email));
+    // Each fake mailbox numbers its messages from one, so this keeps the ids apart.
+    gmail.deliver(["ARCHIVED"], RECEIVED_AT, mailboxes.size + 1);
+    const [messageId] = gmail.deliver(["INBOX"], RECEIVED_AT);
+    const calendar = createFakeCalendar();
+    calendar.save({
+      ...meeting({
+        id: `meeting${mailboxes.size}`,
+        day: `2027-01-0${mailboxes.size + 4}`,
+        updated: "2026-12-27T10:00:00Z",
+      }).payload,
+      organizer: { email, self: true },
+    });
+    const mailbox = { gmail, calendar, messageId, isDown: false };
+    mailboxes.set(email, mailbox);
+    return mailbox;
+  };
+
+  const googleFetch: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.href === "https://oauth2.googleapis.com/token") {
+      const form = init?.body as URLSearchParams;
+      tokenRequests.push(form);
+      const email = form
+        .get("refresh_token")
+        ?.replace("synthetic-refresh-", "");
+      const renewed = `synthetic-access-renewed-${email}`;
+      mailboxes.get(email!)!.gmail.acceptOnly(renewed);
+      return Response.json({ access_token: renewed, expires_in: 3600 });
+    }
+    const token = new Headers(init?.headers)
+      .get("Authorization")
+      ?.replace(/^Bearer synthetic-access-(?:renewed-)?/, "");
+    const mailbox = mailboxes.get(token!)!;
+    if (mailbox.isDown) return new Response(SYNTHETIC_MARKER, { status: 500 });
+    return url.hostname === "gmail.googleapis.com"
+      ? mailbox.gmail.fetch(input, init)
+      : mailbox.calendar.fetch(url);
+  };
+
+  const runLive = (options: { user?: string | null; body?: string } = {}) =>
+    call({
+      user: TEAMMATE,
+      ...options,
+      handler: google.createGoogleSyncHandler({
+        getEnv: (name) => env[name],
+        reader: {
+          readPage: async () => {
+            throw new Error("A live run must not use the replay reader");
+          },
+        },
+        fetch: googleFetch,
+        now: () => NOW,
+      }),
+    });
+
+  const reportsOf = async (answer: Answer, email: string) => {
+    const accountId = await toAccountId(email);
+    return answer.body.data?.reports
+      .filter((report) => report.accountId === accountId)
+      .map(({ source, outcome, errorCode }) => [source, outcome, errorCode]);
+  };
+
+  const captured = [
+    ["gmail", "completed", undefined],
+    ["calendar", "completed", undefined],
+  ];
+
+  const readTimeline = () =>
+    query<{ source: string; source_event_id: string; summary: string }>(
+      `select source, source_event_id, summary from public.crm_activity_events
+       where contact_id = ${JANE_ID} order by source, summary, source_event_id`,
+    );
+
+  const emailIdsOf = async (...emails: string[]) =>
+    (
+      await Promise.all(
+        emails.map((email) =>
+          sha256Hex(`<${mailboxes.get(email)!.messageId}@mail.example.test>`),
+        ),
+      )
+    ).sort();
+
+  const listAccounts = async (owner: number | null = null) =>
+    (
+      await query<{ account_email: string }>(
+        "select account_email from crm_private.list_google_sync_accounts($1)",
+        [owner],
+      )
+    ).map(({ account_email }) => account_email);
+
+  beforeEach(async () => {
+    mailboxes = new Map();
+    tokenRequests = [];
+    env = {
+      GOOGLE_SYNC_MODE: "live",
+      GOOGLE_ALLOWED_DOMAINS: " Example.test ",
+      GOOGLE_OAUTH_CLIENT_ID: "synthetic-client-id",
+      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+      GOOGLE_SYNC_GMAIL_LABEL_IDS: "INBOX",
+      GOOGLE_SYNC_CALENDAR_ID: "primary",
+    };
+    await query("delete from vault.secrets");
+    await query(
+      "insert into public.fixture_runs (run_id) values ($1) on conflict do nothing",
+      [FIXTURE_RUN],
+    );
+    await query(
+      `update public.sales set disabled = false, secondary_emails =
+         case user_id when $1 then $2::jsonb when $3 then $4::jsonb else '[]' end`,
+      [
+        TEAMMATE,
+        JSON.stringify([SECOND, THIRD]),
+        APPROVER,
+        JSON.stringify([COLLEAGUE]),
+      ],
+    );
+  });
+
+  afterEach(async () => {
+    await query(
+      "update public.sales set disabled = false, secondary_emails = '[]'",
+    );
+    for (const text of exposed) {
+      expect(text).not.toContain(SYNTHETIC_MARKER);
+      expect(text).not.toMatch(TOKEN_LEAK);
+    }
+  });
+
+  it("a live run with three connected accounts captures the second and third when the first fails", async () => {
+    const first = await connect(TEAMMATE_EMAIL);
+    await connect(SECOND, { connectedAt: "2026-12-02T10:00:00.000Z" });
+    await connect(THIRD, { connectedAt: "2026-12-03T10:00:00.000Z" });
+    first.isDown = true;
+
+    const answer = await runLive();
+
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    expect(answer.body).toMatchObject({ ...LIVE_LABEL, data: LIVE_LABEL });
+    expect(answer.body.data?.reports).toHaveLength(6);
+    expect(await reportsOf(answer, TEAMMATE_EMAIL)).toEqual([
+      ["gmail", "failed", "provider_unavailable"],
+      ["calendar", "failed", "provider_unavailable"],
+    ]);
+    expect(await reportsOf(answer, SECOND)).toEqual(captured);
+    expect(await reportsOf(answer, THIRD)).toEqual(captured);
+    const timeline = await readTimeline();
+    expect(
+      timeline
+        .filter(({ source }) => source === "gmail")
+        .map((row) => row.source_event_id)
+        .sort(),
+    ).toEqual(await emailIdsOf(SECOND, THIRD));
+    expect(
+      timeline
+        .filter(({ source }) => source === "google_calendar")
+        .map(({ summary }) => summary),
+    ).toEqual([
+      expect.stringMatching(/^Meeting accepted: 2027-01-05/),
+      expect.stringMatching(/^Meeting accepted: 2027-01-06/),
+    ]);
+    const logged = exposed.filter((line) => line.startsWith("google-sync "));
+    expect(
+      logged.map((line) => JSON.parse(line.replace("google-sync ", ""))),
+    ).toEqual([
+      {
+        ...LIVE_LABEL,
+        actorUserId: TEAMMATE,
+        occurredAt: NOW.toISOString(),
+        outcome: "ran",
+        reports: { failed: 2, completed: 4 },
+      },
+    ]);
+  });
+
+  it.each([
+    ["a teammate", TEAMMATE, SECOND],
+    ["an approver", APPROVER, COLLEAGUE],
+  ])(
+    "captures only the caller's own connected accounts: %s",
+    async (_name, user, own) => {
+      await connect(SECOND);
+      await connect(COLLEAGUE, { owner: APPROVER });
+      await register(THIRD, { owner: user, status: "reconnect_needed" });
+      await register(SALES, { owner: user, status: "disconnected" });
+
+      const answer = await runLive({ user });
+
+      expect(answer.body.data?.reports).toHaveLength(2);
+      expect(await reportsOf(answer, own)).toEqual(captured);
+      const emails = (await readTimeline()).filter(
+        ({ source }) => source === "gmail",
+      );
+      expect(emails.map((row) => row.source_event_id)).toEqual(
+        await emailIdsOf(own),
+      );
+    },
+  );
+
+  it("renews an expired access token with Google before it reads", async () => {
+    await connect(SECOND, { expiresAt: "2026-12-29T09:00:00.000Z" });
+
+    const answer = await runLive();
+
+    expect(await reportsOf(answer, SECOND)).toEqual(captured);
+    expect(tokenRequests.map((form) => Object.fromEntries(form))).toEqual([
+      {
+        grant_type: "refresh_token",
+        refresh_token: `synthetic-refresh-${SECOND}`,
+        client_id: "synthetic-client-id",
+        client_secret: CLIENT_SECRET,
+      },
+    ]);
+  });
+
+  it("does not read a connected account outside the designated accounts and allowed domains", async () => {
+    const { gmail, calendar } = await connect(SECOND);
+    env.GOOGLE_ALLOWED_DOMAINS = undefined;
+    env.GOOGLE_DESIGNATED_ACCOUNTS = SALES;
+
+    const answer = await runLive();
+
+    expect(await reportsOf(answer, SECOND)).toEqual([
+      ["gmail", "failed", "provider_unavailable"],
+      ["calendar", "failed", "access_revoked"],
+    ]);
+    expect([...gmail.requests, ...calendar.requests]).toEqual([]);
+    expect(await readTimeline()).toEqual([]);
+  });
+
+  it("reports nothing for a caller without a connected account", async () => {
+    await connect(SECOND);
+
+    const answer = await runLive({ user: ADMIN });
+
+    expect(answer.status).toBe(200);
+    expect(answer.body.data).toEqual({ ...LIVE_LABEL, reports: [] });
+  });
+
+  it.each([
+    ["nobody signed in", null, "401 unauthenticated"],
+    ["an agent", AGENT, "403 human_required"],
+    ["a disabled teammate", TEAMMATE, "403 membership_revoked"],
+  ])("refuses %s", async (name, user, refusal) => {
+    await connect(SECOND);
+    if (name === "a disabled teammate") {
+      await query(
+        "update public.sales set disabled = true where user_id = $1",
+        [user],
+      );
+    }
+    harness.statements = [];
+
+    const answer = await runLive({ user });
+
+    expect(`${answer.status} ${answer.body.code}`).toBe(refusal);
+    expect(answer.body).toMatchObject(LIVE_LABEL);
+    await expectNoSyncActivity();
+  });
+
+  it("refuses a caller who names an account", async () => {
+    await connect(COLLEAGUE, { owner: APPROVER });
+    harness.statements = [];
+
+    const answer = await runLive({
+      body: JSON.stringify({ accounts: [COLLEAGUE] }),
+    });
+
+    expect(`${answer.status} ${answer.body.code}`).toBe("400 invalid_input");
+    await expectNoSyncActivity();
+  });
+
+  it.each([
+    ["no account or domain", { GOOGLE_ALLOWED_DOMAINS: " , " }],
+    ["an invalid domain", { GOOGLE_ALLOWED_DOMAINS: "example.test,example" }],
+    ["an invalid account", { GOOGLE_DESIGNATED_ACCOUNTS: `${SALES},sales` }],
+    ["no client ID", { GOOGLE_OAUTH_CLIENT_ID: undefined }],
+    ["a blank client secret", { GOOGLE_OAUTH_CLIENT_SECRET: " " }],
+    ["no Gmail label", { GOOGLE_SYNC_GMAIL_LABEL_IDS: undefined }],
+    ["no calendar", { GOOGLE_SYNC_CALENDAR_ID: undefined }],
+    ["a Gmail query", { GOOGLE_SYNC_GMAIL_QUERY: "newer_than:30d" }],
+    [
+      "a calendar that is not primary",
+      { GOOGLE_SYNC_CALENDAR_ID: "sales-calendar" },
+    ],
+  ])("refuses server config with %s", async (_name, overrides) => {
+    await connect(SECOND);
+    harness.statements = [];
+    env = { ...env, ...overrides };
+
+    const answer = await runLive();
+
+    expect(`${answer.status} ${answer.body.code}`).toBe("503 config_invalid");
+    expect(answer.body).toMatchObject(LIVE_LABEL);
+    await expectNoSyncActivity();
+  });
+
+  describe("a meeting that another account organizes", () => {
+    const guestCopy = (
+      self: string,
+      response: string,
+      updated = "2026-12-27T10:00:00Z",
+    ) => ({
+      ...meeting({
+        id: "sharedmeeting",
+        day: "2027-01-08",
+        updated,
+        attendees: [
+          { email: self, responseStatus: "accepted" },
+          { email: JANE, responseStatus: response },
+        ],
+      }).payload,
+      organizer: { email: COLLEAGUE, self: self === COLLEAGUE },
+    });
+
+    const cancelSeeded = ({ calendar }: Mailbox, id: string) =>
+      calendar.save({
+        id,
+        status: "cancelled",
+        updated: "2026-12-27T11:00:00Z",
+      });
+
+    const readSharedMeeting = async () =>
+      (await readTimeline())
+        .map(({ summary }) => summary)
+        .filter((summary) => summary.includes("2027-01-08"));
+
+    const readDealContacts = () =>
+      query("select contact_ids from public.deals");
+
+    it.each([
+      [
+        "is disconnected",
+        async () => {
+          env.GOOGLE_DESIGNATED_ACCOUNTS = COLLEAGUE;
+          await register(COLLEAGUE, {
+            owner: APPROVER,
+            status: "disconnected",
+          });
+        },
+      ],
+      [
+        "never connected",
+        async () => {
+          env.GOOGLE_DESIGNATED_ACCOUNTS = COLLEAGUE;
+        },
+      ],
+      [
+        "did not grant its calendar",
+        async () => {
+          await connect(COLLEAGUE, {
+            owner: APPROVER,
+            scopes: [GOOGLE_READ_SCOPES[0]],
+          });
+        },
+      ],
+      [
+        "is no longer in an allowed domain",
+        async () => {
+          env.GOOGLE_ALLOWED_DOMAINS = "other.example.test";
+          env.GOOGLE_DESIGNATED_ACCOUNTS = SECOND;
+          await connect(COLLEAGUE, { owner: APPROVER });
+        },
+      ],
+      [
+        "is connected in another fixture run",
+        async () => {
+          await connect(COLLEAGUE, { owner: APPROVER });
+          await query(
+            "update public.crm_google_accounts set fixture_run_id = $1 where account_email = $2",
+            [FIXTURE_RUN, COLLEAGUE],
+          );
+        },
+      ],
+    ])(
+      "is captured from the guest when the organizer %s",
+      async (_name, set) => {
+        const { calendar } = await connect(SECOND);
+        calendar.save(guestCopy(SECOND, "accepted"));
+        await set();
+
+        const answer = await runLive();
+
+        expect(await reportsOf(answer, SECOND)).toEqual(captured);
+        expect(await readSharedMeeting()).toEqual([
+          expect.stringMatching(/^Meeting accepted: 2027-01-08/),
+        ]);
+      },
+    );
+
+    it("is captured only from the organizer when a teammate has connected that calendar", async () => {
+      const guest = await connect(SECOND);
+      cancelSeeded(guest, "meeting0");
+      guest.calendar.save(guestCopy(SECOND, "accepted"));
+      const organizer = await connect(COLLEAGUE, { owner: APPROVER });
+      cancelSeeded(organizer, "meeting1");
+      organizer.calendar.save(
+        guestCopy(COLLEAGUE, "declined", "2026-12-28T10:00:00Z"),
+      );
+
+      const asGuest = await runLive();
+
+      expect(await reportsOf(asGuest, SECOND)).toEqual(captured);
+      expect(asGuest.body.data?.reports).toHaveLength(2);
+      expect([
+        ...organizer.gmail.requests,
+        ...organizer.calendar.requests,
+      ]).toEqual([]);
+      expect(await readSharedMeeting()).toEqual([]);
+
+      const asOrganizer = await runLive({ user: APPROVER });
+
+      expect(await reportsOf(asOrganizer, COLLEAGUE)).toEqual(captured);
+      expect(await readSharedMeeting()).toEqual([
+        expect.stringMatching(/^Meeting declined: 2027-01-08/),
+      ]);
+      expect(await readDealContacts()).toEqual([]);
+    });
+  });
+
+  describe("a caller in a fixture run", () => {
+    const RUN_JANE_ID = 901;
+
+    const readCaptured = () =>
+      query(
+        `select source, contact_id, fixture_run_id, actor_type
+         from public.crm_activity_events order by contact_id, source`,
+      );
+
+    const activitiesOf = (contactId: number, runId: string | null) =>
+      ["gmail", "google_calendar"].map((source) => ({
+        source,
+        contact_id: contactId,
+        fixture_run_id: runId,
+        actor_type: "system",
+      }));
+
+    beforeEach(async () => {
+      await query(
+        "update public.sales set fixture_run_id = $1 where user_id = $2",
+        [FIXTURE_RUN, TEAMMATE],
+      );
+      await query(
+        `insert into public.contacts (id, first_name, last_name, email_jsonb, fixture_run_id)
+         values ($1, 'Jane', 'Synthetic', $2, $3)`,
+        [RUN_JANE_ID, JSON.stringify([{ email: JANE }]), FIXTURE_RUN],
+      );
+    });
+
+    afterEach(async () => {
+      await database.exec(`
+        delete from public.deals;
+        delete from public.crm_activity_events;
+        delete from public.contacts where id = ${RUN_JANE_ID};
+        delete from public.crm_google_accounts;
+        update public.sales set fixture_run_id = null;
+      `);
+    });
+
+    it("captures their own accounts into that run, and a caller outside it captures into none", async () => {
+      await connect(SECOND);
+      await connect(COLLEAGUE, { owner: APPROVER });
+
+      const inRun = await runLive();
+
+      expect(inRun.body.data?.reports).toHaveLength(2);
+      expect(await reportsOf(inRun, SECOND)).toEqual(captured);
+      expect(await readCaptured()).toEqual(
+        activitiesOf(RUN_JANE_ID, FIXTURE_RUN),
+      );
+
+      const outsideRun = await runLive({ user: APPROVER });
+
+      expect(await reportsOf(outsideRun, COLLEAGUE)).toEqual(captured);
+      expect(await readCaptured()).toEqual([
+        ...activitiesOf(JANE_ID, null),
+        ...activitiesOf(RUN_JANE_ID, FIXTURE_RUN),
+      ]);
+      expect(
+        await query(
+          "select contact_ids, sales_id, fixture_run_id from public.deals order by id",
+        ),
+      ).toEqual([
+        {
+          contact_ids: [RUN_JANE_ID],
+          sales_id: null,
+          fixture_run_id: FIXTURE_RUN,
+        },
+        { contact_ids: [JANE_ID], sales_id: null, fixture_run_id: null },
+      ]);
+    });
+
+    it("does not let the run's copy of a meeting replace the copy of an account outside it", async () => {
+      const shared = (updated: string) =>
+        meeting({ id: "sharedmeeting", day: "2027-01-08", updated }).payload;
+      const inRun = await connect(SECOND);
+      inRun.calendar.save(shared("2026-12-28T10:00:00Z"));
+      const outside = await connect(COLLEAGUE, { owner: APPROVER });
+      outside.calendar.save(shared("2026-12-27T10:00:00Z"));
+
+      await runLive();
+      await runLive({ user: APPROVER });
+
+      expect(
+        (await readTimeline()).map(({ summary }) => summary),
+      ).toContainEqual(expect.stringMatching(/^Meeting accepted: 2027-01-08/));
+    });
+  });
+
+  describe("the account list", () => {
+    const syncedAt = async (email: string, source: string, at: string) =>
+      query(
+        `insert into public.crm_google_sync_cursors (account_id, source, last_synced_at)
+         values ($1, $2, $3)`,
+        [await toAccountId(email), source, at],
+      );
+
+    it("puts an account with a source that never synced first, then the one that waited longest", async () => {
+      await register(SECOND, { connectedAt: "2026-12-01T10:00:00.000Z" });
+      await syncedAt(SECOND, "gmail", "2026-12-20T10:00:00.000Z");
+      await syncedAt(SECOND, "calendar", "2026-12-20T10:00:00.000Z");
+      await register(THIRD, { connectedAt: "2026-12-02T10:00:00.000Z" });
+      await syncedAt(THIRD, "gmail", "2026-12-28T10:00:00.000Z");
+      await syncedAt(THIRD, "calendar", "2026-12-10T10:00:00.000Z");
+      await register(COLLEAGUE, {
+        owner: APPROVER,
+        connectedAt: "2026-12-04T10:00:00.000Z",
+      });
+      await syncedAt(COLLEAGUE, "gmail", "2026-12-28T10:00:00.000Z");
+      await register(SALES, {
+        owner: APPROVER,
+        connectedAt: "2026-12-03T10:00:00.000Z",
+      });
+
+      expect(await listAccounts()).toEqual([SALES, COLLEAGUE, THIRD, SECOND]);
+      expect(await listAccounts(await saleIdOf(TEAMMATE))).toEqual([
+        THIRD,
+        SECOND,
+      ]);
+    });
+
+    it("keeps the accounts of a fixture run apart", async () => {
+      await register(SECOND);
+      await register(COLLEAGUE, { owner: APPROVER });
+      await query(
+        "update public.crm_google_accounts set fixture_run_id = $1 where account_email = $2",
+        [FIXTURE_RUN, COLLEAGUE],
+      );
+
+      const listed = await listAccounts();
+      const listedInRun = await database.transaction(async (transaction) => {
+        await transaction.query(
+          "update public.sales set fixture_run_id = $1 where user_id = $2",
+          [FIXTURE_RUN, APPROVER],
+        );
+        await transaction.query(
+          "select set_config('request.jwt.claims', $1, true)",
+          [JSON.stringify({ sub: APPROVER })],
+        );
+        const { rows } = await transaction.query(
+          "select account_email from crm_private.list_google_sync_accounts()",
+        );
+        await transaction.rollback();
+        return rows;
+      });
+
+      expect(listed).toEqual([SECOND]);
+      expect(listedInRun).toEqual([{ account_email: COLLEAGUE }]);
+    });
+
+    it.each([
+      ["anon", "42501"],
+      ["authenticated", "42501"],
+      ["service_role", "allowed"],
+    ])("answers %s with %s", async (role, expected) => {
+      const outcome = await database
+        .transaction(async (transaction) => {
+          await transaction.exec(`set local role ${role}`);
+          await transaction.query(
+            "select * from crm_private.list_google_sync_accounts()",
+          );
+          return "allowed";
+        })
+        .catch(({ code }) => code);
+
+      expect(outcome).toBe(expected);
     });
   });
 });

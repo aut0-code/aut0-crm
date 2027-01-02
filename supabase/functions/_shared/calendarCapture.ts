@@ -142,7 +142,10 @@ type MeetingView = {
 export type CalendarPage = {
   stream: SyncStream;
   events: readonly SyncEvent[];
+  /** Internal addresses. */
   designatedAccounts: readonly string[];
+  /** The accounts whose own calendars are synced. Defaults to `designatedAccounts`. */
+  syncedCalendars?: readonly string[];
 };
 
 type Outcome =
@@ -340,6 +343,24 @@ const toNonRegressingOccurredAt = (
 ): string =>
   new Date(Math.max(version ?? 0, latest?.changedAt ?? 0)).toISOString();
 
+// A new deal without an owner would take the one that the request claims name.
+const withoutClaims = async <T>(
+  query: Query,
+  run: () => Promise<T>,
+): Promise<T> => {
+  const setClaims = (claims: string) =>
+    query("select set_config('request.jwt.claims', $1, true)", [claims]);
+  const { rows } = await query(
+    "select coalesce(current_setting('request.jwt.claims', true), '') as claims",
+    [],
+  );
+  const [{ claims }] = rows as { claims: string }[];
+  await setClaims("");
+  const result = await run();
+  await setClaims(claims);
+  return result;
+};
+
 const logState = async (
   keys: MeetingKeys,
   contactId: number,
@@ -354,16 +375,16 @@ const logState = async (
     source_event_id: await toSourceEventId(keys, contactId, state),
     contact_id: contactId,
   };
-  const { rows } = await query(
-    isInterest
-      ? "select event_id from public.log_crm_interest($1::text::jsonb)"
-      : "select event_id from public.log_crm_activity($1::text::jsonb)",
-    [
-      JSON.stringify(
-        isInterest ? { ...event, interest: "meeting_accepted" } : event,
-      ),
-    ],
-  );
+  const { rows } = isInterest
+    ? await withoutClaims(query, () =>
+        query("select event_id from public.log_crm_interest($1::text::jsonb)", [
+          JSON.stringify({ ...event, interest: "meeting_accepted" }),
+        ]),
+      )
+    : await query(
+        "select event_id from public.log_crm_activity($1::text::jsonb)",
+        [JSON.stringify(event)],
+      );
   const [{ event_id }] = rows as { event_id: number | bigint }[];
   await query(
     `insert into public.crm_activity_participants (event_id, contact_id, sales_id)
@@ -740,7 +761,11 @@ const captureMeeting = async (
 
 const toCopyStatus = (
   { status, visibility, organizer }: z.infer<typeof eventSchema>,
-  { stream, designatedAccounts }: CalendarPage,
+  {
+    stream,
+    designatedAccounts,
+    syncedCalendars = designatedAccounts,
+  }: CalendarPage,
 ): CopyStatus => {
   if (PRIVATE_VISIBILITIES.includes(visibility ?? "")) return "private";
   if (status === "cancelled") return "cancelled";
@@ -748,7 +773,7 @@ const toCopyStatus = (
     organizer !== null &&
     !organizer.self &&
     organizer.email !== stream.accountEmail &&
-    designatedAccounts.includes(organizer.email);
+    syncedCalendars.includes(organizer.email);
   return isOrganizerSyncedElsewhere ? "deferred" : "open";
 };
 
