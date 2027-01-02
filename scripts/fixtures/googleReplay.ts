@@ -36,6 +36,8 @@ export type ReplayAnswer = {
 
 export const SALES_ACCOUNT = "sales@example.invalid";
 export const PASSWORD = "synthetic-password";
+export const REPLY_SUBJECT = "Re: Intro call";
+export const HELD_SUBJECT = "Onboarding questions";
 const LABEL_ID = "Label_sales";
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -70,11 +72,19 @@ type Email = {
   to: string;
   sentAt: string;
   isReply?: boolean;
+  subject?: string;
 };
 
 const toEmail = (
   marker: string,
-  { id, from, to, sentAt, isReply }: Email,
+  {
+    id,
+    from,
+    to,
+    sentAt,
+    isReply,
+    subject = `Patient name: ${secret(marker, "SUBJECT")}`,
+  }: Email,
 ): SyncItem => {
   const messageId = (name: string) =>
     `<${name}-${marker}@mail.example.invalid>`;
@@ -92,7 +102,7 @@ const toEmail = (
           header("From", from),
           header("To", to),
           header("Message-ID", messageId(id)),
-          header("Subject", `Patient name: ${secret(marker, "SUBJECT")}`),
+          header("Subject", subject),
           ...(isReply ? [header("In-Reply-To", messageId("01"))] : []),
         ],
         parts: [
@@ -153,12 +163,14 @@ export const buildItems = ({ marker, at, isLate }: Replay) => {
       to: SALES_ACCOUNT,
       sentAt: hoursBefore(at, 4),
       isReply: true,
+      subject: REPLY_SUBJECT,
     },
     {
       id: "03",
       from: `group-${marker}@example.invalid`,
       to: SALES_ACCOUNT,
       sentAt: hoursBefore(at, 3),
+      subject: HELD_SUBJECT,
     },
     { id: "04", from: stranger, to: SALES_ACCOUNT, sentAt: hoursBefore(at, 2) },
   ];

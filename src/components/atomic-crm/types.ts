@@ -320,6 +320,7 @@ export interface ContactTimelineEntry {
   draft_id: Identifier | null;
   deal_id: Identifier | null;
   event_id: Identifier | null;
+  subject: string | null;
 }
 
 export interface CompanyTimelineFilter {
