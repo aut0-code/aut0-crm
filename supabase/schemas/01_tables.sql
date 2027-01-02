@@ -884,13 +884,13 @@ create table public.crm_customer_setup_requests (
   setup_id bigint not null references public.crm_customer_setups(id) on update cascade on delete restrict,
   customer_id bigint not null references public.crm_customers(id) on update cascade on delete restrict,
   kind text not null
-    constraint crm_customer_setup_requests_kind_check check (kind = 'link_customer'),
+    constraint crm_customer_setup_requests_kind_check check (kind in ('link_customer', 'invite')),
   request_id uuid not null default gen_random_uuid()
     constraint crm_customer_setup_requests_request_id_key unique,
   attempt integer not null
     constraint crm_customer_setup_requests_attempt_check check (attempt >= 1),
   state text not null default 'pending'
-    constraint crm_customer_setup_requests_state_check check (state in ('pending', 'succeeded', 'failed')),
+    constraint crm_customer_setup_requests_state_check check (state in ('pending', 'succeeded', 'failed', 'blocked')),
   failure_code text,
   app_org_id text,
   org_status text
@@ -899,12 +899,24 @@ create table public.crm_customer_setup_requests (
   requested_at timestamptz not null default now(),
   settled_at timestamptz,
   fixture_run_id text references public.fixture_runs(run_id),
-  constraint crm_customer_setup_requests_customer_id_kind_attempt_key unique (customer_id, kind, attempt),
+  contact_id bigint references public.contacts(id) on update cascade on delete restrict,
+  constraint crm_customer_setup_requests_contact_check check ((kind = 'invite') = (contact_id is not null)),
   constraint crm_customer_setup_requests_outcome_check check (
-    case state
-      when 'pending' then num_nonnulls(settled_at, failure_code, app_org_id, org_status) = 0
-      when 'succeeded' then num_nonnulls(settled_at, app_org_id, org_status) = 3 and failure_code is null
-      when 'failed' then num_nonnulls(settled_at, failure_code) = 2 and num_nonnulls(app_org_id, org_status) = 0
+    case kind
+      when 'link_customer' then
+        case state
+          when 'pending' then num_nonnulls(settled_at, failure_code, app_org_id, org_status) = 0
+          when 'succeeded' then num_nonnulls(settled_at, app_org_id, org_status) = 3 and failure_code is null
+          when 'failed' then num_nonnulls(settled_at, failure_code) = 2 and num_nonnulls(app_org_id, org_status) = 0
+          else false
+        end
+      when 'invite' then
+        num_nonnulls(app_org_id, org_status) = 0
+        and case state
+          when 'pending' then num_nonnulls(settled_at, failure_code) = 0
+          when 'succeeded' then settled_at is not null and failure_code is null
+          else num_nonnulls(settled_at, failure_code) = 2
+        end
     end
   )
 );
@@ -926,13 +938,18 @@ begin
 
   return coalesce(
     p_response ->> 'request_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    and p_response ->> 'operation' = 'link_customer'
+    and p_response ->> 'operation' in ('link_customer', 'invite')
     and case p_response ->> 'result'
       when 'succeeded' then
-        jsonb_typeof(p_response -> 'org_id') = 'string'
-        and p_response ->> 'org_id' ~ '\S'
-        and p_response ->> 'org_status' in ('existing', 'created')
-        and p_response - '{contract,request_id,operation,result,org_id,org_status}'::text[] = '{}'
+        case p_response ->> 'operation'
+          when 'link_customer' then
+            jsonb_typeof(p_response -> 'org_id') = 'string'
+            and p_response ->> 'org_id' ~ '\S'
+            and p_response ->> 'org_status' in ('existing', 'created')
+            and p_response - '{contract,request_id,operation,result,org_id,org_status}'::text[] = '{}'
+          when 'invite' then
+            p_response - '{contract,request_id,operation,result}'::text[] = '{}'
+        end
       when 'failed' then
         jsonb_typeof(p_response -> 'failure_code') = 'string'
         and p_response ->> 'failure_code' ~ '^[a-z_]{1,40}$'
@@ -947,7 +964,7 @@ create table crm_private.aut0_app_simulator (
   id bigint generated always as identity primary key,
   fixture_run_id text not null references public.fixture_runs(run_id),
   operation text not null
-    constraint aut0_app_simulator_operation_check check (operation in ('link_customer')),
+    constraint aut0_app_simulator_operation_check check (operation in ('link_customer', 'invite')),
   mode text not null
     constraint aut0_app_simulator_mode_check check (mode in ('immediate', 'delayed')),
   response jsonb not null
@@ -1112,6 +1129,14 @@ create index crm_customer_setups_fixture_run_id_idx
 create unique index crm_customer_setup_requests_live_link_key
   on public.crm_customer_setup_requests (customer_id)
   where kind = 'link_customer' and state in ('pending', 'succeeded');
+create unique index crm_customer_setup_requests_live_invite_key
+  on public.crm_customer_setup_requests (setup_id, contact_id)
+  where kind = 'invite' and state in ('pending', 'succeeded');
+create unique index crm_customer_setup_requests_link_attempt_key
+  on public.crm_customer_setup_requests (customer_id, attempt) where kind = 'link_customer';
+create unique index crm_customer_setup_requests_invite_attempt_key
+  on public.crm_customer_setup_requests (setup_id, contact_id, attempt) where kind = 'invite';
+create index crm_customer_setup_requests_contact_id_idx on public.crm_customer_setup_requests (contact_id);
 create index crm_customer_setup_requests_setup_id_idx on public.crm_customer_setup_requests (setup_id);
 create index crm_customer_setup_requests_requested_by_sales_id_idx
   on public.crm_customer_setup_requests (requested_by_sales_id);

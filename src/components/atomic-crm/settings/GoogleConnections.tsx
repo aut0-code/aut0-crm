@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2, RefreshCw, RotateCcw, Unlink } from "lucide-react";
 import { HttpError, useNotify, useTranslate } from "ra-core";
@@ -32,9 +33,9 @@ import { SettingsCard, SettingsRow, SettingsRows } from "./SettingsCard";
 
 const SETTINGS_HASH = "#/settings";
 
-const CONNECTIONS_QUERY_KEY = ["google-connections"];
+export const CONNECTIONS_QUERY_KEY = ["google-connections"];
 
-const PRIVATE_QUERY_OPTIONS = {
+export const PRIVATE_QUERY_OPTIONS = {
   staleTime: 0,
   gcTime: 0,
   refetchOnMount: "always" as const,
@@ -42,7 +43,7 @@ const PRIVATE_QUERY_OPTIONS = {
   meta: { persist: false },
 };
 
-const STATUS_MEANINGS = {
+export const STATUS_MEANINGS = {
   not_connected: "none",
   connected: "approved",
   reconnect_needed: "blocked",
@@ -54,13 +55,15 @@ const SCOPE_LABELS = new Map([
   ["https://www.googleapis.com/auth/calendar.readonly", "calendar"],
 ]);
 
-const useTranslateGoogle = () => {
+export const useTranslateGoogle = () => {
   const translate = useTranslate();
   return (key: string, options?: Record<string, unknown>) =>
     translate(`crm.settings.google.${key}`, options);
 };
 
-const useConsentReturn = (headingRef: RefObject<HTMLHeadingElement | null>) => {
+export const useConsentReturn = (
+  headingRef: RefObject<HTMLHeadingElement | null>,
+) => {
   const notify = useNotify();
   const [consentReturn, setConsentReturn] = useState(readCapturedConsent);
   const [error, setError] = useState<unknown>(null);
@@ -375,7 +378,7 @@ const ConnectionActions = ({
   );
 };
 
-const ChangeError = ({
+export const ChangeError = ({
   error,
   fallbackKey,
 }: {

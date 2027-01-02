@@ -12,7 +12,7 @@ dotenv.config({ path: path.resolve(__dirname, ".env.e2e") });
 
 const PROSPECT_LIST_SPEC = "**/prospect-list.spec.ts";
 const COMPOSE_DRAFT_SPEC = "**/compose-draft.spec.ts";
-const PROVIDER_EDIT_SPEC = "**/provider-edit.spec.ts";
+const PROVIDER_SPECS = "**/provider-{edit,profile}.spec.ts";
 const DESIGN_PARITY_SPECS = "**/design-parity/**/*.spec.ts";
 
 /**
@@ -49,7 +49,7 @@ export default defineConfig({
       testIgnore: [
         PROSPECT_LIST_SPEC,
         COMPOSE_DRAFT_SPEC,
-        PROVIDER_EDIT_SPEC,
+        PROVIDER_SPECS,
         DESIGN_PARITY_SPECS,
       ],
       use: {
@@ -64,7 +64,7 @@ export default defineConfig({
       testIgnore: [
         PROSPECT_LIST_SPEC,
         COMPOSE_DRAFT_SPEC,
-        PROVIDER_EDIT_SPEC,
+        PROVIDER_SPECS,
         DESIGN_PARITY_SPECS,
       ],
       use: {
@@ -92,10 +92,10 @@ export default defineConfig({
         ...(process.env.CI && { channel: "chromium-headless-shell" }),
       },
     },
-    /* The spec sets the desktop and mobile viewports itself. */
+    /* The specs set the desktop and mobile viewports themselves. */
     {
       name: "provider-edit",
-      testMatch: PROVIDER_EDIT_SPEC,
+      testMatch: PROVIDER_SPECS,
       dependencies: ["prospect-list"],
       use: {
         ...devices["Desktop Chrome"],

@@ -875,6 +875,7 @@ export const englishCrmMessages = {
           connected: "Connected",
           disconnected: "Disconnected",
           not_connected: "Not connected",
+          partly_connected: "Partly connected",
           reconnect_needed: "Reconnect needed",
         },
         sync: {

@@ -41,6 +41,10 @@ import {
   getDataProvider as defaultDataProviderBuilder,
 } from "../providers/supabase";
 import sales from "../sales";
+import {
+  GoogleConnectionsPage,
+  GoogleConnectionsPageMobile,
+} from "../settings/GoogleConnectionsPage";
 import { SettingsPageMobile } from "../settings/SettingsPageMobile";
 import { ProfilePage } from "../settings/ProfilePage";
 import { SettingsPage } from "../settings/SettingsPage";
@@ -309,6 +313,10 @@ const DesktopAdmin = (
       <CustomRoutes>
         <Route path={ProfilePage.path} element={<ProfilePage />} />
         <Route path={SettingsPage.path} element={<SettingsPage />} />
+        <Route
+          path={GoogleConnectionsPage.path}
+          element={<GoogleConnectionsPage />}
+        />
         <Route path={ImportPage.path} element={<ImportPage />} />
         <Route path={ChangelogPage.path} element={<ChangelogPage />} />
         <Route path={ApprovalQueue.path} element={<ApprovalsSplit />}>
@@ -367,6 +375,10 @@ const MobileAdmin = ({
           <Route
             path={SettingsPageMobile.path}
             element={<SettingsPageMobile />}
+          />
+          <Route
+            path={GoogleConnectionsPageMobile.path}
+            element={<GoogleConnectionsPageMobile />}
           />
           <Route path={ChangelogPage.path} element={<ChangelogPage />} />
           <Route path={ApprovalQueue.path} element={<ApprovalQueue />} />

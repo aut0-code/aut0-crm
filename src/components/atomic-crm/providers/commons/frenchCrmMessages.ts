@@ -900,6 +900,7 @@ export const frenchCrmMessages = {
           connected: "Connecté",
           disconnected: "Déconnecté",
           not_connected: "Non connecté",
+          partly_connected: "Partiellement connecté",
           reconnect_needed: "Reconnexion nécessaire",
         },
         sync: {
