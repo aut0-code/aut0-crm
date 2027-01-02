@@ -15,6 +15,8 @@ import { createTestDatabase } from "../mcp/testDatabase.ts";
 const MEMBER = "00000000-0000-4000-8000-000000000001";
 const RUN_MEMBER = "00000000-0000-4000-8000-000000000002";
 const NON_MEMBER = "00000000-0000-4000-8000-000000000003";
+const APPROVER = "00000000-0000-4000-8000-000000000004";
+const SECOND_APPROVER = "00000000-0000-4000-8000-000000000005";
 const RUN = "synthetic-run";
 
 const CAMPAIGN = 101;
@@ -67,6 +69,33 @@ const seedCampaign = (id: number, userId: string, run: string | null) => {
     values (${id}, 'human', '${userId}', ${memberId(userId)}, ${marker});
   `;
 };
+
+const addContact = (id: number, email?: string, run?: string) => `
+  insert into public.contacts (id, last_name, fixture_run_id, email_jsonb)
+  values (${id}, 'Provider', ${run ? `'${run}'` : "null"},
+    '${JSON.stringify(email ? [{ email, type: "Work" }] : [])}');`;
+const addCompany = (id: number, email: string, contactId: number) => `
+  insert into public.companies (id, name) values (${id}, 'Practice');
+  insert into public.contact_channels (company_id, kind, value) values (${id}, 'email', '${email}');
+  update public.contacts set company_id = ${id} where id = ${contactId};`;
+const restrict = (id: number) => `
+  insert into public.contact_restrictions (contact_id, source, reason_code)
+  values (${id}, 'manual', 'requested');`;
+const logActivity = (id: number, daysAgo: number, direction = "outbound") => `
+  insert into public.crm_activity_events
+    (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id)
+  values ('synthetic', 'event-${id}-${daysAgo}', 'email', '${direction}', now() - interval '${daysAgo} days',
+    'Sent an introduction', ${id}, 'human', 'synthetic');`;
+const addCampaign = (id: number, status: string, contactId: number) => `
+  ${withoutStatusMachine(`
+    insert into public.crm_campaigns (id, name, audience_filter, owner_sales_id, status, approved_content_hash)
+    overriding system value values (${id}, 'Other', '{}', ${memberId(MEMBER)}, '${status}', '${HASH}')`)}
+  insert into public.crm_campaign_people (campaign_id, contact_id, chosen_address)
+  values (${id}, ${contactId}, 'provider-${contactId}@example.test');`;
+const addDeal = (id: number, stage: string, contactId: number) => `
+  insert into public.deals (id, name, stage, contact_ids, signed_on, signature_evidence, lost_reason)
+  values (${id}, 'Deal', '${stage}', '{${contactId}}',
+    ${stage === "won" ? "current_date, 'Signed order form', null" : "null, null, 'No budget'"});`;
 
 let database: PGlite;
 
@@ -254,33 +283,6 @@ describe("campaign records", () => {
 
 describe("building the people list", () => {
   const INBOXES = ["sales-a@example.test", "sales-b@example.test"];
-
-  const addContact = (id: number, email?: string, run?: string) => `
-    insert into public.contacts (id, last_name, fixture_run_id, email_jsonb)
-    values (${id}, 'Provider', ${run ? `'${run}'` : "null"},
-      '${JSON.stringify(email ? [{ email, type: "Work" }] : [])}');`;
-  const addCompany = (id: number, email: string, contactId: number) => `
-    insert into public.companies (id, name) values (${id}, 'Practice');
-    insert into public.contact_channels (company_id, kind, value) values (${id}, 'email', '${email}');
-    update public.contacts set company_id = ${id} where id = ${contactId};`;
-  const restrict = (id: number) => `
-    insert into public.contact_restrictions (contact_id, source, reason_code)
-    values (${id}, 'manual', 'requested');`;
-  const logActivity = (id: number, daysAgo: number, direction = "outbound") => `
-    insert into public.crm_activity_events
-      (source, source_event_id, channel, direction, occurred_at, summary, contact_id, actor_type, actor_id)
-    values ('synthetic', 'event-${id}-${daysAgo}', 'email', '${direction}', now() - interval '${daysAgo} days',
-      'Sent an introduction', ${id}, 'human', 'synthetic');`;
-  const addCampaign = (id: number, status: string, contactId: number) => `
-    ${withoutStatusMachine(`
-      insert into public.crm_campaigns (id, name, audience_filter, owner_sales_id, status, approved_content_hash)
-      overriding system value values (${id}, 'Other', '{}', ${memberId(MEMBER)}, '${status}', '${HASH}')`)}
-    insert into public.crm_campaign_people (campaign_id, contact_id, chosen_address)
-    values (${id}, ${contactId}, 'provider-${contactId}@example.test');`;
-  const addDeal = (id: number, stage: string, contactId: number) => `
-    insert into public.deals (id, name, stage, contact_ids, signed_on, signature_evidence, lost_reason)
-    values (${id}, 'Deal', '${stage}', '{${contactId}}',
-      ${stage === "won" ? "current_date, 'Signed order form', null" : "null, null, 'No budget'"});`;
 
   const buildSql = (ids: number[], campaign = CAMPAIGN) =>
     `select public.build_campaign_people(${campaign}, '{${ids}}') as result`;
@@ -1692,5 +1694,418 @@ describe("campaign lifecycle", () => {
         code: "42501",
       });
     }
+  });
+
+  const FORBIDDEN = {
+    code: "42501",
+    hint: "crm_campaign_approval_forbidden",
+  };
+  const STALE = { code: "40001", hint: "crm_campaign_stale" };
+  const CONFLICT = { code: "23505", hint: "crm_campaign_decision_conflict" };
+  const NEEDS_APPROVAL = {
+    ...BACK_TO_DRAFT,
+    status: "needs_approval",
+    is_approved_content: null,
+  };
+  const CURRENT_HASH = `(select content_hash from public.crm_campaigns where id = ${CAMPAIGN})`;
+  const addMember = (userId: string, appMetadata: Record<string, string>) => `
+    insert into auth.users (id, email, is_sso_user, raw_app_meta_data)
+    values ('${userId}', '${userId}@example.test', true, '${JSON.stringify(appMetadata)}');`;
+  const mark = (userId: string, appMetadata: Record<string, string>) =>
+    `update auth.users set raw_app_meta_data = '${JSON.stringify(appMetadata)}' where id = '${userId}';`;
+  const SUBMITTED = `
+    ${TWO_STEP_CAMPAIGN}
+    ${addMember(APPROVER, { crm_role: "approver" })}
+    ${addMember(SECOND_APPROVER, { crm_role: "approver" })}
+    ${submit}`;
+  const decideCampaign = ({
+    campaign = CAMPAIGN as number | null,
+    round = "2",
+    hash = CURRENT_HASH,
+    decision = "'approved'",
+    reason = "null",
+  } = {}) =>
+    `select * from public.decide_campaign(${campaign}, ${round}, ${hash}, ${decision}, ${reason});`;
+  const approve = decideCampaign();
+  const decisionsOf = (round: number) =>
+    rowsOf(`
+      select decision, decider_user_id, reason from public.crm_campaign_decisions
+      where campaign_id = ${CAMPAIGN} and approval_round = ${round}`);
+
+  it("approval is lost on a changed word, address, inbox or order but kept when a person is taken out", async () => {
+    await database.exec(SUBMITTED);
+    await become("authenticated", APPROVER);
+    await database.exec(approve);
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+
+    const word = setMessages([
+      message({ body: BODY.replace("short", "quick") }),
+    ]);
+    const running = { ...STILL_APPROVED, status: "running" };
+    for (const [name, change, expected] of [
+      ["one word", word, BACK_TO_DRAFT],
+      ["one address", setAddress("desk@example.test"), BACK_TO_DRAFT],
+      [
+        "one inbox",
+        save({ id: CAMPAIGN, sending_account_ids: [inboxId(SECOND_INBOX)] }),
+        BACK_TO_DRAFT,
+      ],
+      [
+        "the order",
+        setSteps([
+          { ...TWO_STEPS[1], day_offset: 0 },
+          { ...TWO_STEPS[0], day_offset: 3 },
+        ]),
+        BACK_TO_DRAFT,
+      ],
+      [
+        "the daily number",
+        save({ id: CAMPAIGN, daily_new_people: 21 }),
+        BACK_TO_DRAFT,
+      ],
+      [
+        "the footer",
+        save({ id: CAMPAIGN, postal_address: "2 Synthetic Way" }),
+        BACK_TO_DRAFT,
+      ],
+      ["a word while running", act("start") + word, BACK_TO_DRAFT],
+      ["a person taken out", remove(CAMPAIGN), STILL_APPROVED],
+      [
+        "a person taken out while running",
+        act("start") + remove(CAMPAIGN),
+        running,
+      ],
+    ] as const) {
+      await database.exec("savepoint change");
+      await become("authenticated", MEMBER);
+      await database.exec(change);
+
+      expect({ name, ...(await campaignState()) }).toEqual({
+        name,
+        ...expected,
+      });
+      if (expected === BACK_TO_DRAFT) {
+        await become("authenticated", MEMBER);
+        expect({ name, failure: await failureOf(act("start")) }).toEqual({
+          name,
+          failure: STATUS_INVALID,
+        });
+      }
+      await database.exec("rollback to savepoint change");
+    }
+  });
+
+  it("an agent, a teammate without the role and the author with someone else's inbox cannot approve", async () => {
+    await database.exec(`
+      ${TWO_STEP_CAMPAIGN}
+      ${addMember(APPROVER, { crm_role: "approver" })}
+      ${addMember(SECOND_APPROVER, {})}
+      ${mark(MEMBER, { crm_role: "approver" })}
+      update public.crm_google_accounts set owner_sales_id = ${memberId(APPROVER)}
+      where account_id = '${inboxId(SECOND_INBOX)}';
+      update public.crm_campaigns
+      set sending_account_ids = '{${inboxId(INBOX)},${inboxId(SECOND_INBOX)}}' where id = ${CAMPAIGN};
+      ${submit}`);
+
+    for (const [caller, userId, stored, claimed] of [
+      ["an agent session", APPROVER, { crm_role: "approver" }, AGENT],
+      [
+        "a session with the agent role",
+        APPROVER,
+        { crm_role: "approver" },
+        { crm_role: "agent" },
+      ],
+      ["an agent account", APPROVER, { crm_role: "agent" }, {}],
+      [
+        "an approver account marked as an agent",
+        APPROVER,
+        { crm_role: "approver", ...AGENT },
+        {},
+      ],
+      ["a teammate without the role", SECOND_APPROVER, {}, {}],
+      [
+        "a teammate who claims the role",
+        SECOND_APPROVER,
+        {},
+        { crm_role: "approver" },
+      ],
+      [
+        "the author with someone else's inbox",
+        MEMBER,
+        { crm_role: "approver" },
+        { crm_role: "approver" },
+      ],
+    ] as const) {
+      await database.exec(`reset role; ${mark(userId, stored)}`);
+      await become("authenticated", userId, claimed);
+      for (const decision of ["'approved'", "'rejected'"])
+        expect({
+          caller,
+          failure: await failureOf(decideCampaign({ decision })),
+        }).toEqual({ caller, failure: FORBIDDEN });
+      expect({ caller, decisions: await decisionsOf(2) }).toEqual({
+        caller,
+        decisions: [],
+      });
+    }
+    expect(await campaignState()).toEqual(NEEDS_APPROVAL);
+
+    await become("authenticated", MEMBER);
+    await database.exec(
+      save({ id: CAMPAIGN, sending_account_ids: [inboxId(INBOX)] }) + submit,
+    );
+    await database.exec(decideCampaign({ round: "3" }));
+
+    expect(await decisionsOf(3)).toEqual([
+      { decision: "approved", decider_user_id: MEMBER, reason: null },
+    ]);
+    expect(await campaignState()).toEqual({
+      ...STILL_APPROVED,
+      approval_round: 3,
+    });
+  });
+
+  it("two approvals at the same time leave one decision", async () => {
+    await database.exec(SUBMITTED);
+    await become("authenticated", APPROVER);
+
+    const [first, second] = await Promise.all([
+      rowsOf(approve),
+      rowsOf(approve),
+    ]);
+
+    expect(first).toEqual([
+      expect.objectContaining({
+        approval_round: 2,
+        decision: "approved",
+        decider_user_id: APPROVER,
+      }),
+    ]);
+    expect(second).toEqual(first);
+    expect(await decisionsOf(2)).toHaveLength(1);
+
+    for (const other of [
+      decideCampaign({ decision: "'rejected'" }),
+      decideCampaign({ reason: "'Looks right'" }),
+    ])
+      expect(await failureOf(other)).toEqual(CONFLICT);
+    await become("authenticated", SECOND_APPROVER);
+    expect(await failureOf(approve)).toEqual(CONFLICT);
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+  });
+
+  it.each([
+    [
+      "a teammate who prepared part of it",
+      APPROVER,
+      `insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id)
+       values (${CAMPAIGN}, 'human', '${APPROVER}', ${memberId(APPROVER)})`,
+      FORBIDDEN,
+    ],
+    [
+      "a teammate whose agent prepared part of it",
+      APPROVER,
+      `insert into public.crm_campaign_preparers (campaign_id, actor_type, actor_id, sales_id)
+       values (${CAMPAIGN}, 'agent', 'synthetic-agent', ${memberId(APPROVER)})`,
+      FORBIDDEN,
+    ],
+    [
+      "a banned approver",
+      APPROVER,
+      `update auth.users set banned_until = now() + interval '1 day' where id = '${APPROVER}'`,
+      FORBIDDEN,
+    ],
+    [
+      "a deleted approver",
+      APPROVER,
+      `update auth.users set deleted_at = now() where id = '${APPROVER}'`,
+      FORBIDDEN,
+    ],
+    [
+      "a disabled approver",
+      APPROVER,
+      `update public.sales set disabled = true where user_id = '${APPROVER}'`,
+      { code: "42501" },
+    ],
+    [
+      "an approver in another fixture run",
+      APPROVER,
+      `update public.sales set fixture_run_id = '${RUN}' where user_id = '${APPROVER}'`,
+      NOT_FOUND,
+    ],
+    [
+      "the author whose inbox waits for a reconnect",
+      MEMBER,
+      changeInbox("status = 'reconnect_needed', capabilities = '{}'"),
+      FORBIDDEN,
+    ],
+    [
+      "the author whose inbox may not send",
+      MEMBER,
+      changeInbox(
+        "capabilities = '{https://www.googleapis.com/auth/gmail.readonly}'",
+      ),
+      FORBIDDEN,
+    ],
+    [
+      "someone who is not a member",
+      NON_MEMBER,
+      mark(NON_MEMBER, { crm_role: "approver" }),
+      { code: "42501" },
+    ],
+  ])("refuses a decision by %s", async (_name, userId, change, failure) => {
+    await database.exec(`
+      ${SUBMITTED} ${mark(MEMBER, { crm_role: "approver" })} ${change}`);
+    await become("authenticated", userId, { crm_role: "approver" });
+
+    expect(
+      await failureOf(decideCampaign({ hash: `'${HASH}'` })),
+    ).toMatchObject(failure);
+  });
+
+  it("lets only signed-in callers reach the decision", async () => {
+    await database.exec(SUBMITTED);
+    for (const role of ["anon", "service_role"]) {
+      await become(role, APPROVER, { crm_role: "approver" });
+      expect({
+        role,
+        ...(await errorOf(decideCampaign({ hash: `'${HASH}'` }))),
+      }).toEqual({
+        role,
+        code: "42501",
+        message: "permission denied for function decide_campaign",
+      });
+    }
+  });
+
+  it("refuses an approval of an old round, other content or a withdrawn campaign", async () => {
+    await database.exec(SUBMITTED);
+    await become("authenticated", APPROVER);
+    for (const stale of [
+      decideCampaign({ round: "1" }),
+      decideCampaign({ round: "3" }),
+      decideCampaign({ hash: `'${HASH}'` }),
+    ])
+      expect({ stale, failure: await failureOf(stale) }).toEqual({
+        stale,
+        failure: STALE,
+      });
+
+    await database.exec(
+      `reset role; update public.crm_campaign_messages set body = 'Edited' where campaign_id = ${CAMPAIGN}`,
+    );
+    await become("authenticated", APPROVER);
+    expect(await failureOf(approve)).toEqual(STALE);
+
+    await become("authenticated", MEMBER);
+    await database.exec(act("withdraw"));
+    await become("authenticated", APPROVER);
+    expect(await failureOf(approve)).toEqual(STALE);
+    expect(await decisionsOf(2)).toEqual([]);
+  });
+
+  it.each([
+    ["do_not_contact", restrict(CAMPAIGN)],
+    [
+      "no_direct_address",
+      `update public.contacts set email_jsonb = '[{"email": "desk@example.test", "type": "Work"}]' where id = ${CAMPAIGN};`,
+    ],
+    ["shared_address", addCompany(301, "provider@example.test", CAMPAIGN)],
+    ["contacted_recently", logActivity(CAMPAIGN, 10)],
+    ["in_running_campaign", addCampaign(401, "running", CAMPAIGN)],
+    ["closed_deal", addDeal(501, "won", CAMPAIGN)],
+  ])(
+    "refuses to approve, but not to reject, a person who is now excluded: %s",
+    async (reason, change) => {
+      await database.exec(`${SUBMITTED} ${change}`);
+      await become("authenticated", APPROVER);
+
+      expect(await failureOf(approve)).toEqual({
+        code: "22023",
+        hint: "crm_campaign_people_excluded",
+        detail: JSON.stringify({ [reason]: 1 }).replace(":", ": "),
+      });
+      expect(await campaignState()).toEqual(NEEDS_APPROVAL);
+
+      await become("authenticated", APPROVER);
+      await database.exec(decideCampaign({ decision: "'rejected'" }));
+      expect((await campaignState()).status).toBe("rejected");
+    },
+  );
+
+  it("does not check a person who was taken out", async () => {
+    await database.exec(`
+      ${SUBMITTED}
+      ${addContact(301, "other@example.test")} ${restrict(301)}
+      insert into public.crm_campaign_people (campaign_id, contact_id, chosen_address, state)
+      values (${CAMPAIGN}, 301, 'other@example.test', 'removed');
+      update public.crm_campaigns set content_hash = crm_private.campaign_content_hash(id) where id = ${CAMPAIGN}`);
+    await become("authenticated", APPROVER);
+
+    await database.exec(approve);
+
+    expect(await campaignState()).toEqual(STILL_APPROVED);
+  });
+
+  it.each([
+    [
+      "sending_account_ids",
+      changeInbox("status = 'reconnect_needed', capabilities = '{}'"),
+    ],
+    ["people", remove(CAMPAIGN)],
+  ])(
+    "refuses to approve a campaign that lost what it needs after it was submitted: %s",
+    async (detail, change) => {
+      await database.exec(`${SUBMITTED} ${change}`);
+      await become("authenticated", APPROVER);
+
+      expect(await failureOf(approve)).toEqual({
+        code: "22023",
+        hint: "crm_campaign_incomplete",
+        detail,
+      });
+      expect(await decisionsOf(2)).toEqual([]);
+    },
+  );
+
+  it("records a rejection with its reason and refuses an invalid decision without echoing the text", async () => {
+    await database.exec(SUBMITTED);
+    await become("authenticated", APPROVER);
+
+    for (const invalid of [
+      { campaign: null },
+      { round: "null" },
+      { round: "0" },
+      { hash: "null" },
+      { hash: "'abc'" },
+      { decision: "null" },
+      { decision: "'maybe'" },
+      { reason: "' '" },
+      { reason: `'${"a".repeat(501)}'` },
+      { reason: "'Patient name: Jane Roe'" },
+    ]) {
+      const call = decideCampaign(invalid);
+      expect({ invalid, failure: await failureOf(call) }).toEqual({
+        invalid,
+        failure: INVALID,
+      });
+      expect((await errorOf(call)).message).toBe("invalid campaign decision");
+    }
+
+    await database.exec(
+      decideCampaign({ decision: "'rejected'", reason: "'Too long'" }),
+    );
+
+    expect(await decisionsOf(2)).toEqual([
+      {
+        decision: "rejected",
+        decider_user_id: APPROVER,
+        reason: "Too long",
+      },
+    ]);
+    expect(await campaignState()).toEqual({
+      ...NEEDS_APPROVAL,
+      status: "rejected",
+    });
   });
 });
