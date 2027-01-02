@@ -1,5 +1,9 @@
 import { z } from "../_vendor/esm/zod.js";
-import { GoogleConsentError } from "./googleConsent.ts";
+import {
+  getGoogleAccess,
+  GoogleConsentError,
+  type GoogleConsentDeps,
+} from "./googleConsent.ts";
 import type {
   GoogleSyncReader,
   ReadPageRequest,
@@ -12,6 +16,9 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const FIRST_RUN_SECONDS = 30 * 24 * 60 * 60;
 const MAX_MESSAGES_PER_PAGE = 50;
 const MAX_REQUESTS_IN_FLIGHT = 5;
+const MAX_CURSOR_COLUMN_LENGTH = 1024;
+const SELECTION_KEY_PREFIX_LENGTH = 65;
+const MAX_TOKEN_LENGTH = MAX_CURSOR_COLUMN_LENGTH - SELECTION_KEY_PREFIX_LENGTH;
 const METADATA_HEADERS = [
   "From",
   "To",
@@ -129,6 +136,18 @@ export type GmailReaderDeps = {
   timeoutMs?: number;
 };
 
+export const gmailAccess =
+  (consentDeps: GoogleConsentDeps): GmailReaderDeps["getAccess"] =>
+  async (accountId, rejectedAccessToken) => {
+    const { accessToken } = await getGoogleAccess(
+      accountId,
+      "read_mail",
+      consentDeps,
+      { rejectedAccessToken },
+    );
+    return accessToken;
+  };
+
 class GmailReadError extends Error {
   readonly failure: ReadFailure;
 
@@ -148,8 +167,11 @@ const parseJson = <T>(schema: z.ZodType<T>, text: string): T | undefined => {
   }
 };
 
-const encodePosition = (position: ListPosition | HistoryPosition): string =>
-  btoa(JSON.stringify(position));
+const encodePosition = (position: ListPosition | HistoryPosition): string => {
+  const token = btoa(JSON.stringify(position));
+  if (token.length > MAX_TOKEN_LENGTH) throw fail("provider_unavailable");
+  return token;
+};
 
 const decodePosition = (pageToken: string): ListPosition | HistoryPosition => {
   let text: string;

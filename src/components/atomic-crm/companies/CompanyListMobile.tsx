@@ -17,6 +17,7 @@ import { InfinitePagination } from "../misc/InfinitePagination";
 import { AlertBanner, EmptyState, ListSkeleton } from "../misc/redesign";
 import { ResponsiveFilters } from "../misc/ResponsiveFilters";
 import { useClearAllFilters } from "../misc/useClearAllFilters";
+import { useNextPage } from "../misc/useNextPage";
 import type { Company } from "../types";
 import { CompanyAvatar } from "./CompanyAvatar";
 import { CompanyNoMatch } from "./CompanyEmpty";
@@ -92,26 +93,31 @@ const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {
   const { data, error, filterValues, isPending, isPlaceholderData, refetch } =
     useListContext<Company>();
 
+  const { loadNextPage, isNextPageError } = useNextPage();
+
   const isAwaitingFirstMatches =
     isPending || (isPlaceholderData && !data?.length);
   const savePlace = useReturnToPlace(!isAwaitingFirstMatches);
 
   if (isAwaitingFirstMatches) return <ListSkeleton />;
-  if (error && !data) {
-    return (
-      <AlertBanner
-        tone="error"
-        action={
-          <Button type="button" variant="secondary" onClick={() => refetch()}>
-            <RefreshCw aria-hidden />
-            {translate("crm.common.retry")}
-          </Button>
-        }
-      >
-        {translate("crm.companies.load_error")}
-      </AlertBanner>
-    );
-  }
+  const loadError = error && (
+    <AlertBanner
+      tone="error"
+      action={
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => (isNextPageError ? loadNextPage() : refetch())}
+        >
+          <RefreshCw aria-hidden />
+          {translate("crm.common.retry")}
+        </Button>
+      }
+    >
+      {translate("crm.companies.load_error")}
+    </AlertBanner>
+  );
+  if (!data) return loadError;
   if (!data.length) {
     return Object.keys(filterValues).length > 0 ? (
       <CompanyNoMatch onClear={onClearFilters} />
@@ -134,7 +140,11 @@ const CompanyRows = ({ onClearFilters }: { onClearFilters: () => void }) => {
           </RecordContextProvider>
         ))}
       </ul>
-      {!error && <InfinitePagination />}
+      {loadError ? (
+        <div className="pt-4">{loadError}</div>
+      ) : (
+        <InfinitePagination loadNextPage={loadNextPage} />
+      )}
     </div>
   );
 };

@@ -86,9 +86,7 @@ const AUTH_AND_HTTP_STUBS = `
     add column confirmation_token text,
     add column recovery_token text,
     add column email_change_token_new text,
-    add column email_change text,
-    add column banned_until timestamptz,
-    add column deleted_at timestamptz;
+    add column email_change text;
   create table auth.sessions (
     id uuid primary key,
     user_id uuid not null references auth.users(id) on delete cascade

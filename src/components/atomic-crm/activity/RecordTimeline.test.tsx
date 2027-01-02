@@ -776,6 +776,33 @@ describe("RecordTimeline", () => {
     await expect.poll(() => items().elements().length).toBe(21);
   });
 
+  it("loads the failed page on Retry and keeps the entries already shown", async () => {
+    const replies = Array.from({ length: 21 }, (_, index) =>
+      buildEntry({ id: `event.${index}.1`, summary: `Reply ${index}` }),
+    );
+    let isOffline = true;
+    await renderTimeline([], {
+      read: async (params) => {
+        if (isOffline && params.pagination?.page === 2) {
+          throw new Error("Failed to fetch");
+        }
+        return readTimeline(replies, params);
+      },
+    });
+    await expect.poll(() => items().elements().length).toBe(20);
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect
+      .element(page.getByRole("alert"), { timeout: 12_000 })
+      .toBeVisible();
+    expect(items().elements()).toHaveLength(20);
+
+    isOffline = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+
+    await expect.poll(() => items().elements().length).toBe(21);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("explains an empty timeline, and an empty filter with a way back", async () => {
     await renderTimeline([EACH_GROUP[2]]);
     await expect.poll(() => items().elements().length).toBe(1);

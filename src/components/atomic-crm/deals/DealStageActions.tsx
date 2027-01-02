@@ -22,13 +22,20 @@ import type { Deal } from "../types";
 import { CloseDealContent } from "./CloseDealContent";
 import { getAfterSigning } from "./dealBoard";
 import { DealActionContent, DealActionError } from "./DealDialog";
-import { getToday } from "./dealUtils";
+import { getToday, isISODateString } from "./dealUtils";
 import { getNextStages } from "./stages";
+
+const validateISODate = (value: string) =>
+  isISODateString(value) ? undefined : "crm.deals.sheet.progress.date_invalid";
 
 const validateNotFuture = (value: string) =>
   value > getToday() ? "crm.deals.sheet.progress.future_date" : undefined;
 
-const validateAdoptionDate = [validateRequired, validateNotFuture];
+const validateAdoptionDate = [
+  validateRequired,
+  validateISODate,
+  validateNotFuture,
+];
 
 const useMoveStage = (deal: Deal, onMoved: () => void) => {
   const notify = useNotify();

@@ -69,9 +69,14 @@ const CONFIGURATION_SECTIONS = [
   { id: "tags", label: "resources.tags.name", fallback: "Tags" },
 ];
 
+type ListItem = { value?: string; label?: string };
+
+const getItemValue = ({ value, label }: ListItem) =>
+  value || toSlug(label ?? "");
+
 /** Ensure every item in a { value, label } array has a value (slug from label). */
-const ensureValues = (items: { value?: string; label: string }[] | undefined) =>
-  items?.map((item) => ({ ...item, value: item.value || toSlug(item.label) }));
+const ensureValues = (items: ListItem[] | undefined) =>
+  items?.map((item) => ({ ...item, value: getItemValue(item) }));
 
 type ValidateItemsInUseMessages = {
   duplicate?: (displayName: string, duplicates: string[]) => string;
@@ -139,6 +144,14 @@ const getCurrencyChoices = () => {
   }));
 };
 
+const keepKnownStages = (
+  selected: (string | null)[] | undefined,
+  stages: ListItem[] | undefined,
+) => {
+  const stageValues = stages?.map(getItemValue) ?? [];
+  return selected?.filter((value) => value && stageValues.includes(value));
+};
+
 const transformFormValues = (data: Record<string, any>) => ({
   config: {
     title: data.title,
@@ -149,7 +162,10 @@ const transformFormValues = (data: Record<string, any>) => ({
     dealCategories: ensureValues(data.dealCategories),
     taskTypes: ensureValues(data.taskTypes),
     dealStages: ensureValues(data.dealStages),
-    dealPipelineStatuses: data.dealPipelineStatuses,
+    dealPipelineStatuses: keepKnownStages(
+      data.dealPipelineStatuses,
+      data.dealStages,
+    ),
     noteStatuses: ensureValues(data.noteStatuses),
   } as ConfigurationContextValue,
 });
@@ -531,8 +547,7 @@ const LogoInput = ({
 const PipelineStatusesInput = () => {
   const translate = useTranslate();
   const { watch, setValue } = useFormContext();
-  const stages: { value: string; label: string }[] | undefined =
-    watch("dealStages");
+  const stages: ListItem[] | undefined = watch("dealStages");
   const selected: string[] = watch("dealPipelineStatuses") ?? [];
 
   return (
@@ -545,18 +560,20 @@ const PipelineStatusesInput = () => {
       </p>
       <div className="flex flex-wrap gap-2">
         {stages?.map((stage, index) => {
-          const isSelected = selected.includes(stage.value);
+          const stageValue = getItemValue(stage);
+          const isSelected = selected.includes(stageValue);
           return (
             <Button
               key={index}
               type="button"
               variant={isSelected ? "default" : "secondary"}
+              disabled={!stageValue}
               onClick={() =>
                 setValue(
                   "dealPipelineStatuses",
                   isSelected
-                    ? selected.filter((value) => value !== stage.value)
-                    : [...selected, stage.value],
+                    ? selected.filter((value) => value !== stageValue)
+                    : [...selected, stageValue],
                 )
               }
             >

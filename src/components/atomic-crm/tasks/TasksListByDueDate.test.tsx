@@ -1,4 +1,4 @@
-import { addDays, format, set, subMinutes } from "date-fns";
+import { addDays, format, set, subDays, subMinutes } from "date-fns";
 import { RecordContextProvider } from "ra-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -40,6 +40,27 @@ const renderTaskDueIn = async (
         ],
       }}
     >
+      <RecordContextProvider value={contact}>
+        <ContactTasksList />
+      </RecordContextProvider>
+    </StoryWrapper>,
+  );
+};
+
+const buildTask = (id: number, daysAgo: number): Task => ({
+  id,
+  contact_id: 1,
+  sales_id: 0,
+  type: "call",
+  text: `Follow-up ${id}`,
+  due_date: subDays(new Date(), daysAgo).toISOString(),
+});
+
+const renderTasks = async (tasks: Task[]) => {
+  await page.viewport(375, 667);
+  const contact = buildContact({ id: 1 });
+  return render(
+    <StoryWrapper data={{ contacts: [contact], tasks }}>
       <RecordContextProvider value={contact}>
         <ContactTasksList />
       </RecordContextProvider>
@@ -105,6 +126,37 @@ describe("TasksListByDueDate", () => {
       .element(screen.getByRole("menuitem", { name: "Delete" }))
       .toBeVisible();
     expect(screen.getByRole("menuitem").all()).toHaveLength(1);
+  });
+
+  it("lists an open task that comes after more than 1,000 completed ones", async () => {
+    const completed = Array.from({ length: 1001 }, (_, index) => ({
+      ...buildTask(index + 1, 30),
+      done_date: subDays(new Date(), 20).toISOString(),
+    }));
+
+    const screen = await renderTasks([...completed, buildTask(1002, 2)]);
+
+    await expect.element(screen.getByText("Overdue")).toBeVisible();
+    await expect.element(screen.getByText(/Follow-up 1002/)).toBeVisible();
+    expect(screen.getByRole("checkbox").all()).toHaveLength(1);
+  });
+
+  it("lists every one of more than 1,000 open tasks, the earliest due first", async () => {
+    const overdue = Array.from({ length: 1000 }, (_, index) =>
+      buildTask(index + 1, 2),
+    );
+
+    const screen = await renderTasks([
+      ...overdue,
+      buildTask(1001, -1),
+      buildTask(1002, 30),
+    ]);
+
+    await expect.element(screen.getByText("Tomorrow")).toBeVisible();
+    await expect.element(screen.getByText(/Follow-up 1001/)).toBeVisible();
+    await expect
+      .element(screen.getByText(/Follow-up \d+/).first())
+      .toMatchTextContent("Follow-up 1002");
   });
 
   it("moves an overdue task to Completed when checked, and back with Undo", async () => {

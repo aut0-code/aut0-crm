@@ -70,3 +70,41 @@ it("saves another currency and offers no way to leave it empty", async () => {
 
   await expect.poll(async () => (await readConfig()).currency).toBe("EUR");
 });
+
+it("stores a new stage selected before its first save under its real ID", async () => {
+  const { screen, readConfig } = await renderSettings();
+  const stages = screen.getByRole("group", { name: "Stages" });
+  await expect.element(stages.getByRole("textbox").first()).toBeVisible();
+
+  await stages.getByRole("button", { name: "Add" }).click();
+  await stages.getByRole("textbox").last().fill("Site review");
+  await screen.getByRole("button", { name: "Site review" }).click();
+  await screen.getByRole("button", { name: "Save" }).click();
+
+  await expect
+    .poll(async () => (await readConfig()).dealPipelineStatuses)
+    .toEqual([...defaultConfiguration.dealPipelineStatuses, "site-review"]);
+  expect((await readConfig()).dealStages).toContainEqual({
+    value: "site-review",
+    label: "Site review",
+  });
+});
+
+it("drops the selection of a new stage that is renamed before the save", async () => {
+  const { screen, readConfig } = await renderSettings();
+  const stages = screen.getByRole("group", { name: "Stages" });
+  await expect.element(stages.getByRole("textbox").first()).toBeVisible();
+
+  await stages.getByRole("button", { name: "Add" }).click();
+  await stages.getByRole("textbox").last().fill("Site review");
+  await screen.getByRole("button", { name: "Site review" }).click();
+  await stages.getByRole("textbox").last().fill("Site visit");
+  await screen.getByRole("button", { name: "Save" }).click();
+
+  await expect
+    .poll(async () => (await readConfig()).dealStages)
+    .toContainEqual({ value: "site-visit", label: "Site visit" });
+  expect((await readConfig()).dealPipelineStatuses).toEqual(
+    defaultConfiguration.dealPipelineStatuses,
+  );
+});

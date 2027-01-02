@@ -99,7 +99,7 @@ There is one event for `reply-<marker>-1`, with Harbor's id as `company_id` and 
 
 Run every step at 1280×800, then clean up as in Teardown, seed again and repeat at 390×844. The held messages are not needed.
 
-1. Open `http://127.0.0.1:<app_port>/#/replies`. Devon's reply in **Replies** reads `Logged as activity` and has the buttons **Mark interested** and **Meeting accepted**. It has no **Initial agreement** link.
+1. Open `http://127.0.0.1:<app_port>/#/replies`. Devon's reply in **Replies** reads `Logged as activity` and has the buttons **Mark interested** and **Meeting accepted**. It has no **Agreement** link.
 2. Lose the next response after the server has saved it. With Playwright:
 
    ```js
@@ -110,9 +110,9 @@ Run every step at 1280×800, then clean up as in Teardown, seed again and repeat
    ```
 
 3. With only the keyboard, press **Mark interested**. The reply shows `The interest could not be confirmed. Try again.` and a **Retry** button.
-4. Press **Retry**. The reply shows `Interested`, **Initial agreement** and **Evidence**, and no buttons. The focus stays on the reply.
+4. Press **Retry**. The reply shows `Interested`, **Agreement** and **Evidence**, and no buttons. The focus stays on the reply.
 5. Reload. The reply still shows the same state.
-6. Follow **Initial agreement**: it opens the deal `Eastgate <marker>`, in the `Initial` stage. Go back and follow **Evidence**: it opens Devon's record.
+6. Follow **Agreement**: it opens the deal `Eastgate <marker>`, in the `Initial` stage. Go back and follow **Evidence**: it opens Devon's record.
 
 After step 5, read the saved state independently:
 

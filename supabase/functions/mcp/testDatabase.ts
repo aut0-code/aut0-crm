@@ -37,7 +37,9 @@ const SUPABASE_STUBS = `
     is_sso_user boolean not null default false,
     raw_user_meta_data jsonb,
     raw_app_meta_data jsonb,
-    created_at timestamptz
+    created_at timestamptz,
+    banned_until timestamptz,
+    deleted_at timestamptz
   );
   create table auth.identities (
     id uuid primary key default gen_random_uuid(),
